@@ -24,6 +24,7 @@ export interface FeeHead {
   isDefault: boolean;
   sortOrder: number;
   applicableTo?: string;
+  applicableMonths?: number[] | null;
 }
 
 export interface CreateFeeHeadPayload {

@@ -10,6 +10,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { FeesService, FeeInvoicePagedItem, FeeHead } from '../../core/services/fees.service';
+import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 
 export interface EditInvoiceDialogData {
@@ -238,10 +239,15 @@ interface EditableInvoiceItem {
                 <mat-option [value]="fh.id">
                   <div class="fh-option-row">
                     <div class="fh-left-col">
-                      <strong class="fh-main-name">{{ fh.name }}</strong>
-                      @if (fh.code) {
-                        <span class="fh-code-chip">{{ fh.code }}</span>
-                      }
+                      <div class="fh-name-block">
+                        <div class="fh-title-line">
+                          <strong class="fh-main-name">{{ fh.name }}</strong>
+                          @if (fh.code) {
+                            <span class="fh-code-chip">{{ fh.code }}</span>
+                          }
+                        </div>
+                        <small class="fh-month-sub">📅 {{ getFeeHeadScheduleLabel(fh) }}</small>
+                      </div>
                     </div>
                     <div class="fh-chips">
                       <span class="fh-cat-chip">{{ fh.category }}</span>
@@ -702,14 +708,25 @@ interface EditableInvoiceItem {
       }
     }
 
+    ::ng-deep .cdk-overlay-pane:has(.wide-fee-head-select-panel) {
+      width: auto !important;
+      min-width: min(680px, 94vw) !important;
+      max-width: 94vw !important;
+    }
+
     ::ng-deep .wide-fee-head-select-panel {
-      min-width: 460px !important;
-      max-width: 620px !important;
-      max-height: 400px !important;
+      width: 100% !important;
+      min-width: min(680px, 94vw) !important;
+      max-width: 94vw !important;
+      max-height: 420px !important;
 
       .mat-mdc-option {
         padding: 8px 16px !important;
         min-height: 44px !important;
+
+        .mdc-list-item__primary-text {
+          width: 100% !important;
+        }
       }
 
       .select-search-option {
@@ -841,13 +858,41 @@ interface EditableInvoiceItem {
         min-width: 0;
       }
 
+      .fh-name-block {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+
+      .fh-title-line {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .fh-month-sub {
+        font-size: 0.72rem;
+        font-weight: 500;
+        color: #64748b;
+        line-height: 1.2;
+      }
+
       .fh-main-name {
         font-weight: 600;
         color: #0f172a;
         font-size: 0.9rem;
         white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+      }
+
+      @media (max-width: 640px) {
+        flex-wrap: wrap;
+        gap: 6px;
+        .fh-main-name {
+          white-space: normal;
+          line-height: 1.3;
+        }
       }
 
       .fh-code-chip {
@@ -921,6 +966,7 @@ export class EditInvoiceDialogComponent implements OnInit {
   constructor(
     private fb: FormBuilder,
     private feesService: FeesService,
+    private authService: AuthService,
     private confirmDialog: ConfirmDialogService,
     private dialogRef: MatDialogRef<EditInvoiceDialogComponent, boolean>,
     @Inject(MAT_DIALOG_DATA) public data: EditInvoiceDialogData
@@ -956,10 +1002,17 @@ export class EditInvoiceDialogComponent implements OnInit {
       }];
     }
 
-    // Load available active fee heads for dropdown
+    // Load available active fee heads for dropdown (filtered by tenant's licensed modules)
     this.feesService.getFeeHeads(true).subscribe({
       next: (heads) => {
-        this.availableFeeHeads = heads || [];
+        const hasSchool = this.authService.hasSchoolModule();
+        const hasCoaching = this.authService.hasCoachingModule();
+        this.availableFeeHeads = (heads || []).filter(h => {
+          const scope = (h.applicableTo || 'Both').toLowerCase();
+          if (scope === 'coaching' && !hasCoaching) return false;
+          if (scope === 'school' && !hasSchool) return false;
+          return true;
+        });
         this.filteredFeeHeads = [...this.availableFeeHeads];
       },
       error: (err) => console.error('Failed to load fee heads', err)
@@ -1006,8 +1059,25 @@ export class EditInvoiceDialogComponent implements OnInit {
       const catMatch = h.category && h.category.toLowerCase().includes(q);
       const freqMatch = h.frequency && h.frequency.toLowerCase().includes(q);
       const descMatch = h.description && h.description.toLowerCase().includes(q);
-      return Boolean(nameMatch || codeMatch || catMatch || freqMatch || descMatch);
+      const monthMatch = this.getFeeHeadScheduleLabel(h).toLowerCase().includes(q);
+      return Boolean(nameMatch || codeMatch || catMatch || freqMatch || descMatch || monthMatch);
     });
+  }
+
+  getFeeHeadScheduleLabel(fh: FeeHead): string {
+    const months = fh.applicableMonths;
+    if (months && months.length > 0) {
+      const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const labels = months.filter(m => m >= 1 && m <= 12).map(m => names[m - 1]);
+      if (labels.length > 0) {
+        return `Applies in: ${labels.join(', ')}`;
+      }
+    }
+    const freq = (fh.frequency || '').toLowerCase();
+    if (freq === 'monthly') return 'Applies: Every Month';
+    if (freq === 'onetime') return 'Applies: One-Time (Admission)';
+    if (freq === 'adhoc') return 'Applies: Ad-Hoc (As Needed)';
+    return 'Applies: As per Fee Matrix';
   }
 
   getSelectedFeeHeadName(): string {

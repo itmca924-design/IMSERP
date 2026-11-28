@@ -3231,7 +3231,8 @@ public record FeeHeadDto(
     bool IsActive,
     bool IsDefault,
     int SortOrder,
-    string ApplicableTo = "Both"
+    string ApplicableTo = "Both",
+    List<int>? ApplicableMonths = null
 );
 
 public record CreateFeeHeadDto(

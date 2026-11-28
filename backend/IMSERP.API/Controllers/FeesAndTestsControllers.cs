@@ -5362,22 +5362,36 @@ public class FeesController : ControllerBase
         if (activeOnly)
             query = query.Where(h => h.IsActive);
 
-        var list = await query
+        var heads = await query
             .OrderBy(h => h.SortOrder)
             .ThenBy(h => h.Name)
-            .Select(h => new FeeHeadDto(
-                h.Id,
-                h.Name,
-                h.Code,
-                h.Category,
-                h.Frequency,
-                h.Description,
-                h.IsActive,
-                h.IsDefault,
-                h.SortOrder,
-                h.ApplicableTo ?? "Both"
-            ))
             .ToListAsync();
+
+        var headIds = heads.Select(h => h.Id).ToList();
+        var monthRows = await _dbContext.ClassFeeStructures
+            .AsNoTracking()
+            .Where(cfs => cfs.IsActive && cfs.ApplicableMonth != null && headIds.Contains(cfs.FeeHeadId))
+            .Select(cfs => new { cfs.FeeHeadId, Month = cfs.ApplicableMonth!.Value })
+            .Distinct()
+            .ToListAsync();
+
+        var monthLookup = monthRows
+            .GroupBy(x => x.FeeHeadId)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.Month).OrderBy(m => m).ToList());
+
+        var list = heads.Select(h => new FeeHeadDto(
+            h.Id,
+            h.Name,
+            h.Code,
+            h.Category,
+            h.Frequency,
+            h.Description,
+            h.IsActive,
+            h.IsDefault,
+            h.SortOrder,
+            h.ApplicableTo ?? "Both",
+            monthLookup.TryGetValue(h.Id, out var ms) ? ms : null
+        )).ToList();
 
         return Ok(list);
     }
