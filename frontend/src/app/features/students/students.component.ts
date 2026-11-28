@@ -33,6 +33,7 @@ import { TransportService, TransportRouteDto, TransportRouteStopDto } from '../.
 import { StudentLeavingDialogComponent } from './student-leaving-dialog.component';
 import { StudentReadmissionDialogComponent } from './student-readmission-dialog.component';
 import { ManageLibraryPlansDialogComponent } from '../library/manage-library-plans-dialog.component';
+import { FeeCollectionDialogComponent } from '../fees/fee-collection-dialog.component';
 import { StudentIdCardDialogComponent } from './student-id-card-dialog.component';
 import { StudentBonafideDialogComponent } from './student-bonafide-dialog.component';
 import { StudentProfile360DialogComponent } from './student-profile-360-dialog.component';
@@ -1530,6 +1531,15 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                                   <mat-icon style="color: #2563eb;">edit</mat-icon>
                                   <span>Edit Student Details</span>
                                 </button>
+                                <!-- Collect Fee (Only visible when student has pending dues) -->
+                                @if ((s.pendingFeeDues ?? 0) > 0 && s.isActive !== false) {
+                                  <button
+                                    mat-menu-item
+                                    (click)="openCollectFeeForStudent(s)">
+                                    <mat-icon style="color: #16a34a;">payments</mat-icon>
+                                    <span>Collect Fee (₹{{ s.pendingFeeDues | number:'1.0-0' }})</span>
+                                  </button>
+                                }
                                 <!-- 1-Click Coaching Enrollment Button for School Students -->
                                 @if (authService.hasCoachingModule() && s.isSchoolStudent && !s.isCoachingStudent && s.isActive !== false) {
                                   <button
@@ -5915,6 +5925,33 @@ export class StudentsComponent implements OnInit, OnDestroy {
       panelClass: 'cert-modal-container',
       disableClose: false,
       data: { student }
+    });
+  }
+
+  openCollectFeeForStudent(student: any): void {
+    const due = Number(student?.pendingFeeDues || 0);
+    if (due <= 0) return;
+    const dialogRef = this.dialog.open(FeeCollectionDialogComponent, {
+      width: '880px',
+      maxWidth: '96vw',
+      panelClass: 'responsive-fee-collection-dialog',
+      data: {
+        studentId: student.id,
+        studentName: student.studentName,
+        rollNumber: student.schoolRollNumber || student.coachingRollNumber || student.rollNumber,
+        className: student.className,
+        sectionName: student.sectionName,
+        batchName: student.batchName,
+        parentWhatsAppPhone: student.parentWhatsAppPhone,
+        totalOutstandingDue: due,
+        initialAmount: due
+      }
+    });
+
+    dialogRef.afterClosed().subscribe((collected) => {
+      if (collected) {
+        this.loadStudents();
+      }
     });
   }
 

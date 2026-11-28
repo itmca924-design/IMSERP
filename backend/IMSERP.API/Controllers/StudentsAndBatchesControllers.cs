@@ -2774,12 +2774,30 @@ public class StudentsController : ControllerBase
                 .GroupBy(x => x.StudentId!.Value)
                 .ToDictionary(g => g.Key, g => g.First().PaymentStatus);
 
-            if (kitByStudent.Count > 0)
+            var duesByStudent = await _dbContext.FeeInvoices
+                .AsNoTracking()
+                .Where(i => i.TenantId == _currentUser.TenantId &&
+                            pagedStudentIds.Contains(i.StudentId) &&
+                            i.Status != InvoiceStatus.Cancelled &&
+                            i.Status != InvoiceStatus.Paid &&
+                            i.TotalAmount > i.PaidAmount)
+                .GroupBy(i => i.StudentId)
+                .Select(g => new { StudentId = g.Key, Due = g.Sum(x => x.TotalAmount - x.PaidAmount) })
+                .ToDictionaryAsync(x => x.StudentId, x => x.Due);
+
+            if (kitByStudent.Count > 0 || duesByStudent.Count > 0)
             {
-                items = items.Select(it => kitByStudent.TryGetValue(it.Id, out var status)
-                    ? it with { HasAdmissionKit = true, KitStatus = status }
-                    : it
-                ).ToList();
+                items = items.Select(it =>
+                {
+                    var hasKit = kitByStudent.TryGetValue(it.Id, out var status);
+                    var due = duesByStudent.TryGetValue(it.Id, out var d) ? d : 0m;
+                    return it with
+                    {
+                        HasAdmissionKit = hasKit ? true : it.HasAdmissionKit,
+                        KitStatus = hasKit ? status : it.KitStatus,
+                        PendingFeeDues = due
+                    };
+                }).ToList();
             }
         }
 

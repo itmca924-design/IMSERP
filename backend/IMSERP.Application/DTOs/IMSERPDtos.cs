@@ -644,7 +644,8 @@ public record StudentDto(
     string? TransportPickupDropType = null,
     // Dynamic Multi-Tenant Custom Fields (JSON dictionary)
     string? CustomFieldsJson = null,
-    DateTime? CreatedAt = null
+    DateTime? CreatedAt = null,
+    decimal PendingFeeDues = 0
 );
 
 public record StudentLeavingClearanceDto(
