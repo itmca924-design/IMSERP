@@ -403,8 +403,19 @@ interface BillingCycleOption {
                     </div>
                     <mat-option value="">✨ All Students in Class ({{ classStudents.length }} {{ classStudents.length === 1 ? 'Student' : 'Students' }})</mat-option>
                     @for (s of filteredClassStudents; track s) {
-                      <mat-option [value]="s.id">
-                        👤 {{ s.studentName }} {{ (s.schoolRollNumber || s.rollNumber) ? ' • Roll: ' + (s.schoolRollNumber || s.rollNumber) : '' }}
+                      <mat-option [value]="s.id" class="smart-student-opt">
+                        <div class="stu-opt-row">
+                          <span class="stu-opt-main">
+                            👤 <strong>{{ s.studentName }}</strong>{{ (s.schoolRollNumber || s.rollNumber) ? ' • Roll: ' + (s.schoolRollNumber || s.rollNumber) : '' }}
+                          </span>
+                          @if (s.parentName || s.parentWhatsAppPhone) {
+                            <span class="stu-opt-meta">
+                              {{ s.parentName ? s.parentName : '' }}{{ s.parentName && s.parentWhatsAppPhone ? ' • ' : '' }}@if (s.parentWhatsAppPhone) {
+                                <span class="stu-opt-phone">{{ s.parentWhatsAppPhone }}</span>
+                              }
+                            </span>
+                          }
+                        </div>
                       </mat-option>
                     }
                     @if (filteredClassStudents.length === 0 && studentSearchQuery) {
@@ -508,8 +519,19 @@ interface BillingCycleOption {
                     </div>
                     <mat-option value="">✨ All Students in Batch ({{ batchStudents.length }} {{ batchStudents.length === 1 ? 'Student' : 'Students' }})</mat-option>
                     @for (s of filteredBatchStudents; track s) {
-                      <mat-option [value]="s.id">
-                        👤 {{ s.studentName }} {{ (s.coachingRollNumber || s.rollNumber) ? ' • Roll: ' + (s.coachingRollNumber || s.rollNumber) : '' }}
+                      <mat-option [value]="s.id" class="smart-student-opt">
+                        <div class="stu-opt-row">
+                          <span class="stu-opt-main">
+                            👤 <strong>{{ s.studentName }}</strong>{{ (s.coachingRollNumber || s.rollNumber) ? ' • Roll: ' + (s.coachingRollNumber || s.rollNumber) : '' }}
+                          </span>
+                          @if (s.parentName || s.parentWhatsAppPhone) {
+                            <span class="stu-opt-meta">
+                              {{ s.parentName ? s.parentName : '' }}{{ s.parentName && s.parentWhatsAppPhone ? ' • ' : '' }}@if (s.parentWhatsAppPhone) {
+                                <span class="stu-opt-phone">{{ s.parentWhatsAppPhone }}</span>
+                              }
+                            </span>
+                          }
+                        </div>
                       </mat-option>
                     }
                     @if (filteredBatchStudents.length === 0 && studentSearchQuery) {
@@ -1576,9 +1598,8 @@ interface BillingCycleOption {
 
     ::ng-deep .cdk-overlay-pane.invoice-dialog-select-panel,
     ::ng-deep .cdk-overlay-pane:has(.invoice-dialog-select-panel) {
-      min-width: min(720px, calc(100vw - 48px)) !important;
-      width: 100% !important;
-      max-width: min(780px, calc(100vw - 32px)) !important;
+      min-width: 0 !important;
+      max-width: calc(100vw - 32px) !important;
     }
 
     ::ng-deep .mat-mdc-select-panel.invoice-dialog-select-panel,
@@ -1691,6 +1712,38 @@ interface BillingCycleOption {
         }
       }
 
+      .smart-student-opt {
+        min-height: 44px !important;
+        padding-top: 6px !important;
+        padding-bottom: 6px !important;
+      }
+
+      .stu-opt-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        width: 100%;
+      }
+
+      .stu-opt-main {
+        font-size: 0.88rem;
+        color: #0f172a;
+      }
+
+      .stu-opt-meta {
+        font-size: 0.76rem;
+        color: #64748b;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+
+      .stu-opt-phone {
+        color: #2563eb;
+        font-weight: 600;
+      }
+
       .no-results-option {
         font-style: italic;
         color: #94a3b8;
@@ -1783,8 +1836,11 @@ export class GenerateInvoicesDialogComponent implements OnInit {
       return this.classStudents;
     }
     const q = this.studentSearchQuery.trim().toLowerCase();
+    const qDigits = q.replace(/\D/g, '');
     return (this.classStudents || []).filter(s =>
       (s.studentName && s.studentName.toLowerCase().includes(q)) ||
+      (s.parentName && s.parentName.toLowerCase().includes(q)) ||
+      (s.parentWhatsAppPhone && (s.parentWhatsAppPhone.toLowerCase().includes(q) || (qDigits.length >= 4 && s.parentWhatsAppPhone.replace(/\D/g, '').includes(qDigits)))) ||
       (s.schoolRollNumber && s.schoolRollNumber.toLowerCase().includes(q)) ||
       (s.rollNumber && s.rollNumber.toLowerCase().includes(q)) ||
       (s.admissionNumber && s.admissionNumber.toLowerCase().includes(q))
@@ -1796,8 +1852,11 @@ export class GenerateInvoicesDialogComponent implements OnInit {
       return this.batchStudents;
     }
     const q = this.studentSearchQuery.trim().toLowerCase();
+    const qDigits = q.replace(/\D/g, '');
     return (this.batchStudents || []).filter(s =>
       (s.studentName && s.studentName.toLowerCase().includes(q)) ||
+      (s.parentName && s.parentName.toLowerCase().includes(q)) ||
+      (s.parentWhatsAppPhone && (s.parentWhatsAppPhone.toLowerCase().includes(q) || (qDigits.length >= 4 && s.parentWhatsAppPhone.replace(/\D/g, '').includes(qDigits)))) ||
       (s.coachingRollNumber && s.coachingRollNumber.toLowerCase().includes(q)) ||
       (s.rollNumber && s.rollNumber.toLowerCase().includes(q)) ||
       (s.admissionNumber && s.admissionNumber.toLowerCase().includes(q))

@@ -1842,12 +1842,11 @@ mat-icon.wa-mat-icon {
   }
 }
 
-// Invoice Dialog Select Panel (Full width, no clipping)
+// Invoice Dialog Select Panel (Matches trigger width cleanly, no right overhang)
 .cdk-overlay-pane.invoice-dialog-select-panel,
 .cdk-overlay-pane:has(.invoice-dialog-select-panel) {
-  min-width: min(720px, calc(100vw - 48px)) !important;
-  width: 100% !important;
-  max-width: min(780px, calc(100vw - 32px)) !important;
+  min-width: 0 !important;
+  max-width: calc(100vw - 32px) !important;
 }
 
 .mat-mdc-select-panel.invoice-dialog-select-panel {
