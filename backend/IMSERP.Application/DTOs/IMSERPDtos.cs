@@ -4568,7 +4568,8 @@ public record TenantWhatsAppAutomationDto(
     string? WhatsAppAbsentAlertTemplateName = null,
     string WhatsAppAbsentAlertTemplateLanguage = "en",
     string? WhatsAppFeeReceiptTemplateName = null,
-    string WhatsAppFeeReceiptTemplateLanguage = "en"
+    string WhatsAppFeeReceiptTemplateLanguage = "en",
+    bool SkipSundaysForWhatsApp = true
 );
 
 public record UpdateTenantWhatsAppAutomationDto(
@@ -4587,7 +4588,8 @@ public record UpdateTenantWhatsAppAutomationDto(
     string? WhatsAppAbsentAlertTemplateName = null,
     string? WhatsAppAbsentAlertTemplateLanguage = "en",
     string? WhatsAppFeeReceiptTemplateName = null,
-    string? WhatsAppFeeReceiptTemplateLanguage = "en"
+    string? WhatsAppFeeReceiptTemplateLanguage = "en",
+    bool SkipSundaysForWhatsApp = true
 );
 
 public record RunAutomationJobResultDto(

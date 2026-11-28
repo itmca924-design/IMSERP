@@ -1079,6 +1079,9 @@ import { environment } from '../../../environments/environment';
                                           <mat-slide-toggle formControlName="feeDueVoiceNoteEnabled" color="primary">
                                             <strong>Attach AI Voice Note</strong>
                                           </mat-slide-toggle>
+                                          <mat-slide-toggle formControlName="skipSundaysForWhatsApp" color="primary">
+                                            <strong>Pause on Sundays</strong> (Skip Sunday Alerts)
+                                          </mat-slide-toggle>
                                         </div>
 
                                         <mat-form-field appearance="outline">
@@ -3273,6 +3276,7 @@ export class TenantsComponent implements OnInit {
       dailyAbsenteeAlertEnabled: [true],
       whatsAppFeeReceiptsEnabled: [true],
       feeDueVoiceNoteEnabled: [true],
+      skipSundaysForWhatsApp: [true],
       feeDueReminderStartDay: [5, [Validators.min(1), Validators.max(28)]],
       feeDueReminderEndDay: [10, [Validators.min(1), Validators.max(28)]],
       whatsAppDailyMessageLimit: [250, [Validators.min(0)]],
@@ -3645,6 +3649,7 @@ export class TenantsComponent implements OnInit {
           dailyAbsenteeAlertEnabled: wa.dailyAbsenteeAlertEnabled,
           whatsAppFeeReceiptsEnabled: wa.whatsAppFeeReceiptsEnabled,
           feeDueVoiceNoteEnabled: wa.feeDueVoiceNoteEnabled,
+          skipSundaysForWhatsApp: wa.skipSundaysForWhatsApp !== false,
           feeDueReminderStartDay: wa.feeDueReminderStartDay,
           feeDueReminderEndDay: wa.feeDueReminderEndDay,
           whatsAppDailyMessageLimit: wa.whatsAppDailyMessageLimit,
@@ -4092,6 +4097,7 @@ export class TenantsComponent implements OnInit {
             dailyAbsenteeAlertEnabled: val.dailyAbsenteeAlertEnabled !== false,
             whatsAppFeeReceiptsEnabled: val.whatsAppFeeReceiptsEnabled !== false,
             feeDueVoiceNoteEnabled: val.feeDueVoiceNoteEnabled !== false,
+            skipSundaysForWhatsApp: val.skipSundaysForWhatsApp !== false,
             feeDueReminderStartDay: Number(val.feeDueReminderStartDay) || 5,
             feeDueReminderEndDay: Number(val.feeDueReminderEndDay) || 10,
             whatsAppDailyMessageLimit: Number(val.whatsAppDailyMessageLimit ?? 250),

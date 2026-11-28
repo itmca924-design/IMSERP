@@ -101,6 +101,26 @@ public class AutomationService : IAutomationService
 
         var istZone = GetIstTimeZone();
         var today = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istZone).Date;
+        if (settings.SkipSundaysForWhatsApp && today.DayOfWeek == DayOfWeek.Sunday)
+        {
+            return new RunAutomationJobResultDto(
+                JobName: "Fee Due Auto-Reminders",
+                Success: true,
+                Message: "Skipped: Automated WhatsApp fee reminders are paused on Sundays.",
+                ProcessedCount: 0,
+                ExecutedAt: DateTime.UtcNow
+            );
+        }
+        if (settings.SkipSundaysForWhatsApp && today.DayOfWeek == DayOfWeek.Sunday)
+        {
+            return new RunAutomationJobResultDto(
+                JobName: "Daily Absentee Alert",
+                Success: true,
+                Message: "Skipped: Automated WhatsApp absentee alerts are paused on Sundays.",
+                ProcessedCount: 0,
+                ExecutedAt: DateTime.UtcNow
+            );
+        }
         var todayStr = today.ToString("dd-MMM-yyyy");
 
         // Find students marked absent today
@@ -178,6 +198,16 @@ public class AutomationService : IAutomationService
 
         var istZone = GetIstTimeZone();
         var today = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istZone).Date;
+        if (settings.SkipSundaysForWhatsApp && today.DayOfWeek == DayOfWeek.Sunday)
+        {
+            return new RunAutomationJobResultDto(
+                JobName: "Fee Due Auto-Reminders",
+                Success: true,
+                Message: "Skipped: Automated WhatsApp fee reminders are paused on Sundays.",
+                ProcessedCount: 0,
+                ExecutedAt: DateTime.UtcNow
+            );
+        }
 
         // 1. Dynamic Reminder Window Check (configured per tenant from SuperAdmin Platform)
         int startDay = Math.Clamp(settings.FeeDueReminderStartDay > 0 ? settings.FeeDueReminderStartDay : 5, 1, 28);
@@ -474,6 +504,16 @@ public class AutomationService : IAutomationService
 
         var istZone = GetIstTimeZone();
         var today = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istZone).Date;
+        if (settings.SkipSundaysForWhatsApp && today.DayOfWeek == DayOfWeek.Sunday)
+        {
+            return new RunAutomationJobResultDto(
+                JobName: "Fee Due Auto-Reminders",
+                Success: true,
+                Message: "Skipped: Automated WhatsApp fee reminders are paused on Sundays.",
+                ProcessedCount: 0,
+                ExecutedAt: DateTime.UtcNow
+            );
+        }
 
         var mode = !string.IsNullOrWhiteSpace(settings?.LateFineMode) ? settings.LateFineMode : "MonthlySlab";
         var cutoffDay = settings?.LateFineDueCutoffDay > 0 ? settings.LateFineDueCutoffDay : 10;

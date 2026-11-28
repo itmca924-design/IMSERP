@@ -1005,6 +1005,11 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE AutomationSettings ADD WhatsAppFeeReceiptTemplateLanguage NVARCHAR(20) NULL CONSTRAINT DF_AutomationSettings_WhatsAppFeeReceiptTemplateLanguage DEFAULT 'en';
                     END
 
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'SkipSundaysForWhatsApp' AND object_id = OBJECT_ID('AutomationSettings'))
+                    BEGIN
+                        ALTER TABLE AutomationSettings ADD SkipSundaysForWhatsApp BIT NOT NULL CONSTRAINT DF_AutomationSettings_SkipSundaysForWhatsApp DEFAULT 1;
+                    END
+
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'LateFineMode' AND object_id = OBJECT_ID('AutomationSettings'))
                     BEGIN
                         ALTER TABLE AutomationSettings ADD LateFineMode NVARCHAR(50) NOT NULL CONSTRAINT DF_AutomationSettings_LateFineMode DEFAULT 'MonthlySlab';

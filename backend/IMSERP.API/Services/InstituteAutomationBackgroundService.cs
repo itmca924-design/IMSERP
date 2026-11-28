@@ -80,8 +80,8 @@ public class InstituteAutomationBackgroundService : BackgroundService
                         }
                     }
 
-                    // 2. Daily Absentee Alert (Target: 10:30 AM IST)
-                    if (settings.DailyAbsenteeAlertEnabled)
+                    // 2. Daily Absentee Alert (Target: 10:30 AM IST, respects per-tenant SkipSundaysForWhatsApp)
+                    if (settings.DailyAbsenteeAlertEnabled && !(settings.SkipSundaysForWhatsApp && nowIst.DayOfWeek == DayOfWeek.Sunday))
                     {
                         var targetTime = TimeSpan.FromHours(10).Add(TimeSpan.FromMinutes(30));
                         if (TimeSpan.TryParse(settings.DailyAbsenteeAlertTime, out var parsedTime))
@@ -107,8 +107,8 @@ public class InstituteAutomationBackgroundService : BackgroundService
                         }
                     }
 
-                    // 3. Fee Due Auto-Reminders (Morning dispatch, e.g. at or after 09:00 AM IST)
-                    if (settings.FeeDueRemindersEnabled)
+                    // 3. Fee Due Auto-Reminders (Morning dispatch, e.g. at or after 09:00 AM IST, respects per-tenant SkipSundaysForWhatsApp)
+                    if (settings.FeeDueRemindersEnabled && !(settings.SkipSundaysForWhatsApp && nowIst.DayOfWeek == DayOfWeek.Sunday))
                     {
                         var morningDueTime = new TimeSpan(9, 0, 0);
                         var lastReminderDate = settings.LastFeeReminderDate.HasValue

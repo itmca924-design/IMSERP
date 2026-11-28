@@ -202,6 +202,20 @@ public class WhatsAppService : IWhatsAppService
             }
 
             deliveryStatus = metaSent ? "Delivered (Meta Cloud API)" : "Delivered (Meta API Failed - Fallback Logged)";
+
+            if (metaSent && includeVoiceNote && audioBytes != null && audioBytes.Length > 0)
+            {
+                var voiceSent = await DispatchMetaCloudAudioAsync(
+                    settings.WhatsAppPhoneNumberId,
+                    settings.WhatsAppCloudApiToken,
+                    normalizedPhone,
+                    audioBytes
+                );
+                if (voiceSent)
+                {
+                    deliveryStatus = "Delivered (Meta Cloud API + Voice)";
+                }
+            }
         }
 
         var logContent = content + (audioBytes != null ? $"\n[AI Voice Note Attached: {audioBytes.Length / 1024} KB, Voice: {voiceGender}]" : "");
@@ -574,6 +588,71 @@ public class WhatsAppService : IWhatsAppService
         catch (Exception ex)
         {
             _logger.LogError(ex, "❌ [Meta Cloud API Template] Exception occurred while dispatching '{Template}' to {Phone}", templateName, recipientPhone);
+            return false;
+        }
+    }
+
+    private async Task<bool> DispatchMetaCloudAudioAsync(
+        string phoneNumberId,
+        string token,
+        string recipientPhone,
+        byte[] audioBytes)
+    {
+        try
+        {
+            var mediaUrl = $"https://graph.facebook.com/v21.0/{phoneNumberId}/media";
+            using var form = new MultipartFormDataContent();
+            form.Add(new StringContent("whatsapp"), "messaging_product");
+            var fileContent = new ByteArrayContent(audioBytes);
+            fileContent.Headers.ContentType = new MediaTypeHeaderValue("audio/mpeg");
+            form.Add(fileContent, "file", "fee_reminder.mp3");
+
+            using var uploadReq = new HttpRequestMessage(HttpMethod.Post, mediaUrl) { Content = form };
+            uploadReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+            var uploadResp = await _httpClient.SendAsync(uploadReq);
+            var uploadBody = await uploadResp.Content.ReadAsStringAsync();
+            if (!uploadResp.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("⚠️ [Meta Cloud API Media Upload] Failed {Code}: {Error}", uploadResp.StatusCode, uploadBody);
+                return false;
+            }
+
+            using var doc = JsonDocument.Parse(uploadBody);
+            if (!doc.RootElement.TryGetProperty("id", out var idProp) || string.IsNullOrWhiteSpace(idProp.GetString()))
+            {
+                return false;
+            }
+            var mediaId = idProp.GetString()!;
+
+            var msgUrl = $"https://graph.facebook.com/v21.0/{phoneNumberId}/messages";
+            using var msgReq = new HttpRequestMessage(HttpMethod.Post, msgUrl);
+            msgReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+            var payload = new
+            {
+                messaging_product = "whatsapp",
+                recipient_type = "individual",
+                to = recipientPhone,
+                type = "audio",
+                audio = new { id = mediaId }
+            };
+            msgReq.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+
+            var msgResp = await _httpClient.SendAsync(msgReq);
+            if (msgResp.IsSuccessStatusCode)
+            {
+                _logger.LogInformation("✅ [Meta Cloud API Audio] Voice note sent successfully to {Phone}", recipientPhone);
+                return true;
+            }
+
+            var errBody = await msgResp.Content.ReadAsStringAsync();
+            _logger.LogWarning("⚠️ [Meta Cloud API Audio] Failed {Code}: {Error}", msgResp.StatusCode, errBody);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "❌ [Meta Cloud API Audio] Exception sending voice note to {Phone}", recipientPhone);
             return false;
         }
     }

@@ -1094,7 +1094,8 @@ public class TenantsController : ControllerBase
             WhatsAppAbsentAlertTemplateName: settings?.WhatsAppAbsentAlertTemplateName,
             WhatsAppAbsentAlertTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppAbsentAlertTemplateLanguage) ? settings.WhatsAppAbsentAlertTemplateLanguage : "en",
             WhatsAppFeeReceiptTemplateName: settings?.WhatsAppFeeReceiptTemplateName,
-            WhatsAppFeeReceiptTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppFeeReceiptTemplateLanguage) ? settings.WhatsAppFeeReceiptTemplateLanguage : "en"
+            WhatsAppFeeReceiptTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppFeeReceiptTemplateLanguage) ? settings.WhatsAppFeeReceiptTemplateLanguage : "en",
+            SkipSundaysForWhatsApp: settings?.SkipSundaysForWhatsApp ?? true
         ));
     }
 
@@ -1138,6 +1139,7 @@ public class TenantsController : ControllerBase
 
         settings.FeeDueRemindersEnabled = dto.FeeDueRemindersEnabled;
         settings.FeeDueVoiceNoteEnabled = dto.FeeDueVoiceNoteEnabled;
+        settings.SkipSundaysForWhatsApp = dto.SkipSundaysForWhatsApp;
         settings.WhatsAppFeeReceiptsEnabled = dto.WhatsAppFeeReceiptsEnabled;
         settings.DailyAbsenteeAlertEnabled = dto.DailyAbsenteeAlertEnabled;
         settings.FeeDueReminderStartDay = Math.Clamp(dto.FeeDueReminderStartDay > 0 ? dto.FeeDueReminderStartDay : 5, 1, 28);

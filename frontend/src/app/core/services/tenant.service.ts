@@ -337,6 +337,7 @@ export interface TenantWhatsAppAutomationDto {
   whatsAppAbsentAlertTemplateLanguage: string;
   whatsAppFeeReceiptTemplateName?: string | null;
   whatsAppFeeReceiptTemplateLanguage: string;
+  skipSundaysForWhatsApp?: boolean;
 }
 
 export interface UpdateTenantWhatsAppAutomationDto {
@@ -356,4 +357,5 @@ export interface UpdateTenantWhatsAppAutomationDto {
   whatsAppAbsentAlertTemplateLanguage?: string | null;
   whatsAppFeeReceiptTemplateName?: string | null;
   whatsAppFeeReceiptTemplateLanguage?: string | null;
+  skipSundaysForWhatsApp?: boolean;
 }

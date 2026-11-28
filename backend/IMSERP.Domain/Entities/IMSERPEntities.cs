@@ -1070,6 +1070,7 @@ public class AutomationSettings
     public int FeeDueDaysPrior { get; set; } = 7;
     public DateTime? LastFeeReminderDate { get; set; }
     public bool FeeDueVoiceNoteEnabled { get; set; } = true;
+    public bool SkipSundaysForWhatsApp { get; set; } = true;
     public int FeeDueReminderDayOfMonth { get; set; } = 10;
     public string FeeDueVoiceGender { get; set; } = "Female";
     public string? WhatsAppCloudApiToken { get; set; }
