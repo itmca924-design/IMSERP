@@ -34,6 +34,7 @@ import { StudentLeavingDialogComponent } from './student-leaving-dialog.componen
 import { StudentReadmissionDialogComponent } from './student-readmission-dialog.component';
 import { ManageLibraryPlansDialogComponent } from '../library/manage-library-plans-dialog.component';
 import { FeeCollectionDialogComponent } from '../fees/fee-collection-dialog.component';
+import { GenerateInvoicesDialogComponent } from '../fees/generate-invoices-dialog.component';
 import { StudentIdCardDialogComponent } from './student-id-card-dialog.component';
 import { StudentBonafideDialogComponent } from './student-bonafide-dialog.component';
 import { StudentProfile360DialogComponent } from './student-profile-360-dialog.component';
@@ -1538,6 +1539,15 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                                     (click)="openCollectFeeForStudent(s)">
                                     <mat-icon style="color: #16a34a;">payments</mat-icon>
                                     <span>Collect Fee (₹{{ s.pendingFeeDues | number:'1.0-0' }})</span>
+                                  </button>
+                                }
+                                <!-- Generate Fee Invoice (Active students) -->
+                                @if (s.isActive !== false) {
+                                  <button
+                                    mat-menu-item
+                                    (click)="openGenerateInvoiceForStudent(s)">
+                                    <mat-icon style="color: #7c3aed;">receipt_long</mat-icon>
+                                    <span>Generate Fee Invoice</span>
                                   </button>
                                 }
                                 <!-- 1-Click Coaching Enrollment Button for School Students -->
@@ -5950,6 +5960,41 @@ export class StudentsComponent implements OnInit, OnDestroy {
 
     dialogRef.afterClosed().subscribe((collected) => {
       if (collected) {
+        this.loadStudents();
+      }
+    });
+  }
+
+  openGenerateInvoiceForStudent(student: any): void {
+    const now = new Date();
+    const dialogRef = this.dialog.open(GenerateInvoicesDialogComponent, {
+      width: '820px',
+      maxWidth: '96vw',
+      panelClass: 'responsive-invoice-dialog',
+      data: {
+        batches: this.batches,
+        classes: this.schoolClasses,
+        defaultBatchId: student.batchId || '',
+        defaultClassId: student.classId || '',
+        targetStudentId: student.id,
+        targetStudentName: student.studentName,
+        targetRollNumber: student.schoolRollNumber || student.coachingRollNumber || student.rollNumber,
+        targetJoiningDate: student.joiningDate,
+        targetCoachingJoiningDate: student.coachingJoiningDate,
+        isSchoolStudent: student.isSchoolStudent,
+        isCoachingStudent: student.isCoachingStudent,
+        defaultMonth: now.getMonth() + 1,
+        defaultYear: now.getFullYear()
+      }
+    });
+
+    dialogRef.afterClosed().subscribe((result) => {
+      if (result) {
+        this.confirmDialog.alert(
+          'Invoice Generated',
+          result.message || `Invoice generated for ${student.studentName}.`,
+          'success'
+        );
         this.loadStudents();
       }
     });
