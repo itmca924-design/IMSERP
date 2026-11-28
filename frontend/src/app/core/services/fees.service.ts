@@ -115,6 +115,8 @@ export interface FeeInvoicePagedItem {
   isCoachingStudent?: boolean;
   branchName?: string;
   invoiceCategory?: string | null;
+  parentName?: string | null;
+  studentJoiningDate?: string | null;
 }
 
 export interface StudentLedgerInvoiceItem {
@@ -408,7 +410,8 @@ export class FeesService {
     classId: string = '',
     status: string = '',
     sortBy: string = 'createdAt',
-    sortDescending: boolean = true
+    sortDescending: boolean = true,
+    sectionId: string = ''
   ): Observable<PagedResult<FeeInvoicePagedItem>> {
     let params = new HttpParams()
       .set('pageNumber', pageNumber.toString())
@@ -418,6 +421,7 @@ export class FeesService {
     if (searchTerm) params = params.set('searchTerm', searchTerm);
     if (batchId) params = params.set('batchId', batchId);
     if (classId) params = params.set('classId', classId);
+    if (sectionId) params = params.set('sectionId', sectionId);
     if (status) params = params.set('status', status);
     if (sortBy) params = params.set('sortBy', sortBy);
 

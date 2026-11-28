@@ -1697,7 +1697,9 @@ public record FeeInvoicePagedItemDto(
     bool IsCoachingStudent = true,
     string? CurrentClassName = null,
     string? CurrentSectionName = null,
-    string? BranchName = null
+    string? BranchName = null,
+    string? ParentName = null,
+    DateTime? StudentJoiningDate = null
 );
 
 public record StudentLedgerInvoiceItemDto(

@@ -40,7 +40,8 @@ public class FeesController : ControllerBase
         [FromQuery] Guid? classId = null,
         [FromQuery] string? status = null,
         [FromQuery] string? sortBy = "createdAt",
-        [FromQuery] bool sortDescending = true)
+        [FromQuery] bool sortDescending = true,
+        [FromQuery] Guid? sectionId = null)
     {
         if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View))
             return Forbid();
@@ -78,6 +79,11 @@ public class FeesController : ControllerBase
             query = query.Where(i => i.ClassId.HasValue ? i.ClassId == classId.Value : (i.Student != null && i.Student.ClassId == classId.Value));
         }
 
+        if (sectionId.HasValue && sectionId != Guid.Empty)
+        {
+            query = query.Where(i => i.SectionId.HasValue ? i.SectionId == sectionId.Value : (i.Student != null && i.Student.SectionId == sectionId.Value));
+        }
+
         if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<InvoiceStatus>(status, true, out var invoiceStatus))
         {
             query = query.Where(i => i.Status == invoiceStatus);
@@ -86,14 +92,29 @@ public class FeesController : ControllerBase
         var term = !string.IsNullOrWhiteSpace(searchTerm) ? searchTerm.Trim().ToLower() : null;
         if (!string.IsNullOrEmpty(term))
         {
-            query = query.Where(i =>
-                (i.Student != null && i.Student.StudentName.ToLower().Contains(term)) ||
-                (i.Student != null && i.Student.RollNumber.ToLower().Contains(term)) ||
-                (i.Student != null && i.Student.ParentWhatsAppPhone.Contains(term)) ||
-                i.InvoiceNumber.ToLower().Contains(term) ||
-                i.Title.ToLower().Contains(term) ||
-                i.Items.Any(it => it.HeadName.ToLower().Contains(term))
-            );
+            var tokens = term.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            foreach (var tok in tokens)
+            {
+                var t = tok;
+                var tDigits = new string(t.Where(char.IsDigit).ToArray());
+                var tPhone10 = tDigits.Length > 10 ? tDigits.Substring(tDigits.Length - 10) : tDigits;
+                var hasPhoneDigits = tPhone10.Length >= 4;
+
+                query = query.Where(i =>
+                    (i.Student != null && i.Student.StudentName.ToLower().Contains(t)) ||
+                    (i.Student != null && i.Student.ParentName.ToLower().Contains(t)) ||
+                    (i.Student != null && i.Student.RollNumber.ToLower().Contains(t)) ||
+                    (i.Student != null && i.Student.ParentWhatsAppPhone.Contains(t)) ||
+                    (hasPhoneDigits && i.Student != null && i.Student.ParentWhatsAppPhone.Replace("+", "").Replace(" ", "").Replace("-", "").Contains(tPhone10)) ||
+                    (i.ClassName != null && i.ClassName.ToLower().Contains(t)) ||
+                    (i.Student != null && i.Student.Class != null && i.Student.Class.Name.ToLower().Contains(t)) ||
+                    (i.SectionName != null && i.SectionName.ToLower().Contains(t)) ||
+                    (i.Student != null && i.Student.Section != null && i.Student.Section.Name.ToLower().Contains(t)) ||
+                    i.InvoiceNumber.ToLower().Contains(t) ||
+                    i.Title.ToLower().Contains(t) ||
+                    i.Items.Any(it => it.HeadName.ToLower().Contains(t))
+                );
+            }
         }
 
         // Sorting: when searching, prioritize Exact Match (Rank 0) -> StartsWith (Rank 1) -> Contains (Rank 2),
@@ -176,7 +197,13 @@ public class FeesController : ControllerBase
                 i.Student != null && i.Student.IsCoachingStudent,
                 i.Student != null && i.Student.Class != null ? i.Student.Class.Name : null,
                 i.Student != null && i.Student.Section != null ? i.Student.Section.Name : null,
-                i.Branch != null ? i.Branch.Name : (i.Student != null && i.Student.Branch != null ? i.Student.Branch.Name : (i.Student != null && i.Student.Batch != null && i.Student.Batch.Branch != null ? i.Student.Batch.Branch.Name : null))
+                i.Branch != null ? i.Branch.Name : (i.Student != null && i.Student.Branch != null ? i.Student.Branch.Name : (i.Student != null && i.Student.Batch != null && i.Student.Batch.Branch != null ? i.Student.Batch.Branch.Name : null)),
+                i.Student != null ? i.Student.ParentName : null,
+                i.Student != null
+                    ? (i.Student.IsCoachingStudent && !i.Student.IsSchoolStudent && i.Student.CoachingJoiningDate != null
+                        ? i.Student.CoachingJoiningDate
+                        : i.Student.JoiningDate)
+                    : (DateTime?)null
             ))
             .ToListAsync();
 

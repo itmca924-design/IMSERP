@@ -1,6 +1,6 @@
 import { Component, OnInit, OnDestroy, ViewChild, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
+import { FormsModule, ReactiveFormsModule, FormGroup, FormControl } from '@angular/forms';
 import { Subscription } from 'rxjs';
 import { MatCardModule } from '@angular/material/card';
 import { MatTableModule } from '@angular/material/table';
@@ -20,7 +20,7 @@ import { MatMenuModule } from '@angular/material/menu';
 import { MatDividerModule } from '@angular/material/divider';
 import { FeesService, FeeInvoicePagedItem, FeePaymentReceipt, PendingInvoicingStudent, OnlineUpiTransactionItem, GenerateInvoicesResult } from '../../core/services/fees.service';
 import { BatchesService, BatchDto } from '../../core/services/batches.service';
-import { SchoolService, SchoolClassDto } from '../../core/services/school.service';
+import { SchoolService, SchoolClassDto, SchoolSectionDto } from '../../core/services/school.service';
 import { AuthService } from '../../core/services/auth.service';
 import { HostelService } from '../../core/services/hostel.service';
 import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.directive';
@@ -59,6 +59,7 @@ export interface UpcomingBillingCycleInfo {
   imports: [
     CommonModule,
     FormsModule,
+    ReactiveFormsModule,
     MatCardModule,
     MatTableModule,
     MatPaginatorModule,
@@ -394,27 +395,27 @@ export interface UpcomingBillingCycleInfo {
         }
 
         <mat-card class="table-card mat-elevation-z2">
-          <!-- Filter Toolbar -->
-          <div class="filter-toolbar">
+          <!-- Smart Reactive Filter Toolbar -->
+          <form [formGroup]="invoiceFilterForm" class="filter-toolbar">
             <mat-form-field appearance="outline" class="search-field">
               <mat-icon matPrefix class="search-prefix-icon">search</mat-icon>
-              <mat-label>Search Invoices, Students, Phone...</mat-label>
+              <mat-label>Search Student, Guardian, Mobile, Roll, Class...</mat-label>
               <input
                 matInput
-                [(ngModel)]="searchTerm"
-                (input)="onSearchInput()"
-                (keyup.enter)="onSearch()"
-                placeholder="e.g. Mantosh, INV-2026, 95405..."
+                formControlName="searchTerm"
+                (input)="syncFiltersFromForm(); onSearchInput()"
+                (keyup.enter)="syncFiltersFromForm(); onSearch()"
+                placeholder="e.g. Ayansh, Dablu Paswan, 8709109855, Play Group A, INV-2026..."
                 />
-              @if (searchTerm) {
-                <button matSuffix (click)="searchTerm = ''; onSearch()" aria-label="Clear" mat-icon-button>
+              @if (invoiceFilterForm.get('searchTerm')?.value) {
+                <button type="button" matSuffix (click)="invoiceFilterForm.patchValue({ searchTerm: '' }); syncFiltersFromForm(); onSearch()" aria-label="Clear" mat-icon-button>
                   <mat-icon>close</mat-icon>
                 </button>
               }
             </mat-form-field>
             <mat-form-field appearance="outline" class="status-filter">
               <mat-label>Status Filter</mat-label>
-              <mat-select [(ngModel)]="selectedStatusFilter" (selectionChange)="onFilterChange()">
+              <mat-select formControlName="status" (selectionChange)="syncFiltersFromForm(); onFilterChange()">
                 <mat-option value="">All Statuses</mat-option>
                 <mat-option value="Pending">Pending</mat-option>
                 <mat-option value="Partial">Partial Dues</mat-option>
@@ -426,7 +427,7 @@ export interface UpcomingBillingCycleInfo {
             @if (hasSchoolModule) {
               <mat-form-field appearance="outline" class="class-filter">
                 <mat-label>Filter by School Class</mat-label>
-                <mat-select [(ngModel)]="selectedClassFilter" (selectionChange)="onFilterChange()" panelClass="class-filter-panel">
+                <mat-select formControlName="classId" (selectionChange)="onClassFilterChange()" panelClass="class-filter-panel">
                   <mat-option value="">All School Classes</mat-option>
                   @for (c of schoolClasses; track c) {
                     <mat-option [value]="c.id">
@@ -435,11 +436,22 @@ export interface UpcomingBillingCycleInfo {
                   }
                 </mat-select>
               </mat-form-field>
+              @if (availableSectionsForClass.length > 0) {
+                <mat-form-field appearance="outline" class="section-filter">
+                  <mat-label>Section</mat-label>
+                  <mat-select formControlName="sectionId" (selectionChange)="syncFiltersFromForm(); onFilterChange()">
+                    <mat-option value="">All Sections</mat-option>
+                    @for (sec of availableSectionsForClass; track sec.id) {
+                      <mat-option [value]="sec.id">Section {{ sec.name }}</mat-option>
+                    }
+                  </mat-select>
+                </mat-form-field>
+              }
             }
             @if (hasCoachingModule) {
               <mat-form-field appearance="outline" class="batch-filter">
                 <mat-label>Filter by Coaching Batch</mat-label>
-                <mat-select [(ngModel)]="selectedBatchFilter" (selectionChange)="onFilterChange()" panelClass="batch-filter-panel">
+                <mat-select formControlName="batchId" (selectionChange)="syncFiltersFromForm(); onFilterChange()" panelClass="batch-filter-panel">
                   <mat-option value="">All Coaching Batches</mat-option>
                   @for (b of (selectedClassFilter ? getBatchesForClass(selectedClassFilter) : batches); track b) {
                     <mat-option [value]="b.id">
@@ -449,7 +461,13 @@ export interface UpcomingBillingCycleInfo {
                 </mat-select>
               </mat-form-field>
             }
-          </div>
+            @if (hasActiveInvoiceFilters) {
+              <button type="button" mat-stroked-button class="clear-filters-btn" (click)="resetInvoiceFilters()" matTooltip="Clear all filters">
+                <mat-icon>filter_alt_off</mat-icon>
+                <span>Reset</span>
+              </button>
+            }
+          </form>
           <!-- Data Table -->
           <mat-card-content class="table-container">
             <table mat-table appResizableTable [dataSource]="invoices" matSort (matSortChange)="onSortChange($event)" class="full-width">
@@ -479,14 +497,32 @@ export interface UpcomingBillingCycleInfo {
               </ng-container>
               <ng-container matColumnDef="invoiceNumber">
                 <th mat-header-cell *matHeaderCellDef mat-sort-header="invoiceNumber">Invoice No</th>
-                <td mat-cell *matCellDef="let inv"><strong>{{ inv.invoiceNumber }}</strong></td>
+                <td mat-cell *matCellDef="let inv">
+                  <div class="inv-no-cell">
+                    <strong>{{ inv.invoiceNumber }}</strong>
+                    @if (inv.studentJoiningDate) {
+                      <div class="inv-doj-meta" matTooltip="Student Date of Joining (DOJ)">
+                        DOJ: <span [appIstDatetime]="inv.studentJoiningDate" format="date"></span>
+                      </div>
+                    }
+                  </div>
+                </td>
               </ng-container>
               <ng-container matColumnDef="studentName">
                 <th mat-header-cell *matHeaderCellDef mat-sort-header="studentName">Student</th>
                 <td mat-cell *matCellDef="let inv">
                   <div class="st-cell">
-                    <span class="st-name-text">{{ inv.studentName }}</span>
-                    <small class="st-roll-text">({{ inv.rollNumber }})</small>
+                    <span class="st-name-text">{{ inv.studentName }} <small class="st-roll-text" *ngIf="inv.rollNumber">({{ inv.rollNumber }})</small></span>
+                    @if (inv.parentName || inv.parentWhatsAppPhone) {
+                      <div class="st-guardian-meta">
+                        @if (inv.parentName) {
+                          <span class="st-guardian-name" matTooltip="Guardian / Parent">{{ inv.parentName }}</span>
+                        }
+                        @if (inv.parentWhatsAppPhone) {
+                          <span class="st-guardian-phone" matTooltip="Parent Mobile / WhatsApp">{{ inv.parentName ? '• ' : '' }}{{ inv.parentWhatsAppPhone }}</span>
+                        }
+                      </div>
+                    }
                   </div>
                 </td>
               </ng-container>
@@ -2277,9 +2313,24 @@ export interface UpcomingBillingCycleInfo {
         flex: 1.2 1 180px;
         min-width: 160px;
       }
+      .section-filter {
+        flex: 0.9 1 140px;
+        min-width: 130px;
+      }
       .batch-filter {
         flex: 1.2 1 190px;
         min-width: 170px;
+      }
+      .clear-filters-btn {
+        height: 44px;
+        margin-bottom: 18px;
+        border-color: #cbd5e1;
+        color: #475569;
+        border-radius: 8px;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
       }
     }
     .academic-enrollment-cell {
@@ -2423,6 +2474,37 @@ export interface UpcomingBillingCycleInfo {
       .st-roll-text {
         color: #64748b;
         font-size: 0.72rem;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      .st-guardian-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px;
+        margin-top: 2px;
+        font-size: 0.71rem;
+        line-height: 1.25;
+        color: #64748b;
+      }
+      .st-guardian-name {
+        font-weight: 500;
+        color: #475569;
+      }
+      .st-guardian-phone {
+        font-weight: 500;
+        color: #2563eb;
+        white-space: nowrap;
+      }
+      .inv-no-cell {
+        display: flex;
+        flex-direction: column;
+      }
+      .inv-doj-meta {
+        font-size: 0.70rem;
+        color: #64748b;
+        font-weight: 500;
+        margin-top: 2px;
         white-space: nowrap;
       }
     }
@@ -3540,8 +3622,18 @@ export class FeesComponent implements OnInit, OnDestroy {
   selectedStatusFilter = '';
   selectedBatchFilter = '';
   selectedClassFilter = '';
+  selectedSectionFilter = '';
+  availableSectionsForClass: SchoolSectionDto[] = [];
   sortBy = 'createdAt';
   sortDescending = true;
+
+  invoiceFilterForm = new FormGroup({
+    searchTerm: new FormControl('', { nonNullable: true }),
+    status: new FormControl('', { nonNullable: true }),
+    classId: new FormControl('', { nonNullable: true }),
+    sectionId: new FormControl('', { nonNullable: true }),
+    batchId: new FormControl('', { nonNullable: true })
+  });
 
   displayedColumns = [
     'select',
@@ -3971,7 +4063,8 @@ export class FeesComponent implements OnInit, OnDestroy {
         this.selectedClassFilter,
         this.selectedStatusFilter,
         this.sortBy,
-        this.sortDescending
+        this.sortDescending,
+        this.selectedSectionFilter
       )
       .subscribe({
         next: (result) => {
@@ -4012,6 +4105,47 @@ export class FeesComponent implements OnInit, OnDestroy {
     }
     this.pageIndex = 0;
     this.loadInvoices();
+  }
+
+  get hasActiveInvoiceFilters(): boolean {
+    return !!(
+      this.searchTerm.trim() ||
+      this.selectedStatusFilter ||
+      this.selectedClassFilter ||
+      this.selectedSectionFilter ||
+      this.selectedBatchFilter
+    );
+  }
+
+  syncFiltersFromForm(): void {
+    const v = this.invoiceFilterForm.getRawValue();
+    this.searchTerm = v.searchTerm || '';
+    this.selectedStatusFilter = v.status || '';
+    this.selectedClassFilter = v.classId || '';
+    this.selectedSectionFilter = v.sectionId || '';
+    this.selectedBatchFilter = v.batchId || '';
+  }
+
+  onClassFilterChange(): void {
+    const classId = this.invoiceFilterForm.get('classId')?.value || '';
+    const cls = this.schoolClasses.find(c => c.id === classId);
+    this.availableSectionsForClass = cls?.sections || [];
+    this.invoiceFilterForm.patchValue({ sectionId: '' }, { emitEvent: false });
+    this.syncFiltersFromForm();
+    this.onFilterChange();
+  }
+
+  resetInvoiceFilters(): void {
+    this.availableSectionsForClass = [];
+    this.invoiceFilterForm.reset({
+      searchTerm: '',
+      status: '',
+      classId: '',
+      sectionId: '',
+      batchId: ''
+    }, { emitEvent: false });
+    this.syncFiltersFromForm();
+    this.onFilterChange();
   }
 
   onFilterChange(): void {
