@@ -419,6 +419,13 @@ export interface FeeReceiptDialogData {
                     </tr>
                   }
 
+                  @if (activeDisplayRemainingDue > 0) {
+                    <tr class="summary-subtotal">
+                      <td colspan="2" class="text-right" style="color: #475569; font-weight: 600;">{{ isCombinedFamilyView ? 'Total Family Bill / Payable (' + familySiblingsList.length + ' Siblings):' : 'Total Bill / Payable:' }}</td>
+                      <td class="text-right" style="color: #0f172a; font-weight: 700;">₹{{ (activeDisplayAmountPaid + activeDisplayRemainingDue) | number:'1.2-2' }}</td>
+                    </tr>
+                  }
+
                   <tr class="summary-subtotal">
                     <td colspan="2" class="text-right"><strong>{{ isCombinedFamilyView ? 'Total Family Fee Received (' + familySiblingsList.length + ' Siblings):' : 'Total Amount Received:' }}</strong></td>
                     <td class="text-right grand-paid">₹{{ activeDisplayAmountPaid | number:'1.2-2' }}</td>

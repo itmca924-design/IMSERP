@@ -541,7 +541,7 @@ export interface SiblingCollectionEntry {
         <div class="full-width bottom-balance-strip" [class.settled]="remainingDueAfterPay === 0">
           <div class="bbs-item">
             <span class="bbs-lbl">Total Bill Due:</span>
-            <strong class="bbs-val">₹{{ studentTotalOutstanding | number:'1.2-2' }}</strong>
+            <strong class="bbs-val">₹{{ ((studentTotalOutstanding || 0) + selectedSiblingsMaxDue) | number:'1.2-2' }}</strong>
           </div>
           <div class="bbs-item">
             <span class="bbs-lbl">Paying Now:</span>
@@ -551,7 +551,7 @@ export interface SiblingCollectionEntry {
             <span class="bbs-lbl">Balance Left:</span>
             @if (totalAdvanceInPayment > 0) {
               <strong class="bbs-val text-green">₹0.00 (+₹{{ totalAdvanceInPayment | number:'1.2-2' }} Adv)</strong>
-            } @else if (remainingDueAfterPay === 0 && studentTotalOutstanding > 0) {
+            } @else if (remainingDueAfterPay === 0 && ((studentTotalOutstanding || 0) + selectedSiblingsMaxDue) > 0) {
               <strong class="bbs-val text-green">₹0.00 (Settled)</strong>
             } @else {
               <strong class="bbs-val text-red">₹{{ remainingDueAfterPay | number:'1.2-2' }}</strong>

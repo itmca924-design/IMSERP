@@ -1719,7 +1719,7 @@ public class FeesController : ControllerBase
                     ? dto.ItemPayments.ToDictionary(p => p.ItemId, p => p.Amount)
                     : null;
 
-                foreach (var (inv, allocAmt) in allocatedInvoicesList)
+                foreach (var (inv, allocAmt) in allocatedInvoicesList.OrderBy(x => x.Item1.DueDate).ThenBy(x => x.Item1.InvoiceNumber))
                 {
                     if (inv.Items != null && inv.Items.Count > 0)
                     {
@@ -1949,7 +1949,7 @@ public class FeesController : ControllerBase
                         .FirstOrDefaultAsync();
 
                     var sibItems = new List<FeeReceiptLineItemDto>();
-                    foreach (var (sibInv, sibAllocAmt) in sibAllocInvs)
+                    foreach (var (sibInv, sibAllocAmt) in sibAllocInvs.OrderBy(x => x.Item1.DueDate).ThenBy(x => x.Item1.InvoiceNumber))
                     {
                         if (sibInv.Items != null && sibInv.Items.Count > 0)
                         {
@@ -2098,6 +2098,8 @@ public class FeesController : ControllerBase
                 .ThenInclude(i => i!.Student)
                     .ThenInclude(s => s!.Section)
             .Where(p => p.ReceiptNumber == receiptNumber)
+            .OrderBy(p => p.Invoice != null ? p.Invoice.DueDate : DateTime.MaxValue)
+            .ThenBy(p => p.Invoice != null ? p.Invoice.InvoiceNumber : "")
             .ToListAsync();
 
         var circulations = await _dbContext.LibraryCirculations

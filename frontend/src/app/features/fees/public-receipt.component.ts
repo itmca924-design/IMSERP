@@ -260,6 +260,12 @@ import { UpiPaymentDialogComponent, UpiPaymentDialogData } from './upi-payment-d
                       </td>
                     </tr>
                   }
+                  @if (receipt.remainingDue > 0) {
+                    <tr class="summary-subtotal">
+                      <td colspan="2" class="text-right" style="color: #475569; font-weight: 600;">Total Bill / Payable:</td>
+                      <td class="text-right" style="color: #0f172a; font-weight: 700;">₹{{ (receipt.amountPaid + receipt.remainingDue) | number:'1.2-2' }}</td>
+                    </tr>
+                  }
                   <tr class="summary-subtotal">
                     <td colspan="2" class="text-right"><strong>Total Amount Received:</strong></td>
                     <td class="text-right grand-paid">₹{{ receipt.amountPaid | number:'1.2-2' }}</td>

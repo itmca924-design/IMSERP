@@ -30,7 +30,11 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
 import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.directive';
 import { FeeCollectionDialogComponent } from './fee-collection-dialog.component';
 import { FeeReceiptDialogComponent } from './fee-receipt-dialog.component';
-import { FeeInvoiceBreakdownDialogComponent } from './fee-invoice-breakdown-dialog.component';
+import { FeeInvoiceBreakdownDialogComponent, BreakdownDialogResult } from './fee-invoice-breakdown-dialog.component';
+import { StudentLedgerDialogComponent } from './student-ledger-dialog.component';
+import { FeeDueReceiptDialogComponent } from './fee-due-receipt-dialog.component';
+import { UpiPaymentDialogComponent } from './upi-payment-dialog.component';
+import { FeeReminderDispatchDialogComponent } from '../dashboard/dialogs/fee-reminder-dispatch-dialog.component';
 
 @Component({
   selector: 'app-all-invoices-ledger',
@@ -1158,10 +1162,147 @@ export class AllInvoicesLedgerComponent implements OnInit, OnDestroy {
   }
 
   openBreakdown(stu: StudentInvoiceLedgerGroup, inv: LedgerInvoiceDetail): void {
-    this.dialog.open(FeeInvoiceBreakdownDialogComponent, {
-      width: '680px',
+    const dialogInvoice = {
+      ...inv,
+      studentId: stu.studentId,
+      studentName: stu.studentName,
+      rollNumber: stu.rollNumber,
+      className: stu.className,
+      sectionName: this.currentScope === 'coaching' ? null : stu.sectionName,
+      batchName: this.currentScope === 'school' ? null : stu.batchName,
+      parentWhatsAppPhone: stu.parentWhatsAppPhone,
+      branchName: stu.branchName || this.authService.getCurrentBranchName(),
+      isSchoolStudent: stu.isSchoolStudent,
+      isCoachingStudent: stu.isCoachingStudent
+    };
+
+    const dialogRef = this.dialog.open(FeeInvoiceBreakdownDialogComponent, {
+      width: '720px',
       maxWidth: '96vw',
+      panelClass: 'invoice-breakdown-dialog-panel',
       data: {
+        invoice: dialogInvoice,
+        instituteName: this.authService.getInstituteName() || this.authService.currentUser()?.instituteName || '',
+        branchName: dialogInvoice.branchName
+      }
+    });
+
+    dialogRef.afterClosed().subscribe((res: BreakdownDialogResult | undefined) => {
+      if (!res || !res.action) return;
+      if (res.action === 'collect') {
+        this.openCollectFee(stu, inv);
+      } else if (res.action === 'upi') {
+        this.openUpiPaymentModal(stu, inv);
+      } else if (res.action === 'due-slip') {
+        this.openDueSlipModal(stu, inv);
+      } else if (res.action === 'receipt') {
+        const pay = stu.payments.find(p => p.invoiceId === inv.id) || stu.payments[0];
+        if (pay) {
+          this.openPaymentReceipt(stu, pay);
+        }
+      } else if (res.action === 'ledger') {
+        this.openStudentPassbook(stu.studentId);
+      } else if (res.action === 'whatsapp') {
+        this.openWhatsAppReminder(stu, inv);
+      }
+    });
+  }
+
+  openStudentPassbook(studentId: string): void {
+    const dialogRef = this.dialog.open(StudentLedgerDialogComponent, {
+      width: '1240px',
+      maxWidth: '96vw',
+      maxHeight: '92vh',
+      panelClass: 'ledger-dialog-panel',
+      data: { studentId }
+    });
+    dialogRef.afterClosed().subscribe((res) => {
+      if (res?.refreshed) {
+        this.loadLedger();
+      }
+    });
+  }
+
+  openWhatsAppReminder(stu: StudentInvoiceLedgerGroup, inv: LedgerInvoiceDetail): void {
+    const scopeTag = (stu.isSchoolStudent && stu.isCoachingStudent)
+      ? 'Hybrid'
+      : (stu.isCoachingStudent ? 'Coaching' : 'School');
+
+    this.dialog.open(FeeReminderDispatchDialogComponent, {
+      width: '780px',
+      maxWidth: '96vw',
+      panelClass: 'fee-reminder-dispatch-dialog-panel',
+      data: {
+        mode: 'single',
+        invoice: {
+          id: inv.id,
+          studentId: stu.studentId,
+          studentName: stu.studentName,
+          rollNumber: stu.rollNumber,
+          className: stu.className || stu.batchName || 'General',
+          invoiceNumber: inv.invoiceNumber,
+          totalAmount: inv.totalAmount,
+          paidAmount: inv.paidAmount,
+          dueAmount: inv.dueAmount,
+          status: inv.status,
+          dueDate: inv.dueDate,
+          parentWhatsAppPhone: stu.parentWhatsAppPhone,
+          isSchoolStudent: stu.isSchoolStudent,
+          isCoachingStudent: stu.isCoachingStudent,
+          scopeTag
+        },
+        instituteName: this.authService.getInstituteName()
+      }
+    });
+  }
+
+  openUpiPaymentModal(stu: StudentInvoiceLedgerGroup, inv: LedgerInvoiceDetail): void {
+    const dialogRef = this.dialog.open(UpiPaymentDialogComponent, {
+      width: '880px',
+      maxWidth: '96vw',
+      panelClass: ['upi-dialog-panel', 'no-overflow-dialog'],
+      data: {
+        mode: 'invoice',
+        invoiceId: inv.id,
+        studentId: stu.studentId,
+        studentName: stu.studentName,
+        rollNumber: stu.rollNumber,
+        className: stu.className,
+        batchName: this.currentScope === 'school' ? null : stu.batchName,
+        dueAmount: inv.dueAmount,
+        invoiceNumber: inv.invoiceNumber
+      }
+    });
+
+    dialogRef.afterClosed().subscribe((res) => {
+      if (res) {
+        this.loadLedger();
+        this.dialog.open(FeeReceiptDialogComponent, {
+          width: '840px',
+          maxWidth: '96vw',
+          panelClass: 'receipt-dialog-panel',
+          data: {
+            receipt: res,
+            instituteName: this.authService.getInstituteName(),
+            branchName: stu.branchName || this.authService.getCurrentBranchName()
+          }
+        });
+      }
+    });
+  }
+
+  openDueSlipModal(stu: StudentInvoiceLedgerGroup, inv: LedgerInvoiceDetail): void {
+    this.dialog.open(FeeDueReceiptDialogComponent, {
+      width: '840px',
+      maxWidth: '96vw',
+      panelClass: 'receipt-dialog-panel',
+      data: {
+        studentId: stu.studentId,
+        invoiceId: inv.id,
+        studentName: stu.studentName,
+        rollNumber: stu.rollNumber,
+        batchName: this.currentScope === 'school' ? null : stu.batchName,
+        parentWhatsAppPhone: stu.parentWhatsAppPhone,
         invoice: {
           ...inv,
           studentId: stu.studentId,
@@ -1171,7 +1312,10 @@ export class AllInvoicesLedgerComponent implements OnInit, OnDestroy {
           sectionName: this.currentScope === 'coaching' ? null : stu.sectionName,
           batchName: this.currentScope === 'school' ? null : stu.batchName,
           parentWhatsAppPhone: stu.parentWhatsAppPhone
-        }
+        },
+        instituteName: this.authService.getInstituteName(),
+        branchName: stu.branchName || this.authService.getCurrentBranchName(),
+        autoShareWhatsApp: false
       }
     });
   }
