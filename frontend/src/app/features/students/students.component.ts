@@ -43,6 +43,8 @@ import { StudentPortalLoginDialogComponent } from './student-portal-login-dialog
 import { StudentTransitGpsDialogComponent } from './student-transit-gps-dialog.component';
 import { AuthService } from '../../core/services/auth.service';
 import { InventoryService } from '../inventory/inventory.service';
+import { UppercaseAutocorrectDirective } from '../../shared/directives/uppercase-autocorrect.directive';
+import { SmartAddressComponent } from '../../shared/components/smart-address/smart-address.component';
 import { InventoryItem } from '../inventory/inventory.models';
 import { AiAdmissionAssistantService, AiParsedAdmissionData } from '../../core/services/ai-admission-assistant.service';
 import { CustomFieldsService, CustomFieldDefinitionDto } from '../../core/services/custom-fields.service';
@@ -86,7 +88,9 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
     MatDialogModule,
     MatMenuModule,
     MatDividerModule,
-    MatExpansionModule
+    MatExpansionModule,
+    UppercaseAutocorrectDirective,
+    SmartAddressComponent
   ],
   template: `
     <div class="students-wrapper">
@@ -707,7 +711,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                 </mat-form-field>
                 <mat-form-field appearance="outline">
                   <mat-label>Library Card / Barcode No.</mat-label>
-                  <input matInput formControlName="libraryCardNumber" placeholder="e.g. LIB-2026-1045" />
+                  <input matInput formControlName="libraryCardNumber" [appUppercaseAutocorrect]="'code'" placeholder="e.g. LIB-2026-1045" />
                   <button matSuffix type="button" (click)="autoGenerateLibraryCard()" matTooltip="Auto-generate Library Card Number" mat-icon-button>
                     <mat-icon color="primary">autorenew</mat-icon>
                   </button>
@@ -738,7 +742,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                 <div class="enrollment-panel-fields">
               <mat-form-field appearance="outline">
                 <mat-label>Student Full Name</mat-label>
-                <input matInput formControlName="studentName" placeholder="e.g. Rahul Sharma" />
+                <input matInput formControlName="studentName" [appUppercaseAutocorrect]="'name'" placeholder="e.g. RAHUL SHARMA" />
                 @if (studentForm.get('studentName')?.hasError('required')) {
                   <mat-error>Student name is required</mat-error>
                 }
@@ -804,14 +808,14 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                 </mat-form-field>
                 <mat-form-field appearance="outline">
                   <mat-label>Father / Guardian Name</mat-label>
-                  <input matInput formControlName="parentName" placeholder="e.g. Suresh Sharma" />
+                  <input matInput formControlName="parentName" [appUppercaseAutocorrect]="'name'" placeholder="e.g. SURESH SHARMA" />
                   @if (studentForm.get('parentName')?.hasError('required')) {
                     <mat-error>Father/Guardian name is required</mat-error>
                   }
                 </mat-form-field>
                 <mat-form-field appearance="outline">
                   <mat-label>Mother Name (Optional)</mat-label>
-                  <input matInput formControlName="motherName" placeholder="e.g. Sunita Sharma" />
+                  <input matInput formControlName="motherName" [appUppercaseAutocorrect]="'name'" placeholder="e.g. SUNITA SHARMA" />
                 </mat-form-field>
                 <div class="phone-address-row full-span">
                   <div class="phone-field-wrap">
@@ -822,6 +826,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                         matInput
                         type="tel"
                         formControlName="parentWhatsAppPhone"
+                        [appUppercaseAutocorrect]="'phone'"
                         placeholder="98765 43210"
                         maxlength="11"
                         (input)="onPhoneInput($event)"
@@ -980,12 +985,8 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                           </div>
                         }
                       </div>
-                      <mat-form-field appearance="outline" class="address-field">
-                        <mat-label>Residential Address</mat-label>
-                        <mat-icon matPrefix style="color:#64748b;margin-right:4px;font-size:18px;width:18px;height:18px;">home</mat-icon>
-                        <input matInput formControlName="address" placeholder="e.g. Flat 302, Green Park Apartments, New Delhi" />
-                      </mat-form-field>
                     </div>
+                    <app-smart-address [group]="studentForm" class="full-span"></app-smart-address>
                 </div>
                     <!-- Government Compliance & Student Identifiers (UDISE+ / NEP 2020) -->
                     </mat-expansion-panel>
@@ -1011,19 +1012,19 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                     </mat-form-field>
                     <mat-form-field appearance="outline">
                       <mat-label>UDISE+ PEN Number</mat-label>
-                      <input matInput formControlName="penNumber" placeholder="e.g. 11-digit Central PEN" maxlength="20" />
+                      <input matInput formControlName="penNumber" [appUppercaseAutocorrect]="'code'" placeholder="e.g. 11-digit Central PEN" maxlength="20" />
                       <mat-icon matSuffix color="primary">badge</mat-icon>
                       <mat-hint>Central Govt UDISE+ Student ID</mat-hint>
                     </mat-form-field>
                     <mat-form-field appearance="outline">
                       <mat-label>APAAR ID</mat-label>
-                      <input matInput formControlName="apaarId" placeholder="e.g. 12-digit APAAR ID" maxlength="20" />
+                      <input matInput formControlName="apaarId" [appUppercaseAutocorrect]="'code'" placeholder="e.g. 12-digit APAAR ID" maxlength="20" />
                       <mat-icon matSuffix color="primary">fingerprint</mat-icon>
                       <mat-hint>Ministry of Education APAAR ID</mat-hint>
                     </mat-form-field>
                     <mat-form-field appearance="outline">
                       <mat-label>Student Aadhaar Number</mat-label>
-                      <input matInput formControlName="aadhaarNumber" placeholder="XXXX-XXXX-XXXX" maxlength="16" />
+                      <input matInput formControlName="aadhaarNumber" [appUppercaseAutocorrect]="'aadhaar'" placeholder="XXXX-XXXX-XXXX" maxlength="16" />
                       <mat-icon matSuffix color="primary">credit_card</mat-icon>
                       <mat-hint>Optional / Required for Govt benefits</mat-hint>
                     </mat-form-field>
@@ -4578,6 +4579,13 @@ export class StudentsComponent implements OnInit, OnDestroy {
       parentName: ['', Validators.required],
       parentWhatsAppPhone: [''],
       address: [''],
+      country: ['INDIA'],
+      state: [''],
+      district: [''],
+      block: [''],
+      cityOrVillage: [''],
+      pinCode: [''],
+      houseStreet: [''],
       linkSibling: [false],
       siblingRelationship: [''],
       siblingDiscountPercent: [0, [Validators.min(0), Validators.max(100)]],
@@ -6267,6 +6275,13 @@ export class StudentsComponent implements OnInit, OnDestroy {
       parentName: student.parentName,
       parentWhatsAppPhone: formattedPhone,
       address: student.address || '',
+      country: student.country || 'INDIA',
+      state: student.state || '',
+      district: student.district || '',
+      block: student.block || '',
+      cityOrVillage: student.cityOrVillage || '',
+      pinCode: student.pinCode || '',
+      houseStreet: student.houseStreet || '',
       aadhaarNumber: student.aadhaarNumber || '',
       penNumber: student.penNumber || '',
       apaarId: student.apaarId || '',
@@ -6722,6 +6737,13 @@ export class StudentsComponent implements OnInit, OnDestroy {
       motherName: formVal.motherName ? formVal.motherName.trim() : null,
       bloodGroup: formVal.bloodGroup ? formVal.bloodGroup.trim() : null,
       address: formVal.address ? formVal.address.trim() : null,
+      country: formVal.country ? formVal.country.trim() : null,
+      state: formVal.state ? formVal.state.trim() : null,
+      district: formVal.district ? formVal.district.trim() : null,
+      block: formVal.block ? formVal.block.trim() : null,
+      cityOrVillage: formVal.cityOrVillage ? formVal.cityOrVillage.trim() : null,
+      pinCode: formVal.pinCode ? formVal.pinCode.trim() : null,
+      houseStreet: formVal.houseStreet ? formVal.houseStreet.trim() : null,
       joiningDate: this.toIsoDate(formVal.joiningDate) || new Date().toISOString(),
       coachingJoiningDate: formVal.isCoachingStudent
         ? (this.toIsoDate(formVal.isSchoolStudent ? (formVal.coachingJoiningDate || formVal.joiningDate) : formVal.joiningDate) || new Date().toISOString())

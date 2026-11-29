@@ -1,0 +1,292 @@
+using System.Text;
+using System.Text.Json;
+using IMSERP.API.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Caching.Memory;
+
+namespace IMSERP.API.Controllers;
+
+[ApiController]
+[Route("api/locations")]
+[Authorize]
+[SkipMenuPermission]
+public class LocationController : ControllerBase
+{
+    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly IMemoryCache _cache;
+
+    public LocationController(IHttpClientFactory httpClientFactory, IMemoryCache cache)
+    {
+        _httpClientFactory = httpClientFactory;
+        _cache = cache;
+    }
+
+    public record PostOfficeItemDto(
+        string Name,
+        string? BranchType,
+        string? DeliveryStatus,
+        string? Block,
+        string? District,
+        string? State
+    );
+
+    public record PinCodeLookupDto(
+        bool Found,
+        string PinCode,
+        string? Country,
+        string? State,
+        string? District,
+        string? Block,
+        List<PostOfficeItemDto> PostOffices
+    );
+
+    [HttpGet("pincode/{pinCode}")]
+    public async Task<ActionResult<PinCodeLookupDto>> LookupPinCode(string pinCode)
+    {
+        var cleanPin = new string((pinCode ?? "").Where(char.IsDigit).ToArray());
+        if (cleanPin.Length != 6)
+        {
+            return BadRequest(new { message = "Please enter a valid 6-digit PIN code." });
+        }
+
+        var cacheKey = $"loc_pin_{cleanPin}";
+        if (_cache.TryGetValue(cacheKey, out PinCodeLookupDto? cached) && cached != null)
+        {
+            return Ok(cached);
+        }
+
+        try
+        {
+            var client = _httpClientFactory.CreateClient();
+            client.Timeout = TimeSpan.FromSeconds(10);
+            var response = await client.GetAsync($"https://api.postalpincode.in/pincode/{cleanPin}");
+            if (!response.IsSuccessStatusCode)
+            {
+                return Ok(new PinCodeLookupDto(false, cleanPin, null, null, null, null, new List<PostOfficeItemDto>()));
+            }
+
+            var json = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0)
+            {
+                return Ok(new PinCodeLookupDto(false, cleanPin, null, null, null, null, new List<PostOfficeItemDto>()));
+            }
+
+            var first = doc.RootElement[0];
+            var status = first.TryGetProperty("Status", out var stProp) ? stProp.GetString() : null;
+            if (!string.Equals(status, "Success", StringComparison.OrdinalIgnoreCase) ||
+                !first.TryGetProperty("PostOffice", out var poArr) ||
+                poArr.ValueKind != JsonValueKind.Array ||
+                poArr.GetArrayLength() == 0)
+            {
+                return Ok(new PinCodeLookupDto(false, cleanPin, null, null, null, null, new List<PostOfficeItemDto>()));
+            }
+
+            var offices = new List<PostOfficeItemDto>();
+            string? country = null;
+            string? state = null;
+            string? district = null;
+            string? block = null;
+
+            foreach (var po in poArr.EnumerateArray())
+            {
+                var name = po.TryGetProperty("Name", out var n) ? n.GetString()?.Trim().ToUpperInvariant() : null;
+                if (string.IsNullOrWhiteSpace(name)) continue;
+
+                var branchType = po.TryGetProperty("BranchType", out var bt) ? bt.GetString()?.Trim() : null;
+                var deliveryStatus = po.TryGetProperty("DeliveryStatus", out var ds) ? ds.GetString()?.Trim() : null;
+                var poBlock = po.TryGetProperty("Block", out var bl) ? bl.GetString()?.Trim().ToUpperInvariant() : null;
+                var poDist = po.TryGetProperty("District", out var dt) ? dt.GetString()?.Trim().ToUpperInvariant() : null;
+                var poState = po.TryGetProperty("State", out var st) ? st.GetString()?.Trim().ToUpperInvariant() : null;
+                var poCountry = po.TryGetProperty("Country", out var cn) ? cn.GetString()?.Trim().ToUpperInvariant() : null;
+
+                if (poBlock == "NA" || poBlock == "N/A") poBlock = null;
+
+                country ??= poCountry;
+                state ??= poState;
+                district ??= poDist;
+                block ??= poBlock;
+
+                offices.Add(new PostOfficeItemDto(name, branchType, deliveryStatus, poBlock, poDist, poState));
+            }
+
+            var result = new PinCodeLookupDto(
+                offices.Count > 0,
+                cleanPin,
+                country ?? "INDIA",
+                state,
+                district,
+                block,
+                offices
+            );
+
+            if (result.Found)
+            {
+                _cache.Set(cacheKey, result, TimeSpan.FromHours(24));
+            }
+
+            return Ok(result);
+        }
+        catch
+        {
+            return Ok(new PinCodeLookupDto(false, cleanPin, null, null, null, null, new List<PostOfficeItemDto>()));
+        }
+    }
+
+    [HttpGet("countries")]
+    public async Task<ActionResult<List<string>>> GetCountries()
+    {
+        const string cacheKey = "loc_countries_all";
+        if (_cache.TryGetValue(cacheKey, out List<string>? cached) && cached != null)
+        {
+            return Ok(cached);
+        }
+
+        try
+        {
+            var client = _httpClientFactory.CreateClient();
+            client.Timeout = TimeSpan.FromSeconds(10);
+            var response = await client.GetAsync("https://countriesnow.space/api/v0.1/countries/iso");
+            if (!response.IsSuccessStatusCode)
+            {
+                return Ok(new List<string> { "INDIA" });
+            }
+
+            var json = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var list = new List<string>();
+            if (doc.RootElement.TryGetProperty("data", out var dataArr) && dataArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in dataArr.EnumerateArray())
+                {
+                    if (item.TryGetProperty("name", out var nameProp))
+                    {
+                        var n = nameProp.GetString()?.Trim().ToUpperInvariant();
+                        if (!string.IsNullOrWhiteSpace(n)) list.Add(n);
+                    }
+                }
+            }
+
+            list = list.Distinct().OrderBy(x => x == "INDIA" ? "" : x).ToList();
+            if (list.Count == 0) list.Add("INDIA");
+            _cache.Set(cacheKey, list, TimeSpan.FromDays(7));
+            return Ok(list);
+        }
+        catch
+        {
+            return Ok(new List<string> { "INDIA" });
+        }
+    }
+
+    [HttpGet("states")]
+    public async Task<ActionResult<List<string>>> GetStates([FromQuery] string country = "INDIA")
+    {
+        var cleanCountry = (country ?? "INDIA").Trim();
+        if (string.IsNullOrWhiteSpace(cleanCountry)) cleanCountry = "INDIA";
+
+        var cacheKey = $"loc_states_{cleanCountry.ToUpperInvariant()}";
+        if (_cache.TryGetValue(cacheKey, out List<string>? cached) && cached != null)
+        {
+            return Ok(cached);
+        }
+
+        try
+        {
+            var client = _httpClientFactory.CreateClient();
+            client.Timeout = TimeSpan.FromSeconds(10);
+            var payload = JsonSerializer.Serialize(new { country = cleanCountry });
+            var response = await client.PostAsync(
+                "https://countriesnow.space/api/v0.1/countries/states",
+                new StringContent(payload, Encoding.UTF8, "application/json"));
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return Ok(new List<string>());
+            }
+
+            var json = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var list = new List<string>();
+            if (doc.RootElement.TryGetProperty("data", out var dataObj) &&
+                dataObj.TryGetProperty("states", out var statesArr) &&
+                statesArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in statesArr.EnumerateArray())
+                {
+                    if (item.TryGetProperty("name", out var nameProp))
+                    {
+                        var n = nameProp.GetString()?.Trim().ToUpperInvariant();
+                        if (!string.IsNullOrWhiteSpace(n)) list.Add(n);
+                    }
+                }
+            }
+
+            list = list.Distinct().OrderBy(x => x).ToList();
+            if (list.Count > 0)
+            {
+                _cache.Set(cacheKey, list, TimeSpan.FromDays(7));
+            }
+            return Ok(list);
+        }
+        catch
+        {
+            return Ok(new List<string>());
+        }
+    }
+
+    [HttpGet("cities")]
+    public async Task<ActionResult<List<string>>> GetCities([FromQuery] string country = "INDIA", [FromQuery] string state = "")
+    {
+        var cleanCountry = (country ?? "INDIA").Trim();
+        var cleanState = (state ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(cleanState))
+        {
+            return Ok(new List<string>());
+        }
+
+        var cacheKey = $"loc_cities_{cleanCountry.ToUpperInvariant()}_{cleanState.ToUpperInvariant()}";
+        if (_cache.TryGetValue(cacheKey, out List<string>? cached) && cached != null)
+        {
+            return Ok(cached);
+        }
+
+        try
+        {
+            var client = _httpClientFactory.CreateClient();
+            client.Timeout = TimeSpan.FromSeconds(10);
+            var payload = JsonSerializer.Serialize(new { country = cleanCountry, state = cleanState });
+            var response = await client.PostAsync(
+                "https://countriesnow.space/api/v0.1/countries/state/cities",
+                new StringContent(payload, Encoding.UTF8, "application/json"));
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return Ok(new List<string>());
+            }
+
+            var json = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var list = new List<string>();
+            if (doc.RootElement.TryGetProperty("data", out var dataArr) && dataArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in dataArr.EnumerateArray())
+                {
+                    var n = item.GetString()?.Trim().ToUpperInvariant();
+                    if (!string.IsNullOrWhiteSpace(n)) list.Add(n);
+                }
+            }
+
+            list = list.Distinct().OrderBy(x => x).ToList();
+            if (list.Count > 0)
+            {
+                _cache.Set(cacheKey, list, TimeSpan.FromDays(7));
+            }
+            return Ok(list);
+        }
+        catch
+        {
+            return Ok(new List<string>());
+        }
+    }
+}

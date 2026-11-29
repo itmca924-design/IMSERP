@@ -400,6 +400,13 @@ public class Student
     public DateTime? DateOfBirth { get; set; }
     public string? BloodGroup { get; set; }
     public string? Address { get; set; }
+    public string? Country { get; set; }
+    public string? State { get; set; }
+    public string? District { get; set; }
+    public string? Block { get; set; }
+    public string? CityOrVillage { get; set; }
+    public string? PinCode { get; set; }
+    public string? HouseStreet { get; set; }
     public string? ProfilePhoto { get; set; }
     public bool IsActive { get; set; } = true;
     public bool IsDeleted { get; set; } = false;

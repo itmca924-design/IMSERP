@@ -15,6 +15,7 @@ var builder = WebApplication.CreateBuilder(args);
 // 1. Infrastructure Services
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddHttpClient();
+builder.Services.AddMemoryCache();
 builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
 builder.Services.AddScoped<IWhatsAppService, WhatsAppService>();
 builder.Services.AddScoped<IAiVoiceService, AiHindiVoiceService>();
@@ -614,6 +615,25 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE Tenants ADD City NVARCHAR(100) NULL;
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tenants') AND name = 'State')
                         ALTER TABLE Tenants ADD State NVARCHAR(100) NULL;
+
+                    -- Student Structured Address Columns
+                    IF OBJECT_ID('Students') IS NOT NULL
+                    BEGIN
+                        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'Country')
+                            ALTER TABLE Students ADD Country NVARCHAR(100) NULL;
+                        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'State')
+                            ALTER TABLE Students ADD State NVARCHAR(100) NULL;
+                        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'District')
+                            ALTER TABLE Students ADD District NVARCHAR(120) NULL;
+                        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'Block')
+                            ALTER TABLE Students ADD Block NVARCHAR(120) NULL;
+                        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'CityOrVillage')
+                            ALTER TABLE Students ADD CityOrVillage NVARCHAR(150) NULL;
+                        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'PinCode')
+                            ALTER TABLE Students ADD PinCode NVARCHAR(20) NULL;
+                        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'HouseStreet')
+                            ALTER TABLE Students ADD HouseStreet NVARCHAR(255) NULL;
+                    END
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tenants') AND name = 'Pincode')
                         ALTER TABLE Tenants ADD Pincode NVARCHAR(20) NULL;
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tenants') AND name = 'Website')

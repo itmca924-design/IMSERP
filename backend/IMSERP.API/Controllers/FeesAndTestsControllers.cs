@@ -5691,11 +5691,9 @@ public class FeesController : ControllerBase
     // DYNAMIC BHARAT UPI QR & ONLINE FEE COLLECTION ENDPOINTS
     // =========================================================================
 
-    [AllowAnonymous]
-    [HttpGet("invoices/{invoiceId}/upi-intent")]
-    public async Task<ActionResult<UpiIntentResponseDto>> GetInvoiceUpiIntent(Guid invoiceId)
+    private async Task<FeeInvoice?> ResolveAnchorInvoiceAsync(Guid id)
     {
-        var invoice = await _dbContext.FeeInvoices
+        IQueryable<FeeInvoice> BaseQuery() => _dbContext.FeeInvoices
             .IgnoreQueryFilters()
             .AsNoTracking()
             .Include(i => i.Branch)
@@ -5706,10 +5704,42 @@ public class FeesController : ControllerBase
             .Include(i => i.Student)
                 .ThenInclude(s => s!.Section)
             .Include(i => i.Student)
-                .ThenInclude(s => s!.Batch)
-            .FirstOrDefaultAsync(i => i.Id == invoiceId);
+                .ThenInclude(s => s!.Batch);
 
-        if (invoice == null) return NotFound("Invoice not found.");
+        var invoice = await BaseQuery().FirstOrDefaultAsync(i => i.Id == id);
+        if (invoice != null) return invoice;
+
+        // Fallback 1: If the link passed a StudentId, resolve their latest active/unpaid invoice
+        invoice = await BaseQuery()
+            .Where(i => i.StudentId == id && i.Status != InvoiceStatus.Cancelled)
+            .OrderByDescending(i => i.TotalAmount > i.PaidAmount)
+            .ThenByDescending(i => i.CreatedAt)
+            .FirstOrDefaultAsync();
+        if (invoice != null) return invoice;
+
+        // Fallback 2: If the link passed a FeePayment.Id, resolve its Invoice
+        var paymentInvId = await _dbContext.FeePayments
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(p => p.Id == id)
+            .Select(p => (Guid?)p.InvoiceId)
+            .FirstOrDefaultAsync();
+        if (paymentInvId.HasValue)
+        {
+            return await BaseQuery().FirstOrDefaultAsync(i => i.Id == paymentInvId.Value);
+        }
+
+        return null;
+    }
+
+    [AllowAnonymous]
+    [HttpGet("invoices/{invoiceId}/upi-intent")]
+    public async Task<ActionResult<UpiIntentResponseDto>> GetInvoiceUpiIntent(Guid invoiceId)
+    {
+        var invoice = await ResolveAnchorInvoiceAsync(invoiceId);
+
+        if (invoice == null)
+            return NotFound(new { message = "This payment link is no longer valid because the invoice was removed or replaced." });
         if (invoice.Status == InvoiceStatus.Cancelled)
             return BadRequest(new { message = "This invoice has been cancelled." });
 
@@ -5791,21 +5821,10 @@ public class FeesController : ControllerBase
     public async Task<ActionResult<PublicInvoiceDueSlipDto>> GetInvoicePublicDueSlip(Guid invoiceId)
     {
         // Load the anchor invoice (used to identify student + tenant)
-        var invoice = await _dbContext.FeeInvoices
-            .IgnoreQueryFilters()
-            .AsNoTracking()
-            .Include(i => i.Branch)
-            .Include(i => i.Student)
-                .ThenInclude(s => s!.Branch)
-            .Include(i => i.Student)
-                .ThenInclude(s => s!.Class)
-            .Include(i => i.Student)
-                .ThenInclude(s => s!.Section)
-            .Include(i => i.Student)
-                .ThenInclude(s => s!.Batch)
-            .FirstOrDefaultAsync(i => i.Id == invoiceId);
+        var invoice = await ResolveAnchorInvoiceAsync(invoiceId);
 
-        if (invoice == null) return NotFound("Invoice not found.");
+        if (invoice == null)
+            return NotFound(new { message = "This payment link is no longer valid because the invoice was removed or replaced." });
         if (invoice.Status == InvoiceStatus.Cancelled)
             return BadRequest(new { message = "This invoice has been cancelled." });
 

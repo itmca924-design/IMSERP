@@ -645,7 +645,14 @@ public record StudentDto(
     // Dynamic Multi-Tenant Custom Fields (JSON dictionary)
     string? CustomFieldsJson = null,
     DateTime? CreatedAt = null,
-    decimal PendingFeeDues = 0
+    decimal PendingFeeDues = 0,
+    string? Country = null,
+    string? State = null,
+    string? District = null,
+    string? Block = null,
+    string? CityOrVillage = null,
+    string? PinCode = null,
+    string? HouseStreet = null
 );
 
 public record StudentLeavingClearanceDto(
@@ -760,7 +767,14 @@ public record CreateStudentDto(
     decimal? SiblingDiscountPercent = null,
     string? SiblingDiscountNotes = null,
     DateTime? CoachingJoiningDate = null,
-    string? CustomFieldsJson = null
+    string? CustomFieldsJson = null,
+    string? Country = null,
+    string? State = null,
+    string? District = null,
+    string? Block = null,
+    string? CityOrVillage = null,
+    string? PinCode = null,
+    string? HouseStreet = null
 );
 
 public record CreateStudentKitItemDto(

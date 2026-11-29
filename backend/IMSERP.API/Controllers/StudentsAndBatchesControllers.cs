@@ -487,7 +487,16 @@ public class StudentsController : ControllerBase
             s.TransportAllocation != null ? (Guid?)s.TransportAllocation.RouteId : null,
             s.TransportAllocation != null ? (Guid?)s.TransportAllocation.RouteStopId : null,
             s.TransportAllocation != null ? s.TransportAllocation.PickupDropType : null,
-            s.CustomFieldsJson
+            s.CustomFieldsJson,
+            s.CreatedAt,
+            0m,
+            s.Country,
+            s.State,
+            s.District,
+            s.Block,
+            s.CityOrVillage,
+            s.PinCode,
+            s.HouseStreet
         )).ToListAsync();
 
         if (list.Count > 0)
@@ -2756,7 +2765,15 @@ public class StudentsController : ControllerBase
                 s.TransportAllocation != null ? (Guid?)s.TransportAllocation.RouteStopId : null,
                 s.TransportAllocation != null ? s.TransportAllocation.PickupDropType : null,
                 s.CustomFieldsJson,
-                s.CreatedAt
+                s.CreatedAt,
+                0m,
+                s.Country,
+                s.State,
+                s.District,
+                s.Block,
+                s.CityOrVillage,
+                s.PinCode,
+                s.HouseStreet
             )).ToListAsync();
 
         if (items.Count > 0)
@@ -2965,7 +2982,14 @@ public class StudentsController : ControllerBase
                 Gender = dto.Gender,
                 DateOfBirth = dto.DateOfBirth,
                 BloodGroup = dto.BloodGroup,
-                Address = dto.Address,
+                Address = dto.Address?.Trim(),
+                Country = dto.Country?.Trim().ToUpperInvariant(),
+                State = dto.State?.Trim().ToUpperInvariant(),
+                District = dto.District?.Trim().ToUpperInvariant(),
+                Block = dto.Block?.Trim().ToUpperInvariant(),
+                CityOrVillage = dto.CityOrVillage?.Trim().ToUpperInvariant(),
+                PinCode = dto.PinCode?.Trim(),
+                HouseStreet = dto.HouseStreet?.Trim().ToUpperInvariant(),
                 AadhaarNumber = dto.AadhaarNumber,
                 PenNumber = dto.PenNumber,
                 ApaarId = dto.ApaarId,
@@ -3404,6 +3428,13 @@ public class StudentsController : ControllerBase
             student.DateOfBirth = dto.DateOfBirth;
             student.BloodGroup = dto.BloodGroup?.Trim();
             student.Address = dto.Address?.Trim();
+            student.Country = dto.Country?.Trim().ToUpperInvariant();
+            student.State = dto.State?.Trim().ToUpperInvariant();
+            student.District = dto.District?.Trim().ToUpperInvariant();
+            student.Block = dto.Block?.Trim().ToUpperInvariant();
+            student.CityOrVillage = dto.CityOrVillage?.Trim().ToUpperInvariant();
+            student.PinCode = dto.PinCode?.Trim();
+            student.HouseStreet = dto.HouseStreet?.Trim().ToUpperInvariant();
             student.AadhaarNumber = dto.AadhaarNumber?.Trim();
             student.PenNumber = dto.PenNumber?.Trim();
             student.ApaarId = dto.ApaarId?.Trim();
