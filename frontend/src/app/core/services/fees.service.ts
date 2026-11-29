@@ -134,6 +134,7 @@ export interface LedgerInvoiceDetail {
   cancellationReason?: string | null;
   cancelledAt?: string | null;
   items?: FeeInvoiceItem[];
+  createdByName?: string | null;
 }
 
 export interface LedgerPaymentDetail {

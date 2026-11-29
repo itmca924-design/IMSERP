@@ -535,6 +535,11 @@ export interface UpcomingBillingCycleInfo {
                 <th mat-header-cell *matHeaderCellDef>Class &amp; Batch</th>
                 <td mat-cell *matCellDef="let inv">
                   <div class="academic-enrollment-cell">
+                    @if (inv.rollNumber) {
+                      <div class="academic-roll-label" style="font-size: 0.74rem; font-weight: 600; color: #475569; margin-bottom: 3px; white-space: nowrap;">
+                        Roll No: {{ inv.rollNumber }}
+                      </div>
+                    }
                     @if (inv.className) {
                       <div class="academic-row school-row" matTooltip="Billed School Class">
                         <span class="badge-icon">🏫</span>

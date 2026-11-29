@@ -537,6 +537,28 @@ export interface SiblingCollectionEntry {
           }
         </mat-form-field>
 
+        <!-- Compact Live Balance Strip (Visible without scrolling back to top) -->
+        <div class="full-width bottom-balance-strip" [class.settled]="remainingDueAfterPay === 0">
+          <div class="bbs-item">
+            <span class="bbs-lbl">Total Bill Due:</span>
+            <strong class="bbs-val">₹{{ studentTotalOutstanding | number:'1.2-2' }}</strong>
+          </div>
+          <div class="bbs-item">
+            <span class="bbs-lbl">Paying Now:</span>
+            <strong class="bbs-val text-primary">₹{{ (feeForm.get('amountPaid')?.value || 0) | number:'1.2-2' }}</strong>
+          </div>
+          <div class="bbs-item">
+            <span class="bbs-lbl">Balance Left:</span>
+            @if (totalAdvanceInPayment > 0) {
+              <strong class="bbs-val text-green">₹0.00 (+₹{{ totalAdvanceInPayment | number:'1.2-2' }} Adv)</strong>
+            } @else if (remainingDueAfterPay === 0 && studentTotalOutstanding > 0) {
+              <strong class="bbs-val text-green">₹0.00 (Settled)</strong>
+            } @else {
+              <strong class="bbs-val text-red">₹{{ remainingDueAfterPay | number:'1.2-2' }}</strong>
+            }
+          </div>
+        </div>
+
         @if (customAdvanceCreditAmount > 0) {
           <div class="full-width advance-credit-banner">
             <div class="adv-left">
@@ -2410,6 +2432,35 @@ export interface SiblingCollectionEntry {
           }
         }
       }
+    }
+
+    .bottom-balance-strip {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 14px;
+      margin-bottom: 10px;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      border-radius: 8px;
+      font-size: 0.84rem;
+      &.settled {
+        background: #ecfdf5;
+        border-color: #a7f3d0;
+      }
+      .bbs-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+      }
+      .bbs-lbl { color: #475569; font-weight: 500; }
+      .bbs-val { font-weight: 700; color: #0f172a; }
+      .text-primary { color: #1d4ed8 !important; }
+      .text-green { color: #059669 !important; }
+      .text-red { color: #dc2626 !important; }
     }
 
     .advance-credit-banner {

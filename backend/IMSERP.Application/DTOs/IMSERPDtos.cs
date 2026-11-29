@@ -1730,7 +1730,8 @@ public record LedgerInvoiceDetailDto(
     string Status,
     string? CancellationReason = null,
     DateTime? CancelledAt = null,
-    List<FeeInvoiceItemDto>? Items = null
+    List<FeeInvoiceItemDto>? Items = null,
+    string? CreatedByName = null
 );
 
 public record LedgerPaymentDetailDto(

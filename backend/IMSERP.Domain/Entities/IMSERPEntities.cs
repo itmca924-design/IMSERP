@@ -612,6 +612,7 @@ public class FeeInvoice
     public string? CancellationReason { get; set; }
     public DateTime? CancelledAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public string? CreatedByName { get; set; }
     public Guid? ClassId { get; set; }
     public Guid? SectionId { get; set; }
     public string? ClassName { get; set; }

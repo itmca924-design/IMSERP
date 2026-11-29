@@ -634,6 +634,12 @@ using (var scope = app.Services.CreateScope())
                         IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'HouseStreet')
                             ALTER TABLE Students ADD HouseStreet NVARCHAR(255) NULL;
                     END
+
+                    IF OBJECT_ID('FeeInvoices') IS NOT NULL
+                    BEGIN
+                        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('FeeInvoices') AND name = 'CreatedByName')
+                            ALTER TABLE FeeInvoices ADD CreatedByName NVARCHAR(150) NULL;
+                    END
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tenants') AND name = 'Pincode')
                         ALTER TABLE Tenants ADD Pincode NVARCHAR(20) NULL;
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tenants') AND name = 'Website')

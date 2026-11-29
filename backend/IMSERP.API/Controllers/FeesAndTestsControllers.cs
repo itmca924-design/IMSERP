@@ -1531,7 +1531,8 @@ public class FeesController : ControllerBase
                             PaidAmount = 0m,
                             DueDate = DateTime.UtcNow,
                             Status = InvoiceStatus.Paid,
-                            CreatedAt = DateTime.UtcNow
+                            CreatedAt = DateTime.UtcNow,
+                            CreatedByName = _currentUser.Username ?? "System"
                         };
                         _dbContext.FeeInvoices.Add(latestInv);
                         await _dbContext.SaveChangesAsync();
@@ -4672,6 +4673,7 @@ public class FeesController : ControllerBase
                 TotalAmount   = netTotalAmount,
                 ConcessionAmount = totalConcessionAmount,
                 ConcessionReason = concessionReasons.Any() ? string.Join("; ", concessionReasons) : null,
+                CreatedByName = _currentUser.Username ?? "System",
                 PaidAmount    = 0,
                 DueDate       = (studentStartYear == dto.Year && studentStartMonth == dto.Month)
                     ? dto.DueDate
@@ -6757,7 +6759,8 @@ public class FeesController : ControllerBase
                 i.Status.ToString(),
                 i.CancellationReason,
                 i.CancelledAt,
-                i.Items.Select(it => new FeeInvoiceItemDto(it.Id, it.InvoiceId, it.FeeHeadId, it.HeadName, it.Amount, it.PaidAmount, null)).ToList()
+                i.Items.Select(it => new FeeInvoiceItemDto(it.Id, it.InvoiceId, it.FeeHeadId, it.HeadName, it.Amount, it.PaidAmount, null)).ToList(),
+                i.CreatedByName
             )).ToList();
 
             var paymentDtos = invList

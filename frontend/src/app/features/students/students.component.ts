@@ -1339,6 +1339,12 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                                   <strong [appIstDatetime]="s.createdAt" format="datetime"></strong>
                                 </div>
                               }
+                              @if (s.parentWhatsAppPhone) {
+                                <div class="school-adm-date-pill mobile-pill" matTooltip="Parent Mobile / WhatsApp Number" style="background: #eff6ff; border-color: #bfdbfe; color: #1e40af;">
+                                  <span class="lbl">MOB</span>
+                                  <strong>{{ s.parentWhatsAppPhone }}</strong>
+                                </div>
+                              }
                               @if (s.isCoachingStudent && s.coachingJoiningDate && s.isSchoolStudent) {
                                 <div class="school-adm-date-pill coaching-date-pill" matTooltip="Coaching Entry Date">
                                   <span class="lbl">Coach DOJ:</span> <strong>{{ s.coachingJoiningDate | date:'dd MMM yyyy':'Asia/Kolkata' }}</strong>

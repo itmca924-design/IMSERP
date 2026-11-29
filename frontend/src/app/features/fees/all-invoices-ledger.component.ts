@@ -340,8 +340,15 @@ import { FeeInvoiceBreakdownDialogComponent } from './fee-invoice-breakdown-dial
                             <tr [class.cancelled-row]="inv.status === 'Cancelled'">
                               <td class="nowrap-col">
                                 <div class="inv-no">{{ inv.invoiceNumber }}</div>
-                                @if (inv.createdAt) {
-                                  <div class="inv-date" [appIstDatetime]="inv.createdAt" format="datetime"></div>
+                                @if (inv.createdAt || inv.createdByName) {
+                                  <div class="inv-date">
+                                    @if (inv.createdAt) {
+                                      <span [appIstDatetime]="inv.createdAt" format="datetime"></span>
+                                    }
+                                    @if (inv.createdByName) {
+                                      <span class="inv-created-by"> &bull; By {{ inv.createdByName }}</span>
+                                    }
+                                  </div>
                                 }
                               </td>
                               <td>
@@ -791,7 +798,8 @@ import { FeeInvoiceBreakdownDialogComponent } from './fee-invoice-breakdown-dial
     .cancelled-row { opacity: 0.6; background: #fafafa; }
 
     .inv-no { font-weight: 700; color: #1d4ed8; }
-    .inv-date { font-size: 0.75rem; color: #64748b; margin-top: 2px; }
+    .inv-date { font-size: 0.74rem; color: #64748b; margin-top: 2px; white-space: nowrap; }
+    .inv-created-by { color: #475569; font-weight: 500; }
     .inv-title { font-weight: 600; color: #0f172a; margin-bottom: 4px; }
     .head-chips { display: flex; flex-wrap: wrap; gap: 4px; }
     .head-chip {
