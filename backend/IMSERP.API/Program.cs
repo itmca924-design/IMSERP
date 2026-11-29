@@ -3698,6 +3698,120 @@ using (var scope = app.Services.CreateScope())
                 context.SaveChanges();
                 Console.WriteLine("[Database] Auto-seeded 'Student Fee Card' menu item and role permissions.");
             }
+
+            // Ensure 'All Invoices & Ledger' under Fee Management exists and has default role permissions
+            var allInvoicesMenu = context.MenuItems.FirstOrDefault(m => m.RouteUrl == "/fees/all-invoices");
+            if (allInvoicesMenu == null)
+            {
+                var feeMgmtParent = context.MenuItems.FirstOrDefault(m => m.Title == "Fee Management" && m.ParentId == null)
+                    ?? context.MenuItems.FirstOrDefault(m => m.RouteUrl == "/fees")?.Parent;
+                var feeCollectionItem = context.MenuItems.FirstOrDefault(m => m.RouteUrl == "/fees");
+                var feeParentId = feeMgmtParent?.Id ?? feeCollectionItem?.ParentId;
+
+                if (feeParentId.HasValue)
+                {
+                    allInvoicesMenu = new IMSERP.Domain.Entities.MenuItem
+                    {
+                        Id = Guid.Parse("FEE00000-0000-0000-0000-0000000000A1"),
+                        Title = "All Invoices & Ledger",
+                        RouteUrl = "/fees/all-invoices",
+                        Icon = "receipt_long",
+                        Module = feeMgmtParent?.Module ?? feeCollectionItem?.Module ?? "Fees",
+                        SortOrder = 2,
+                        ParentId = feeParentId.Value,
+                        IsActive = true
+                    };
+                    context.MenuItems.Add(allInvoicesMenu);
+                    context.SaveChanges();
+
+                    var allRolesList = context.Roles.ToList();
+                    foreach (var r in allRolesList)
+                    {
+                        bool isAdmin = r.Name.Contains("Admin", StringComparison.OrdinalIgnoreCase) ||
+                                      r.Name.Contains("Director", StringComparison.OrdinalIgnoreCase) ||
+                                      r.Name.Contains("Principal", StringComparison.OrdinalIgnoreCase) ||
+                                      r.Name.Contains("Accountant", StringComparison.OrdinalIgnoreCase) ||
+                                      r.Name.Contains("Manager", StringComparison.OrdinalIgnoreCase);
+
+                        bool isStaff = r.Name.Contains("Receptionist", StringComparison.OrdinalIgnoreCase) ||
+                                       r.Name.Contains("Front Desk", StringComparison.OrdinalIgnoreCase) ||
+                                       r.Name.Contains("Cashier", StringComparison.OrdinalIgnoreCase);
+
+                        if (!context.RolePermissions.Any(rp => rp.RoleId == r.Id && rp.MenuItemId == allInvoicesMenu.Id))
+                        {
+                            context.RolePermissions.Add(new IMSERP.Domain.Entities.RolePermission
+                            {
+                                Id = Guid.NewGuid(),
+                                RoleId = r.Id,
+                                MenuItemId = allInvoicesMenu.Id,
+                                CanView = isAdmin || isStaff,
+                                CanCreate = isAdmin,
+                                CanEdit = isAdmin,
+                                CanDelete = isAdmin
+                            });
+                        }
+                    }
+                    context.SaveChanges();
+                    Console.WriteLine("[Database] Auto-seeded 'All Invoices & Ledger' menu item and role permissions.");
+                }
+            }
+
+            // Ensure 'Coaching Invoices & Ledger' under Coaching Operations exists and has default role permissions
+            var coachingInvoicesMenu = context.MenuItems.FirstOrDefault(m => m.RouteUrl == "/coaching/all-invoices");
+            if (coachingInvoicesMenu == null)
+            {
+                var coachingParent = context.MenuItems.FirstOrDefault(m => m.Title == "Coaching Operations" && m.ParentId == null)
+                    ?? context.MenuItems.FirstOrDefault(m => m.RouteUrl == "/coaching/fee-vouchers")?.Parent;
+                var coachingVoucherItem = context.MenuItems.FirstOrDefault(m => m.RouteUrl == "/coaching/fee-vouchers");
+                var coachingParentId = coachingParent?.Id ?? coachingVoucherItem?.ParentId;
+
+                if (coachingParentId.HasValue)
+                {
+                    coachingInvoicesMenu = new IMSERP.Domain.Entities.MenuItem
+                    {
+                        Id = Guid.Parse("FEE00000-0000-0000-0000-0000000000C1"),
+                        Title = "Coaching Invoices & Ledger",
+                        RouteUrl = "/coaching/all-invoices",
+                        Icon = "receipt_long",
+                        Module = coachingParent?.Module ?? coachingVoucherItem?.Module ?? "Coaching",
+                        SortOrder = 8,
+                        ParentId = coachingParentId.Value,
+                        IsActive = true
+                    };
+                    context.MenuItems.Add(coachingInvoicesMenu);
+                    context.SaveChanges();
+
+                    var allRolesList = context.Roles.ToList();
+                    foreach (var r in allRolesList)
+                    {
+                        bool isAdmin = r.Name.Contains("Admin", StringComparison.OrdinalIgnoreCase) ||
+                                      r.Name.Contains("Director", StringComparison.OrdinalIgnoreCase) ||
+                                      r.Name.Contains("Principal", StringComparison.OrdinalIgnoreCase) ||
+                                      r.Name.Contains("Accountant", StringComparison.OrdinalIgnoreCase) ||
+                                      r.Name.Contains("Manager", StringComparison.OrdinalIgnoreCase);
+
+                        bool isStaff = r.Name.Contains("Receptionist", StringComparison.OrdinalIgnoreCase) ||
+                                       r.Name.Contains("Front Desk", StringComparison.OrdinalIgnoreCase) ||
+                                       r.Name.Contains("Cashier", StringComparison.OrdinalIgnoreCase);
+
+                        if (!context.RolePermissions.Any(rp => rp.RoleId == r.Id && rp.MenuItemId == coachingInvoicesMenu.Id))
+                        {
+                            context.RolePermissions.Add(new IMSERP.Domain.Entities.RolePermission
+                            {
+                                Id = Guid.NewGuid(),
+                                RoleId = r.Id,
+                                MenuItemId = coachingInvoicesMenu.Id,
+                                CanView = isAdmin || isStaff,
+                                CanCreate = isAdmin,
+                                CanEdit = isAdmin,
+                                CanDelete = isAdmin
+                            });
+                        }
+                    }
+                    context.SaveChanges();
+                    Console.WriteLine("[Database] Auto-seeded 'Coaching Invoices & Ledger' menu item and role permissions.");
+                }
+            }
         }
 
         Console.WriteLine("[Database] IMSERP Database ensured and ready.");

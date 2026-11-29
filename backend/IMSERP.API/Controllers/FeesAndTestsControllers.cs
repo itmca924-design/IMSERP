@@ -6562,6 +6562,229 @@ public class FeesController : ControllerBase
 
         return Ok(new PagedResultDto<OnlineUpiTransactionItemDto>(items, totalCount, pageNumber, pageSize));
     }
+
+    [HttpGet("all-invoices-ledger")]
+    public async Task<ActionResult<AllInvoicesLedgerResponseDto>> GetAllInvoicesLedger(
+        [FromQuery] string? divisionScope = null,
+        [FromQuery] Guid? branchId = null,
+        [FromQuery] Guid? classId = null,
+        [FromQuery] Guid? sectionId = null,
+        [FromQuery] Guid? batchId = null,
+        [FromQuery] string? status = null,
+        [FromQuery] DateTime? fromDate = null,
+        [FromQuery] DateTime? toDate = null,
+        [FromQuery] string? searchTerm = null,
+        [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 15)
+    {
+        if (pageNumber < 1) pageNumber = 1;
+        if (pageSize < 1) pageSize = 15;
+        if (pageSize > 100) pageSize = 100;
+
+        var scope = (divisionScope ?? "all").Trim().ToLowerInvariant();
+        var effectiveBranchId = branchId ?? _currentUser.BranchId;
+
+        var query = _dbContext.FeeInvoices
+            .AsNoTracking()
+            .Where(i => i.TenantId == _currentUser.TenantId && i.Student != null && !i.Student.IsDeleted);
+
+        if (effectiveBranchId.HasValue)
+        {
+            query = query.Where(i => i.BranchId == effectiveBranchId.Value || i.Student!.BranchId == effectiveBranchId.Value);
+        }
+
+        if (scope == "school")
+        {
+            query = query.Where(i => i.Student!.IsSchoolStudent);
+        }
+        else if (scope == "coaching")
+        {
+            query = query.Where(i => i.Student!.IsCoachingStudent);
+        }
+
+        if (classId.HasValue)
+        {
+            query = query.Where(i => i.Student!.ClassId == classId.Value ||
+                (i.Student.Batch != null && i.Student.Batch.ClassId == classId.Value));
+        }
+
+        if (sectionId.HasValue && scope != "coaching")
+        {
+            query = query.Where(i => i.Student!.SectionId == sectionId.Value);
+        }
+
+        if (batchId.HasValue && scope != "school")
+        {
+            query = query.Where(i => i.Student!.BatchId == batchId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(status) && !status.Equals("All", StringComparison.OrdinalIgnoreCase) &&
+            Enum.TryParse<IMSERP.Domain.Enums.InvoiceStatus>(status, true, out var parsedStatus))
+        {
+            query = query.Where(i => i.Status == parsedStatus);
+        }
+
+        if (fromDate.HasValue)
+        {
+            var startUtc = fromDate.Value.Date.AddHours(-5.5);
+            query = query.Where(i => i.CreatedAt >= startUtc);
+        }
+
+        if (toDate.HasValue)
+        {
+            var endUtc = toDate.Value.Date.AddDays(1).AddHours(-5.5);
+            query = query.Where(i => i.CreatedAt < endUtc);
+        }
+
+        if (!string.IsNullOrWhiteSpace(searchTerm))
+        {
+            var term = searchTerm.Trim().ToLower();
+            query = query.Where(i =>
+                i.InvoiceNumber.ToLower().Contains(term) ||
+                i.Title.ToLower().Contains(term) ||
+                i.Student!.StudentName.ToLower().Contains(term) ||
+                (i.Student.ParentName != null && i.Student.ParentName.ToLower().Contains(term)) ||
+                (i.Student.ParentWhatsAppPhone != null && i.Student.ParentWhatsAppPhone.ToLower().Contains(term)) ||
+                (i.Student.RollNumber != null && i.Student.RollNumber.ToLower().Contains(term)) ||
+                (i.Student.SchoolRollNumber != null && i.Student.SchoolRollNumber.ToLower().Contains(term)) ||
+                i.Payments.Any(p => p.ReceiptNumber.ToLower().Contains(term))
+            );
+        }
+
+        var kpiRows = await query
+            .Select(x => new
+            {
+                x.StudentId,
+                x.Status,
+                x.TotalAmount,
+                x.PaidAmount,
+                x.DueAmount
+            })
+            .ToListAsync();
+
+        var activeKpiRows = kpiRows.Where(x => x.Status != IMSERP.Domain.Enums.InvoiceStatus.Cancelled).ToList();
+        var kpis = new AllInvoicesKpiDto(
+            kpiRows.Select(x => x.StudentId).Distinct().Count(),
+            kpiRows.Count,
+            kpiRows.Count(x => x.Status == IMSERP.Domain.Enums.InvoiceStatus.Paid),
+            kpiRows.Count(x => x.Status == IMSERP.Domain.Enums.InvoiceStatus.Pending || x.Status == IMSERP.Domain.Enums.InvoiceStatus.Partial || x.Status == IMSERP.Domain.Enums.InvoiceStatus.Overdue),
+            activeKpiRows.Sum(x => x.TotalAmount),
+            activeKpiRows.Sum(x => x.PaidAmount),
+            activeKpiRows.Sum(x => x.DueAmount)
+        );
+
+        var studentOrderQuery = query
+            .GroupBy(i => i.StudentId)
+            .Select(g => new
+            {
+                StudentId = g.Key,
+                LatestInvoiceAt = g.Max(x => x.CreatedAt)
+            });
+
+        var totalStudentsCount = await studentOrderQuery.CountAsync();
+
+        var pagedStudentIds = await studentOrderQuery
+            .OrderByDescending(x => x.LatestInvoiceAt)
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .Select(x => x.StudentId)
+            .ToListAsync();
+
+        if (pagedStudentIds.Count == 0)
+        {
+            return Ok(new AllInvoicesLedgerResponseDto(kpis, new List<StudentInvoiceLedgerGroupDto>(), totalStudentsCount, pageNumber, pageSize));
+        }
+
+        var matchingInvoices = await query
+            .Where(i => pagedStudentIds.Contains(i.StudentId))
+            .Include(i => i.Student!)
+                .ThenInclude(s => s.Class)
+            .Include(i => i.Student!)
+                .ThenInclude(s => s.Section)
+            .Include(i => i.Student!)
+                .ThenInclude(s => s.Batch)
+            .Include(i => i.Student!)
+                .ThenInclude(s => s.Branch)
+            .Include(i => i.Items)
+            .Include(i => i.Payments)
+            .OrderByDescending(i => i.CreatedAt)
+            .ToListAsync();
+
+        var groupedLookup = matchingInvoices
+            .GroupBy(i => i.StudentId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var resultItems = new List<StudentInvoiceLedgerGroupDto>();
+
+        foreach (var sid in pagedStudentIds)
+        {
+            if (!groupedLookup.TryGetValue(sid, out var invList) || invList.Count == 0) continue;
+            var s = invList[0].Student!;
+
+            var activeInvoices = invList.Where(x => x.Status != IMSERP.Domain.Enums.InvoiceStatus.Cancelled).ToList();
+            var totalBilled = activeInvoices.Sum(x => x.TotalAmount);
+            var totalPaid = activeInvoices.Sum(x => x.PaidAmount);
+            var totalDue = activeInvoices.Sum(x => x.DueAmount);
+
+            var invoiceDtos = invList.Select(i => new LedgerInvoiceDetailDto(
+                i.Id,
+                i.InvoiceNumber,
+                i.Title,
+                i.TotalAmount,
+                i.PaidAmount,
+                i.DueAmount,
+                i.DueDate,
+                i.CreatedAt,
+                i.Status.ToString(),
+                i.CancellationReason,
+                i.CancelledAt,
+                i.Items.Select(it => new FeeInvoiceItemDto(it.Id, it.InvoiceId, it.FeeHeadId, it.HeadName, it.Amount, it.PaidAmount, null)).ToList()
+            )).ToList();
+
+            var paymentDtos = invList
+                .SelectMany(i => i.Payments.Select(p => new LedgerPaymentDetailDto(
+                    p.Id,
+                    i.Id,
+                    i.InvoiceNumber,
+                    p.ReceiptNumber,
+                    p.AmountPaid,
+                    p.PaymentDate,
+                    p.Mode.ToString(),
+                    p.UpiRrn ?? p.TransactionRef
+                )))
+                .OrderByDescending(p => p.PaymentDate)
+                .ToList();
+
+            string? sectionName = scope == "coaching" ? null : s.Section?.Name;
+            string? batchName = scope == "school" ? null : s.Batch?.Name;
+            bool isSchool = scope != "coaching" && s.IsSchoolStudent;
+            bool isCoaching = scope != "school" && s.IsCoachingStudent;
+
+            resultItems.Add(new StudentInvoiceLedgerGroupDto(
+                s.Id,
+                s.StudentName,
+                (scope == "school" ? (s.SchoolRollNumber ?? s.RollNumber) : (s.RollNumber ?? s.SchoolRollNumber)) ?? "-",
+                s.ParentName ?? "-",
+                s.ParentWhatsAppPhone ?? "-",
+                s.Class?.Name,
+                sectionName,
+                batchName,
+                s.Branch?.Name,
+                isSchool,
+                isCoaching,
+                s.CreatedAt,
+                invList.Count,
+                paymentDtos.Count,
+                totalBilled,
+                totalPaid,
+                totalDue,
+                invoiceDtos,
+                paymentDtos
+            ));
+        }
+
+        return Ok(new AllInvoicesLedgerResponseDto(kpis, resultItems, totalStudentsCount, pageNumber, pageSize));
+    }
 }
 
 [ApiController]

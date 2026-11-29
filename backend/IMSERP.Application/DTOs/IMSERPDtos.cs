@@ -1704,6 +1704,72 @@ public record FeeInvoicePagedItemDto(
     DateTime? CreatedAt = null
 );
 
+public record LedgerInvoiceDetailDto(
+    Guid Id,
+    string InvoiceNumber,
+    string Title,
+    decimal TotalAmount,
+    decimal PaidAmount,
+    decimal DueAmount,
+    DateTime DueDate,
+    DateTime? CreatedAt,
+    string Status,
+    string? CancellationReason = null,
+    DateTime? CancelledAt = null,
+    List<FeeInvoiceItemDto>? Items = null
+);
+
+public record LedgerPaymentDetailDto(
+    Guid Id,
+    Guid InvoiceId,
+    string InvoiceNumber,
+    string ReceiptNumber,
+    decimal AmountPaid,
+    DateTime PaymentDate,
+    string PaymentMode,
+    string? TransactionRef = null
+);
+
+public record StudentInvoiceLedgerGroupDto(
+    Guid StudentId,
+    string StudentName,
+    string RollNumber,
+    string ParentName,
+    string ParentWhatsAppPhone,
+    string? ClassName,
+    string? SectionName,
+    string? BatchName,
+    string? BranchName,
+    bool IsSchoolStudent,
+    bool IsCoachingStudent,
+    DateTime? StudentJoiningDate,
+    int TotalInvoicesCount,
+    int TotalPaymentsCount,
+    decimal TotalBilled,
+    decimal TotalPaid,
+    decimal TotalDue,
+    List<LedgerInvoiceDetailDto> Invoices,
+    List<LedgerPaymentDetailDto> Payments
+);
+
+public record AllInvoicesKpiDto(
+    int TotalStudents,
+    int TotalInvoices,
+    int PaidInvoicesCount,
+    int PartialOrPendingInvoicesCount,
+    decimal TotalBilled,
+    decimal TotalPaid,
+    decimal TotalDue
+);
+
+public record AllInvoicesLedgerResponseDto(
+    AllInvoicesKpiDto Kpis,
+    List<StudentInvoiceLedgerGroupDto> Items,
+    int TotalCount,
+    int PageNumber,
+    int PageSize
+);
+
 public record StudentLedgerInvoiceItemDto(
     Guid Id,
     string InvoiceNumber,

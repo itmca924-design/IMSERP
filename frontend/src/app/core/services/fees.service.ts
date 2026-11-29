@@ -121,6 +121,72 @@ export interface FeeInvoicePagedItem {
   createdAt?: string | null;
 }
 
+export interface LedgerInvoiceDetail {
+  id: string;
+  invoiceNumber: string;
+  title: string;
+  totalAmount: number;
+  paidAmount: number;
+  dueAmount: number;
+  dueDate: string;
+  createdAt?: string | null;
+  status: string;
+  cancellationReason?: string | null;
+  cancelledAt?: string | null;
+  items?: FeeInvoiceItem[];
+}
+
+export interface LedgerPaymentDetail {
+  id: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  receiptNumber: string;
+  amountPaid: number;
+  paymentDate: string;
+  paymentMode: string;
+  transactionRef?: string | null;
+}
+
+export interface StudentInvoiceLedgerGroup {
+  studentId: string;
+  studentName: string;
+  rollNumber: string;
+  parentName: string;
+  parentWhatsAppPhone: string;
+  className?: string | null;
+  sectionName?: string | null;
+  batchName?: string | null;
+  branchName?: string | null;
+  isSchoolStudent: boolean;
+  isCoachingStudent: boolean;
+  studentJoiningDate?: string | null;
+  totalInvoicesCount: number;
+  totalPaymentsCount: number;
+  totalBilled: number;
+  totalPaid: number;
+  totalDue: number;
+  invoices: LedgerInvoiceDetail[];
+  payments: LedgerPaymentDetail[];
+}
+
+export interface AllInvoicesKpi {
+  totalStudents: number;
+  totalInvoices: number;
+  paidInvoicesCount: number;
+  partialOrPendingInvoicesCount: number;
+  totalBilled: number;
+  totalPaid: number;
+  totalDue: number;
+}
+
+export interface AllInvoicesLedgerResponse {
+  kpis: AllInvoicesKpi;
+  items: StudentInvoiceLedgerGroup[];
+  totalCount: number;
+  pageNumber: number;
+  pageSize: number;
+}
+
 export interface StudentLedgerInvoiceItem {
   id: string;
   invoiceNumber: string;
@@ -432,6 +498,36 @@ export class FeesService {
 
   getStudentLedger(studentId: string): Observable<StudentLedger> {
     return this.http.get<StudentLedger>(`${this.apiUrl}/student-ledger/${studentId}`);
+  }
+
+  getAllInvoicesLedger(filters: {
+    divisionScope?: string;
+    branchId?: string;
+    classId?: string;
+    sectionId?: string;
+    batchId?: string;
+    status?: string;
+    fromDate?: string;
+    toDate?: string;
+    searchTerm?: string;
+    pageNumber?: number;
+    pageSize?: number;
+  }): Observable<AllInvoicesLedgerResponse> {
+    let params = new HttpParams()
+      .set('pageNumber', (filters.pageNumber ?? 1).toString())
+      .set('pageSize', (filters.pageSize ?? 15).toString());
+
+    if (filters.divisionScope) params = params.set('divisionScope', filters.divisionScope);
+    if (filters.branchId) params = params.set('branchId', filters.branchId);
+    if (filters.classId) params = params.set('classId', filters.classId);
+    if (filters.sectionId) params = params.set('sectionId', filters.sectionId);
+    if (filters.batchId) params = params.set('batchId', filters.batchId);
+    if (filters.status && filters.status !== 'All') params = params.set('status', filters.status);
+    if (filters.fromDate) params = params.set('fromDate', filters.fromDate);
+    if (filters.toDate) params = params.set('toDate', filters.toDate);
+    if (filters.searchTerm) params = params.set('searchTerm', filters.searchTerm);
+
+    return this.http.get<AllInvoicesLedgerResponse>(`${this.apiUrl}/all-invoices-ledger`, { params });
   }
 
   getMyLedger(): Observable<StudentLedger> {

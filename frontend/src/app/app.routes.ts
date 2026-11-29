@@ -142,6 +142,12 @@ export const routes: Routes = [
         loadComponent: () => import('./features/coaching/coaching-fee-vouchers.component').then(m => m.CoachingFeeVouchersComponent)
       },
       {
+        path: 'coaching/all-invoices',
+        canActivate: [adminFeeDeskGuard],
+        data: { divisionMode: 'coaching' },
+        loadComponent: () => import('./features/fees/all-invoices-ledger.component').then(m => m.AllInvoicesLedgerComponent)
+      },
+      {
         path: 'coaching/analytics',
         loadComponent: () => import('./features/coaching/coaching-analytics.component').then(m => m.CoachingAnalyticsComponent)
       },
@@ -308,6 +314,12 @@ export const routes: Routes = [
         path: 'fees',
         canActivate: [adminFeeDeskGuard],
         loadComponent: () => import('./features/fees/fees.component').then(m => m.FeesComponent)
+      },
+      {
+        path: 'fees/all-invoices',
+        canActivate: [adminFeeDeskGuard],
+        data: { divisionMode: 'school' },
+        loadComponent: () => import('./features/fees/all-invoices-ledger.component').then(m => m.AllInvoicesLedgerComponent)
       },
       {
         path: 'fees/fee-card',
