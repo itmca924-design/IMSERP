@@ -167,6 +167,26 @@ export class SmartBellService {
 
     // Get current Indian Standard Time (IST)
     const now = new Date();
+    const istOffsetMs = 5.5 * 3600 * 1000;
+    const istDate = new Date(now.getTime() + istOffsetMs);
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const currentDay = dayNames[istDate.getUTCDay()];
+    const activeDays = (s.assemblyDaysOfWeek || 'Mon,Tue,Wed,Thu,Fri,Sat')
+      .split(',')
+      .map(d => d.trim().toLowerCase());
+
+    if (!activeDays.includes(currentDay.toLowerCase())) {
+      this.currentSlot.set(null);
+      this.nextSlot.set(null);
+      this.remainingSeconds.set(0);
+      this.isAssemblyLive.set(false);
+      this.isAssemblyUpcoming.set(false);
+      this.lastAnnouncedSlotId = null;
+      this.isWarningAnnounced.set(false);
+      this.isBellFired.set(false);
+      return;
+    }
+
     // Convert to IST minutes from midnight
     const istOffset = 5.5 * 60; // IST is UTC + 5:30
     const utcMinutes = now.getUTCHours() * 60 + now.getUTCMinutes() + now.getUTCSeconds() / 60;
