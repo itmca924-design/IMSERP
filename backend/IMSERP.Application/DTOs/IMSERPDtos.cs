@@ -1700,7 +1700,8 @@ public record FeeInvoicePagedItemDto(
     string? CurrentSectionName = null,
     string? BranchName = null,
     string? ParentName = null,
-    DateTime? StudentJoiningDate = null
+    DateTime? StudentJoiningDate = null,
+    DateTime? CreatedAt = null
 );
 
 public record StudentLedgerInvoiceItemDto(

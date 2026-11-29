@@ -118,6 +118,7 @@ export interface FeeInvoicePagedItem {
   invoiceCategory?: string | null;
   parentName?: string | null;
   studentJoiningDate?: string | null;
+  createdAt?: string | null;
 }
 
 export interface StudentLedgerInvoiceItem {

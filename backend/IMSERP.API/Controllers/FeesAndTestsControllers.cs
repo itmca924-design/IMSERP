@@ -203,7 +203,8 @@ public class FeesController : ControllerBase
                     ? (i.Student.IsCoachingStudent && !i.Student.IsSchoolStudent && i.Student.CoachingJoiningDate != null
                         ? i.Student.CoachingJoiningDate
                         : i.Student.JoiningDate)
-                    : (DateTime?)null
+                    : (DateTime?)null,
+                i.CreatedAt
             ))
             .ToListAsync();
 

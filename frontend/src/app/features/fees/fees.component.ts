@@ -505,6 +505,11 @@ export interface UpcomingBillingCycleInfo {
                         DOJ: <span [appIstDatetime]="inv.studentJoiningDate" format="date"></span>
                       </div>
                     }
+                    @if (inv.createdAt) {
+                      <div class="inv-created-meta" matTooltip="Invoice Created Date &amp; Time (IST)">
+                        Invoice Date: <span [appIstDatetime]="inv.createdAt" format="datetime"></span>
+                      </div>
+                    }
                   </div>
                 </td>
               </ng-container>
@@ -2394,36 +2399,11 @@ export interface UpcomingBillingCycleInfo {
     .grid-loader { margin-top: 4px; }
     .table-container {
       padding: 0;
-      overflow: auto;
+      overflow-x: auto;
+      overflow-y: visible;
       width: 100%;
       position: relative;
-      /* Sticky header: table scrolls inside its own viewport so the header row always stays visible */
-      max-height: calc(100vh - 240px);
-      min-height: 320px;
       -webkit-overflow-scrolling: touch;
-      overscroll-behavior: contain;
-      /* Hide inner scrollbar completely (mouse wheel / touchpad / touch scroll still works).
-         NOTE: Chrome 121+ ignores ::-webkit-scrollbar when scrollbar-width is set globally,
-         so scrollbar-width: none is required here. */
-      scrollbar-width: none !important;
-      -ms-overflow-style: none !important;
-      &::-webkit-scrollbar {
-        display: none !important;
-        width: 0 !important;
-        height: 0 !important;
-      }
-    }
-    .table-container thead th.mat-mdc-header-cell {
-      position: sticky !important;
-      top: 0 !important;
-      z-index: 15 !important;
-      box-shadow: inset 0 -2px 0 #cbd5e1, 0 2px 6px -2px rgba(15, 23, 42, 0.12);
-    }
-    @media (max-width: 768px) {
-      .table-container {
-        max-height: calc(100vh - 180px);
-        min-height: 260px;
-      }
     }
     .full-width {
       width: 100%;
@@ -2505,6 +2485,13 @@ export interface UpcomingBillingCycleInfo {
         color: #64748b;
         font-weight: 500;
         margin-top: 2px;
+        white-space: nowrap;
+      }
+      .inv-created-meta {
+        font-size: 0.69rem;
+        color: #64748b;
+        font-weight: 500;
+        margin-top: 1px;
         white-space: nowrap;
       }
     }
