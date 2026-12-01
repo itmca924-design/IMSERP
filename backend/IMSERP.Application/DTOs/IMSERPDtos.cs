@@ -4660,7 +4660,9 @@ public record TenantWhatsAppAutomationDto(
     string? WhatsAppFeeDueVoiceTemplateName = null,
     string WhatsAppFeeDueVoiceTemplateLanguage = "en",
     string? WhatsAppAutoPilotInvoiceTemplateName = null,
-    string WhatsAppAutoPilotInvoiceTemplateLanguage = "en"
+    string WhatsAppAutoPilotInvoiceTemplateLanguage = "en",
+    bool WhatsAppFeeReceiptLinkEnabled = true,
+    bool WhatsAppAutoPilotInvoiceAlertEnabled = true
 );
 
 public record UpdateTenantWhatsAppAutomationDto(
@@ -4686,7 +4688,9 @@ public record UpdateTenantWhatsAppAutomationDto(
     string? WhatsAppFeeDueVoiceTemplateName = null,
     string? WhatsAppFeeDueVoiceTemplateLanguage = "en",
     string? WhatsAppAutoPilotInvoiceTemplateName = null,
-    string? WhatsAppAutoPilotInvoiceTemplateLanguage = "en"
+    string? WhatsAppAutoPilotInvoiceTemplateLanguage = "en",
+    bool WhatsAppFeeReceiptLinkEnabled = true,
+    bool WhatsAppAutoPilotInvoiceAlertEnabled = true
 );
 
 public record RunAutomationJobResultDto(

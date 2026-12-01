@@ -1106,88 +1106,160 @@ import { environment } from '../../../environments/environment';
                                         </mat-form-field>
 
                                         <!-- 1. Fee Due Reminder Template -->
-                                        <mat-form-field appearance="outline">
-                                          <mat-label>Fee Due Reminder Template</mat-label>
-                                          <input matInput formControlName="whatsAppFeeReminderTemplateName" placeholder="e.g. school_fee_due_msg">
-                                          <mat-icon matPrefix>notifications_active</mat-icon>
-                                          <mat-hint>Vars: (due_amount, student, class, month, due_date, school_name)</mat-hint>
-                                        </mat-form-field>
-                                        <mat-form-field appearance="outline">
-                                          <mat-label>Fee Due Template Language</mat-label>
-                                          <input matInput formControlName="whatsAppFeeReminderTemplateLanguage" placeholder="en">
-                                          <mat-icon matPrefix>translate</mat-icon>
-                                          <mat-hint>e.g. en, en_US, hi</mat-hint>
-                                        </mat-form-field>
+                                        <div class="span-2" style="padding:12px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; display:flex; flex-direction:column; gap:10px;">
+                                          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                                            <mat-slide-toggle formControlName="feeDueRemindersEnabled" color="primary">
+                                              <strong>1. Fee Due Reminder Template</strong>
+                                            </mat-slide-toggle>
+                                            <span [style.background]="tenantForm.get('feeDueRemindersEnabled')?.value ? '#dcfce7' : '#fee2e2'" [style.color]="tenantForm.get('feeDueRemindersEnabled')?.value ? '#166534' : '#991b1b'" style="font-size:11px; font-weight:700; padding:2px 10px; border-radius:999px;">
+                                              {{ tenantForm.get('feeDueRemindersEnabled')?.value ? 'ACTIVE' : 'STOPPED' }}
+                                            </span>
+                                          </div>
+                                          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+                                            <mat-form-field appearance="outline">
+                                              <mat-label>Fee Due Reminder Template</mat-label>
+                                              <input matInput formControlName="whatsAppFeeReminderTemplateName" placeholder="e.g. school_fee_due_msg">
+                                              <mat-icon matPrefix>notifications_active</mat-icon>
+                                              <mat-hint>Vars: (due_amount, student, class, month, due_date, school_name)</mat-hint>
+                                            </mat-form-field>
+                                            <mat-form-field appearance="outline">
+                                              <mat-label>Fee Due Template Language</mat-label>
+                                              <input matInput formControlName="whatsAppFeeReminderTemplateLanguage" placeholder="en">
+                                              <mat-icon matPrefix>translate</mat-icon>
+                                              <mat-hint>e.g. en, en_US, hi</mat-hint>
+                                            </mat-form-field>
+                                          </div>
+                                        </div>
 
                                         <!-- 2. Absent Alert Template -->
-                                        <mat-form-field appearance="outline">
-                                          <mat-label>Student Absent Alert Template</mat-label>
-                                          <input matInput formControlName="whatsAppAbsentAlertTemplateName" placeholder="e.g. school_absent_alert_msg">
-                                          <mat-icon matPrefix>person_off</mat-icon>
-                                          <mat-hint>Vars: (student_name, class_section, date, school_name)</mat-hint>
-                                        </mat-form-field>
-                                        <mat-form-field appearance="outline">
-                                          <mat-label>Absent Template Language</mat-label>
-                                          <input matInput formControlName="whatsAppAbsentAlertTemplateLanguage" placeholder="en">
-                                          <mat-icon matPrefix>translate</mat-icon>
-                                          <mat-hint>e.g. en, en_US, hi</mat-hint>
-                                        </mat-form-field>
+                                        <div class="span-2" style="padding:12px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; display:flex; flex-direction:column; gap:10px;">
+                                          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                                            <mat-slide-toggle formControlName="dailyAbsenteeAlertEnabled" color="primary">
+                                              <strong>2. Student Absent Alert Template</strong>
+                                            </mat-slide-toggle>
+                                            <span [style.background]="tenantForm.get('dailyAbsenteeAlertEnabled')?.value ? '#dcfce7' : '#fee2e2'" [style.color]="tenantForm.get('dailyAbsenteeAlertEnabled')?.value ? '#166534' : '#991b1b'" style="font-size:11px; font-weight:700; padding:2px 10px; border-radius:999px;">
+                                              {{ tenantForm.get('dailyAbsenteeAlertEnabled')?.value ? 'ACTIVE' : 'STOPPED' }}
+                                            </span>
+                                          </div>
+                                          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+                                            <mat-form-field appearance="outline">
+                                              <mat-label>Student Absent Alert Template</mat-label>
+                                              <input matInput formControlName="whatsAppAbsentAlertTemplateName" placeholder="e.g. school_absent_alert_msg">
+                                              <mat-icon matPrefix>person_off</mat-icon>
+                                              <mat-hint>Vars: (student_name, class_section, date, school_name)</mat-hint>
+                                            </mat-form-field>
+                                            <mat-form-field appearance="outline">
+                                              <mat-label>Absent Template Language</mat-label>
+                                              <input matInput formControlName="whatsAppAbsentAlertTemplateLanguage" placeholder="en">
+                                              <mat-icon matPrefix>translate</mat-icon>
+                                              <mat-hint>e.g. en, en_US, hi</mat-hint>
+                                            </mat-form-field>
+                                          </div>
+                                        </div>
 
                                         <!-- 3. Fee Receipt Confirmation Template -->
-                                        <mat-form-field appearance="outline">
-                                          <mat-label>Fee Receipt Confirmation Template</mat-label>
-                                          <input matInput formControlName="whatsAppFeeReceiptTemplateName" placeholder="e.g. school_fee_receipt_msg">
-                                          <mat-icon matPrefix>receipt_long</mat-icon>
-                                          <mat-hint>Vars: (paid_amount, student, receipt_no, payment_date, school_name)</mat-hint>
-                                        </mat-form-field>
-                                        <mat-form-field appearance="outline">
-                                          <mat-label>Receipt Template Language</mat-label>
-                                          <input matInput formControlName="whatsAppFeeReceiptTemplateLanguage" placeholder="en">
-                                          <mat-icon matPrefix>translate</mat-icon>
-                                          <mat-hint>e.g. en, en_US, hi</mat-hint>
-                                        </mat-form-field>
+                                        <div class="span-2" style="padding:12px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; display:flex; flex-direction:column; gap:10px;">
+                                          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                                            <mat-slide-toggle formControlName="whatsAppFeeReceiptsEnabled" color="primary">
+                                              <strong>3. Fee Receipt Confirmation Template</strong>
+                                            </mat-slide-toggle>
+                                            <span [style.background]="tenantForm.get('whatsAppFeeReceiptsEnabled')?.value ? '#dcfce7' : '#fee2e2'" [style.color]="tenantForm.get('whatsAppFeeReceiptsEnabled')?.value ? '#166534' : '#991b1b'" style="font-size:11px; font-weight:700; padding:2px 10px; border-radius:999px;">
+                                              {{ tenantForm.get('whatsAppFeeReceiptsEnabled')?.value ? 'ACTIVE' : 'STOPPED' }}
+                                            </span>
+                                          </div>
+                                          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+                                            <mat-form-field appearance="outline">
+                                              <mat-label>Fee Receipt Confirmation Template</mat-label>
+                                              <input matInput formControlName="whatsAppFeeReceiptTemplateName" placeholder="e.g. school_fee_receipt_msg">
+                                              <mat-icon matPrefix>receipt_long</mat-icon>
+                                              <mat-hint>Vars: (paid_amount, student, receipt_no, payment_date, school_name)</mat-hint>
+                                            </mat-form-field>
+                                            <mat-form-field appearance="outline">
+                                              <mat-label>Receipt Template Language</mat-label>
+                                              <input matInput formControlName="whatsAppFeeReceiptTemplateLanguage" placeholder="en">
+                                              <mat-icon matPrefix>translate</mat-icon>
+                                              <mat-hint>e.g. en, en_US, hi</mat-hint>
+                                            </mat-form-field>
+                                          </div>
+                                        </div>
 
                                         <!-- 4. Fee Receipt Link Template (with PDF/Web Link) -->
-                                        <mat-form-field appearance="outline">
-                                          <mat-label>Fee Receipt Link Template (6 Vars)</mat-label>
-                                          <input matInput formControlName="whatsAppFeeReceiptLinkTemplateName" placeholder="e.g. school_fee_receipt_link">
-                                          <mat-icon matPrefix>link</mat-icon>
-                                          <mat-hint>Vars: (paid_amount, student, receipt_no, payment_date, school_name, receipt_link)</mat-hint>
-                                        </mat-form-field>
-                                        <mat-form-field appearance="outline">
-                                          <mat-label>Receipt Link Language</mat-label>
-                                          <input matInput formControlName="whatsAppFeeReceiptLinkTemplateLanguage" placeholder="en">
-                                          <mat-icon matPrefix>translate</mat-icon>
-                                          <mat-hint>e.g. en, en_US, hi</mat-hint>
-                                        </mat-form-field>
+                                        <div class="span-2" style="padding:12px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; display:flex; flex-direction:column; gap:10px;">
+                                          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                                            <mat-slide-toggle formControlName="whatsAppFeeReceiptLinkEnabled" color="primary">
+                                              <strong>4. Fee Receipt Link Template (6 Vars)</strong>
+                                            </mat-slide-toggle>
+                                            <span [style.background]="tenantForm.get('whatsAppFeeReceiptLinkEnabled')?.value ? '#dcfce7' : '#fee2e2'" [style.color]="tenantForm.get('whatsAppFeeReceiptLinkEnabled')?.value ? '#166534' : '#991b1b'" style="font-size:11px; font-weight:700; padding:2px 10px; border-radius:999px;">
+                                              {{ tenantForm.get('whatsAppFeeReceiptLinkEnabled')?.value ? 'ACTIVE' : 'STOPPED' }}
+                                            </span>
+                                          </div>
+                                          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+                                            <mat-form-field appearance="outline">
+                                              <mat-label>Fee Receipt Link Template (6 Vars)</mat-label>
+                                              <input matInput formControlName="whatsAppFeeReceiptLinkTemplateName" placeholder="e.g. school_fee_receipt_link">
+                                              <mat-icon matPrefix>link</mat-icon>
+                                              <mat-hint>Vars: (paid_amount, student, receipt_no, payment_date, school_name, receipt_link)</mat-hint>
+                                            </mat-form-field>
+                                            <mat-form-field appearance="outline">
+                                              <mat-label>Receipt Link Language</mat-label>
+                                              <input matInput formControlName="whatsAppFeeReceiptLinkTemplateLanguage" placeholder="en">
+                                              <mat-icon matPrefix>translate</mat-icon>
+                                              <mat-hint>e.g. en, en_US, hi</mat-hint>
+                                            </mat-form-field>
+                                          </div>
+                                        </div>
 
                                         <!-- 5. Fee Due Voice Link Template (8 Vars) -->
-                                        <mat-form-field appearance="outline">
-                                          <mat-label>Fee Due Voice Link Template (8 Vars)</mat-label>
-                                          <input matInput formControlName="whatsAppFeeDueVoiceTemplateName" placeholder="e.g. school_fee_due_voice_v2">
-                                          <mat-icon matPrefix>record_voice_over</mat-icon>
-                                          <mat-hint>Vars: (due_amount, student, class, month, due_date, school_name, voice_link, contact_phone)</mat-hint>
-                                        </mat-form-field>
-                                        <mat-form-field appearance="outline">
-                                          <mat-label>Due Voice Language</mat-label>
-                                          <input matInput formControlName="whatsAppFeeDueVoiceTemplateLanguage" placeholder="en">
-                                          <mat-icon matPrefix>translate</mat-icon>
-                                          <mat-hint>e.g. en, en_US, hi</mat-hint>
-                                        </mat-form-field>
+                                        <div class="span-2" style="padding:12px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; display:flex; flex-direction:column; gap:10px;">
+                                          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                                            <mat-slide-toggle formControlName="feeDueVoiceNoteEnabled" color="primary">
+                                              <strong>5. Fee Due Voice Link Template (8 Vars)</strong>
+                                            </mat-slide-toggle>
+                                            <span [style.background]="tenantForm.get('feeDueVoiceNoteEnabled')?.value ? '#dcfce7' : '#fee2e2'" [style.color]="tenantForm.get('feeDueVoiceNoteEnabled')?.value ? '#166534' : '#991b1b'" style="font-size:11px; font-weight:700; padding:2px 10px; border-radius:999px;">
+                                              {{ tenantForm.get('feeDueVoiceNoteEnabled')?.value ? 'ACTIVE' : 'STOPPED' }}
+                                            </span>
+                                          </div>
+                                          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+                                            <mat-form-field appearance="outline">
+                                              <mat-label>Fee Due Voice Link Template (8 Vars)</mat-label>
+                                              <input matInput formControlName="whatsAppFeeDueVoiceTemplateName" placeholder="e.g. school_fee_due_voice_v2">
+                                              <mat-icon matPrefix>record_voice_over</mat-icon>
+                                              <mat-hint>Vars: (due_amount, student, class, month, due_date, school_name, voice_link, contact_phone)</mat-hint>
+                                            </mat-form-field>
+                                            <mat-form-field appearance="outline">
+                                              <mat-label>Due Voice Language</mat-label>
+                                              <input matInput formControlName="whatsAppFeeDueVoiceTemplateLanguage" placeholder="en">
+                                              <mat-icon matPrefix>translate</mat-icon>
+                                              <mat-hint>e.g. en, en_US, hi</mat-hint>
+                                            </mat-form-field>
+                                          </div>
+                                        </div>
 
                                         <!-- 6. Monthly Auto-Pilot Invoice Summary Alert (5 Vars -> Sent to Tenant Contact Phone on 25th) -->
-                                        <mat-form-field appearance="outline">
-                                          <mat-label>Auto-Pilot Invoice Alert Template (5 Vars)</mat-label>
-                                          <input matInput formControlName="whatsAppAutoPilotInvoiceTemplateName" placeholder="e.g. monthly_autopilot_invoice_alert">
-                                          <mat-icon matPrefix>auto_awesome</mat-icon>
-                                          <mat-hint>Vars: (school_name, billing_month, invoice_count, total_amount, due_date)</mat-hint>
-                                        </mat-form-field>
-                                        <mat-form-field appearance="outline">
-                                          <mat-label>Auto-Pilot Alert Language</mat-label>
-                                          <input matInput formControlName="whatsAppAutoPilotInvoiceTemplateLanguage" placeholder="en">
-                                          <mat-icon matPrefix>translate</mat-icon>
-                                          <mat-hint>e.g. en, en_US, hi</mat-hint>
-                                        </mat-form-field>
+                                        <div class="span-2" style="padding:12px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; display:flex; flex-direction:column; gap:10px;">
+                                          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                                            <mat-slide-toggle formControlName="whatsAppAutoPilotInvoiceAlertEnabled" color="primary">
+                                              <strong>6. Auto-Pilot Invoice Alert Template (5 Vars)</strong>
+                                            </mat-slide-toggle>
+                                            <span [style.background]="tenantForm.get('whatsAppAutoPilotInvoiceAlertEnabled')?.value ? '#dcfce7' : '#fee2e2'" [style.color]="tenantForm.get('whatsAppAutoPilotInvoiceAlertEnabled')?.value ? '#166534' : '#991b1b'" style="font-size:11px; font-weight:700; padding:2px 10px; border-radius:999px;">
+                                              {{ tenantForm.get('whatsAppAutoPilotInvoiceAlertEnabled')?.value ? 'ACTIVE' : 'STOPPED' }}
+                                            </span>
+                                          </div>
+                                          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+                                            <mat-form-field appearance="outline">
+                                              <mat-label>Auto-Pilot Invoice Alert Template (5 Vars)</mat-label>
+                                              <input matInput formControlName="whatsAppAutoPilotInvoiceTemplateName" placeholder="e.g. monthly_autopilot_invoice_alert">
+                                              <mat-icon matPrefix>auto_awesome</mat-icon>
+                                              <mat-hint>Vars: (school_name, billing_month, invoice_count, total_amount, due_date)</mat-hint>
+                                            </mat-form-field>
+                                            <mat-form-field appearance="outline">
+                                              <mat-label>Auto-Pilot Alert Language</mat-label>
+                                              <input matInput formControlName="whatsAppAutoPilotInvoiceTemplateLanguage" placeholder="en">
+                                              <mat-icon matPrefix>translate</mat-icon>
+                                              <mat-hint>e.g. en, en_US, hi</mat-hint>
+                                            </mat-form-field>
+                                          </div>
+                                        </div>
                                       }
                                     </div>
                                   </div>
@@ -3334,6 +3406,8 @@ export class TenantsComponent implements OnInit {
       whatsAppFeeDueVoiceTemplateLanguage: ['en'],
       whatsAppAutoPilotInvoiceTemplateName: [''],
       whatsAppAutoPilotInvoiceTemplateLanguage: ['en'],
+      whatsAppFeeReceiptLinkEnabled: [true],
+      whatsAppAutoPilotInvoiceAlertEnabled: [true],
       upiId: [''],
       upiMerchantName: [''],
       upiMerchantCode: ['8211'],
@@ -3662,6 +3736,8 @@ export class TenantsComponent implements OnInit {
       whatsAppFeeDueVoiceTemplateLanguage: 'en',
       whatsAppAutoPilotInvoiceTemplateName: '',
       whatsAppAutoPilotInvoiceTemplateLanguage: 'en',
+      whatsAppFeeReceiptLinkEnabled: true,
+      whatsAppAutoPilotInvoiceAlertEnabled: true,
       upiId: tenant.upiId || '',
       upiMerchantName: tenant.upiMerchantName || tenant.name || '',
       upiMerchantCode: tenant.upiMerchantCode || '8211',
@@ -3718,7 +3794,9 @@ export class TenantsComponent implements OnInit {
           whatsAppFeeDueVoiceTemplateName: wa.whatsAppFeeDueVoiceTemplateName || '',
           whatsAppFeeDueVoiceTemplateLanguage: wa.whatsAppFeeDueVoiceTemplateLanguage || 'en',
           whatsAppAutoPilotInvoiceTemplateName: wa.whatsAppAutoPilotInvoiceTemplateName || '',
-          whatsAppAutoPilotInvoiceTemplateLanguage: wa.whatsAppAutoPilotInvoiceTemplateLanguage || 'en'
+          whatsAppAutoPilotInvoiceTemplateLanguage: wa.whatsAppAutoPilotInvoiceTemplateLanguage || 'en',
+          whatsAppFeeReceiptLinkEnabled: wa.whatsAppFeeReceiptLinkEnabled !== false,
+          whatsAppAutoPilotInvoiceAlertEnabled: wa.whatsAppAutoPilotInvoiceAlertEnabled !== false
         });
       },
       error: () => {}
@@ -4172,7 +4250,9 @@ export class TenantsComponent implements OnInit {
             whatsAppFeeDueVoiceTemplateName: val.whatsAppFeeDueVoiceTemplateName?.trim() || null,
             whatsAppFeeDueVoiceTemplateLanguage: val.whatsAppFeeDueVoiceTemplateLanguage?.trim() || 'en',
             whatsAppAutoPilotInvoiceTemplateName: val.whatsAppAutoPilotInvoiceTemplateName?.trim() || null,
-            whatsAppAutoPilotInvoiceTemplateLanguage: val.whatsAppAutoPilotInvoiceTemplateLanguage?.trim() || 'en'
+            whatsAppAutoPilotInvoiceTemplateLanguage: val.whatsAppAutoPilotInvoiceTemplateLanguage?.trim() || 'en',
+            whatsAppFeeReceiptLinkEnabled: val.whatsAppFeeReceiptLinkEnabled !== false,
+            whatsAppAutoPilotInvoiceAlertEnabled: val.whatsAppAutoPilotInvoiceAlertEnabled !== false
           }).subscribe({ error: () => {} });
           this.formSaving = false;
           // Optimistically update tenant card in list

@@ -1101,7 +1101,9 @@ public class TenantsController : ControllerBase
             WhatsAppFeeDueVoiceTemplateName: settings?.WhatsAppFeeDueVoiceTemplateName,
             WhatsAppFeeDueVoiceTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppFeeDueVoiceTemplateLanguage) ? settings.WhatsAppFeeDueVoiceTemplateLanguage : "en",
             WhatsAppAutoPilotInvoiceTemplateName: settings?.WhatsAppAutoPilotInvoiceTemplateName,
-            WhatsAppAutoPilotInvoiceTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppAutoPilotInvoiceTemplateLanguage) ? settings.WhatsAppAutoPilotInvoiceTemplateLanguage : "en"
+            WhatsAppAutoPilotInvoiceTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppAutoPilotInvoiceTemplateLanguage) ? settings.WhatsAppAutoPilotInvoiceTemplateLanguage : "en",
+            WhatsAppFeeReceiptLinkEnabled: settings?.WhatsAppFeeReceiptLinkEnabled ?? true,
+            WhatsAppAutoPilotInvoiceAlertEnabled: settings?.WhatsAppAutoPilotInvoiceAlertEnabled ?? true
         ));
     }
 
@@ -1163,6 +1165,8 @@ public class TenantsController : ControllerBase
         settings.WhatsAppFeeDueVoiceTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppFeeDueVoiceTemplateLanguage) ? "en" : dto.WhatsAppFeeDueVoiceTemplateLanguage.Trim();
         settings.WhatsAppAutoPilotInvoiceTemplateName = string.IsNullOrWhiteSpace(dto.WhatsAppAutoPilotInvoiceTemplateName) ? null : dto.WhatsAppAutoPilotInvoiceTemplateName.Trim();
         settings.WhatsAppAutoPilotInvoiceTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppAutoPilotInvoiceTemplateLanguage) ? "en" : dto.WhatsAppAutoPilotInvoiceTemplateLanguage.Trim();
+        settings.WhatsAppFeeReceiptLinkEnabled = dto.WhatsAppFeeReceiptLinkEnabled;
+        settings.WhatsAppAutoPilotInvoiceAlertEnabled = dto.WhatsAppAutoPilotInvoiceAlertEnabled;
         settings.UpdatedAt = DateTime.UtcNow;
 
         await _dbContext.SaveChangesAsync();
@@ -1197,7 +1201,9 @@ public class TenantsController : ControllerBase
             WhatsAppFeeDueVoiceTemplateName: settings.WhatsAppFeeDueVoiceTemplateName,
             WhatsAppFeeDueVoiceTemplateLanguage: settings.WhatsAppFeeDueVoiceTemplateLanguage ?? "en",
             WhatsAppAutoPilotInvoiceTemplateName: settings.WhatsAppAutoPilotInvoiceTemplateName,
-            WhatsAppAutoPilotInvoiceTemplateLanguage: settings.WhatsAppAutoPilotInvoiceTemplateLanguage ?? "en"
+            WhatsAppAutoPilotInvoiceTemplateLanguage: settings.WhatsAppAutoPilotInvoiceTemplateLanguage ?? "en",
+            WhatsAppFeeReceiptLinkEnabled: settings.WhatsAppFeeReceiptLinkEnabled,
+            WhatsAppAutoPilotInvoiceAlertEnabled: settings.WhatsAppAutoPilotInvoiceAlertEnabled
         ));
     }
 }

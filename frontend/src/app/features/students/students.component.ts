@@ -4339,7 +4339,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
   sortDescending = true;
 
   selectedStreamFilter = 'all'; // 'all', 'school', 'coaching', 'hostel', 'dayscholar'
-  selectedStatusFilter = 'all'; // 'all', 'active', 'left'
+  selectedStatusFilter = 'active'; // 'all', 'active', 'left'
   selectedBatchFilter = '';
   selectedClassFilter = '';
   selectedSectionFilter = '';

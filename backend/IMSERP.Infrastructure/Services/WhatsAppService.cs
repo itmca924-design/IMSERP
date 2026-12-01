@@ -43,8 +43,12 @@ public class WhatsAppService : IWhatsAppService
             .OrderByDescending(s => s.UpdatedAt)
             .FirstOrDefaultAsync();
 
+        if (settings != null && !settings.WhatsAppFeeReceiptsEnabled) return false;
         var istNow = DateTime.UtcNow.AddHours(5).AddMinutes(30);
-        var useLinkTemplate = !string.IsNullOrWhiteSpace(settings?.WhatsAppFeeReceiptLinkTemplateName) && !string.IsNullOrWhiteSpace(receiptUrl);
+
+        var useLinkTemplate = (settings?.WhatsAppFeeReceiptLinkEnabled ?? true) &&
+                              !string.IsNullOrWhiteSpace(settings?.WhatsAppFeeReceiptLinkTemplateName) &&
+                              !string.IsNullOrWhiteSpace(receiptUrl);
 
         var templateName = useLinkTemplate
             ? settings!.WhatsAppFeeReceiptLinkTemplateName
@@ -125,6 +129,8 @@ public class WhatsAppService : IWhatsAppService
             .OrderByDescending(s => s.UpdatedAt)
             .FirstOrDefaultAsync();
 
+        if (settings != null && !settings.FeeDueRemindersEnabled) return false;
+
         // Template school_fee_due_msg variables: [due_amount, student_name, class_section, fee_month, due_date, school_name]
         var templateParams = new[]
         {
@@ -164,6 +170,8 @@ public class WhatsAppService : IWhatsAppService
             .Where(s => s.TenantId == tenantId)
             .OrderByDescending(s => s.UpdatedAt)
             .FirstOrDefaultAsync();
+
+        if (settings != null && !settings.WhatsAppAutoPilotInvoiceAlertEnabled) return false;
 
         var instName = !string.IsNullOrWhiteSpace(instituteName) ? instituteName.Trim() : "Institute";
         var countStr = generatedCount.ToString();
@@ -255,6 +263,8 @@ public class WhatsAppService : IWhatsAppService
             .OrderByDescending(s => s.UpdatedAt)
             .FirstOrDefaultAsync();
 
+        if (settings != null && !settings.FeeDueRemindersEnabled) return false;
+
         var normalizedPhone = NormalizePhone(recipientPhone);
         string deliveryStatus = "Delivered (Gateway Logged)";
 
@@ -266,6 +276,7 @@ public class WhatsAppService : IWhatsAppService
             bool metaSent;
             bool usedVoiceLinkTemplate = false;
             var useVoiceTemplate = includeVoiceNote &&
+                                   settings.FeeDueVoiceNoteEnabled &&
                                    !string.IsNullOrWhiteSpace(settings.WhatsAppFeeDueVoiceTemplateName) &&
                                    targetId.HasValue &&
                                    !string.IsNullOrWhiteSpace(tenantMeta.Website);
@@ -561,6 +572,8 @@ public class WhatsAppService : IWhatsAppService
             .Where(s => s.TenantId == tenantId)
             .OrderByDescending(s => s.UpdatedAt)
             .FirstOrDefaultAsync();
+
+        if (settings != null && !settings.DailyAbsenteeAlertEnabled) return false;
 
         // Template school_absent_alert_msg variables: [student_name, class_section, date, school_name]
         var templateParams = new[]
