@@ -61,21 +61,58 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
 
     <!-- Smart Control Deck -->
     <div class="smart-control-deck">
-      <!-- Date Presets & Picker -->
-      <div class="control-unit date-unit">
-        <div class="unit-icon-badge">
-          <mat-icon>event</mat-icon>
-        </div>
-        <div class="unit-details">
-          <span class="unit-label">Transaction Date</span>
-          <div class="date-display-row" (click)="dayPicker.open()">
-            <span class="date-text">{{ selectedDate | date:'fullDate' }}</span>
-            <input matInput [matDatepicker]="dayPicker" formControlName="date" class="hidden-picker-input">
-            <mat-datepicker-toggle [for]="dayPicker" class="inline-picker-toggle"></mat-datepicker-toggle>
-            <mat-datepicker #dayPicker></mat-datepicker>
+      <!-- Date Mode Switcher -->
+      <div class="date-mode-toggle">
+        <button type="button" class="dm-btn" [class.active]="dateMode === 'single'" (click)="setDateMode('single')">Single Day</button>
+        <button type="button" class="dm-btn" [class.active]="dateMode === 'range'" (click)="setDateMode('range')">Date Range</button>
+      </div>
+
+      <!-- Date Pickers -->
+      @if (dateMode === 'single') {
+        <div class="control-unit date-unit">
+          <div class="unit-icon-badge">
+            <mat-icon>event</mat-icon>
+          </div>
+          <div class="unit-details">
+            <span class="unit-label">Transaction Date</span>
+            <div class="date-display-row" (click)="dayPicker.open()">
+              <span class="date-text">{{ selectedDate | date:'mediumDate' }}</span>
+              <input matInput [matDatepicker]="dayPicker" formControlName="date" class="hidden-picker-input">
+              <mat-datepicker-toggle [for]="dayPicker" class="inline-picker-toggle"></mat-datepicker-toggle>
+              <mat-datepicker #dayPicker></mat-datepicker>
+            </div>
           </div>
         </div>
-      </div>
+      } @else {
+        <div class="control-unit date-unit">
+          <div class="unit-icon-badge">
+            <mat-icon>date_range</mat-icon>
+          </div>
+          <div class="unit-details">
+            <span class="unit-label">From Date</span>
+            <div class="date-display-row" (click)="fromPicker.open()">
+              <span class="date-text">{{ selectedFromDate | date:'mediumDate' }}</span>
+              <input matInput [matDatepicker]="fromPicker" formControlName="fromDate" class="hidden-picker-input">
+              <mat-datepicker-toggle [for]="fromPicker" class="inline-picker-toggle"></mat-datepicker-toggle>
+              <mat-datepicker #fromPicker></mat-datepicker>
+            </div>
+          </div>
+        </div>
+        <div class="control-unit date-unit">
+          <div class="unit-icon-badge">
+            <mat-icon>event_available</mat-icon>
+          </div>
+          <div class="unit-details">
+            <span class="unit-label">To Date</span>
+            <div class="date-display-row" (click)="toPicker.open()">
+              <span class="date-text">{{ selectedToDate | date:'mediumDate' }}</span>
+              <input matInput [matDatepicker]="toPicker" formControlName="toDate" class="hidden-picker-input">
+              <mat-datepicker-toggle [for]="toPicker" class="inline-picker-toggle"></mat-datepicker-toggle>
+              <mat-datepicker #toPicker></mat-datepicker>
+            </div>
+          </div>
+        </div>
+      }
 
       @if (branches.length > 0) {
         <div class="unit-separator"></div>
@@ -104,22 +141,23 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
         </div>
       }
 
-      <div class="unit-separator"></div>
-
-      <!-- Academic Division Scope Filter -->
-      <div class="control-unit division-unit">
-        <div class="unit-icon-badge">
-          <mat-icon>hub</mat-icon>
+      <!-- Academic Division Scope Filter (Dynamic Module-Based) -->
+      @if (authService.hasSchoolModule() && authService.hasCoachingModule()) {
+        <div class="unit-separator"></div>
+        <div class="control-unit division-unit">
+          <div class="unit-icon-badge">
+            <mat-icon>hub</mat-icon>
+          </div>
+          <div class="unit-details">
+            <span class="unit-label">Division Scope</span>
+            <mat-select formControlName="academicScope" class="unit-select division-select">
+              <mat-option value="All">All Divisions (Hybrid Consolidated)</mat-option>
+              <mat-option value="School">School Operations Only</mat-option>
+              <mat-option value="Coaching">Coaching / Prep Division Only</mat-option>
+            </mat-select>
+          </div>
         </div>
-        <div class="unit-details">
-          <span class="unit-label">Division Scope</span>
-          <mat-select formControlName="academicScope" class="unit-select division-select">
-            <mat-option value="All">All Divisions (Hybrid Consolidated)</mat-option>
-            <mat-option value="School">School Operations Only</mat-option>
-            <mat-option value="Coaching">Coaching / Prep Division Only</mat-option>
-          </mat-select>
-        </div>
-      </div>
+      }
 
       <div class="unit-separator"></div>
 
@@ -143,8 +181,8 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
     </div>
   </div>
 
-  <!-- Loading Bar -->
-  @if (loading) {
+  <!-- Single Global Loading Bar (only when initial report not yet loaded) -->
+  @if (loading && !report) {
     <mat-progress-bar mode="indeterminate" class="global-progress no-print"></mat-progress-bar>
   }
 
@@ -164,11 +202,23 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
       @for (p of quickDatePresets; track p.id) {
         <button
           class="preset-pill"
-          [class.active]="isPresetDateActive(p.date)"
+          [class.active]="dateMode === 'single' && isPresetDateActive(p.date)"
           (click)="setPresetDate(p.date)" matButton="filled">
           {{ p.label }}
         </button>
       }
+      <button
+        class="preset-pill"
+        [class.active]="dateMode === 'range' && activeRangePreset === 'last7'"
+        (click)="setRangePreset('last7')" matButton="filled">
+        Last 7 Days
+      </button>
+      <button
+        class="preset-pill"
+        [class.active]="dateMode === 'range' && activeRangePreset === 'month'"
+        (click)="setRangePreset('month')" matButton="filled">
+        This Month
+      </button>
     </div>
 
     <div class="type-filter-group">
@@ -210,7 +260,7 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
         <div class="kpi-body">
           <span class="kpi-title">Opening Balance (प्रारंभिक शेष)</span>
           <span class="kpi-value">₹{{ report.openingBalance | number:'1.2-2' }}</span>
-          <span class="kpi-sub">Liquid Cash &amp; Bank float at day start</span>
+          <span class="kpi-sub">Liquid Cash &amp; Bank float at period start</span>
         </div>
       </div>
       <!-- Total Inflow (Receipts) Card -->
@@ -219,7 +269,7 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
           <mat-icon>arrow_downward</mat-icon>
         </div>
         <div class="kpi-body">
-          <span class="kpi-title">Total Receipts (कुल आवक / जमा)</span>
+          <span class="kpi-title">Total Receipts ({{ report.receiptCount }} रसीदें)</span>
           <span class="kpi-value text-green">+₹{{ report.totalInflow | number:'1.2-2' }}</span>
           <div class="kpi-split">
             <span class="split-tag">Cash: ₹{{ report.cashInflow | number:'1.2-2' }}</span>
@@ -233,7 +283,7 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
           <mat-icon>arrow_upward</mat-icon>
         </div>
         <div class="kpi-body">
-          <span class="kpi-title">Total Payments (कुल भुगतान / निकासी)</span>
+          <span class="kpi-title">Total Payments ({{ report.paymentCount }} वाउचर)</span>
           <span class="kpi-value text-rose">-₹{{ report.totalOutflow | number:'1.2-2' }}</span>
           <div class="kpi-split">
             <span class="split-tag">Cash: ₹{{ report.cashOutflow | number:'1.2-2' }}</span>
@@ -247,20 +297,36 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
           <mat-icon>savings</mat-icon>
         </div>
         <div class="kpi-body">
-          <span class="kpi-title">Closing Day Balance (अंतिम रोकड़)</span>
+          <span class="kpi-title">Closing Balance (अंतिम रोकड़)</span>
           <span class="kpi-value text-blue">₹{{ report.closingBalance | number:'1.2-2' }}</span>
           <div class="kpi-split">
             <span class="net-tag" [class.surplus]="report.netDailyChange >= 0" [class.deficit]="report.netDailyChange < 0">
-              Net Change: {{ report.netDailyChange >= 0 ? '+' : '' }}₹{{ report.netDailyChange | number:'1.2-2' }}
+              Net Cash: ₹{{ (report.cashInflow - report.cashOutflow) | number:'1.2-2' }}
             </span>
           </div>
         </div>
       </div>
     </div>
+
+    <!-- View Mode Tabs: Register | Day-Wise Receipt Summary | Voucher & Cash Milaan -->
+    <div class="view-tabs-bar no-print">
+      <button type="button" class="view-tab-btn" [class.active]="activeTab === 'register'" (click)="activeTab = 'register'">
+        <mat-icon>view_list</mat-icon>
+        <span>Chronological Register ({{ report.totalCount !== undefined ? report.totalCount : filteredTransactions.length }})</span>
+      </button>
+      <button type="button" class="view-tab-btn" [class.active]="activeTab === 'daily'" (click)="activeTab = 'daily'">
+        <mat-icon>calendar_view_day</mat-icon>
+        <span>Day-Wise Receipt Summary ({{ report.dailySummaries?.length || 0 }})</span>
+      </button>
+      <button type="button" class="view-tab-btn" [class.active]="activeTab === 'milaan'" (click)="activeTab = 'milaan'">
+        <mat-icon>fact_check</mat-icon>
+        <span>Voucher &amp; Cash Milaan ({{ report.operatorSummaries?.length || 0 }})</span>
+      </button>
+    </div>
   }
 
   <!-- Day Book Register Table Card -->
-  @if (report) {
+  @if (report && activeTab === 'register') {
     <div class="content-card no-print">
       <div class="card-header-row">
         <div class="card-title-wrap">
@@ -273,12 +339,8 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
           <span class="legend-item"><span class="legend-bullet payment"></span> Payment (Debit / Outflow)</span>
         </div>
       </div>
-      <!-- Table Top Progress Loader -->
-      @if (loading) {
-        <mat-progress-bar mode="indeterminate" class="table-progress-bar"></mat-progress-bar>
-      }
       <div class="table-container-relative">
-        <!-- Loading Overlay -->
+        <!-- Single Loading Overlay -->
         @if (loading) {
           <div class="grid-loading-overlay">
             <div class="loader-content">
@@ -431,6 +493,183 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
         }
       </div>
       <!-- Empty State -->
+    </div>
+  }
+
+  <!-- TAB 2: Day-Wise Receipt Summary (Per-Day Receipt Count & Amount) -->
+  @if (report && activeTab === 'daily') {
+    <div class="content-card no-print">
+      <div class="card-header-row">
+        <div class="card-title-wrap">
+          <mat-icon class="title-icon">calendar_view_day</mat-icon>
+          <span class="card-title">Day-Wise Receipt &amp; Voucher Summary (तारीख-वार रसीद और राशि)</span>
+          <span class="count-badge">{{ report.dailySummaries?.length || 0 }} Days</span>
+        </div>
+        <span class="summary-hint">Click any date row to view its detailed vouchers</span>
+      </div>
+
+      @if ((report.dailySummaries?.length || 0) > 0) {
+        <div class="table-responsive">
+          <table class="daybook-table daily-summary-table">
+            <thead>
+              <tr>
+                <th>Date (IST)</th>
+                <th class="text-center">Receipts Cut</th>
+                <th class="text-center">Payment Vouchers</th>
+                <th class="text-right">Cash Inflow (₹)</th>
+                <th class="text-right">Bank / UPI Inflow (₹)</th>
+                <th class="text-right">Total Receipts (₹)</th>
+                <th class="text-right">Total Payments (₹)</th>
+                <th class="text-right">Net Cash (₹)</th>
+                <th class="text-right">Net Total (₹)</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (d of report.dailySummaries || []; track d.date) {
+                <tr class="tx-row clickable-row" (click)="jumpToDay(d.date)" matTooltip="Click to inspect this day's register">
+                  <td><strong>{{ d.date | date:'dd MMM yyyy (EEE)' }}</strong></td>
+                  <td class="text-center"><span class="badge-pill badge-receipt">{{ d.receiptCount }}</span></td>
+                  <td class="text-center"><span class="badge-pill badge-payment">{{ d.paymentCount }}</span></td>
+                  <td class="text-right">₹{{ d.cashInflow | number:'1.2-2' }}</td>
+                  <td class="text-right">₹{{ d.bankInflow | number:'1.2-2' }}</td>
+                  <td class="text-right text-green"><strong>+₹{{ d.totalInflow | number:'1.2-2' }}</strong></td>
+                  <td class="text-right text-rose">-₹{{ d.totalOutflow | number:'1.2-2' }}</td>
+                  <td class="text-right"><strong>₹{{ d.netCash | number:'1.2-2' }}</strong></td>
+                  <td class="text-right text-blue"><strong>₹{{ d.netTotal | number:'1.2-2' }}</strong></td>
+                </tr>
+              }
+            </tbody>
+            <tfoot>
+              <tr class="summary-grand-row">
+                <td><strong>PERIOD TOTAL</strong></td>
+                <td class="text-center"><strong>{{ report.receiptCount }}</strong></td>
+                <td class="text-center"><strong>{{ report.paymentCount }}</strong></td>
+                <td class="text-right"><strong>₹{{ report.cashInflow | number:'1.2-2' }}</strong></td>
+                <td class="text-right"><strong>₹{{ report.bankInflow | number:'1.2-2' }}</strong></td>
+                <td class="text-right text-green"><strong>+₹{{ report.totalInflow | number:'1.2-2' }}</strong></td>
+                <td class="text-right text-rose"><strong>-₹{{ report.totalOutflow | number:'1.2-2' }}</strong></td>
+                <td class="text-right"><strong>₹{{ (report.cashInflow - report.cashOutflow) | number:'1.2-2' }}</strong></td>
+                <td class="text-right text-blue"><strong>₹{{ report.netDailyChange | number:'1.2-2' }}</strong></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      } @else {
+        <div class="empty-state">
+          <div class="empty-icon-circle"><mat-icon>calendar_today</mat-icon></div>
+          <h3>No Daily Summary Available</h3>
+          <p>No receipts or vouchers were found for the selected date range.</p>
+        </div>
+      }
+    </div>
+  }
+
+  <!-- TAB 3: Voucher & Cash Milaan (Operator Handover + Physical Cash Denomination Counter) -->
+  @if (report && activeTab === 'milaan') {
+    <div class="milaan-grid no-print">
+      <!-- Operator / Cashier-Wise Voucher Milaan -->
+      <div class="content-card">
+        <div class="card-header-row">
+          <div class="card-title-wrap">
+            <mat-icon class="title-icon">badge</mat-icon>
+            <span class="card-title">Staff / Operator Voucher Milaan</span>
+            <span class="count-badge">{{ report.operatorSummaries?.length || 0 }} Counters</span>
+          </div>
+        </div>
+        @if ((report.operatorSummaries?.length || 0) > 0) {
+          <div class="table-responsive">
+            <table class="daybook-table">
+              <thead>
+                <tr>
+                  <th>Operator / Counter</th>
+                  <th class="text-center">Receipts</th>
+                  <th class="text-center">Payments</th>
+                  <th class="text-right">Cash In (₹)</th>
+                  <th class="text-right">Bank/UPI (₹)</th>
+                  <th class="text-right">Cash Out (₹)</th>
+                  <th class="text-right">Net Cash Handover (₹)</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (op of report.operatorSummaries || []; track op.operatorName) {
+                  <tr class="tx-row">
+                    <td><strong>{{ op.operatorName }}</strong></td>
+                    <td class="text-center"><span class="badge-pill badge-receipt">{{ op.receiptCount }}</span></td>
+                    <td class="text-center"><span class="badge-pill badge-payment">{{ op.paymentCount }}</span></td>
+                    <td class="text-right">₹{{ op.cashInflow | number:'1.2-2' }}</td>
+                    <td class="text-right">₹{{ op.bankInflow | number:'1.2-2' }}</td>
+                    <td class="text-right text-rose">-₹{{ op.cashOutflow | number:'1.2-2' }}</td>
+                    <td class="text-right text-blue"><strong>₹{{ op.netCashHandover | number:'1.2-2' }}</strong></td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        } @else {
+          <div class="empty-state">
+            <div class="empty-icon-circle"><mat-icon>person_search</mat-icon></div>
+            <h3>No Operator Activity</h3>
+            <p>No receipts or payment vouchers recorded in this period.</p>
+          </div>
+        }
+      </div>
+
+      <!-- Physical Cash Denomination Counter (गल्ला मिलान कैलकुलेटर) -->
+      <div class="content-card cash-counter-card" [formGroup]="denominationForm">
+        <div class="card-header-row">
+          <div class="card-title-wrap">
+            <mat-icon class="title-icon">calculate</mat-icon>
+            <span class="card-title">Physical Cash Milaan (गल्ला मिलान)</span>
+          </div>
+          <button type="button" mat-stroked-button (click)="resetDenominationCounter()">
+            <mat-icon>restart_alt</mat-icon> Reset
+          </button>
+        </div>
+
+        <div class="denomination-body">
+          <div class="denom-rows">
+            @for (d of denominations; track d.control) {
+              <div class="denom-row">
+                <span class="denom-label">{{ d.label }}</span>
+                <span class="denom-x">&times;</span>
+                <input type="number" min="0" [formControlName]="d.control" class="denom-input" placeholder="0">
+                <span class="denom-eq">=</span>
+                <span class="denom-subtotal">₹{{ getDenomSubtotal(d.control, d.value) | number:'1.0-0' }}</span>
+              </div>
+            }
+            <div class="denom-row">
+              <span class="denom-label">Coins / Loose (₹)</span>
+              <span class="denom-x">+</span>
+              <input type="number" min="0" formControlName="coins" class="denom-input" placeholder="0">
+              <span class="denom-eq">=</span>
+              <span class="denom-subtotal">₹{{ (denominationForm.controls.coins.value || 0) | number:'1.0-0' }}</span>
+            </div>
+          </div>
+
+          <div class="milaan-reconcile-box">
+            <div class="reconcile-line">
+              <span>System Net Cash (Cash In - Cash Out):</span>
+              <strong>₹{{ systemNetCash | number:'1.2-2' }}</strong>
+            </div>
+            <div class="reconcile-line">
+              <span>Physical Cash Counted (गल्ला कुल):</span>
+              <strong>₹{{ physicalCashTotal | number:'1.2-2' }}</strong>
+            </div>
+            <div class="reconcile-status" [class.matched]="cashVariance === 0" [class.mismatch]="cashVariance !== 0">
+              @if (cashVariance === 0) {
+                <mat-icon>verified</mat-icon>
+                <span>Cash Matched Perfectly (मिलान 100% सही है)</span>
+              } @else if (cashVariance > 0) {
+                <mat-icon>trending_up</mat-icon>
+                <span>Excess Cash: +₹{{ cashVariance | number:'1.2-2' }}</span>
+              } @else {
+                <mat-icon>warning_amber</mat-icon>
+                <span>Short Cash: -₹{{ (-cashVariance) | number:'1.2-2' }}</span>
+              }
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   }
 
@@ -1596,12 +1835,209 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
         }
       }
     }
+
+    /* Date Mode Toggle & View Tabs */
+    .date-mode-toggle {
+      display: inline-flex;
+      background: #e2e8f0;
+      padding: 3px;
+      border-radius: 9px;
+      gap: 2px;
+
+      .dm-btn {
+        border: none;
+        background: transparent;
+        padding: 6px 12px;
+        border-radius: 7px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: #475569;
+        cursor: pointer;
+        transition: all 0.15s ease;
+
+        &.active {
+          background: #ffffff;
+          color: #1e40af;
+          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+        }
+      }
+    }
+
+    .view-tabs-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      background: #ffffff;
+      padding: 8px;
+      border-radius: 12px;
+      border: 1px solid #e2e8f0;
+
+      .view-tab-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 9px 16px;
+        border-radius: 9px;
+        border: 1px solid transparent;
+        background: #f8fafc;
+        color: #475569;
+        font-size: 0.85rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.15s ease;
+
+        mat-icon {
+          font-size: 18px;
+          width: 18px;
+          height: 18px;
+        }
+
+        &:hover {
+          background: #eff6ff;
+          color: #1d4ed8;
+        }
+
+        &.active {
+          background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+          color: #ffffff;
+          box-shadow: 0 2px 6px rgba(37, 99, 235, 0.28);
+        }
+      }
+    }
+
+    .summary-hint {
+      font-size: 0.78rem;
+      color: #64748b;
+    }
+
+    .clickable-row {
+      cursor: pointer;
+      &:hover {
+        background: #eff6ff !important;
+      }
+    }
+
+    .summary-grand-row td {
+      background: #f1f5f9;
+      border-top: 2px solid #cbd5e1;
+      padding: 12px 14px;
+      font-size: 0.88rem;
+    }
+
+    .milaan-grid {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 20px;
+      align-items: start;
+
+      @media (max-width: 1024px) {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .denomination-body {
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .denom-rows {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .denom-row {
+      display: grid;
+      grid-template-columns: 1fr auto 88px auto 95px;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+
+      .denom-label {
+        font-weight: 600;
+        color: #1e293b;
+        font-size: 0.86rem;
+      }
+
+      .denom-x, .denom-eq {
+        color: #64748b;
+        font-weight: 600;
+      }
+
+      .denom-input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 5px 8px;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        text-align: right;
+        font-weight: 600;
+        font-size: 0.86rem;
+        background: #ffffff;
+      }
+
+      .denom-subtotal {
+        text-align: right;
+        font-weight: 700;
+        color: #0f172a;
+        font-size: 0.86rem;
+      }
+    }
+
+    .milaan-reconcile-box {
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+
+      .reconcile-line {
+        display: flex;
+        justify-content: space-between;
+        font-size: 0.86rem;
+        color: #334155;
+      }
+
+      .reconcile-status {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 9px 12px;
+        border-radius: 8px;
+        font-weight: 700;
+        font-size: 0.86rem;
+        margin-top: 4px;
+
+        &.matched {
+          background: #dcfce7;
+          color: #166534;
+          border: 1px solid #86efac;
+        }
+
+        &.mismatch {
+          background: #fef3c7;
+          color: #92400e;
+          border: 1px solid #fcd34d;
+        }
+      }
+    }
   `]
 })
 export class DayBookComponent implements OnInit, OnDestroy {
   loading = false;
   error: string | null = null;
   report: DayBookReportDto | null = null;
+
+  dateMode: 'single' | 'range' = 'single';
+  activeRangePreset: 'last7' | 'month' | null = null;
+  activeTab: 'register' | 'daily' | 'milaan' = 'register';
 
   // Server-side pagination & sorting state
   pageIndex = 0;
@@ -1615,11 +2051,36 @@ export class DayBookComponent implements OnInit, OnDestroy {
 
   filterForm = new FormGroup({
     date: new FormControl<Date>(new Date(), { nonNullable: true }),
+    fromDate: new FormControl<Date>(new Date(), { nonNullable: true }),
+    toDate: new FormControl<Date>(new Date(), { nonNullable: true }),
     branchId: new FormControl<string | null>(null),
     academicScope: new FormControl<string>('All', { nonNullable: true }),
     voucherType: new FormControl<string>('All', { nonNullable: true }),
     paymentMode: new FormControl<string>('All', { nonNullable: true }),
     searchTerm: new FormControl<string>('', { nonNullable: true })
+  });
+
+  readonly denominations: { control: 'n2000' | 'n500' | 'n200' | 'n100' | 'n50' | 'n20' | 'n10' | 'n5'; label: string; value: number }[] = [
+    { control: 'n2000', label: '₹2,000 Notes', value: 2000 },
+    { control: 'n500', label: '₹500 Notes', value: 500 },
+    { control: 'n200', label: '₹200 Notes', value: 200 },
+    { control: 'n100', label: '₹100 Notes', value: 100 },
+    { control: 'n50', label: '₹50 Notes', value: 50 },
+    { control: 'n20', label: '₹20 Notes', value: 20 },
+    { control: 'n10', label: '₹10 Notes', value: 10 },
+    { control: 'n5', label: '₹5 Notes', value: 5 }
+  ];
+
+  denominationForm = new FormGroup({
+    n2000: new FormControl<number>(0, { nonNullable: true }),
+    n500: new FormControl<number>(0, { nonNullable: true }),
+    n200: new FormControl<number>(0, { nonNullable: true }),
+    n100: new FormControl<number>(0, { nonNullable: true }),
+    n50: new FormControl<number>(0, { nonNullable: true }),
+    n20: new FormControl<number>(0, { nonNullable: true }),
+    n10: new FormControl<number>(0, { nonNullable: true }),
+    n5: new FormControl<number>(0, { nonNullable: true }),
+    coins: new FormControl<number>(0, { nonNullable: true })
   });
 
   branches: BranchDto[] = [];
@@ -1633,6 +2094,14 @@ export class DayBookComponent implements OnInit, OnDestroy {
 
   get selectedDate(): Date {
     return this.filterForm.controls.date.value;
+  }
+
+  get selectedFromDate(): Date {
+    return this.filterForm.controls.fromDate.value;
+  }
+
+  get selectedToDate(): Date {
+    return this.filterForm.controls.toDate.value;
   }
 
   get selectedBranchId(): string | null {
@@ -1655,18 +2124,74 @@ export class DayBookComponent implements OnInit, OnDestroy {
     return this.filterForm.controls.searchTerm.value;
   }
 
+  get systemNetCash(): number {
+    if (!this.report) return 0;
+    return Number((this.report.cashInflow - this.report.cashOutflow).toFixed(2));
+  }
+
+  get physicalCashTotal(): number {
+    const v = this.denominationForm.getRawValue();
+    const sum =
+      (Number(v.n2000) || 0) * 2000 +
+      (Number(v.n500) || 0) * 500 +
+      (Number(v.n200) || 0) * 200 +
+      (Number(v.n100) || 0) * 100 +
+      (Number(v.n50) || 0) * 50 +
+      (Number(v.n20) || 0) * 20 +
+      (Number(v.n10) || 0) * 10 +
+      (Number(v.n5) || 0) * 5 +
+      (Number(v.coins) || 0);
+    return Number(sum.toFixed(2));
+  }
+
+  get cashVariance(): number {
+    return Number((this.physicalCashTotal - this.systemNetCash).toFixed(2));
+  }
+
+  getDenomSubtotal(control: 'n2000' | 'n500' | 'n200' | 'n100' | 'n50' | 'n20' | 'n10' | 'n5', value: number): number {
+    const qty = Number(this.denominationForm.controls[control].value) || 0;
+    return Math.max(0, qty) * value;
+  }
+
+  resetDenominationCounter(): void {
+    this.denominationForm.reset({ n2000: 0, n500: 0, n200: 0, n100: 0, n50: 0, n20: 0, n10: 0, n5: 0, coins: 0 });
+  }
+
   ngOnInit(): void {
     this.quickDatePresets = this.createQuickDatePresets();
 
+    const hasSchool = this.authService.hasSchoolModule();
+    const hasCoaching = this.authService.hasCoachingModule();
+    const defaultScope = (hasSchool && hasCoaching) ? 'All' : (hasCoaching && !hasSchool ? 'Coaching' : 'School');
+
     const activeBranch = this.authService.selectedBranchId();
-    if (activeBranch) {
-      this.filterForm.patchValue({ branchId: activeBranch }, { emitEvent: false });
-    }
+    this.filterForm.patchValue({
+      branchId: activeBranch || null,
+      academicScope: defaultScope
+    }, { emitEvent: false });
 
     // Reactive Filter Listeners - Reset to Page 0 on filter change
     this.filterForm.get('date')?.valueChanges.subscribe(() => {
-      this.pageIndex = 0;
-      this.loadDayBook();
+      if (this.dateMode === 'single') {
+        this.pageIndex = 0;
+        this.loadDayBook();
+      }
+    });
+
+    this.filterForm.get('fromDate')?.valueChanges.subscribe(() => {
+      if (this.dateMode === 'range') {
+        this.activeRangePreset = null;
+        this.pageIndex = 0;
+        this.loadDayBook();
+      }
+    });
+
+    this.filterForm.get('toDate')?.valueChanges.subscribe(() => {
+      if (this.dateMode === 'range') {
+        this.activeRangePreset = null;
+        this.pageIndex = 0;
+        this.loadDayBook();
+      }
     });
 
     this.filterForm.get('branchId')?.valueChanges.subscribe(() => {
@@ -1704,6 +2229,46 @@ export class DayBookComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.searchSub?.unsubscribe();
+  }
+
+  setDateMode(mode: 'single' | 'range'): void {
+    if (this.dateMode === mode) return;
+    this.dateMode = mode;
+    this.activeRangePreset = null;
+    if (mode === 'range') {
+      const today = new Date();
+      const start = new Date();
+      start.setDate(today.getDate() - 6);
+      this.activeRangePreset = 'last7';
+      this.filterForm.patchValue({ fromDate: start, toDate: today }, { emitEvent: false });
+    }
+    this.pageIndex = 0;
+    this.loadDayBook();
+  }
+
+  setRangePreset(preset: 'last7' | 'month'): void {
+    const today = new Date();
+    const start = new Date();
+    if (preset === 'last7') {
+      start.setDate(today.getDate() - 6);
+    } else {
+      start.setDate(1);
+    }
+    this.dateMode = 'range';
+    this.activeRangePreset = preset;
+    this.filterForm.patchValue({ fromDate: start, toDate: today }, { emitEvent: false });
+    this.pageIndex = 0;
+    this.loadDayBook();
+  }
+
+  jumpToDay(dateStr: string): void {
+    const parsed = new Date(dateStr);
+    if (isNaN(parsed.getTime())) return;
+    this.dateMode = 'single';
+    this.activeRangePreset = null;
+    this.activeTab = 'register';
+    this.pageIndex = 0;
+    this.filterForm.patchValue({ date: parsed });
   }
 
   loadBranches(): void {
@@ -1750,10 +2315,17 @@ export class DayBookComponent implements OnInit, OnDestroy {
     this.loading = true;
     this.error = null;
 
-    const dateStr = this.formatDateParam(this.selectedDate);
+    const dateParams = this.dateMode === 'range'
+      ? {
+          fromDate: this.formatDateParam(this.selectedFromDate),
+          toDate: this.formatDateParam(this.selectedToDate)
+        }
+      : {
+          date: this.formatDateParam(this.selectedDate)
+        };
 
     this.financeService.getDayBook({
-      date: dateStr,
+      ...dateParams,
       branchId: this.selectedBranchId || undefined,
       voucherType: this.voucherTypeFilter !== 'All' ? this.voucherTypeFilter : undefined,
       paymentMode: this.paymentModeFilter !== 'All' ? this.paymentModeFilter : undefined,
@@ -1805,8 +2377,15 @@ export class DayBookComponent implements OnInit, OnDestroy {
   }
 
   setPresetDate(d: Date): void {
+    const wasRange = this.dateMode === 'range';
+    this.dateMode = 'single';
+    this.activeRangePreset = null;
     this.pageIndex = 0;
+    const sameDate = this.selectedDate.toDateString() === d.toDateString();
     this.filterForm.patchValue({ date: new Date(d) });
+    if (wasRange && sameDate) {
+      this.loadDayBook();
+    }
   }
 
   isPresetDateActive(d: Date): boolean {
@@ -1814,14 +2393,21 @@ export class DayBookComponent implements OnInit, OnDestroy {
   }
 
   setPreset(preset: string): void {
+    const wasRange = this.dateMode === 'range';
+    this.dateMode = 'single';
+    this.activeRangePreset = null;
     this.pageIndex = 0;
     const today = new Date();
     if (preset === 'today') {
+      const same = this.selectedDate.toDateString() === today.toDateString();
       this.filterForm.patchValue({ date: today });
+      if (wasRange && same) this.loadDayBook();
     } else if (preset === 'yesterday') {
       const y = new Date();
       y.setDate(today.getDate() - 1);
+      const same = this.selectedDate.toDateString() === y.toDateString();
       this.filterForm.patchValue({ date: y });
+      if (wasRange && same) this.loadDayBook();
     }
   }
 

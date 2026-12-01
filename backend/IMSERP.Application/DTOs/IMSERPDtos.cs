@@ -4658,7 +4658,9 @@ public record TenantWhatsAppAutomationDto(
     string? WhatsAppFeeReceiptLinkTemplateName = null,
     string WhatsAppFeeReceiptLinkTemplateLanguage = "en",
     string? WhatsAppFeeDueVoiceTemplateName = null,
-    string WhatsAppFeeDueVoiceTemplateLanguage = "en"
+    string WhatsAppFeeDueVoiceTemplateLanguage = "en",
+    string? WhatsAppAutoPilotInvoiceTemplateName = null,
+    string WhatsAppAutoPilotInvoiceTemplateLanguage = "en"
 );
 
 public record UpdateTenantWhatsAppAutomationDto(
@@ -4682,7 +4684,9 @@ public record UpdateTenantWhatsAppAutomationDto(
     string? WhatsAppFeeReceiptLinkTemplateName = null,
     string? WhatsAppFeeReceiptLinkTemplateLanguage = "en",
     string? WhatsAppFeeDueVoiceTemplateName = null,
-    string? WhatsAppFeeDueVoiceTemplateLanguage = "en"
+    string? WhatsAppFeeDueVoiceTemplateLanguage = "en",
+    string? WhatsAppAutoPilotInvoiceTemplateName = null,
+    string? WhatsAppAutoPilotInvoiceTemplateLanguage = "en"
 );
 
 public record RunAutomationJobResultDto(
@@ -4947,6 +4951,33 @@ public class DayBookTransactionDto
     public string? CreatedBy { get; set; }
 }
 
+public record DayBookDailySummaryDto(
+    DateTime Date,
+    int ReceiptCount,
+    int PaymentCount,
+    decimal CashInflow,
+    decimal BankInflow,
+    decimal TotalInflow,
+    decimal CashOutflow,
+    decimal BankOutflow,
+    decimal TotalOutflow,
+    decimal NetCash,
+    decimal NetTotal
+);
+
+public record DayBookOperatorSummaryDto(
+    string OperatorName,
+    int ReceiptCount,
+    int PaymentCount,
+    decimal CashInflow,
+    decimal BankInflow,
+    decimal TotalInflow,
+    decimal CashOutflow,
+    decimal BankOutflow,
+    decimal TotalOutflow,
+    decimal NetCashHandover
+);
+
 public record DayBookReportDto(
     DateTime Date,
     DateTime? FromDate,
@@ -4970,7 +5001,9 @@ public record DayBookReportDto(
     int PageNumber = 1,
     int PageSize = 25,
     int TotalCount = 0,
-    int TotalPages = 0
+    int TotalPages = 0,
+    List<DayBookDailySummaryDto>? DailySummaries = null,
+    List<DayBookOperatorSummaryDto>? OperatorSummaries = null
 );
 
 // ─── School Events, Functions & Celebrations DTOs ──────────────────────

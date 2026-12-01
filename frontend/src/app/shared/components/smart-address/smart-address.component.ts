@@ -9,7 +9,7 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { LocationService, PostOfficeItem } from '../../../core/services/location.service';
+import { BlockOptionItem, LocationService, PostOfficeItem } from '../../../core/services/location.service';
 import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autocorrect.directive';
 
 @Component({
@@ -32,7 +32,7 @@ import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autoco
       <div class="smart-address-header">
         <div class="sa-title">
           <mat-icon>location_on</mat-icon>
-          <span>Structured Residential Address (Auto PIN &amp; Geo Lookup)</span>
+          <span>Structured Residential Address (PIN &rarr; State &rarr; District &rarr; Block &rarr; Panchayat &rarr; Village)</span>
         </div>
         @if (pinStatusMessage) {
           <span class="pin-status-badge" [class.pin-found]="pinFound" [class.pin-miss]="!pinFound">
@@ -47,9 +47,9 @@ import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autoco
       }
 
       <div class="smart-address-grid">
-        <!-- 1. PIN Code (Fastest Auto-Fill) -->
+        <!-- 1. PIN / Postal Code (First Field -> Auto-fills Country, State, District & Binds Blocks) -->
         <mat-form-field appearance="outline" subscriptSizing="dynamic">
-          <mat-label>PIN / Postal Code</mat-label>
+          <mat-label>1. PIN / Postal Code</mat-label>
           <mat-icon matPrefix class="field-prefix-icon">local_post_office</mat-icon>
           <input
             matInput
@@ -57,12 +57,12 @@ import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autoco
             [appUppercaseAutocorrect]="'code'"
             maxlength="6"
             placeholder="e.g. 841219" />
-          <mat-hint>6-digit PIN auto-fills address</mat-hint>
+          <mat-hint>6-digit PIN auto-binds State, District &amp; Blocks</mat-hint>
         </mat-form-field>
 
-        <!-- 2. Country (Click-only MatSelect with Smart Search) -->
+        <!-- 2. Country -->
         <mat-form-field appearance="outline" subscriptSizing="dynamic">
-          <mat-label>Country</mat-label>
+          <mat-label>2. Country</mat-label>
           <mat-icon matPrefix>public</mat-icon>
           <mat-select
             formControlName="country"
@@ -76,7 +76,7 @@ import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autoco
                 [formControl]="countrySearchCtrl"
                 placeholder="Search Country..." />
               @if (countrySearchCtrl.value) {
-                <button type="button" class="select-search-clear" (click)="countrySearchCtrl.setValue('')">✕</button>
+                <button type="button" class="select-search-clear" (click)="countrySearchCtrl.setValue('')">&#x2715;</button>
               }
             </div>
             @for (c of filteredCountryOptions; track c) {
@@ -88,9 +88,9 @@ import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autoco
           </mat-select>
         </mat-form-field>
 
-        <!-- 3. State / UT (Click-only MatSelect with Smart Search) -->
+        <!-- 3. State / UT -->
         <mat-form-field appearance="outline" subscriptSizing="dynamic">
-          <mat-label>State / UT</mat-label>
+          <mat-label>3. State / UT</mat-label>
           <mat-icon matPrefix>map</mat-icon>
           <mat-select
             formControlName="state"
@@ -105,7 +105,7 @@ import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autoco
                 [formControl]="stateSearchCtrl"
                 placeholder="Search State..." />
               @if (stateSearchCtrl.value) {
-                <button type="button" class="select-search-clear" (click)="stateSearchCtrl.setValue('')">✕</button>
+                <button type="button" class="select-search-clear" (click)="stateSearchCtrl.setValue('')">&#x2715;</button>
               }
             </div>
             <mat-option value="">-- Select State --</mat-option>
@@ -118,13 +118,14 @@ import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autoco
           </mat-select>
         </mat-form-field>
 
-        <!-- 4. District (Click-only MatSelect with Smart Search) -->
+        <!-- 4. District -->
         <mat-form-field appearance="outline" subscriptSizing="dynamic">
-          <mat-label>District</mat-label>
+          <mat-label>4. District (&#x091C;&#x093F;&#x0932;&#x093E;)</mat-label>
           <mat-icon matPrefix>location_city</mat-icon>
           <mat-select
             formControlName="district"
             (openedChange)="onDistrictDropdownToggle($event)"
+            (selectionChange)="onDistrictSelected($event.value)"
             placeholder="Select District">
             <div class="select-search-wrap" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()">
               <mat-icon class="search-ico">search</mat-icon>
@@ -134,33 +135,97 @@ import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autoco
                 [formControl]="districtSearchCtrl"
                 placeholder="Search District..." />
               @if (districtSearchCtrl.value) {
-                <button type="button" class="select-search-clear" (click)="districtSearchCtrl.setValue('')">✕</button>
+                <button type="button" class="select-search-clear" (click)="districtSearchCtrl.setValue('')">&#x2715;</button>
               }
             </div>
             <mat-option value="">-- Select District --</mat-option>
             @for (d of filteredDistrictOptions; track d) {
               <mat-option [value]="d">{{ d }}</mat-option>
             }
-            @if (filteredDistrictOptions.length === 0) {
+            @if (customDistrictOption) {
+              <mat-option [value]="customDistrictOption">+ Use "{{ customDistrictOption }}"</mat-option>
+            }
+            @if (filteredDistrictOptions.length === 0 && !customDistrictOption) {
               <mat-option disabled>No matching district</mat-option>
             }
           </mat-select>
         </mat-form-field>
 
-        <!-- 5. Block / Tehsil -->
+        <!-- 5. Block / Prakhand (Bound from PIN or District -> Selecting binds Block-wise Villages) -->
         <mat-form-field appearance="outline" subscriptSizing="dynamic">
-          <mat-label>Block / Tehsil / Taluk</mat-label>
+          <mat-label>5. Block / Prakhand (&#x092A;&#x094D;&#x0930;&#x0916;&#x0902;&#x0921;)</mat-label>
           <mat-icon matPrefix>account_tree</mat-icon>
-          <input
-            matInput
+          <mat-select
             formControlName="block"
-            [appUppercaseAutocorrect]="'text'"
-            placeholder="Auto-filled from PIN or type Block" />
+            (openedChange)="onBlockDropdownToggle($event)"
+            (selectionChange)="onBlockSelected($event.value)"
+            placeholder="Select Prakhand / Block">
+            <div class="select-search-wrap" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()">
+              <mat-icon class="search-ico">search</mat-icon>
+              <input
+                type="text"
+                class="select-search-input"
+                [formControl]="blockSearchCtrl"
+                placeholder="Search or type Prakhand..." />
+              @if (blockSearchCtrl.value) {
+                <button type="button" class="select-search-clear" (click)="blockSearchCtrl.setValue('')">&#x2715;</button>
+              }
+            </div>
+            <mat-option value="">-- Select Block / Prakhand --</mat-option>
+            @for (b of filteredBlockOptions; track b.name) {
+              <mat-option [value]="b.name">
+                <span>{{ b.name }}</span>
+                @if (b.officeCount > 0) {
+                  <small class="po-meta"> ({{ b.officeCount }} villages)</small>
+                }
+              </mat-option>
+            }
+            @if (customBlockOption) {
+              <mat-option [value]="customBlockOption">+ Use "{{ customBlockOption }}"</mat-option>
+            }
+            @if (filteredBlockOptions.length === 0 && !customBlockOption) {
+              <mat-option disabled>Enter PIN or select District first</mat-option>
+            }
+          </mat-select>
+          <mat-hint>Select Block to filter Villages</mat-hint>
         </mat-form-field>
 
-        <!-- 6. Village / Town / Post Office (Click-only MatSelect with Smart Search) -->
+        <!-- 6. Panchayat (Cascades from selected Block) -->
         <mat-form-field appearance="outline" subscriptSizing="dynamic">
-          <mat-label>Village / Town / Post Office</mat-label>
+          <mat-label>6. Panchayat (&#x092A;&#x0902;&#x091A;&#x093E;&#x092F;&#x0924;)</mat-label>
+          <mat-icon matPrefix>holiday_village</mat-icon>
+          <mat-select
+            formControlName="panchayat"
+            (openedChange)="onPanchayatDropdownToggle($event)"
+            (selectionChange)="onPanchayatSelected($event.value)"
+            placeholder="Select Panchayat">
+            <div class="select-search-wrap" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()">
+              <mat-icon class="search-ico">search</mat-icon>
+              <input
+                type="text"
+                class="select-search-input"
+                [formControl]="panchayatSearchCtrl"
+                placeholder="Search or type Panchayat..." />
+              @if (panchayatSearchCtrl.value) {
+                <button type="button" class="select-search-clear" (click)="panchayatSearchCtrl.setValue('')">&#x2715;</button>
+              }
+            </div>
+            <mat-option value="">-- Select Panchayat --</mat-option>
+            @for (p of filteredPanchayatOptions; track p) {
+              <mat-option [value]="p">{{ p }}</mat-option>
+            }
+            @if (customPanchayatOption) {
+              <mat-option [value]="customPanchayatOption">+ Use "{{ customPanchayatOption }}"</mat-option>
+            }
+            @if (filteredPanchayatOptions.length === 0 && !customPanchayatOption) {
+              <mat-option disabled>Select Block or type Panchayat</mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+
+        <!-- 7. Village / Town / Post Office (Strictly Block-Wise Filtered) -->
+        <mat-form-field appearance="outline" subscriptSizing="dynamic">
+          <mat-label>7. Village / Town (&#x0917;&#x093E;&#x0901;&#x0935; / &#x0936;&#x0939;&#x0930;)</mat-label>
           <mat-icon matPrefix class="field-prefix-icon">location_on</mat-icon>
           <mat-select
             formControlName="cityOrVillage"
@@ -173,13 +238,13 @@ import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autoco
                 type="text"
                 class="select-search-input"
                 [formControl]="villageSearchCtrl"
-                placeholder="Search Village / City..." />
+                placeholder="Search or type Village..." />
               @if (villageSearchCtrl.value) {
-                <button type="button" class="select-search-clear" (click)="villageSearchCtrl.setValue('')">✕</button>
+                <button type="button" class="select-search-clear" (click)="villageSearchCtrl.setValue('')">&#x2715;</button>
               }
             </div>
             <mat-option value="">-- Select Village / City --</mat-option>
-            @for (po of filteredPostOffices; track po.name) {
+            @for (po of filteredPostOffices; track po.name + '_' + (po.pinCode || '') + '_' + (po.block || '')) {
               <mat-option [value]="po.name">
                 <span>{{ po.name }}</span>
                 @if (po.block || po.branchType) {
@@ -190,15 +255,18 @@ import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autoco
             @for (ct of filteredExtraCityOptions; track ct) {
               <mat-option [value]="ct">{{ ct }}</mat-option>
             }
-            @if (filteredPostOffices.length === 0 && filteredExtraCityOptions.length === 0) {
-              <mat-option disabled>No matching village / city</mat-option>
+            @if (customVillageOption) {
+              <mat-option [value]="customVillageOption">+ Use "{{ customVillageOption }}"</mat-option>
+            }
+            @if (filteredPostOffices.length === 0 && filteredExtraCityOptions.length === 0 && !customVillageOption) {
+              <mat-option disabled>Select Block or type Village</mat-option>
             }
           </mat-select>
         </mat-form-field>
 
-        <!-- 7. House / Ward / Street / Landmark -->
+        <!-- 8. House / Ward / Street / Landmark -->
         <mat-form-field appearance="outline" class="span-2" subscriptSizing="dynamic">
-          <mat-label>House No / Ward / Street / Landmark</mat-label>
+          <mat-label>8. House No / Ward / Street / Landmark</mat-label>
           <mat-icon matPrefix>home</mat-icon>
           <input
             matInput
@@ -207,7 +275,7 @@ import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autoco
             placeholder="e.g. WARD NO 04, NEAR SHIV MANDIR" />
         </mat-form-field>
 
-        <!-- 8. Composed Full Address -->
+        <!-- 9. Composed Full Address -->
         <mat-form-field appearance="outline" class="span-full" subscriptSizing="dynamic">
           <mat-label>Complete Formatted Address (Auto-Composed for ID Card &amp; Reports)</mat-label>
           <mat-icon matPrefix>article</mat-icon>
@@ -242,7 +310,7 @@ import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autoco
       align-items: center;
       gap: 8px;
       font-weight: 700;
-      font-size: 0.9rem;
+      font-size: 0.88rem;
       color: #1e3a8a;
       mat-icon { font-size: 18px; width: 18px; height: 18px; color: #2563eb; }
     }
@@ -277,7 +345,6 @@ import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autoco
     .span-full { grid-column: 1 / -1; }
     .po-meta { color: #64748b; font-size: 0.78rem; }
 
-    /* Sticky Smart Search inside MatSelect */
     .select-search-wrap {
       position: sticky;
       top: 0;
@@ -336,6 +403,8 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
   countrySearchCtrl = new FormControl('');
   stateSearchCtrl = new FormControl('');
   districtSearchCtrl = new FormControl('');
+  blockSearchCtrl = new FormControl('');
+  panchayatSearchCtrl = new FormControl('');
   villageSearchCtrl = new FormControl('');
 
   loadingGeo = false;
@@ -345,6 +414,7 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
   countries: string[] = ['INDIA'];
   states: string[] = [];
   cities: string[] = [];
+  blocks: BlockOptionItem[] = [];
   postOffices: PostOfficeItem[] = [];
 
   private subs = new Subscription();
@@ -400,18 +470,104 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
     return this.districtOptions.filter(d => d.includes(q));
   }
 
+  get customDistrictOption(): string | null {
+    const q = (this.districtSearchCtrl.value || '').trim().toUpperCase();
+    if (!q || this.districtOptions.includes(q)) return null;
+    return q;
+  }
+
+  get blockOptions(): BlockOptionItem[] {
+    const cur = (this.group.get('block')?.value || '').toString().trim().toUpperCase();
+    const map = new Map<string, BlockOptionItem>();
+
+    // Prefer blocks derived directly from active postOffices (e.g. from PIN lookup)
+    this.postOffices.forEach(p => {
+      if (p.block) {
+        const key = p.block.toUpperCase();
+        const existing = map.get(key);
+        if (existing) {
+          existing.officeCount += 1;
+        } else {
+          map.set(key, { name: key, pinCode: p.pinCode || null, officeCount: 1 });
+        }
+      }
+    });
+
+    // Also include district-level blocks if not already present from PIN lookup
+    this.blocks.forEach(b => {
+      const key = b.name.toUpperCase();
+      if (!map.has(key)) {
+        map.set(key, { name: key, pinCode: b.pinCode || null, officeCount: b.officeCount });
+      }
+    });
+
+    if (cur && !map.has(cur)) {
+      map.set(cur, { name: cur, pinCode: this.group.get('pinCode')?.value || null, officeCount: 0 });
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  get filteredBlockOptions(): BlockOptionItem[] {
+    const q = (this.blockSearchCtrl.value || '').trim().toUpperCase();
+    if (!q) return this.blockOptions;
+    return this.blockOptions.filter(b => b.name.includes(q) || (b.pinCode && b.pinCode.includes(q)));
+  }
+
+  get customBlockOption(): string | null {
+    const q = (this.blockSearchCtrl.value || '').trim().toUpperCase();
+    if (!q || this.blockOptions.some(b => b.name === q)) return null;
+    return q;
+  }
+
+  /** Post offices prioritized by selected Block, plus remaining offices in the same PIN so no village is ever hidden */
+  get blockFilteredPostOffices(): PostOfficeItem[] {
+    const selectedBlock = (this.group.get('block')?.value || '').toString().trim().toUpperCase();
+    if (!selectedBlock) return this.postOffices;
+
+    const matching = this.postOffices.filter(p => (p.block || '').trim().toUpperCase() === selectedBlock);
+    const others = this.postOffices.filter(p => (p.block || '').trim().toUpperCase() !== selectedBlock);
+    return [...matching, ...others];
+  }
+
+  get panchayatOptions(): string[] {
+    const cur = (this.group.get('panchayat')?.value || '').toString().trim().toUpperCase();
+    const set = new Set<string>();
+    this.blockFilteredPostOffices.forEach(p => {
+      if (p.name) set.add(p.name.toUpperCase());
+    });
+    if (cur) set.add(cur);
+    return Array.from(set).sort();
+  }
+
+  get filteredPanchayatOptions(): string[] {
+    const q = (this.panchayatSearchCtrl.value || '').trim().toUpperCase();
+    if (!q) return this.panchayatOptions;
+    return this.panchayatOptions.filter(p => p.includes(q));
+  }
+
+  get customPanchayatOption(): string | null {
+    const q = (this.panchayatSearchCtrl.value || '').trim().toUpperCase();
+    if (!q || this.panchayatOptions.includes(q)) return null;
+    return q;
+  }
+
   get filteredPostOffices(): PostOfficeItem[] {
+    const list = this.blockFilteredPostOffices;
     const q = (this.villageSearchCtrl.value || '').trim().toUpperCase();
-    if (!q) return this.postOffices;
-    return this.postOffices.filter(p =>
+    if (!q) return list;
+    return list.filter(p =>
       p.name.toUpperCase().includes(q) || (p.block && p.block.toUpperCase().includes(q))
     );
   }
 
   get extraCityOptions(): string[] {
-    const poNames = new Set(this.postOffices.map(p => p.name.toUpperCase()));
+    const poNames = new Set(this.blockFilteredPostOffices.map(p => p.name.toUpperCase()));
     const cur = (this.group.get('cityOrVillage')?.value || '').toString().trim().toUpperCase();
-    const list = this.cities.filter(c => !poNames.has(c.toUpperCase()));
+    // If a block is selected and we already have block-specific villages, keep the dropdown focused on that block
+    const selectedBlock = (this.group.get('block')?.value || '').toString().trim();
+    const list = (selectedBlock && this.blockFilteredPostOffices.length > 0)
+      ? []
+      : this.cities.filter(c => !poNames.has(c.toUpperCase()));
     if (cur && !poNames.has(cur) && !list.includes(cur)) {
       return [cur, ...list];
     }
@@ -424,44 +580,81 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
     return this.extraCityOptions.filter(c => c.includes(q));
   }
 
+  get customVillageOption(): string | null {
+    const q = (this.villageSearchCtrl.value || '').trim().toUpperCase();
+    if (!q) return null;
+    const inPo = this.blockFilteredPostOffices.some(p => p.name.toUpperCase() === q);
+    const inExtra = this.extraCityOptions.includes(q);
+    return (inPo || inExtra) ? null : q;
+  }
+
   ngOnInit(): void {
+    if (!this.group.get('panchayat')) {
+      this.group.addControl('panchayat', new FormControl(''));
+    }
     if (!this.group.get('country')?.value) {
       this.group.patchValue({ country: 'INDIA' }, { emitEvent: false });
     }
 
+    const initCountry = (this.group.get('country')?.value || 'INDIA').toString().trim().toUpperCase();
+    const initState = (this.group.get('state')?.value || '').toString().trim().toUpperCase();
+    const initDistrict = (this.group.get('district')?.value || '').toString().trim().toUpperCase();
+    const initPin = (this.group.get('pinCode')?.value || '').toString().replace(/\D/g, '');
+
+    this.loadStatesForCountry(initCountry);
+    if (initState) {
+      this.loadCitiesForState(initCountry, initState);
+    }
+    if (initPin.length === 6) {
+      this.lookupPin(initPin, true);
+    } else if (initDistrict) {
+      this.loadBlocksForDistrict(initDistrict, initState);
+    }
+
     // Trigger change detection when search boxes type
-    [this.countrySearchCtrl, this.stateSearchCtrl, this.districtSearchCtrl, this.villageSearchCtrl].forEach(ctrl => {
+    [
+      this.countrySearchCtrl,
+      this.stateSearchCtrl,
+      this.districtSearchCtrl,
+      this.blockSearchCtrl,
+      this.panchayatSearchCtrl,
+      this.villageSearchCtrl
+    ].forEach(ctrl => {
       this.subs.add(ctrl.valueChanges.subscribe(() => this.cdr.markForCheck()));
     });
 
-    // Auto-lookup on 6-digit PIN Code
+    // Auto-lookup on manual 6-digit PIN Code entry
     this.subs.add(
       this.group.get('pinCode')!.valueChanges
         .pipe(debounceTime(300), distinctUntilChanged())
         .subscribe((val: string) => {
+          if (this.isInternalPatch) return;
           const clean = (val || '').replace(/\D/g, '');
           if (clean.length === 6 && clean !== this.lastLookedUpPin) {
-            this.lookupPin(clean);
+            this.lookupPin(clean, false);
           } else if (clean.length < 6) {
+            this.lastLookedUpPin = '';
             this.pinStatusMessage = '';
             this.pinFound = false;
-            this.postOffices = [];
             this.cdr.markForCheck();
           }
         })
     );
 
     // Auto-compose formatted full address when structured fields change
-    ['houseStreet', 'cityOrVillage', 'block', 'district', 'state', 'pinCode', 'country'].forEach(ctrl => {
-      this.subs.add(
-        this.group.get(ctrl)!.valueChanges
-          .pipe(debounceTime(120))
-          .subscribe(() => {
-            if (!this.isInternalPatch) {
-              this.composeFullAddress();
-            }
-          })
-      );
+    ['houseStreet', 'cityOrVillage', 'panchayat', 'block', 'district', 'state', 'pinCode', 'country'].forEach(ctrl => {
+      const c = this.group.get(ctrl);
+      if (c) {
+        this.subs.add(
+          c.valueChanges
+            .pipe(debounceTime(120))
+            .subscribe(() => {
+              if (!this.isInternalPatch) {
+                this.composeFullAddress();
+              }
+            })
+        );
+      }
     });
   }
 
@@ -512,54 +705,165 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
     }
   }
 
+  onBlockDropdownToggle(opened: boolean): void {
+    if (!opened) {
+      this.blockSearchCtrl.setValue('');
+      return;
+    }
+    const district = this.group.get('district')?.value;
+    const state = this.group.get('state')?.value || '';
+    const hasPinBlocks = this.postOffices.some(p => !!p.block);
+    if (district && !hasPinBlocks && this.blocks.length === 0) {
+      this.loadBlocksForDistrict(district, state);
+    }
+  }
+
+  onPanchayatDropdownToggle(opened: boolean): void {
+    if (!opened) {
+      this.panchayatSearchCtrl.setValue('');
+      return;
+    }
+    const district = this.group.get('district')?.value;
+    const block = this.group.get('block')?.value;
+    const state = this.group.get('state')?.value || '';
+    if (district && this.postOffices.length === 0) {
+      this.loadOfficesForBlock(district, block, state);
+    }
+  }
+
   onVillageDropdownToggle(opened: boolean): void {
     if (!opened) {
       this.villageSearchCtrl.setValue('');
       return;
     }
-    if (this.cities.length === 0) {
+    const district = this.group.get('district')?.value;
+    const block = this.group.get('block')?.value;
+    const state = this.group.get('state')?.value || '';
+    if (district && this.postOffices.length === 0) {
+      this.loadOfficesForBlock(district, block, state);
+    } else if (this.cities.length === 0 && state) {
       const country = this.group.get('country')?.value || 'INDIA';
-      const state = this.group.get('state')?.value;
-      if (state) {
-        this.loadCitiesForState(country, state);
-      }
+      this.loadCitiesForState(country, state);
     }
   }
 
   onCountrySelected(country: string): void {
-    this.group.patchValue({ state: '', district: '', cityOrVillage: '' }, { emitEvent: false });
+    this.isInternalPatch = true;
+    this.group.patchValue({ state: '', district: '', block: '', panchayat: '', cityOrVillage: '', pinCode: '' }, { emitEvent: false });
+    this.isInternalPatch = false;
+    this.lastLookedUpPin = '';
     this.states = [];
     this.cities = [];
+    this.blocks = [];
     this.postOffices = [];
+    this.pinStatusMessage = '';
+    this.pinFound = false;
     this.loadStatesForCountry(country);
     this.composeFullAddress();
   }
 
   onStateSelected(state: string): void {
     const country = this.group.get('country')?.value || 'INDIA';
-    this.group.patchValue({ district: '', cityOrVillage: '' }, { emitEvent: false });
+    this.isInternalPatch = true;
+    this.group.patchValue({ district: '', block: '', panchayat: '', cityOrVillage: '', pinCode: '' }, { emitEvent: false });
+    this.isInternalPatch = false;
+    this.lastLookedUpPin = '';
     this.cities = [];
+    this.blocks = [];
+    this.postOffices = [];
+    this.pinStatusMessage = '';
+    this.pinFound = false;
     if (state) {
       this.loadCitiesForState(country, state);
     }
     this.composeFullAddress();
   }
 
+  onDistrictSelected(district: string): void {
+    const state = this.group.get('state')?.value || '';
+    this.isInternalPatch = true;
+    this.group.patchValue({ block: '', panchayat: '', cityOrVillage: '', pinCode: '' }, { emitEvent: false });
+    this.isInternalPatch = false;
+    this.lastLookedUpPin = '';
+    this.blocks = [];
+    this.postOffices = [];
+    this.pinStatusMessage = '';
+    this.pinFound = false;
+    if (district) {
+      this.loadBlocksForDistrict(district, state);
+    }
+    this.composeFullAddress();
+  }
+
+  onBlockSelected(blockName: string): void {
+    const district = this.group.get('district')?.value || '';
+    const state = this.group.get('state')?.value || '';
+    const existingPin = (this.group.get('pinCode')?.value || '').toString().replace(/\D/g, '');
+    const matchedBlock = this.blockOptions.find(b => b.name.toUpperCase() === (blockName || '').toUpperCase());
+
+    this.isInternalPatch = true;
+    // Keep user's valid 6-digit PIN if already entered; otherwise bind Block's primary PIN
+    const pinToUse = existingPin.length === 6 ? existingPin : (matchedBlock?.pinCode || '');
+    this.group.patchValue({
+      panchayat: '',
+      cityOrVillage: '',
+      pinCode: pinToUse
+    }, { emitEvent: false });
+    if (pinToUse.length === 6) {
+      this.lastLookedUpPin = pinToUse;
+    }
+    this.isInternalPatch = false;
+
+    const hasPinOffices = existingPin.length === 6 && this.postOffices.some(p => (p.block || '').toUpperCase() === (blockName || '').toUpperCase());
+    if (hasPinOffices) {
+      const exactBlockVillages = this.postOffices.filter(p => (p.block || '').trim().toUpperCase() === (blockName || '').toUpperCase());
+      if (this.postOffices.length === 1 && exactBlockVillages.length === 1) {
+        this.isInternalPatch = true;
+        this.group.patchValue({ cityOrVillage: exactBlockVillages[0].name }, { emitEvent: false });
+        this.isInternalPatch = false;
+      }
+      this.pinFound = true;
+      this.pinStatusMessage = `${exactBlockVillages.length} in ${blockName} (${this.postOffices.length} total in PIN ${existingPin})`;
+      this.cdr.markForCheck();
+    } else if (district && blockName) {
+      this.postOffices = [];
+      this.loadOfficesForBlock(district, blockName, state);
+    }
+
+    this.composeFullAddress();
+  }
+
+  onPanchayatSelected(panchayatName: string): void {
+    const matched = this.blockFilteredPostOffices.find(p => p.name.toUpperCase() === (panchayatName || '').toUpperCase());
+    if (matched?.pinCode && !(this.group.get('pinCode')?.value || '').trim()) {
+      this.isInternalPatch = true;
+      this.lastLookedUpPin = matched.pinCode;
+      this.group.patchValue({ pinCode: matched.pinCode }, { emitEvent: false });
+      this.isInternalPatch = false;
+    }
+    this.composeFullAddress();
+  }
+
   onPostOfficeSelected(poName: string): void {
-    const matched = this.postOffices.find(p => p.name === poName);
+    const matched = this.postOffices.find(p => p.name.toUpperCase() === (poName || '').toUpperCase());
     if (matched) {
       this.isInternalPatch = true;
+      const existingPin = (this.group.get('pinCode')?.value || '').toString().replace(/\D/g, '');
+      const pinToUse = existingPin.length === 6 ? existingPin : (matched.pinCode || '');
+      if (pinToUse.length === 6) this.lastLookedUpPin = pinToUse;
+
       this.group.patchValue({
-        block: matched.block || this.group.get('block')?.value || '',
+        block: this.group.get('block')?.value || matched.block || '',
         district: matched.district || this.group.get('district')?.value || '',
-        state: matched.state || this.group.get('state')?.value || ''
+        state: matched.state || this.group.get('state')?.value || '',
+        pinCode: pinToUse
       }, { emitEvent: false });
       this.isInternalPatch = false;
     }
     this.composeFullAddress();
   }
 
-  private lookupPin(pin: string): void {
+  private lookupPin(pin: string, preserveExistingSelections: boolean): void {
     this.lastLookedUpPin = pin;
     this.loadingGeo = true;
     this.pinStatusMessage = '';
@@ -571,19 +875,55 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
         if (res.found) {
           this.pinFound = true;
           this.postOffices = res.postOffices || [];
-          this.pinStatusMessage = `${this.postOffices.length} Post Office / Village(s) found`;
+          this.blocks = []; // Clear old district blocks so PIN-specific blocks bind cleanly
+
+          const uniqueBlocks = Array.from(
+            new Set(this.postOffices.map(p => (p.block || '').trim().toUpperCase()).filter(Boolean))
+          );
 
           this.isInternalPatch = true;
-          const currentVillage = this.group.get('cityOrVillage')?.value;
-          const firstVillage = this.postOffices[0]?.name || '';
+          const nextCountry = res.country || 'INDIA';
+          const nextState = res.state || this.group.get('state')?.value || '';
+          const nextDistrict = res.district || this.group.get('district')?.value || '';
+
+          const curBlock = (this.group.get('block')?.value || '').toString().trim().toUpperCase();
+          const curPanchayat = (this.group.get('panchayat')?.value || '').toString().trim().toUpperCase();
+          const curVillage = (this.group.get('cityOrVillage')?.value || '').toString().trim().toUpperCase();
+
+          let nextBlock = preserveExistingSelections && curBlock ? curBlock : '';
+          if (!nextBlock && uniqueBlocks.length === 1) {
+            nextBlock = uniqueBlocks[0];
+          } else if (nextBlock && uniqueBlocks.length > 0 && !uniqueBlocks.includes(nextBlock) && !preserveExistingSelections) {
+            nextBlock = uniqueBlocks.length === 1 ? uniqueBlocks[0] : '';
+          }
+
+          let nextVillage = preserveExistingSelections ? curVillage : '';
+          const nextPanchayat = preserveExistingSelections ? curPanchayat : '';
+
+          if (!nextVillage && nextBlock) {
+            const blockOffices = this.postOffices.filter(p => (p.block || '').trim().toUpperCase() === nextBlock);
+            if (blockOffices.length === 1) {
+              nextVillage = blockOffices[0].name;
+            }
+          }
+
           this.group.patchValue({
-            country: res.country || 'INDIA',
-            state: res.state || this.group.get('state')?.value || '',
-            district: res.district || this.group.get('district')?.value || '',
-            block: res.block || this.group.get('block')?.value || '',
-            cityOrVillage: currentVillage || firstVillage
+            country: nextCountry,
+            state: nextState,
+            district: nextDistrict,
+            block: nextBlock,
+            panchayat: nextPanchayat,
+            cityOrVillage: nextVillage
           }, { emitEvent: false });
           this.isInternalPatch = false;
+
+          if (nextState) {
+            this.loadCitiesForState(nextCountry, nextState);
+          }
+
+          this.pinStatusMessage = uniqueBlocks.length > 0
+            ? `PIN ${pin}: ${uniqueBlocks.length} Block(s), ${this.postOffices.length} Village(s)`
+            : `PIN ${pin}: ${this.postOffices.length} Village(s) found`;
 
           this.composeFullAddress();
         } else {
@@ -622,11 +962,49 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
     );
   }
 
+  private loadBlocksForDistrict(district: string, state: string): void {
+    if (!district) return;
+    this.loadingGeo = true;
+    this.cdr.markForCheck();
+    this.subs.add(
+      this.locationService.getBlocks(district, state).subscribe(list => {
+        this.blocks = list || [];
+        this.loadingGeo = false;
+        this.cdr.markForCheck();
+      })
+    );
+  }
+
+  private loadOfficesForBlock(district: string, block: string, state: string): void {
+    if (!district) return;
+    this.loadingGeo = true;
+    this.cdr.markForCheck();
+    this.subs.add(
+      this.locationService.getBlockOffices(district, block, state).subscribe(list => {
+        this.postOffices = list || [];
+        if (!this.group.get('pinCode')?.value && this.postOffices[0]?.pinCode) {
+          this.isInternalPatch = true;
+          this.lastLookedUpPin = this.postOffices[0].pinCode!;
+          this.group.patchValue({ pinCode: this.postOffices[0].pinCode }, { emitEvent: false });
+          this.isInternalPatch = false;
+        }
+        const blockVillages = this.blockFilteredPostOffices;
+        this.pinFound = blockVillages.length > 0;
+        this.pinStatusMessage = blockVillages.length > 0
+          ? `${blockVillages.length} Village(s) in ${block || district}`
+          : '';
+        this.loadingGeo = false;
+        this.cdr.markForCheck();
+      })
+    );
+  }
+
   private composeFullAddress(): void {
     const v = this.group.value;
     const parts: string[] = [];
     if (v.houseStreet?.trim()) parts.push(v.houseStreet.trim().toUpperCase());
     if (v.cityOrVillage?.trim()) parts.push(v.cityOrVillage.trim().toUpperCase());
+    if (v.panchayat?.trim()) parts.push(`PANCHAYAT ${v.panchayat.trim().toUpperCase()}`);
     if (v.block?.trim()) parts.push(`BLOCK ${v.block.trim().toUpperCase()}`);
     if (v.district?.trim()) parts.push(`DIST ${v.district.trim().toUpperCase()}`);
     if (v.state?.trim()) {

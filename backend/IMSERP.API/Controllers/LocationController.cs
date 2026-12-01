@@ -28,7 +28,14 @@ public class LocationController : ControllerBase
         string? DeliveryStatus,
         string? Block,
         string? District,
-        string? State
+        string? State,
+        string? PinCode = null
+    );
+
+    public record BlockOptionDto(
+        string Name,
+        string? PinCode,
+        int OfficeCount
     );
 
     public record PinCodeLookupDto(
@@ -108,7 +115,7 @@ public class LocationController : ControllerBase
                 district ??= poDist;
                 block ??= poBlock;
 
-                offices.Add(new PostOfficeItemDto(name, branchType, deliveryStatus, poBlock, poDist, poState));
+                offices.Add(new PostOfficeItemDto(name, branchType, deliveryStatus, poBlock, poDist, poState, cleanPin));
             }
 
             var result = new PinCodeLookupDto(
@@ -185,6 +192,11 @@ public class LocationController : ControllerBase
         var cleanCountry = (country ?? "INDIA").Trim();
         if (string.IsNullOrWhiteSpace(cleanCountry)) cleanCountry = "INDIA";
 
+        if (string.Equals(cleanCountry, "INDIA", StringComparison.OrdinalIgnoreCase))
+        {
+            return Ok(IndiaGeoData.StatesAndUts.ToList());
+        }
+
         var cacheKey = $"loc_states_{cleanCountry.ToUpperInvariant()}";
         if (_cache.TryGetValue(cacheKey, out List<string>? cached) && cached != null)
         {
@@ -245,6 +257,15 @@ public class LocationController : ControllerBase
             return Ok(new List<string>());
         }
 
+        if (string.Equals(cleanCountry, "INDIA", StringComparison.OrdinalIgnoreCase))
+        {
+            var localDistricts = IndiaGeoData.GetDistrictsForState(cleanState);
+            if (localDistricts.Count > 0)
+            {
+                return Ok(localDistricts);
+            }
+        }
+
         var cacheKey = $"loc_cities_{cleanCountry.ToUpperInvariant()}_{cleanState.ToUpperInvariant()}";
         if (_cache.TryGetValue(cacheKey, out List<string>? cached) && cached != null)
         {
@@ -288,5 +309,215 @@ public class LocationController : ControllerBase
         {
             return Ok(new List<string>());
         }
+    }
+
+    [HttpGet("blocks")]
+    public async Task<ActionResult<List<BlockOptionDto>>> GetBlocks(
+        [FromQuery] string district = "",
+        [FromQuery] string state = "")
+    {
+        var cleanDist = (district ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(cleanDist))
+        {
+            return Ok(new List<BlockOptionDto>());
+        }
+
+        var offices = await FetchOfficesByDistrictAsync(cleanDist, state);
+        var blocks = offices
+            .Where(o => !string.IsNullOrWhiteSpace(o.Block))
+            .GroupBy(o => o.Block!.Trim().ToUpperInvariant())
+            .Select(g =>
+            {
+                // Pick the most frequent PIN code in this block (1 block -> 1 primary PIN)
+                var primaryPin = g
+                    .Where(x => !string.IsNullOrWhiteSpace(x.PinCode))
+                    .GroupBy(x => x.PinCode!)
+                    .OrderByDescending(pg => pg.Count())
+                    .Select(pg => pg.Key)
+                    .FirstOrDefault();
+                return new BlockOptionDto(g.Key, primaryPin, g.Count());
+            })
+            .OrderBy(b => b.Name)
+            .ToList();
+
+        return Ok(blocks);
+    }
+
+    [HttpGet("block-offices")]
+    public async Task<ActionResult<List<PostOfficeItemDto>>> GetBlockOffices(
+        [FromQuery] string district = "",
+        [FromQuery] string block = "",
+        [FromQuery] string state = "")
+    {
+        var cleanDist = (district ?? "").Trim();
+        var cleanBlock = (block ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(cleanDist))
+        {
+            return Ok(new List<PostOfficeItemDto>());
+        }
+
+        var offices = await FetchOfficesByDistrictAsync(cleanDist, state);
+        if (!string.IsNullOrWhiteSpace(cleanBlock))
+        {
+            // Also query India Post directly by block name for richer branch/village coverage
+            var blockOffices = await FetchOfficesBySearchAsync(cleanBlock, cleanDist, state);
+            var merged = offices
+                .Where(o => string.Equals(o.Block, cleanBlock, StringComparison.OrdinalIgnoreCase))
+                .Concat(blockOffices)
+                .GroupBy(o => $"{o.Name}|{o.PinCode}")
+                .Select(g => g.First())
+                .OrderBy(o => o.Name)
+                .ToList();
+
+            if (merged.Count > 0)
+            {
+                return Ok(merged);
+            }
+        }
+
+        return Ok(offices.OrderBy(o => o.Name).ToList());
+    }
+
+    private async Task<List<PostOfficeItemDto>> FetchOfficesBySearchAsync(string query, string district, string? state)
+    {
+        var cleanQuery = query.Trim().ToUpperInvariant();
+        var cleanDist = district.Trim().ToUpperInvariant();
+        var cleanState = (state ?? "").Trim().ToUpperInvariant();
+        var cacheKey = $"loc_search_offices_{cleanState}_{cleanDist}_{cleanQuery}";
+        if (_cache.TryGetValue(cacheKey, out List<PostOfficeItemDto>? cached) && cached != null)
+        {
+            return cached;
+        }
+
+        var offices = new List<PostOfficeItemDto>();
+        try
+        {
+            var client = _httpClientFactory.CreateClient();
+            client.Timeout = TimeSpan.FromSeconds(10);
+            var response = await client.GetAsync($"https://api.postalpincode.in/postoffice/{Uri.EscapeDataString(query.Trim())}");
+            if (!response.IsSuccessStatusCode) return offices;
+
+            var json = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0) return offices;
+
+            var first = doc.RootElement[0];
+            var status = first.TryGetProperty("Status", out var stProp) ? stProp.GetString() : null;
+            if (!string.Equals(status, "Success", StringComparison.OrdinalIgnoreCase) ||
+                !first.TryGetProperty("PostOffice", out var poArr) ||
+                poArr.ValueKind != JsonValueKind.Array) return offices;
+
+            foreach (var po in poArr.EnumerateArray())
+            {
+                var name = po.TryGetProperty("Name", out var n) ? n.GetString()?.Trim().ToUpperInvariant() : null;
+                if (string.IsNullOrWhiteSpace(name)) continue;
+
+                var poDist = po.TryGetProperty("District", out var dt) ? dt.GetString()?.Trim().ToUpperInvariant() : null;
+                var poState = po.TryGetProperty("State", out var st) ? st.GetString()?.Trim().ToUpperInvariant() : null;
+                var poBlock = po.TryGetProperty("Block", out var bl) ? bl.GetString()?.Trim().ToUpperInvariant() : null;
+                var poPin = po.TryGetProperty("Pincode", out var pc) ? pc.GetString()?.Trim() : null;
+                var branchType = po.TryGetProperty("BranchType", out var bt) ? bt.GetString()?.Trim() : null;
+                var deliveryStatus = po.TryGetProperty("DeliveryStatus", out var ds) ? ds.GetString()?.Trim() : null;
+
+                if (poBlock == "NA" || poBlock == "N/A") poBlock = null;
+                if (!string.IsNullOrWhiteSpace(poDist) && !poDist.Contains(cleanDist, StringComparison.OrdinalIgnoreCase) && !cleanDist.Contains(poDist, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!string.IsNullOrWhiteSpace(cleanState) && !string.IsNullOrWhiteSpace(poState) && !string.Equals(poState, cleanState, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                offices.Add(new PostOfficeItemDto(name, branchType, deliveryStatus, poBlock ?? cleanQuery, poDist, poState, poPin));
+            }
+
+            if (offices.Count > 0) _cache.Set(cacheKey, offices, TimeSpan.FromDays(7));
+        }
+        catch { }
+
+        return offices;
+    }
+
+    private async Task<List<PostOfficeItemDto>> FetchOfficesByDistrictAsync(string district, string? state)
+    {
+        var cleanDist = district.Trim().ToUpperInvariant();
+        var cleanState = (state ?? "").Trim().ToUpperInvariant();
+        var cacheKey = $"loc_dist_offices_{cleanState}_{cleanDist}";
+        if (_cache.TryGetValue(cacheKey, out List<PostOfficeItemDto>? cached) && cached != null)
+        {
+            return cached;
+        }
+
+        var offices = new List<PostOfficeItemDto>();
+        try
+        {
+            var client = _httpClientFactory.CreateClient();
+            client.Timeout = TimeSpan.FromSeconds(12);
+            var response = await client.GetAsync($"https://api.postalpincode.in/postoffice/{Uri.EscapeDataString(district.Trim())}");
+            if (!response.IsSuccessStatusCode)
+            {
+                return offices;
+            }
+
+            var json = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0)
+            {
+                return offices;
+            }
+
+            var first = doc.RootElement[0];
+            var status = first.TryGetProperty("Status", out var stProp) ? stProp.GetString() : null;
+            if (!string.Equals(status, "Success", StringComparison.OrdinalIgnoreCase) ||
+                !first.TryGetProperty("PostOffice", out var poArr) ||
+                poArr.ValueKind != JsonValueKind.Array)
+            {
+                return offices;
+            }
+
+            foreach (var po in poArr.EnumerateArray())
+            {
+                var name = po.TryGetProperty("Name", out var n) ? n.GetString()?.Trim().ToUpperInvariant() : null;
+                if (string.IsNullOrWhiteSpace(name)) continue;
+
+                var poDist = po.TryGetProperty("District", out var dt) ? dt.GetString()?.Trim().ToUpperInvariant() : null;
+                var poState = po.TryGetProperty("State", out var st) ? st.GetString()?.Trim().ToUpperInvariant() : null;
+                var poBlock = po.TryGetProperty("Block", out var bl) ? bl.GetString()?.Trim().ToUpperInvariant() : null;
+                var poPin = po.TryGetProperty("Pincode", out var pc) ? pc.GetString()?.Trim() : null;
+                var branchType = po.TryGetProperty("BranchType", out var bt) ? bt.GetString()?.Trim() : null;
+                var deliveryStatus = po.TryGetProperty("DeliveryStatus", out var ds) ? ds.GetString()?.Trim() : null;
+
+                if (poBlock == "NA" || poBlock == "N/A") poBlock = null;
+
+                if (!string.IsNullOrWhiteSpace(poDist) &&
+                    !poDist.Contains(cleanDist, StringComparison.OrdinalIgnoreCase) &&
+                    !cleanDist.Contains(poDist, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!string.IsNullOrWhiteSpace(cleanState) &&
+                    !string.IsNullOrWhiteSpace(poState) &&
+                    !string.Equals(poState, cleanState, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                offices.Add(new PostOfficeItemDto(name, branchType, deliveryStatus, poBlock ?? cleanDist, poDist, poState, poPin));
+            }
+
+            offices = offices
+                .GroupBy(o => $"{o.Name}|{o.Block}|{o.PinCode}")
+                .Select(g => g.First())
+                .ToList();
+
+            if (offices.Count > 0)
+            {
+                _cache.Set(cacheKey, offices, TimeSpan.FromDays(7));
+            }
+        }
+        catch
+        {
+            // Return empty list gracefully on external API failure
+        }
+
+        return offices;
     }
 }

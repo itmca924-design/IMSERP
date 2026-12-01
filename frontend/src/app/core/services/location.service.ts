@@ -11,6 +11,13 @@ export interface PostOfficeItem {
   block?: string | null;
   district?: string | null;
   state?: string | null;
+  pinCode?: string | null;
+}
+
+export interface BlockOptionItem {
+  name: string;
+  pinCode?: string | null;
+  officeCount: number;
 }
 
 export interface PinCodeLookupResult {
@@ -31,6 +38,8 @@ export class LocationService {
   private countries$?: Observable<string[]>;
   private statesCache = new Map<string, Observable<string[]>>();
   private citiesCache = new Map<string, Observable<string[]>>();
+  private blocksCache = new Map<string, Observable<BlockOptionItem[]>>();
+  private blockOfficesCache = new Map<string, Observable<PostOfficeItem[]>>();
 
   constructor(private http: HttpClient) {}
 
@@ -82,5 +91,40 @@ export class LocationService {
       this.citiesCache.set(cacheKey, req$);
     }
     return this.citiesCache.get(cacheKey)!;
+  }
+
+  getBlocks(district: string, state: string): Observable<BlockOptionItem[]> {
+    const dKey = (district || '').trim().toUpperCase();
+    const sKey = (state || '').trim().toUpperCase();
+    if (!dKey) return of([]);
+
+    const cacheKey = `${sKey}::${dKey}`;
+    if (!this.blocksCache.has(cacheKey)) {
+      const params = new HttpParams().set('district', dKey).set('state', sKey);
+      const req$ = this.http.get<BlockOptionItem[]>(`${this.apiUrl}/blocks`, { params }).pipe(
+        catchError(() => of([])),
+        shareReplay(1)
+      );
+      this.blocksCache.set(cacheKey, req$);
+    }
+    return this.blocksCache.get(cacheKey)!;
+  }
+
+  getBlockOffices(district: string, block: string, state: string): Observable<PostOfficeItem[]> {
+    const dKey = (district || '').trim().toUpperCase();
+    const bKey = (block || '').trim().toUpperCase();
+    const sKey = (state || '').trim().toUpperCase();
+    if (!dKey) return of([]);
+
+    const cacheKey = `${sKey}::${dKey}::${bKey}`;
+    if (!this.blockOfficesCache.has(cacheKey)) {
+      const params = new HttpParams().set('district', dKey).set('block', bKey).set('state', sKey);
+      const req$ = this.http.get<PostOfficeItem[]>(`${this.apiUrl}/block-offices`, { params }).pipe(
+        catchError(() => of([])),
+        shareReplay(1)
+      );
+      this.blockOfficesCache.set(cacheKey, req$);
+    }
+    return this.blockOfficesCache.get(cacheKey)!;
   }
 }

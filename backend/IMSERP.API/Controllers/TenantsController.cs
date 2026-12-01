@@ -1099,7 +1099,9 @@ public class TenantsController : ControllerBase
             WhatsAppFeeReceiptLinkTemplateName: settings?.WhatsAppFeeReceiptLinkTemplateName,
             WhatsAppFeeReceiptLinkTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppFeeReceiptLinkTemplateLanguage) ? settings.WhatsAppFeeReceiptLinkTemplateLanguage : "en",
             WhatsAppFeeDueVoiceTemplateName: settings?.WhatsAppFeeDueVoiceTemplateName,
-            WhatsAppFeeDueVoiceTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppFeeDueVoiceTemplateLanguage) ? settings.WhatsAppFeeDueVoiceTemplateLanguage : "en"
+            WhatsAppFeeDueVoiceTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppFeeDueVoiceTemplateLanguage) ? settings.WhatsAppFeeDueVoiceTemplateLanguage : "en",
+            WhatsAppAutoPilotInvoiceTemplateName: settings?.WhatsAppAutoPilotInvoiceTemplateName,
+            WhatsAppAutoPilotInvoiceTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppAutoPilotInvoiceTemplateLanguage) ? settings.WhatsAppAutoPilotInvoiceTemplateLanguage : "en"
         ));
     }
 
@@ -1159,6 +1161,8 @@ public class TenantsController : ControllerBase
         settings.WhatsAppFeeReceiptLinkTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReceiptLinkTemplateLanguage) ? "en" : dto.WhatsAppFeeReceiptLinkTemplateLanguage.Trim();
         settings.WhatsAppFeeDueVoiceTemplateName = string.IsNullOrWhiteSpace(dto.WhatsAppFeeDueVoiceTemplateName) ? null : dto.WhatsAppFeeDueVoiceTemplateName.Trim();
         settings.WhatsAppFeeDueVoiceTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppFeeDueVoiceTemplateLanguage) ? "en" : dto.WhatsAppFeeDueVoiceTemplateLanguage.Trim();
+        settings.WhatsAppAutoPilotInvoiceTemplateName = string.IsNullOrWhiteSpace(dto.WhatsAppAutoPilotInvoiceTemplateName) ? null : dto.WhatsAppAutoPilotInvoiceTemplateName.Trim();
+        settings.WhatsAppAutoPilotInvoiceTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppAutoPilotInvoiceTemplateLanguage) ? "en" : dto.WhatsAppAutoPilotInvoiceTemplateLanguage.Trim();
         settings.UpdatedAt = DateTime.UtcNow;
 
         await _dbContext.SaveChangesAsync();
@@ -1191,7 +1195,9 @@ public class TenantsController : ControllerBase
             WhatsAppFeeReceiptLinkTemplateName: settings.WhatsAppFeeReceiptLinkTemplateName,
             WhatsAppFeeReceiptLinkTemplateLanguage: settings.WhatsAppFeeReceiptLinkTemplateLanguage ?? "en",
             WhatsAppFeeDueVoiceTemplateName: settings.WhatsAppFeeDueVoiceTemplateName,
-            WhatsAppFeeDueVoiceTemplateLanguage: settings.WhatsAppFeeDueVoiceTemplateLanguage ?? "en"
+            WhatsAppFeeDueVoiceTemplateLanguage: settings.WhatsAppFeeDueVoiceTemplateLanguage ?? "en",
+            WhatsAppAutoPilotInvoiceTemplateName: settings.WhatsAppAutoPilotInvoiceTemplateName,
+            WhatsAppAutoPilotInvoiceTemplateLanguage: settings.WhatsAppAutoPilotInvoiceTemplateLanguage ?? "en"
         ));
     }
 }

@@ -148,6 +148,52 @@ public class WhatsAppService : IWhatsAppService
             settings);
     }
 
+    public async Task<bool> SendAutoPilotInvoiceAlertAsync(
+        Guid tenantId,
+        string recipientPhone,
+        string instituteName,
+        string periodLabel,
+        int generatedCount,
+        decimal totalBilledAmount,
+        DateTime dueDate)
+    {
+        if (string.IsNullOrWhiteSpace(recipientPhone)) return false;
+
+        var settings = await _dbContext.AutomationSettings
+            .AsNoTracking()
+            .Where(s => s.TenantId == tenantId)
+            .OrderByDescending(s => s.UpdatedAt)
+            .FirstOrDefaultAsync();
+
+        var instName = !string.IsNullOrWhiteSpace(instituteName) ? instituteName.Trim() : "Institute";
+        var countStr = generatedCount.ToString();
+        var totalStr = $"₹{totalBilledAmount:N0}";
+        var dueStr = dueDate.ToString("dd-MMM-yyyy");
+
+        var content = $"Hello {instName}, Auto-Pilot monthly fee invoicing for {periodLabel} is complete. Total Invoices Generated: {countStr}, Total Billed Amount: {totalStr}, Due Date: {dueStr}. Please review in your ERP Fee Collection dashboard.";
+
+        var templateName = !string.IsNullOrWhiteSpace(settings?.WhatsAppAutoPilotInvoiceTemplateName)
+            ? settings.WhatsAppAutoPilotInvoiceTemplateName.Trim()
+            : null;
+        var templateLang = !string.IsNullOrWhiteSpace(settings?.WhatsAppAutoPilotInvoiceTemplateLanguage)
+            ? settings.WhatsAppAutoPilotInvoiceTemplateLanguage.Trim()
+            : "en";
+
+        // Template (5 vars): [institute_name, period_label, invoice_count, total_billed_amount, due_date]
+        var templateParams = new[] { instName, periodLabel, countStr, totalStr, dueStr };
+
+        return await SendMetaOrLogAsync(
+            tenantId,
+            recipientPhone,
+            instName,
+            MessageType.FeeReminder,
+            content,
+            templateName,
+            templateLang,
+            templateParams,
+            settings);
+    }
+
     public async Task<bool> SendFeeDueWithVoiceAsync(
         Guid tenantId,
         string recipientPhone,

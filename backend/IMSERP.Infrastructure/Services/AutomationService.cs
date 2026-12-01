@@ -780,6 +780,7 @@ public class AutomationService : IAutomationService
 
         var random = new Random();
         int generatedCount = 0;
+        decimal totalBilledNow = 0m;
         int skippedCount = 0;
         var details = new List<string>();
 
@@ -1034,6 +1035,7 @@ public class AutomationService : IAutomationService
 
             _db.FeeInvoices.Add(invoice);
             generatedCount++;
+            totalBilledNow += totalAmount;
             details.Add($"{s.StudentName} ({s.RollNumber}): ₹{totalAmount:N0} [#{invoice.InvoiceNumber}]");
         }
 
@@ -1043,6 +1045,31 @@ public class AutomationService : IAutomationService
 
         _logger.LogInformation("🤖 [AutomationService] Auto-Pilot Generated {Count} Invoices for {Period} (Tenant {TenantId})",
             generatedCount, periodLabel, tenantId);
+
+        if (generatedCount > 0)
+        {
+            try
+            {
+                var tenant = await _db.Tenants
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(t => t.Id == tenantId);
+                if (tenant != null && !string.IsNullOrWhiteSpace(tenant.ContactPhone))
+                {
+                    await _whatsAppService.SendAutoPilotInvoiceAlertAsync(
+                        tenantId,
+                        tenant.ContactPhone,
+                        tenant.Name,
+                        periodLabel,
+                        generatedCount,
+                        totalBilledNow,
+                        dueDate);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "[AutomationService] Failed to send Auto-Pilot tenant summary WhatsApp alert for Tenant {TenantId}", tenantId);
+            }
+        }
 
         return new RunAutomationJobResultDto(
             JobName: "Auto-Pilot Monthly Fee Invoicing",

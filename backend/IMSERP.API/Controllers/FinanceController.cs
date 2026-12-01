@@ -2226,6 +2226,71 @@ public class FinanceController : ControllerBase
             .Take(safePageSize)
             .ToList();
 
+        // 9. Daily Summaries (Per-Day Receipt Count & Amount Breakdown in IST)
+        var dailySummaries = matchingTransactions
+            .GroupBy(t =>
+            {
+                var utcTs = t.Timestamp.Kind == DateTimeKind.Utc
+                    ? t.Timestamp
+                    : DateTime.SpecifyKind(t.Timestamp, DateTimeKind.Utc);
+                return TimeZoneInfo.ConvertTimeFromUtc(utcTs, istTz).Date;
+            })
+            .OrderByDescending(g => g.Key)
+            .Select(g =>
+            {
+                int rCount = g.Count(x => x.VoucherType == "Receipt");
+                int pCount = g.Count(x => x.VoucherType == "Payment");
+                decimal cIn = g.Where(x => x.VoucherType == "Receipt" && x.PaymentMode == "Cash").Sum(x => x.CreditAmount);
+                decimal bIn = g.Where(x => x.VoucherType == "Receipt" && x.PaymentMode != "Cash").Sum(x => x.CreditAmount);
+                decimal tIn = cIn + bIn;
+                decimal cOut = g.Where(x => x.VoucherType == "Payment" && x.PaymentMode == "Cash").Sum(x => x.DebitAmount);
+                decimal bOut = g.Where(x => x.VoucherType == "Payment" && x.PaymentMode != "Cash").Sum(x => x.DebitAmount);
+                decimal tOut = cOut + bOut;
+                return new DayBookDailySummaryDto(
+                    g.Key,
+                    rCount,
+                    pCount,
+                    cIn,
+                    bIn,
+                    tIn,
+                    cOut,
+                    bOut,
+                    tOut,
+                    cIn - cOut,
+                    tIn - tOut
+                );
+            })
+            .ToList();
+
+        // 10. Operator / Cashier-Wise Voucher Milaan Summary
+        var operatorSummaries = matchingTransactions
+            .GroupBy(t => string.IsNullOrWhiteSpace(t.CreatedBy) ? "System / Online" : t.CreatedBy.Trim())
+            .OrderByDescending(g => g.Where(x => x.VoucherType == "Receipt").Sum(x => x.CreditAmount))
+            .Select(g =>
+            {
+                int rCount = g.Count(x => x.VoucherType == "Receipt");
+                int pCount = g.Count(x => x.VoucherType == "Payment");
+                decimal cIn = g.Where(x => x.VoucherType == "Receipt" && x.PaymentMode == "Cash").Sum(x => x.CreditAmount);
+                decimal bIn = g.Where(x => x.VoucherType == "Receipt" && x.PaymentMode != "Cash").Sum(x => x.CreditAmount);
+                decimal tIn = cIn + bIn;
+                decimal cOut = g.Where(x => x.VoucherType == "Payment" && x.PaymentMode == "Cash").Sum(x => x.DebitAmount);
+                decimal bOut = g.Where(x => x.VoucherType == "Payment" && x.PaymentMode != "Cash").Sum(x => x.DebitAmount);
+                decimal tOut = cOut + bOut;
+                return new DayBookOperatorSummaryDto(
+                    g.Key,
+                    rCount,
+                    pCount,
+                    cIn,
+                    bIn,
+                    tIn,
+                    cOut,
+                    bOut,
+                    tOut,
+                    cIn - cOut
+                );
+            })
+            .ToList();
+
         var report = new DayBookReportDto(
             targetStartIst,
             targetStartIst,
@@ -2249,7 +2314,9 @@ public class FinanceController : ControllerBase
             safePageNumber,
             safePageSize,
             totalFilteredCount,
-            totalPages
+            totalPages,
+            dailySummaries,
+            operatorSummaries
         );
 
         return Ok(report);

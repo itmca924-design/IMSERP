@@ -281,6 +281,33 @@ export interface DayBookTransactionDto {
   createdBy?: string;
 }
 
+export interface DayBookDailySummaryDto {
+  date: string;
+  receiptCount: number;
+  paymentCount: number;
+  cashInflow: number;
+  bankInflow: number;
+  totalInflow: number;
+  cashOutflow: number;
+  bankOutflow: number;
+  totalOutflow: number;
+  netCash: number;
+  netTotal: number;
+}
+
+export interface DayBookOperatorSummaryDto {
+  operatorName: string;
+  receiptCount: number;
+  paymentCount: number;
+  cashInflow: number;
+  bankInflow: number;
+  totalInflow: number;
+  cashOutflow: number;
+  bankOutflow: number;
+  totalOutflow: number;
+  netCashHandover: number;
+}
+
 export interface DayBookReportDto {
   date: string;
   fromDate?: string;
@@ -305,6 +332,8 @@ export interface DayBookReportDto {
   pageSize?: number;
   totalCount?: number;
   totalPages?: number;
+  dailySummaries?: DayBookDailySummaryDto[];
+  operatorSummaries?: DayBookOperatorSummaryDto[];
 }
 
 @Injectable({

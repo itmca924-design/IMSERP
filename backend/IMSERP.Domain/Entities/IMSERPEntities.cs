@@ -1097,6 +1097,8 @@ public class AutomationSettings
     public string? WhatsAppFeeReceiptLinkTemplateLanguage { get; set; } = "en";
     public string? WhatsAppFeeDueVoiceTemplateName { get; set; }
     public string? WhatsAppFeeDueVoiceTemplateLanguage { get; set; } = "en";
+    public string? WhatsAppAutoPilotInvoiceTemplateName { get; set; }
+    public string? WhatsAppAutoPilotInvoiceTemplateLanguage { get; set; } = "en";
 
     public bool BiometricSyncEnabled { get; set; } = true;
     public DateTime? LastBiometricSyncAt { get; set; }
