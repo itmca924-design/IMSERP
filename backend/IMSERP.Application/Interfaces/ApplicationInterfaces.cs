@@ -153,7 +153,8 @@ public interface IWhatsAppService
         DateTime dueDate,
         string? upiPaymentUrl = null,
         bool includeVoiceNote = true,
-        string voiceGender = "Female");
+        string voiceGender = "Female",
+        Guid? targetId = null);
     Task<WhatsAppTestResultDto> TestWhatsAppGatewayAsync(Guid tenantId, string recipientPhone, string? testMessage = null);
     Task<bool> SendTestMarksReportAsync(Guid tenantId, string recipientPhone, string studentName, string testTitle, decimal marksObtained, decimal maxMarks, int rank);
     Task<bool> SendAnnualExamReportAsync(Guid tenantId, string recipientPhone, string studentName, string examTitle, string academicYear, decimal totalObtained, decimal totalMax, decimal percentage, string grade, string resultStatus, int? rank);

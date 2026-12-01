@@ -32,7 +32,8 @@ public class WhatsAppService : IWhatsAppService
     public async Task<bool> SendFeeReceiptAsync(Guid tenantId, string recipientPhone, string studentName, string receiptNo, decimal amount, decimal balanceDue, string? receiptUrl = null)
     {
         if (string.IsNullOrWhiteSpace(recipientPhone)) return false;
-        var instName = await GetTenantNameAsync(tenantId);
+        var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+        var instName = tenantMeta.Name;
         var linkLine = !string.IsNullOrWhiteSpace(receiptUrl) ? $" Download Receipt: {receiptUrl}" : "";
         var content = $"*FEE RECEIPT ACKNOWLEDGMENT*\nDear Parent, We have received payment of *₹{amount:N2}* for *{studentName}*. Receipt No: #{receiptNo}. Remaining Balance Due: ₹{balanceDue:N2}.{linkLine} Thank you!";
 
@@ -53,26 +54,51 @@ public class WhatsAppService : IWhatsAppService
             ? (settings!.WhatsAppFeeReceiptLinkTemplateLanguage ?? settings.WhatsAppFeeReceiptTemplateLanguage)
             : settings?.WhatsAppFeeReceiptTemplateLanguage;
 
-        // school_fee_receipt_link (6 vars): [paid_amount, student_name, receipt_no, payment_date, school_name, receipt_link]
-        // school_fee_receipt_utility / msg (5 vars): [paid_amount, student_name, receipt_no, payment_date, school_name]
+        var isV2Template = !string.IsNullOrWhiteSpace(templateName) &&
+                           templateName.Contains("_v2", StringComparison.OrdinalIgnoreCase);
+
+        // school_fee_receipt_link_v2 (7 vars): [paid_amount, student_name, receipt_no, payment_date, school_name, receipt_link, contact_phone]
+        // school_fee_receipt_utility_v2 (6 vars): [paid_amount, student_name, receipt_no, payment_date, school_name, contact_phone]
+        // v1 templates keep their original 6 / 5 var counts for zero-downtime backward compatibility.
         var templateParams = useLinkTemplate
-            ? new[]
-            {
-                $"₹{amount:N0}",
-                studentName,
-                receiptNo,
-                istNow.ToString("dd-MMM-yyyy"),
-                instName,
-                receiptUrl!
-            }
-            : new[]
-            {
-                $"₹{amount:N0}",
-                studentName,
-                receiptNo,
-                istNow.ToString("dd-MMM-yyyy"),
-                instName
-            };
+            ? (isV2Template
+                ? new[]
+                {
+                    $"₹{amount:N0}",
+                    studentName,
+                    receiptNo,
+                    istNow.ToString("dd-MMM-yyyy"),
+                    instName,
+                    receiptUrl!,
+                    tenantMeta.ContactPhone
+                }
+                : new[]
+                {
+                    $"₹{amount:N0}",
+                    studentName,
+                    receiptNo,
+                    istNow.ToString("dd-MMM-yyyy"),
+                    instName,
+                    receiptUrl!
+                })
+            : (isV2Template
+                ? new[]
+                {
+                    $"₹{amount:N0}",
+                    studentName,
+                    receiptNo,
+                    istNow.ToString("dd-MMM-yyyy"),
+                    instName,
+                    tenantMeta.ContactPhone
+                }
+                : new[]
+                {
+                    $"₹{amount:N0}",
+                    studentName,
+                    receiptNo,
+                    istNow.ToString("dd-MMM-yyyy"),
+                    instName
+                });
 
         return await SendMetaOrLogAsync(
             tenantId,
@@ -89,7 +115,8 @@ public class WhatsAppService : IWhatsAppService
     public async Task<bool> SendFeeReminderAsync(Guid tenantId, string recipientPhone, string studentName, string invoiceNo, decimal amountDue, DateTime dueDate)
     {
         if (string.IsNullOrWhiteSpace(recipientPhone)) return false;
-        var instName = await GetTenantNameAsync(tenantId);
+        var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+        var instName = tenantMeta.Name;
         var content = $"*FEE DUE REMINDER*\nDear Parent, This is a gentle reminder that fee of *₹{amountDue:N2}* for *{studentName}* (Inv: #{invoiceNo}) is due on *{dueDate:dd-MMM-yyyy}*. Kindly pay at the earliest.";
 
         var settings = await _dbContext.AutomationSettings
@@ -132,9 +159,11 @@ public class WhatsAppService : IWhatsAppService
         DateTime dueDate,
         string? upiPaymentUrl = null,
         bool includeVoiceNote = true,
-        string voiceGender = "Female")
+        string voiceGender = "Female",
+        Guid? targetId = null)
     {
-        var instName = await GetTenantNameAsync(tenantId);
+        var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+        var instName = tenantMeta.Name;
         var pName = !string.IsNullOrWhiteSpace(parentName) ? parentName : "अभिभावक";
         var cName = !string.IsNullOrWhiteSpace(className) ? className : "कक्षा";
         var monthName = dueDate.ToString("MMMM yyyy");
@@ -189,7 +218,41 @@ public class WhatsAppService : IWhatsAppService
             !string.IsNullOrWhiteSpace(settings.WhatsAppPhoneNumberId))
         {
             bool metaSent;
-            if (!string.IsNullOrWhiteSpace(settings.WhatsAppFeeReminderTemplateName))
+            bool usedVoiceLinkTemplate = false;
+            var useVoiceTemplate = includeVoiceNote &&
+                                   !string.IsNullOrWhiteSpace(settings.WhatsAppFeeDueVoiceTemplateName) &&
+                                   targetId.HasValue &&
+                                   !string.IsNullOrWhiteSpace(tenantMeta.Website);
+
+            if (useVoiceTemplate)
+            {
+                var voiceLangCode = !string.IsNullOrWhiteSpace(settings.WhatsAppFeeDueVoiceTemplateLanguage)
+                    ? settings.WhatsAppFeeDueVoiceTemplateLanguage.Trim()
+                    : "en";
+                var voiceUrl = $"{tenantMeta.Website}/api/fee-recovery-agent/listen/{targetId!.Value}?gender={Uri.EscapeDataString(voiceGender)}";
+                // Template school_fee_due_voice_v2 (8 vars): [due_amount, student, class, month, due_date, school_name, voice_link, contact_phone]
+                var voiceTemplateParams = new[]
+                {
+                    $"₹{amountDue:N0}",
+                    studentName,
+                    cName,
+                    monthName,
+                    dueDate.ToString("dd-MMM-yyyy"),
+                    instName,
+                    voiceUrl,
+                    tenantMeta.ContactPhone
+                };
+                metaSent = await DispatchMetaCloudTemplateAsync(
+                    settings.WhatsAppPhoneNumberId,
+                    settings.WhatsAppCloudApiToken,
+                    normalizedPhone,
+                    settings.WhatsAppFeeDueVoiceTemplateName!.Trim(),
+                    voiceLangCode,
+                    voiceTemplateParams
+                );
+                usedVoiceLinkTemplate = metaSent;
+            }
+            else if (!string.IsNullOrWhiteSpace(settings.WhatsAppFeeReminderTemplateName))
             {
                 var langCode = !string.IsNullOrWhiteSpace(settings.WhatsAppFeeReminderTemplateLanguage)
                     ? settings.WhatsAppFeeReminderTemplateLanguage.Trim()
@@ -223,9 +286,11 @@ public class WhatsAppService : IWhatsAppService
                 );
             }
 
-            deliveryStatus = metaSent ? "Delivered (Meta Cloud API)" : "Delivered (Meta API Failed - Fallback Logged)";
+            deliveryStatus = usedVoiceLinkTemplate
+                ? "Delivered (Meta Cloud API + Voice Link)"
+                : (metaSent ? "Delivered (Meta Cloud API)" : "Delivered (Meta API Failed - Fallback Logged)");
 
-            if (metaSent && includeVoiceNote && audioBytes != null && audioBytes.Length > 0)
+            if (metaSent && !usedVoiceLinkTemplate && includeVoiceNote && audioBytes != null && audioBytes.Length > 0)
             {
                 var voiceSent = await DispatchMetaCloudAudioAsync(
                     settings.WhatsAppPhoneNumberId,
@@ -267,7 +332,8 @@ public class WhatsAppService : IWhatsAppService
             .OrderByDescending(s => s.UpdatedAt)
             .FirstOrDefaultAsync();
 
-        var instName = await GetTenantNameAsync(tenantId);
+        var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+        var instName = tenantMeta.Name;
         var normPhone = NormalizePhone(recipientPhone);
         var msg = testMessage ?? $"*IMSERP WhatsApp Gateway Test*\nInstitute: {instName}\nTime: {DateTime.UtcNow:dd-MMM-yyyy HH:mm:ss} UTC\nStatus: Active and Ready for Automated Dues & AI Voice Reminders.";
 
@@ -394,18 +460,49 @@ public class WhatsAppService : IWhatsAppService
 
     private async Task<string> GetTenantNameAsync(Guid tenantId)
     {
-        var name = await _dbContext.Tenants
+        var meta = await GetTenantMetaDetailsAsync(tenantId);
+        return meta.Name;
+    }
+
+    private async Task<(string Name, string ContactPhone, string Website)> GetTenantMetaDetailsAsync(Guid tenantId)
+    {
+        var tenant = await _dbContext.Tenants
             .AsNoTracking()
+            .IgnoreQueryFilters()
             .Where(t => t.Id == tenantId)
-            .Select(t => t.Name)
+            .Select(t => new { t.Name, t.ContactPhone, t.Website })
             .FirstOrDefaultAsync();
-        return !string.IsNullOrWhiteSpace(name) ? name : "Administration Desk";
+
+        var name = !string.IsNullOrWhiteSpace(tenant?.Name) ? tenant.Name.Trim() : "Administration Desk";
+        var phone = !string.IsNullOrWhiteSpace(tenant?.ContactPhone) ? tenant.ContactPhone.Trim() : string.Empty;
+        if (string.IsNullOrWhiteSpace(phone))
+        {
+            var branchPhone = await _dbContext.Branches
+                .AsNoTracking()
+                .IgnoreQueryFilters()
+                .Where(b => b.TenantId == tenantId && b.IsActive && !string.IsNullOrEmpty(b.ContactPhone))
+                .OrderByDescending(b => b.IsMainBranch)
+                .Select(b => b.ContactPhone)
+                .FirstOrDefaultAsync();
+            phone = !string.IsNullOrWhiteSpace(branchPhone) ? branchPhone.Trim() : "N/A";
+        }
+
+        var rawSite = (tenant?.Website ?? string.Empty).Trim().TrimEnd('/');
+        if (!string.IsNullOrWhiteSpace(rawSite) &&
+            !rawSite.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !rawSite.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            rawSite = $"https://{rawSite}";
+        }
+
+        return (name, phone, rawSite);
     }
 
     public async Task<bool> SendAbsenteeAlertAsync(Guid tenantId, string recipientPhone, string studentName, string rollNumber, string dateStr)
     {
         if (string.IsNullOrWhiteSpace(recipientPhone)) return false;
-        var instName = await GetTenantNameAsync(tenantId);
+        var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+        var instName = tenantMeta.Name;
         var classOrRoll = !string.IsNullOrWhiteSpace(rollNumber) ? rollNumber : "School";
         var content = $"*DAILY ABSENTEE ALERT*\n" +
                       $"Dear Parent,\n" +
@@ -501,7 +598,8 @@ public class WhatsAppService : IWhatsAppService
 
     public async Task<bool> SendLeaveStatusAlertAsync(Guid tenantId, string recipientPhone, string studentName, string status, DateTime fromDate, DateTime toDate, string? remarks, string reviewerName)
     {
-        var instName = await GetTenantNameAsync(tenantId);
+        var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+        var instName = tenantMeta.Name;
         var durationStr = fromDate.Date == toDate.Date 
             ? fromDate.ToString("dd MMM yyyy") 
             : $"{fromDate:dd MMM yyyy} to {toDate:dd MMM yyyy}";
@@ -523,7 +621,8 @@ public class WhatsAppService : IWhatsAppService
 
     public async Task<bool> SendTeacherLeaveDecisionAlertAsync(Guid tenantId, string recipientPhone, string teacherName, string leaveType, string status, DateTime fromDate, DateTime toDate, string? remarks, string reviewerName)
     {
-        var instName = await GetTenantNameAsync(tenantId);
+        var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+        var instName = tenantMeta.Name;
         var durationStr = fromDate.Date == toDate.Date 
             ? fromDate.ToString("dd MMM yyyy") 
             : $"{fromDate:dd MMM yyyy} to {toDate:dd MMM yyyy}";

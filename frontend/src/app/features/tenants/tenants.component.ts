@@ -1160,6 +1160,20 @@ import { environment } from '../../../environments/environment';
                                           <mat-icon matPrefix>translate</mat-icon>
                                           <mat-hint>e.g. en, en_US, hi</mat-hint>
                                         </mat-form-field>
+
+                                        <!-- 5. Fee Due Voice Link Template (8 Vars) -->
+                                        <mat-form-field appearance="outline">
+                                          <mat-label>Fee Due Voice Link Template (8 Vars)</mat-label>
+                                          <input matInput formControlName="whatsAppFeeDueVoiceTemplateName" placeholder="e.g. school_fee_due_voice_v2">
+                                          <mat-icon matPrefix>record_voice_over</mat-icon>
+                                          <mat-hint>Vars: (due_amount, student, class, month, due_date, school_name, voice_link, contact_phone)</mat-hint>
+                                        </mat-form-field>
+                                        <mat-form-field appearance="outline">
+                                          <mat-label>Due Voice Language</mat-label>
+                                          <input matInput formControlName="whatsAppFeeDueVoiceTemplateLanguage" placeholder="en">
+                                          <mat-icon matPrefix>translate</mat-icon>
+                                          <mat-hint>e.g. en, en_US, hi</mat-hint>
+                                        </mat-form-field>
                                       }
                                     </div>
                                   </div>
@@ -3302,6 +3316,8 @@ export class TenantsComponent implements OnInit {
       whatsAppFeeReceiptTemplateLanguage: ['en'],
       whatsAppFeeReceiptLinkTemplateName: [''],
       whatsAppFeeReceiptLinkTemplateLanguage: ['en'],
+      whatsAppFeeDueVoiceTemplateName: [''],
+      whatsAppFeeDueVoiceTemplateLanguage: ['en'],
       upiId: [''],
       upiMerchantName: [''],
       upiMerchantCode: ['8211'],
@@ -3626,6 +3642,8 @@ export class TenantsComponent implements OnInit {
       whatsAppFeeReceiptTemplateLanguage: 'en',
       whatsAppFeeReceiptLinkTemplateName: '',
       whatsAppFeeReceiptLinkTemplateLanguage: 'en',
+      whatsAppFeeDueVoiceTemplateName: '',
+      whatsAppFeeDueVoiceTemplateLanguage: 'en',
       upiId: tenant.upiId || '',
       upiMerchantName: tenant.upiMerchantName || tenant.name || '',
       upiMerchantCode: tenant.upiMerchantCode || '8211',
@@ -3678,7 +3696,9 @@ export class TenantsComponent implements OnInit {
           whatsAppFeeReceiptTemplateName: wa.whatsAppFeeReceiptTemplateName || '',
           whatsAppFeeReceiptTemplateLanguage: wa.whatsAppFeeReceiptTemplateLanguage || 'en',
           whatsAppFeeReceiptLinkTemplateName: wa.whatsAppFeeReceiptLinkTemplateName || '',
-          whatsAppFeeReceiptLinkTemplateLanguage: wa.whatsAppFeeReceiptLinkTemplateLanguage || 'en'
+          whatsAppFeeReceiptLinkTemplateLanguage: wa.whatsAppFeeReceiptLinkTemplateLanguage || 'en',
+          whatsAppFeeDueVoiceTemplateName: wa.whatsAppFeeDueVoiceTemplateName || '',
+          whatsAppFeeDueVoiceTemplateLanguage: wa.whatsAppFeeDueVoiceTemplateLanguage || 'en'
         });
       },
       error: () => {}
@@ -4128,7 +4148,9 @@ export class TenantsComponent implements OnInit {
             whatsAppFeeReceiptTemplateName: val.whatsAppFeeReceiptTemplateName?.trim() || null,
             whatsAppFeeReceiptTemplateLanguage: val.whatsAppFeeReceiptTemplateLanguage?.trim() || 'en',
             whatsAppFeeReceiptLinkTemplateName: val.whatsAppFeeReceiptLinkTemplateName?.trim() || null,
-            whatsAppFeeReceiptLinkTemplateLanguage: val.whatsAppFeeReceiptLinkTemplateLanguage?.trim() || 'en'
+            whatsAppFeeReceiptLinkTemplateLanguage: val.whatsAppFeeReceiptLinkTemplateLanguage?.trim() || 'en',
+            whatsAppFeeDueVoiceTemplateName: val.whatsAppFeeDueVoiceTemplateName?.trim() || null,
+            whatsAppFeeDueVoiceTemplateLanguage: val.whatsAppFeeDueVoiceTemplateLanguage?.trim() || 'en'
           }).subscribe({ error: () => {} });
           this.formSaving = false;
           // Optimistically update tenant card in list

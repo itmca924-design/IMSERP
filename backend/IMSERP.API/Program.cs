@@ -1036,6 +1036,16 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE AutomationSettings ADD WhatsAppFeeReceiptLinkTemplateName NVARCHAR(200) NULL;
                     END
 
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'WhatsAppFeeDueVoiceTemplateName' AND object_id = OBJECT_ID('AutomationSettings'))
+                    BEGIN
+                        ALTER TABLE AutomationSettings ADD WhatsAppFeeDueVoiceTemplateName NVARCHAR(200) NULL;
+                    END
+
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'WhatsAppFeeDueVoiceTemplateLanguage' AND object_id = OBJECT_ID('AutomationSettings'))
+                    BEGIN
+                        ALTER TABLE AutomationSettings ADD WhatsAppFeeDueVoiceTemplateLanguage NVARCHAR(20) NULL DEFAULT 'en';
+                    END
+
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'WhatsAppFeeReceiptLinkTemplateLanguage' AND object_id = OBJECT_ID('AutomationSettings'))
                     BEGIN
                         ALTER TABLE AutomationSettings ADD WhatsAppFeeReceiptLinkTemplateLanguage NVARCHAR(20) NULL CONSTRAINT DF_AutomationSettings_WhatsAppFeeReceiptLinkTemplateLanguage DEFAULT 'en';

@@ -6676,7 +6676,7 @@ public class FeesController : ControllerBase
     {
         if (pageNumber < 1) pageNumber = 1;
         if (pageSize < 1) pageSize = 15;
-        if (pageSize > 100) pageSize = 100;
+        if (pageSize > 1000) pageSize = 1000;
 
         var scope = (divisionScope ?? "all").Trim().ToLowerInvariant();
         var effectiveBranchId = branchId ?? _currentUser.BranchId;

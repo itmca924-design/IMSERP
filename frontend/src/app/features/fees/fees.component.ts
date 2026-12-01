@@ -797,7 +797,7 @@ export interface UpcomingBillingCycleInfo {
           <mat-paginator
             [length]="totalCount"
             [pageSize]="pageSize"
-            [pageSizeOptions]="[5, 10, 20, 50]"
+            [pageSizeOptions]="[5, 10, 20, 50, 100, 200, 500, 1000]"
             [pageIndex]="pageIndex"
             (page)="onPageChange($event)"
             showFirstLastButtons>
@@ -1004,7 +1004,7 @@ export interface UpcomingBillingCycleInfo {
           <mat-paginator
             [length]="upiTotalCount"
             [pageSize]="upiPageSize"
-            [pageSizeOptions]="[5, 10, 20, 50]"
+            [pageSizeOptions]="[5, 10, 20, 50, 100, 200, 500, 1000]"
             [pageIndex]="upiPageIndex"
             (page)="onUpiPageChange($event)"
             showFirstLastButtons>

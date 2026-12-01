@@ -1669,7 +1669,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                     <mat-paginator
                       [length]="totalCount"
                       [pageSize]="pageSize"
-                      [pageSizeOptions]="[10, 25, 50, 100]"
+                      [pageSizeOptions]="[10, 25, 50, 100, 200, 300, 500, 1000]"
                       [pageIndex]="pageIndex"
                       (page)="onPageChange($event)"
                       showFirstLastButtons>

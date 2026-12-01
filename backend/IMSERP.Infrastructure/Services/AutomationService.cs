@@ -305,7 +305,8 @@ public class AutomationService : IAutomationService
                     inv.DueDate,
                     null,
                     settings.FeeDueVoiceNoteEnabled,
-                    settings.FeeDueVoiceGender ?? "Female"
+                    settings.FeeDueVoiceGender ?? "Female",
+                    inv.Id
                 );
 
                 if (ok)

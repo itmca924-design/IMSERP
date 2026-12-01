@@ -1097,7 +1097,9 @@ public class TenantsController : ControllerBase
             WhatsAppFeeReceiptTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppFeeReceiptTemplateLanguage) ? settings.WhatsAppFeeReceiptTemplateLanguage : "en",
             SkipSundaysForWhatsApp: settings?.SkipSundaysForWhatsApp ?? true,
             WhatsAppFeeReceiptLinkTemplateName: settings?.WhatsAppFeeReceiptLinkTemplateName,
-            WhatsAppFeeReceiptLinkTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppFeeReceiptLinkTemplateLanguage) ? settings.WhatsAppFeeReceiptLinkTemplateLanguage : "en"
+            WhatsAppFeeReceiptLinkTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppFeeReceiptLinkTemplateLanguage) ? settings.WhatsAppFeeReceiptLinkTemplateLanguage : "en",
+            WhatsAppFeeDueVoiceTemplateName: settings?.WhatsAppFeeDueVoiceTemplateName,
+            WhatsAppFeeDueVoiceTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppFeeDueVoiceTemplateLanguage) ? settings.WhatsAppFeeDueVoiceTemplateLanguage : "en"
         ));
     }
 
@@ -1155,6 +1157,8 @@ public class TenantsController : ControllerBase
         settings.WhatsAppFeeReceiptTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReceiptTemplateLanguage) ? "en" : dto.WhatsAppFeeReceiptTemplateLanguage.Trim();
         settings.WhatsAppFeeReceiptLinkTemplateName = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReceiptLinkTemplateName) ? null : dto.WhatsAppFeeReceiptLinkTemplateName.Trim();
         settings.WhatsAppFeeReceiptLinkTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReceiptLinkTemplateLanguage) ? "en" : dto.WhatsAppFeeReceiptLinkTemplateLanguage.Trim();
+        settings.WhatsAppFeeDueVoiceTemplateName = string.IsNullOrWhiteSpace(dto.WhatsAppFeeDueVoiceTemplateName) ? null : dto.WhatsAppFeeDueVoiceTemplateName.Trim();
+        settings.WhatsAppFeeDueVoiceTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppFeeDueVoiceTemplateLanguage) ? "en" : dto.WhatsAppFeeDueVoiceTemplateLanguage.Trim();
         settings.UpdatedAt = DateTime.UtcNow;
 
         await _dbContext.SaveChangesAsync();
@@ -1185,7 +1189,9 @@ public class TenantsController : ControllerBase
             WhatsAppFeeReceiptTemplateLanguage: settings.WhatsAppFeeReceiptTemplateLanguage ?? "en",
             SkipSundaysForWhatsApp: settings.SkipSundaysForWhatsApp,
             WhatsAppFeeReceiptLinkTemplateName: settings.WhatsAppFeeReceiptLinkTemplateName,
-            WhatsAppFeeReceiptLinkTemplateLanguage: settings.WhatsAppFeeReceiptLinkTemplateLanguage ?? "en"
+            WhatsAppFeeReceiptLinkTemplateLanguage: settings.WhatsAppFeeReceiptLinkTemplateLanguage ?? "en",
+            WhatsAppFeeDueVoiceTemplateName: settings.WhatsAppFeeDueVoiceTemplateName,
+            WhatsAppFeeDueVoiceTemplateLanguage: settings.WhatsAppFeeDueVoiceTemplateLanguage ?? "en"
         ));
     }
 }
