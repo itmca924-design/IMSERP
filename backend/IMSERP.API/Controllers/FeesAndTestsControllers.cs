@@ -3393,7 +3393,7 @@ public class FeesController : ControllerBase
         int registerTotalCount = registerEntries.Count;
 
         int safePage = Math.Max(1, pageNumber);
-        int safeSize = Math.Clamp(pageSize, 1, 500);
+        int safeSize = Math.Clamp(pageSize, 1, 1000);
         int skip = (safePage - 1) * safeSize;
 
         var pagedDueSlips = fetchAll

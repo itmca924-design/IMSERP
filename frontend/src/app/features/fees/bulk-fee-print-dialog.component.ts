@@ -530,7 +530,7 @@ export interface BulkFeePrintDialogData {
                   [length]="dueSlipsTotalCount"
                   [pageIndex]="pageIndex"
                   [pageSize]="pageSize"
-                  [pageSizeOptions]="[10, 25, 50, 100]"
+                  [pageSizeOptions]="[10, 25, 50, 100, 200, 300, 500, 1000]"
                   showFirstLastButtons
                   (page)="onPageChange($event)">
                 </mat-paginator>
@@ -655,7 +655,7 @@ export interface BulkFeePrintDialogData {
                   [length]="receiptsTotalCount"
                   [pageIndex]="pageIndex"
                   [pageSize]="pageSize"
-                  [pageSizeOptions]="[10, 25, 50, 100]"
+                  [pageSizeOptions]="[10, 25, 50, 100, 200, 300, 500, 1000]"
                   showFirstLastButtons
                   (page)="onPageChange($event)">
                 </mat-paginator>
@@ -781,7 +781,7 @@ export interface BulkFeePrintDialogData {
                   [length]="registerTotalCount"
                   [pageIndex]="pageIndex"
                   [pageSize]="pageSize"
-                  [pageSizeOptions]="[10, 25, 50, 100]"
+                  [pageSizeOptions]="[10, 25, 50, 100, 200, 300, 500, 1000]"
                   showFirstLastButtons
                   (page)="onPageChange($event)">
                 </mat-paginator>
