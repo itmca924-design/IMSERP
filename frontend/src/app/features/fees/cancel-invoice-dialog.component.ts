@@ -9,6 +9,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatIconModule } from '@angular/material/icon';
 import { MatRadioModule } from '@angular/material/radio';
+import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { FeesService } from '../../core/services/fees.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
@@ -39,6 +40,7 @@ export interface CancelInvoiceDialogData {
     MatProgressSpinnerModule,
     MatIconModule,
     MatRadioModule,
+    MatCheckboxModule,
     MatTooltipModule
   ],
   template: `
@@ -224,6 +226,19 @@ export interface CancelInvoiceDialogData {
                 </mat-error>
               }
             </mat-form-field>
+
+            @if (cancelForm.get('selectedReason')?.value === 'Student Left / Discontinued') {
+              <div class="student-left-warning-box" style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:10px 12px;margin-bottom:14px;">
+                <mat-checkbox formControlName="markStudentLeft" color="warn">
+                  <span style="font-size:0.84rem;font-weight:600;color:#991b1b;">
+                    Also mark {{ data.studentName }} as Left / Inactive in Student Directory
+                  </span>
+                </mat-checkbox>
+                <div style="font-size:0.75rem;color:#b91c1c;margin-top:4px;margin-left:28px;">
+                  Leave unchecked if you only want to cancel this invoice without deactivating the student.
+                </div>
+              </div>
+            }
     
             <mat-form-field appearance="outline" class="full-width">
               <mat-label>
@@ -780,8 +795,9 @@ export class CancelInvoiceDialogComponent implements OnInit {
 
     this.cancelForm = this.fb.group({
       partialAction: [defaultAction, Validators.required],
-      selectedReason: ['Student Left / Discontinued', Validators.required],
-      customReason: ['']
+      selectedReason: ['Invoice Generated in Error / Duplicate', Validators.required],
+      customReason: [''],
+      markStudentLeft: [false]
     });
 
     // Toggle required validator on customReason when 'Other' is selected
@@ -791,6 +807,9 @@ export class CancelInvoiceDialogComponent implements OnInit {
         customControl?.setValidators([Validators.required]);
       } else {
         customControl?.clearValidators();
+      }
+      if (val !== 'Student Left / Discontinued') {
+        this.cancelForm.get('markStudentLeft')?.setValue(false, { emitEvent: false });
       }
       customControl?.updateValueAndValidity();
     });
@@ -836,9 +855,10 @@ export class CancelInvoiceDialogComponent implements OnInit {
       : (val.customReason?.trim() ? `${val.selectedReason} (${val.customReason.trim()})` : val.selectedReason);
 
     const action = this.data.paidAmount > 0 ? val.partialAction : undefined;
+    const markStudentLeft = val.selectedReason === 'Student Left / Discontinued' && Boolean(val.markStudentLeft);
 
     this.submitting = true;
-    this.feesService.cancelInvoice(this.data.invoiceId, finalReason, action).subscribe({
+    this.feesService.cancelInvoice(this.data.invoiceId, finalReason, action, markStudentLeft).subscribe({
       next: (res) => {
         this.submitting = false;
         this.dialogRef.close({ 

@@ -204,7 +204,13 @@ public class FeesController : ControllerBase
                         ? i.Student.CoachingJoiningDate
                         : i.Student.JoiningDate)
                     : (DateTime?)null,
-                i.CreatedAt
+                i.CreatedAt,
+                i.ClassId.HasValue && i.Student != null && i.Student.ClassId.HasValue && i.ClassId != i.Student.ClassId &&
+                    _dbContext.StudentPromotionHistories.Any(p =>
+                        p.StudentId == i.StudentId &&
+                        p.FromClassId == i.ClassId &&
+                        p.ToClassId == i.Student.ClassId &&
+                        p.ResultStatus == "Promoted")
             ))
             .ToListAsync();
 
@@ -4911,10 +4917,8 @@ public class FeesController : ControllerBase
         if (invoice.Status == InvoiceStatus.Cancelled)
             return BadRequest(new { message = "This invoice is already cancelled." });
 
-        bool isStudentLeft = !string.IsNullOrWhiteSpace(dto.Reason) &&
-            (dto.Reason.Contains("Student Left", StringComparison.OrdinalIgnoreCase) ||
-             dto.Reason.Contains("Discontinued", StringComparison.OrdinalIgnoreCase) ||
-             dto.Reason.Contains("Course Discontinuation", StringComparison.OrdinalIgnoreCase));
+        // Only mark student as Left/Inactive when explicitly requested by user
+        bool isStudentLeft = dto.MarkStudentLeft;
 
         // CASE 1: No payment received yet -> Standard void/cancellation
         if (invoice.PaidAmount <= 0)

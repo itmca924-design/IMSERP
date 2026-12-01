@@ -112,6 +112,7 @@ export interface FeeInvoicePagedItem {
   sectionName?: string | null;
   currentClassName?: string | null;
   currentSectionName?: string | null;
+  isPromoted?: boolean;
   isSchoolStudent?: boolean;
   isCoachingStudent?: boolean;
   branchName?: string;
@@ -579,8 +580,8 @@ export class FeesService {
     return this.http.get<PendingInvoicingStudent[]>(`${this.apiUrl}/pending-invoicing-students`, { params });
   }
 
-  cancelInvoice(invoiceId: string, reason: string, partialAction?: string): Observable<any> {
-    return this.http.post<any>(`${this.apiUrl}/cancel-invoice/${invoiceId}`, { reason, partialAction });
+  cancelInvoice(invoiceId: string, reason: string, partialAction?: string, markStudentLeft: boolean = false): Observable<any> {
+    return this.http.post<any>(`${this.apiUrl}/cancel-invoice/${invoiceId}`, { reason, partialAction, markStudentLeft });
   }
 
   private _refreshRequired$ = new Subject<void>();

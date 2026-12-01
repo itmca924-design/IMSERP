@@ -25,6 +25,21 @@ interface EditableInvoiceItem {
   amount: number;
   paidAmount: number;
   isNew?: boolean;
+  targetMonthKey?: string;
+}
+
+interface InvoiceMonthSlot {
+  year: number;
+  month: number;
+  label: string;
+  key: string;
+}
+
+interface MonthlyBreakdownRow {
+  monthLabel: string;
+  monthKey: string;
+  heads: Array<{ name: string; amount: number }>;
+  monthTotal: number;
 }
 
 @Component({
@@ -177,6 +192,66 @@ interface EditableInvoiceItem {
           </div>
         }
       </div>
+
+      <!-- Month-by-Month Breakdown (Quarterly / Half-Yearly / Yearly) -->
+      @if (invoiceMonthsCount > 1 && items.length > 0) {
+        <div class="month-breakdown-card">
+          <div class="mb-header" (click)="showMonthBreakdown = !showMonthBreakdown">
+            <div class="mb-title-wrap">
+              <mat-icon class="mb-ic">calendar_view_month</mat-icon>
+              <div>
+                <span class="mb-title">Month-Wise Fee Breakdown ({{ invoiceMonthsCount }} Months)</span>
+                <span class="mb-sub">Exact monthly distribution across {{ invoicePeriodLabel }}</span>
+              </div>
+            </div>
+            <button type="button" mat-icon-button class="mb-toggle-btn" [attr.aria-label]="showMonthBreakdown ? 'Collapse breakdown' : 'Expand breakdown'">
+              <mat-icon>{{ showMonthBreakdown ? 'expand_less' : 'expand_more' }}</mat-icon>
+            </button>
+          </div>
+
+          @if (showMonthBreakdown) {
+            <div class="table-responsive">
+              <table class="mb-table">
+                <thead>
+                  <tr>
+                    <th style="width: 110px;">Month</th>
+                    <th>Fee Heads Included</th>
+                    <th class="text-right" style="width: 115px;">Month Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (row of monthlyBreakdownRows; track row.monthKey) {
+                    <tr>
+                      <td class="mb-month-cell"><strong>{{ row.monthLabel }}</strong></td>
+                      <td>
+                        <div class="mb-chips-wrap">
+                          @for (h of row.heads; track h.name) {
+                            <span class="mb-head-chip">
+                              {{ h.name }}: <strong>₹{{ h.amount | number:'1.0-2' }}</strong>
+                            </span>
+                          }
+                          @if (row.heads.length === 0) {
+                            <span class="mb-empty-txt">No heads</span>
+                          }
+                        </div>
+                      </td>
+                      <td class="text-right mb-total-cell">
+                        <strong>₹{{ row.monthTotal | number:'1.2-2' }}</strong>
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colspan="2" class="text-right mb-grand-lbl">Grand Total ({{ invoiceMonthsCount }} Months):</td>
+                    <td class="text-right mb-grand-val">₹{{ monthlyBreakdownTotal | number:'1.2-2' }}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          }
+        </div>
+      }
     
       <!-- Add New Fee Head Form -->
       <div class="add-head-section">
@@ -302,6 +377,18 @@ interface EditableInvoiceItem {
             <input matInput type="number" formControlName="amount" min="1" />
             <span matPrefix class="currency-prefix">₹&nbsp;</span>
           </mat-form-field>
+
+          @if (invoiceMonthsCount > 1) {
+            <mat-form-field appearance="outline" class="month-target-field">
+              <mat-label>For Month</mat-label>
+              <mat-select formControlName="targetMonthKey">
+                <mat-option value="">Auto / All Months</mat-option>
+                @for (m of invoiceMonthsList; track m.key) {
+                  <mat-option [value]="m.key">{{ m.label }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+          }
     
           <button
             color="accent"
@@ -363,6 +450,18 @@ interface EditableInvoiceItem {
                   <mat-option value="Coaching">Coaching Only</mat-option>
                 </mat-select>
               </mat-form-field>
+
+              @if (invoiceMonthsCount > 1) {
+                <mat-form-field appearance="outline" class="qc-select-field">
+                  <mat-label>For Month</mat-label>
+                  <mat-select formControlName="targetMonthKey">
+                    <mat-option value="">Auto / All Months</mat-option>
+                    @for (m of invoiceMonthsList; track m.key) {
+                      <mat-option [value]="m.key">{{ m.label }}</mat-option>
+                    }
+                  </mat-select>
+                </mat-form-field>
+              }
             </div>
 
             <div class="quick-create-actions">
@@ -1120,6 +1219,150 @@ interface EditableInvoiceItem {
       }
     }
 
+    .month-breakdown-card {
+      margin-bottom: 16px;
+      border: 1px solid #bfdbfe;
+      border-radius: 10px;
+      background: #f8fafc;
+      overflow: hidden;
+
+      .mb-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 14px;
+        background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+        border-bottom: 1px solid #bfdbfe;
+        cursor: pointer;
+
+        .mb-title-wrap {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+
+          .mb-ic {
+            color: #2563eb;
+            font-size: 20px;
+            width: 20px;
+            height: 20px;
+          }
+
+          .mb-title {
+            display: block;
+            font-size: 0.88rem;
+            font-weight: 700;
+            color: #1e3a8a;
+          }
+
+          .mb-sub {
+            display: block;
+            font-size: 0.74rem;
+            color: #3b82f6;
+          }
+        }
+
+        .mb-toggle-btn {
+          color: #1e3a8a;
+        }
+      }
+
+      .table-responsive {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+
+      .mb-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.82rem;
+        background: #ffffff;
+
+        th {
+          padding: 7px 12px;
+          text-align: left;
+          font-size: 0.72rem;
+          text-transform: uppercase;
+          letter-spacing: 0.4px;
+          color: #475569;
+          background: #f1f5f9;
+          border-bottom: 1px solid #e2e8f0;
+          white-space: nowrap;
+        }
+
+        td {
+          padding: 8px 12px;
+          border-bottom: 1px solid #f1f5f9;
+          vertical-align: middle;
+        }
+
+        .mb-month-cell {
+          white-space: nowrap;
+          color: #0f172a;
+        }
+
+        .mb-chips-wrap {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 5px;
+
+          .mb-head-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 2px 8px;
+            border-radius: 6px;
+            background: #f1f5f9;
+            border: 1px solid #e2e8f0;
+            color: #334155;
+            font-size: 0.75rem;
+            white-space: nowrap;
+
+            strong { color: #0f172a; }
+          }
+
+          .mb-empty-txt {
+            color: #94a3b8;
+            font-style: italic;
+            font-size: 0.75rem;
+          }
+        }
+
+        .mb-total-cell {
+          white-space: nowrap;
+          color: #059669;
+        }
+
+        tfoot td {
+          background: #f8fafc;
+          border-top: 1.5px solid #cbd5e1;
+          border-bottom: none;
+          padding: 8px 12px;
+        }
+
+        .mb-grand-lbl {
+          font-weight: 700;
+          color: #334155;
+        }
+
+        .mb-grand-val {
+          font-weight: 800;
+          color: #059669;
+          font-size: 0.9rem;
+          white-space: nowrap;
+        }
+      }
+    }
+
+    .month-target-field {
+      min-width: 145px;
+      flex: 0 1 165px;
+
+      @media (max-width: 640px) {
+        width: 100%;
+        flex: 1 1 100%;
+      }
+    }
+
     .dialog-actions {
       padding: 12px 24px;
       border-top: 1px solid #e2e8f0;
@@ -1152,9 +1395,98 @@ export class EditInvoiceDialogComponent implements OnInit {
   saving = false;
   invoicePeriodLabel = '';
   invoiceMonthsCount = 1;
+  invoiceMonthsList: InvoiceMonthSlot[] = [];
+  showMonthBreakdown = true;
 
   get totalComputedAmount(): number {
     return this.items.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
+  }
+
+  get monthlyBreakdownRows(): MonthlyBreakdownRow[] {
+    if (this.invoiceMonthsCount <= 1 || this.invoiceMonthsList.length === 0) {
+      return [];
+    }
+
+    const rowMap = new Map<string, MonthlyBreakdownRow>();
+    for (const slot of this.invoiceMonthsList) {
+      rowMap.set(slot.key, {
+        monthLabel: slot.label,
+        monthKey: slot.key,
+        heads: [],
+        monthTotal: 0
+      });
+    }
+
+    const slots = this.invoiceMonthsList;
+    for (const it of this.items) {
+      const amount = Number(it.amount) || 0;
+      if (amount <= 0) continue;
+
+      // 1. Explicit user-selected month on this item
+      if (it.targetMonthKey && rowMap.has(it.targetMonthKey)) {
+        const row = rowMap.get(it.targetMonthKey)!;
+        row.heads.push({ name: it.headName, amount });
+        row.monthTotal += amount;
+        continue;
+      }
+
+      const matchedHead = this.availableFeeHeads.find(h =>
+        (it.feeHeadId && h.id === it.feeHeadId) ||
+        (h.name && it.headName && h.name.trim().toLowerCase() === it.headName.trim().toLowerCase())
+      );
+      const isTransport = (it.headName || '').trim().toLowerCase().startsWith('transport');
+      const freq = matchedHead?.frequency;
+
+      // 2. Monthly recurring heads (Tuition, Transport, Coaching, Hostel, etc.) -> split across all months
+      if (isTransport || freq === 'Monthly' || (!freq && slots.length > 1 && Math.abs(amount % slots.length) < 0.01)) {
+        const basePerMonth = Math.floor((amount / slots.length) * 100) / 100;
+        let distributed = 0;
+        slots.forEach((slot, idx) => {
+          const share = idx === slots.length - 1
+            ? Math.round((amount - distributed) * 100) / 100
+            : basePerMonth;
+          distributed += share;
+          const row = rowMap.get(slot.key)!;
+          row.heads.push({ name: it.headName, amount: share });
+          row.monthTotal = Math.round((row.monthTotal + share) * 100) / 100;
+        });
+        continue;
+      }
+
+      // 3. Scheduled TermWise / Annual heads -> match ApplicableMonths inside this invoice's window
+      const appMonths = matchedHead?.applicableMonths || [];
+      const matchingSlots = appMonths.length > 0
+        ? slots.filter(s => appMonths.includes(s.month))
+        : [];
+
+      if (matchingSlots.length > 0) {
+        const baseShare = Math.floor((amount / matchingSlots.length) * 100) / 100;
+        let distributed = 0;
+        matchingSlots.forEach((slot, idx) => {
+          const share = idx === matchingSlots.length - 1
+            ? Math.round((amount - distributed) * 100) / 100
+            : baseShare;
+          distributed += share;
+          const row = rowMap.get(slot.key)!;
+          row.heads.push({ name: it.headName, amount: share });
+          row.monthTotal = Math.round((row.monthTotal + share) * 100) / 100;
+        });
+        continue;
+      }
+
+      // 4. Fallback (OneTime / AdHoc / Unmapped) -> first month of the invoice window
+      const firstRow = rowMap.get(slots[0].key)!;
+      firstRow.heads.push({ name: it.headName, amount });
+      firstRow.monthTotal = Math.round((firstRow.monthTotal + amount) * 100) / 100;
+    }
+
+    return Array.from(rowMap.values());
+  }
+
+  get monthlyBreakdownTotal(): number {
+    return Math.round(
+      this.monthlyBreakdownRows.reduce((sum, r) => sum + r.monthTotal, 0) * 100
+    ) / 100;
   }
 
   constructor(
@@ -1168,7 +1500,8 @@ export class EditInvoiceDialogComponent implements OnInit {
     this.addForm = this.fb.group({
       feeHeadId: ['', [Validators.required]],
       customName: [''],
-      amount: [1000, [Validators.required, Validators.min(1)]]
+      amount: [1000, [Validators.required, Validators.min(1)]],
+      targetMonthKey: ['']
     });
 
     const defaultScope = this.authService.hasSchoolModule() && !this.authService.hasCoachingModule()
@@ -1180,7 +1513,8 @@ export class EditInvoiceDialogComponent implements OnInit {
       amount: [1000, [Validators.required, Validators.min(1)]],
       category: ['Miscellaneous', [Validators.required]],
       frequency: ['AdHoc', [Validators.required]],
-      applicableTo: [defaultScope, [Validators.required]]
+      applicableTo: [defaultScope, [Validators.required]],
+      targetMonthKey: ['']
     });
   }
 
@@ -1400,7 +1734,8 @@ export class EditInvoiceDialogComponent implements OnInit {
           headName: createdHead.name,
           amount,
           paidAmount: 0,
-          isNew: true
+          isNew: true,
+          targetMonthKey: val.targetMonthKey || undefined
         });
         this.showQuickCreateHead = false;
         this.feeHeadSearchText = '';
@@ -1446,14 +1781,16 @@ export class EditInvoiceDialogComponent implements OnInit {
       headName: headName,
       amount: amount,
       paidAmount: 0,
-      isNew: true
+      isNew: true,
+      targetMonthKey: val.targetMonthKey || undefined
     });
 
     // Reset add form
     this.addForm.reset({
       feeHeadId: '',
       customName: '',
-      amount: 1000
+      amount: 1000,
+      targetMonthKey: ''
     });
     this.feeHeadSearchText = '';
     this.filteredFeeHeads = [...this.availableFeeHeads];
@@ -1504,14 +1841,26 @@ export class EditInvoiceDialogComponent implements OnInit {
       this.invoiceMonthsCount = monthsCount;
 
       if (startMonth >= 1 && startMonth <= 12) {
+        this.invoiceMonthsList = [];
+        for (let offset = 0; offset < monthsCount; offset++) {
+          const totalIdx = (startYear * 12 + (startMonth - 1)) + offset;
+          const y = Math.floor(totalIdx / 12);
+          const mIdx = totalIdx % 12;
+          const mNum = mIdx + 1;
+          this.invoiceMonthsList.push({
+            year: y,
+            month: mNum,
+            label: `${shortMonths[mIdx]} ${y}`,
+            key: `${y}-${String(mNum).padStart(2, '0')}`
+          });
+        }
+
         if (monthsCount === 1) {
           this.invoicePeriodLabel = `${shortMonths[startMonth - 1]} ${startYear}`;
           return;
         }
-        const totalEndIdx = (startYear * 12 + (startMonth - 1)) + (monthsCount - 1);
-        const endYear = Math.floor(totalEndIdx / 12);
-        const endMonthIdx = totalEndIdx % 12;
-        this.invoicePeriodLabel = `${shortMonths[startMonth - 1]} ${startYear} – ${shortMonths[endMonthIdx]} ${endYear} (${monthsCount} Months)`;
+        const endSlot = this.invoiceMonthsList[this.invoiceMonthsList.length - 1];
+        this.invoicePeriodLabel = `${shortMonths[startMonth - 1]} ${startYear} – ${endSlot.label} (${monthsCount} Months)`;
         return;
       }
     }
@@ -1530,6 +1879,10 @@ export class EditInvoiceDialogComponent implements OnInit {
   }
 
   getItemPeriodSubtext(it: EditableInvoiceItem): string {
+    if (it.targetMonthKey) {
+      const slot = this.invoiceMonthsList.find(m => m.key === it.targetMonthKey);
+      if (slot) return `Applied Month: ${slot.label}`;
+    }
     const basePeriod = this.invoicePeriodLabel;
     if (!basePeriod) return '';
     const matchedHead = this.availableFeeHeads.find(h =>

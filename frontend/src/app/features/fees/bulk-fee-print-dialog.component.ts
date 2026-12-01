@@ -174,6 +174,9 @@ export interface BulkFeePrintDialogData {
             </div>
 
             <div class="arrear-toggle-wrap">
+              <mat-checkbox formControlName="groupClassWise" color="primary">
+                <span class="arrear-label" style="color: #0369a1; font-weight: 700;">🏫 Group Class-Wise (With Class Header)</span>
+              </mat-checkbox>
               <mat-checkbox formControlName="groupSiblingsFirst" color="primary" (change)="onFilterChange()">
                 <span class="arrear-label" style="color: #1e40af; font-weight: 700;">👨‍👩‍👧‍👦 Group Siblings Together (भाई-बहन एक साथ दिखाएँ)</span>
               </mat-checkbox>
@@ -1977,6 +1980,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       sectionId: new FormControl<string>(''),
       batchId: new FormControl<string>(''),
       includeArrears: new FormControl<boolean>(true),
+      groupClassWise: new FormControl<boolean>(true),
       groupSiblingsFirst: new FormControl<boolean>(true),
       printLayout: new FormControl<'three_per_page' | 'four_per_page' | 'eight_per_page' | 'ten_per_page' | 'twelve_per_page' | 'two_per_page' | 'counterfoil'>('four_per_page'),
       searchTerm: new FormControl<string>('')
@@ -2580,7 +2584,9 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
 
       bodyHtml = this.buildBulkDueSlipsHtml(slips, {
         instituteName, logoUrl, sealUrl, sigUrl, branchName, address, phone, email, authorityName, printLayout, nowIstStr,
-        footerNoteEn, footerNoteHi, showOnReceipt, showOnDue
+        footerNoteEn, footerNoteHi, showOnReceipt, showOnDue,
+        groupClassWise: !!this.filterForm.get('groupClassWise')?.value,
+        periodLabel: this.bulkData?.periodLabel || ''
       });
     } else if (this.docType === 'receipts') {
       const receipts = this.filteredReceipts.filter(r => this.selectedReceiptNumbers.has(r.receiptNumber));
@@ -2620,7 +2626,9 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
 
       bodyHtml = this.buildBulkReceiptsHtml(receipts, {
         instituteName, logoUrl, sealUrl, sigUrl, branchName, address, phone, email, authorityName, printLayout, nowIstStr,
-        footerNoteEn, footerNoteHi, showOnReceipt, showOnDue
+        footerNoteEn, footerNoteHi, showOnReceipt, showOnDue,
+        groupClassWise: !!this.filterForm.get('groupClassWise')?.value,
+        periodLabel: this.bulkData?.periodLabel || ''
       });
     } else {
       bodyHtml = this.buildConsolidatedRegisterHtml(this.filteredRegisterRows, {
@@ -3163,11 +3171,43 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
     `;
   }
 
+  private groupItemsByClass<T extends { className?: string; sectionName?: string }>(
+    items: T[],
+    enabled: boolean
+  ): Array<{ label: string; items: T[] }> {
+    if (!enabled) {
+      return [{ label: '', items }];
+    }
+    const groups = new Map<string, T[]>();
+    for (const item of items) {
+      const cls = (item.className || 'General').trim();
+      const sec = (item.sectionName || '').trim();
+      const label = sec ? `${cls} - ${sec}` : cls;
+      if (!groups.has(label)) {
+        groups.set(label, []);
+      }
+      groups.get(label)!.push(item);
+    }
+    return Array.from(groups.entries())
+      .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+      .map(([label, grpItems]) => ({ label, items: grpItems }));
+  }
+
+  private renderClassGroupBanner(label: string, count: number, periodLabel: string, mini = false): string {
+    if (!label) return '';
+    return `
+      <div class="class-group-banner ${mini ? 'mini' : ''}">
+        <span class="cgb-left">🏫 Class: <strong>${label}</strong></span>
+        <span class="cgb-mid">Total Students: <strong>${count}</strong></span>
+        ${periodLabel ? `<span class="cgb-right">${periodLabel}</span>` : ''}
+      </div>
+    `;
+  }
+
   private buildBulkDueSlipsHtml(slips: BulkDueSlipItem[], meta: any): string {
-    const pages: string[] = [];
+    const groups = this.groupItemsByClass(slips, !!meta.groupClassWise);
 
     if (meta.printLayout === 'three_per_page') {
-      // Continuous 1-column Tri-Fold flow: packs as many slips as fit on each A4 page before breaking
       const dividerHtml = `
         <div class="grid-cut-divider">
           <span class="cut-sc">✂</span>
@@ -3177,20 +3217,24 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           <span class="cut-sc flip">✂</span>
         </div>
       `;
-      const blocks = slips.map((s, idx) => `
-        <div class="print-row-block">
-          ${this.renderGrid3DueSlipCard(s, meta)}
-          ${idx < slips.length - 1 ? dividerHtml : ''}
-        </div>
-      `);
-      return `<div class="a4-flow-page flow-gap-4">${blocks.join('')}</div>`;
+      const sections = groups.map((grp, gIdx) => {
+        const banner = this.renderClassGroupBanner(grp.label, grp.items.length, meta.periodLabel);
+        const blocks = grp.items.map((s, idx) => `
+          <div class="print-row-block">
+            ${idx === 0 ? banner : ''}
+            ${this.renderGrid3DueSlipCard(s, meta)}
+            ${idx < grp.items.length - 1 || gIdx < groups.length - 1 ? dividerHtml : ''}
+          </div>
+        `);
+        return blocks.join('');
+      });
+      return `<div class="a4-flow-page flow-gap-4">${sections.join('')}</div>`;
     } else if (
       meta.printLayout === 'four_per_page' ||
       meta.printLayout === 'eight_per_page' ||
       meta.printLayout === 'ten_per_page' ||
       meta.printLayout === 'twelve_per_page'
     ) {
-      // Continuous 2-column Grid flow: packs rows onto the A4 page until the page is actually full
       const isFour = meta.printLayout === 'four_per_page';
       const isEight = meta.printLayout === 'eight_per_page';
       const isTen = meta.printLayout === 'ten_per_page';
@@ -3236,54 +3280,66 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           </div>
         `;
 
-      const rowBlocks: string[] = [];
-      for (let r = 0; r < slips.length; r += 2) {
-        const s1 = slips[r];
-        const s2 = slips[r + 1];
-        const card1 = renderCard(s1);
-        const card2 = s2
-          ? renderCard(s2)
-          : `<div class="slip-card ${placeholderClass} placeholder-card"></div>`;
-        const isLastRow = r + 2 >= slips.length;
-
-        rowBlocks.push(`
-          <div class="print-row-block">
-            <div class="grid-row-2">
-              ${card1}
-              ${card2}
-            </div>
-            ${!isLastRow ? dividerHtml : ''}
-          </div>
-        `);
-      }
-
       const flowGapClass = isFour ? 'flow-gap-4' : 'flow-gap-2';
-      return `<div class="a4-flow-page ${flowGapClass}">${rowBlocks.join('')}</div>`;
-    } else if (meta.printLayout === 'counterfoil') {
-      // 1 Student per A4 (Student Copy + Office Counterfoil)
-      for (const slip of slips) {
-        pages.push(`
-          <div class="a4-page">
-            <div class="counterfoil-page">
-              ${this.renderSingleDueSlipCard(slip, 'PARENT / STUDENT COPY (अभिभावक प्रति)', meta)}
-              <div class="cut-line">✂ — — — — — — — — — DETACH OFFICE COUNTERFOIL HERE — — — — — — — — — ✂</div>
-              ${this.renderSingleDueSlipCard(slip, 'OFFICE COUNTERFOIL COPY (कार्यालय प्रति)', meta)}
+      const allRowBlocks: string[] = [];
+      groups.forEach((grp, gIdx) => {
+        const banner = this.renderClassGroupBanner(grp.label, grp.items.length, meta.periodLabel);
+        for (let r = 0; r < grp.items.length; r += 2) {
+          const s1 = grp.items[r];
+          const s2 = grp.items[r + 1];
+          const card1 = renderCard(s1);
+          const card2 = s2
+            ? renderCard(s2)
+            : `<div class="slip-card ${placeholderClass} placeholder-card"></div>`;
+          const isVeryLast = gIdx === groups.length - 1 && r + 2 >= grp.items.length;
+
+          allRowBlocks.push(`
+            <div class="print-row-block">
+              ${r === 0 ? banner : ''}
+              <div class="grid-row-2">
+                ${card1}
+                ${card2}
+              </div>
+              ${!isVeryLast ? dividerHtml : ''}
             </div>
+          `);
+        }
+      });
+      return `<div class="a4-flow-page ${flowGapClass}">${allRowBlocks.join('')}</div>`;
+    } else if (meta.printLayout === 'counterfoil') {
+      const pages: string[] = [];
+      for (const grp of groups) {
+        grp.items.forEach((slip, idx) => {
+          const banner = grp.label
+            ? this.renderClassGroupBanner(grp.label, grp.items.length, `${idx + 1} / ${grp.items.length}`, true)
+            : '';
+          pages.push(`
+            <div class="a4-page">
+              ${banner}
+              <div class="counterfoil-page">
+                ${this.renderSingleDueSlipCard(slip, 'PARENT / STUDENT COPY (अभिभावक प्रति)', meta)}
+                <div class="cut-line">✂ — — — — — — — — — DETACH OFFICE COUNTERFOIL HERE — — — — — — — — — ✂</div>
+                ${this.renderSingleDueSlipCard(slip, 'OFFICE COUNTERFOIL COPY (कार्यालय प्रति)', meta)}
+              </div>
+            </div>
+          `);
+        });
+      }
+      return pages.join('');
+    } else {
+      const sections = groups.map((grp, gIdx) => {
+        const banner = this.renderClassGroupBanner(grp.label, grp.items.length, meta.periodLabel);
+        const blocks = grp.items.map((slip, idx) => `
+          <div class="print-row-block">
+            ${idx === 0 ? banner : ''}
+            ${this.renderSingleDueSlipCard(slip, 'OFFICIAL FEE DEMAND SLIP (मांग पर्ची)', meta)}
+            ${idx < grp.items.length - 1 || gIdx < groups.length - 1 ? `<div class="cut-line" style="margin: 6px 0;">✂ — — — — — — — — — CUT HERE FOR NEXT STUDENT — — — — — — — — — ✂</div>` : ''}
           </div>
         `);
-      }
-    } else {
-      // 2 Students per A4 (Half-Page Detailed — continuous packing)
-      const blocks = slips.map((slip, idx) => `
-        <div class="print-row-block">
-          ${this.renderSingleDueSlipCard(slip, 'OFFICIAL FEE DEMAND SLIP (मांग पर्ची)', meta)}
-          ${idx < slips.length - 1 ? `<div class="cut-line" style="margin: 6px 0;">✂ — — — — — — — — — CUT HERE FOR NEXT STUDENT — — — — — — — — — ✂</div>` : ''}
-        </div>
-      `);
-      return `<div class="a4-flow-page flow-gap-4">${blocks.join('')}</div>`;
+        return blocks.join('');
+      });
+      return `<div class="a4-flow-page flow-gap-4">${sections.join('')}</div>`;
     }
-
-    return pages.join('');
   }
 
   private renderGrid4ReceiptCard(rcp: BulkReceiptItem, meta: any): string {
@@ -3696,7 +3752,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
   }
 
   private buildBulkReceiptsHtml(receipts: BulkReceiptItem[], meta: any): string {
-    const pages: string[] = [];
+    const groups = this.groupItemsByClass(receipts, !!meta.groupClassWise);
 
     if (meta.printLayout === 'three_per_page') {
       const dividerHtml = `
@@ -3708,13 +3764,18 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           <span class="cut-sc flip">✂</span>
         </div>
       `;
-      const blocks = receipts.map((r, idx) => `
-        <div class="print-row-block">
-          ${this.renderGrid3ReceiptCard(r, meta)}
-          ${idx < receipts.length - 1 ? dividerHtml : ''}
-        </div>
-      `);
-      return `<div class="a4-flow-page flow-gap-4">${blocks.join('')}</div>`;
+      const sections = groups.map((grp, gIdx) => {
+        const banner = this.renderClassGroupBanner(grp.label, grp.items.length, meta.periodLabel);
+        const blocks = grp.items.map((r, idx) => `
+          <div class="print-row-block">
+            ${idx === 0 ? banner : ''}
+            ${this.renderGrid3ReceiptCard(r, meta)}
+            ${idx < grp.items.length - 1 || gIdx < groups.length - 1 ? dividerHtml : ''}
+          </div>
+        `);
+        return blocks.join('');
+      });
+      return `<div class="a4-flow-page flow-gap-4">${sections.join('')}</div>`;
     } else if (
       meta.printLayout === 'four_per_page' ||
       meta.printLayout === 'eight_per_page' ||
@@ -3766,54 +3827,66 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           </div>
         `;
 
-      const rowBlocks: string[] = [];
-      for (let r = 0; r < receipts.length; r += 2) {
-        const r1 = receipts[r];
-        const r2 = receipts[r + 1];
-        const card1 = renderCard(r1);
-        const card2 = r2
-          ? renderCard(r2)
-          : `<div class="slip-card ${placeholderClass} placeholder-card"></div>`;
-        const isLastRow = r + 2 >= receipts.length;
-
-        rowBlocks.push(`
-          <div class="print-row-block">
-            <div class="grid-row-2">
-              ${card1}
-              ${card2}
-            </div>
-            ${!isLastRow ? dividerHtml : ''}
-          </div>
-        `);
-      }
-
       const flowGapClass = isFour ? 'flow-gap-4' : 'flow-gap-2';
-      return `<div class="a4-flow-page ${flowGapClass}">${rowBlocks.join('')}</div>`;
-    } else if (meta.printLayout === 'counterfoil') {
-      // 1 Receipt per A4 (Student Copy + Office Counterfoil)
-      for (const rcp of receipts) {
-        pages.push(`
-          <div class="a4-page">
-            <div class="counterfoil-page">
-              ${this.renderSingleReceiptCard(rcp, 'STUDENT / PARENT COPY (विद्यार्थी प्रति)', meta)}
-              <div class="cut-line">✂ — — — — — — — — — DETACH OFFICE COUNTERFOIL HERE — — — — — — — — — ✂</div>
-              ${this.renderSingleReceiptCard(rcp, 'OFFICE COUNTERFOIL COPY (कार्यालय प्रति)', meta)}
+      const allRowBlocks: string[] = [];
+      groups.forEach((grp, gIdx) => {
+        const banner = this.renderClassGroupBanner(grp.label, grp.items.length, meta.periodLabel);
+        for (let r = 0; r < grp.items.length; r += 2) {
+          const r1 = grp.items[r];
+          const r2 = grp.items[r + 1];
+          const card1 = renderCard(r1);
+          const card2 = r2
+            ? renderCard(r2)
+            : `<div class="slip-card ${placeholderClass} placeholder-card"></div>`;
+          const isVeryLast = gIdx === groups.length - 1 && r + 2 >= grp.items.length;
+
+          allRowBlocks.push(`
+            <div class="print-row-block">
+              ${r === 0 ? banner : ''}
+              <div class="grid-row-2">
+                ${card1}
+                ${card2}
+              </div>
+              ${!isVeryLast ? dividerHtml : ''}
             </div>
+          `);
+        }
+      });
+      return `<div class="a4-flow-page ${flowGapClass}">${allRowBlocks.join('')}</div>`;
+    } else if (meta.printLayout === 'counterfoil') {
+      const pages: string[] = [];
+      for (const grp of groups) {
+        grp.items.forEach((rcp, idx) => {
+          const banner = grp.label
+            ? this.renderClassGroupBanner(grp.label, grp.items.length, `${idx + 1} / ${grp.items.length}`, true)
+            : '';
+          pages.push(`
+            <div class="a4-page">
+              ${banner}
+              <div class="counterfoil-page">
+                ${this.renderSingleReceiptCard(rcp, 'STUDENT / PARENT COPY (विद्यार्थी प्रति)', meta)}
+                <div class="cut-line">✂ — — — — — — — — — DETACH OFFICE COUNTERFOIL HERE — — — — — — — — — ✂</div>
+                ${this.renderSingleReceiptCard(rcp, 'OFFICE COUNTERFOIL COPY (कार्यालय प्रति)', meta)}
+              </div>
+            </div>
+          `);
+        });
+      }
+      return pages.join('');
+    } else {
+      const sections = groups.map((grp, gIdx) => {
+        const banner = this.renderClassGroupBanner(grp.label, grp.items.length, meta.periodLabel);
+        const blocks = grp.items.map((rcp, idx) => `
+          <div class="print-row-block">
+            ${idx === 0 ? banner : ''}
+            ${this.renderSingleReceiptCard(rcp, 'OFFICIAL FEE PAYMENT RECEIPT (भुगतान रसीद)', meta)}
+            ${idx < grp.items.length - 1 || gIdx < groups.length - 1 ? `<div class="cut-line" style="margin: 6px 0;">✂ — — — — — — — — — CUT HERE FOR NEXT RECEIPT — — — — — — — — — ✂</div>` : ''}
           </div>
         `);
-      }
-    } else {
-      // 2 Receipts per A4 Page (continuous packing)
-      const blocks = receipts.map((rcp, idx) => `
-        <div class="print-row-block">
-          ${this.renderSingleReceiptCard(rcp, 'OFFICIAL FEE PAYMENT RECEIPT (भुगतान रसीद)', meta)}
-          ${idx < receipts.length - 1 ? `<div class="cut-line" style="margin: 6px 0;">✂ — — — — — — — — — CUT HERE FOR NEXT RECEIPT — — — — — — — — — ✂</div>` : ''}
-        </div>
-      `);
-      return `<div class="a4-flow-page flow-gap-4">${blocks.join('')}</div>`;
+        return blocks.join('');
+      });
+      return `<div class="a4-flow-page flow-gap-4">${sections.join('')}</div>`;
     }
-
-    return pages.join('');
   }
 
   private buildConsolidatedRegisterHtml(rows: BulkRegisterRow[], meta: any): string {
@@ -3905,6 +3978,37 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             display: block;
             width: 100%;
             box-sizing: border-box;
+          }
+          .class-group-page + .class-group-page {
+            page-break-before: always !important;
+            break-before: page !important;
+          }
+          .class-group-banner {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+            border: 1px solid #93c5fd;
+            border-left: 4px solid #2563eb;
+            border-radius: 4px;
+            padding: 3px 10px;
+            margin-bottom: 2mm;
+            font-size: 9.5px;
+            color: #1e3a8a;
+            page-break-after: avoid !important;
+            break-after: avoid !important;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+          .class-group-banner.mini {
+            padding: 2px 8px;
+            margin-bottom: 1.5mm;
+            font-size: 8.5px;
+          }
+          .class-group-banner strong {
+            color: #0f172a;
+            font-weight: 800;
           }
           .print-row-block {
             display: block;

@@ -1715,7 +1715,8 @@ public record FeeInvoicePagedItemDto(
     string? BranchName = null,
     string? ParentName = null,
     DateTime? StudentJoiningDate = null,
-    DateTime? CreatedAt = null
+    DateTime? CreatedAt = null,
+    bool IsPromoted = false
 );
 
 public record LedgerInvoiceDetailDto(
@@ -2137,7 +2138,8 @@ public record PendingInvoicingStudentDto(
 
 public record CancelInvoiceDto(
     string Reason,
-    string? PartialAction = null
+    string? PartialAction = null,
+    bool MarkStudentLeft = false
 );
 
 public record AddFeeInvoiceItemDto(

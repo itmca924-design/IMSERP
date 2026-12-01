@@ -548,7 +548,7 @@ export interface UpcomingBillingCycleInfo {
                         }</span>
                       </div>
                     }
-                    @if (inv.currentClassName && inv.className && inv.currentClassName !== inv.className) {
+                    @if (inv.isPromoted && inv.currentClassName && inv.className && inv.currentClassName !== inv.className) {
                       <div class="academic-row current-class-row" matTooltip="Student Promoted to higher class">
                         <span class="badge-icon">🚀</span>
                         <span class="academic-val">Now in {{ inv.currentClassName }}@if (inv.currentSectionName) {
