@@ -4049,7 +4049,6 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             gap: 4mm;
             box-sizing: border-box;
             height: auto;
-            max-height: 297mm;
             padding: 4mm 6mm;
           }
 
@@ -4061,7 +4060,6 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             gap: 4mm;
             box-sizing: border-box;
             height: auto;
-            max-height: 297mm;
             padding: 4mm 6mm;
           }
 
@@ -4073,7 +4071,6 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             gap: 2.5mm;
             box-sizing: border-box;
             height: auto;
-            max-height: 297mm;
             padding: 4mm 6mm;
           }
 
@@ -4085,7 +4082,6 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             gap: 2.8mm;
             box-sizing: border-box;
             height: auto;
-            max-height: 297mm;
             padding: 4mm 6mm;
           }
 
@@ -4097,7 +4093,6 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             gap: 2.5mm;
             box-sizing: border-box;
             height: auto;
-            max-height: 297mm;
             padding: 4mm 6mm;
           }
 
@@ -4219,8 +4214,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             break-inside: avoid;
             background: #ffffff;
             height: auto;
-            max-height: 135mm;
-            overflow: hidden;
+            overflow: visible;
           }
           .grid4-header {
             display: flex;
@@ -4510,8 +4504,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             break-inside: avoid;
             background: #ffffff;
             height: auto;
-            max-height: 62mm;
-            overflow: hidden;
+            overflow: visible;
           }
           .grid8-header {
             display: flex;
@@ -4669,8 +4662,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             break-inside: avoid;
             background: #ffffff;
             height: auto;
-            max-height: 88mm;
-            overflow: hidden;
+            overflow: visible;
             width: 100%;
           }
           .g3-header {
@@ -4936,8 +4928,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             break-inside: avoid;
             background: #ffffff;
             height: auto;
-            max-height: 54mm;
-            overflow: hidden;
+            overflow: visible;
           }
           .g10-top {
             display: flex;
@@ -5110,8 +5101,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             break-inside: avoid;
             background: #ffffff;
             height: auto;
-            max-height: 46mm;
-            overflow: hidden;
+            overflow: visible;
           }
           .g12-top {
             display: flex;
