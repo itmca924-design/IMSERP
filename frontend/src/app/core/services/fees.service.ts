@@ -482,7 +482,11 @@ export class FeesService {
     status: string = '',
     sortBy: string = 'createdAt',
     sortDescending: boolean = true,
-    sectionId: string = ''
+    sectionId: string = '',
+    rollNumber: string = '',
+    billingCycle: string = '',
+    month: number | null = null,
+    year: number | null = null
   ): Observable<PagedResult<FeeInvoicePagedItem>> {
     let params = new HttpParams()
       .set('pageNumber', pageNumber.toString())
@@ -495,6 +499,10 @@ export class FeesService {
     if (sectionId) params = params.set('sectionId', sectionId);
     if (status) params = params.set('status', status);
     if (sortBy) params = params.set('sortBy', sortBy);
+    if (rollNumber) params = params.set('rollNumber', rollNumber);
+    if (billingCycle) params = params.set('billingCycle', billingCycle);
+    if (month) params = params.set('month', month.toString());
+    if (year) params = params.set('year', year.toString());
 
     return this.http.get<PagedResult<FeeInvoicePagedItem>>(`${this.apiUrl}/invoices/paged`, { params });
   }

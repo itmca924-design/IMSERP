@@ -41,7 +41,11 @@ public class FeesController : ControllerBase
         [FromQuery] string? status = null,
         [FromQuery] string? sortBy = "createdAt",
         [FromQuery] bool sortDescending = true,
-        [FromQuery] Guid? sectionId = null)
+        [FromQuery] Guid? sectionId = null,
+        [FromQuery] string? rollNumber = null,
+        [FromQuery] string? billingCycle = null,
+        [FromQuery] int? month = null,
+        [FromQuery] int? year = null)
     {
         if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View))
             return Forbid();
@@ -87,6 +91,52 @@ public class FeesController : ControllerBase
         if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<InvoiceStatus>(status, true, out var invoiceStatus))
         {
             query = query.Where(i => i.Status == invoiceStatus);
+        }
+
+        if (!string.IsNullOrWhiteSpace(rollNumber))
+        {
+            var rNorm = rollNumber.Trim().ToLower();
+            query = query.Where(i => i.Student != null && i.Student.RollNumber != null && i.Student.RollNumber.ToLower().Contains(rNorm));
+        }
+
+        if (!string.IsNullOrWhiteSpace(billingCycle))
+        {
+            var cyc = billingCycle.Trim().ToLowerInvariant();
+            if (cyc == "quarterly")
+                query = query.Where(i => i.InvoiceNumber.Contains("Q-") || i.Title.Contains("Quarterly"));
+            else if (cyc == "halfyearly" || cyc == "half-yearly")
+                query = query.Where(i => i.InvoiceNumber.Contains("H-") || i.Title.Contains("Half-Yearly"));
+            else if (cyc == "yearly")
+                query = query.Where(i => i.InvoiceNumber.Contains("Y-") || i.Title.Contains("Yearly"));
+            else if (cyc == "monthly")
+                query = query.Where(i =>
+                    !i.InvoiceNumber.Contains("Q-") &&
+                    !i.InvoiceNumber.Contains("H-") &&
+                    !i.InvoiceNumber.Contains("Y-") &&
+                    !i.Title.Contains("Quarterly") &&
+                    !i.Title.Contains("Half-Yearly") &&
+                    !i.Title.Contains("Yearly"));
+        }
+
+        if (year.HasValue && month.HasValue && month.Value >= 1 && month.Value <= 12)
+        {
+            var ymPrefix = $"INV-{year.Value}{month.Value:D2}";
+            var mName = System.Globalization.CultureInfo.InvariantCulture.DateTimeFormat.GetMonthName(month.Value);
+            var mYearText = $"{mName} {year.Value}";
+            query = query.Where(i =>
+                i.InvoiceNumber.StartsWith(ymPrefix) ||
+                (i.DueDate.Year == year.Value && i.DueDate.Month == month.Value) ||
+                i.Title.Contains(mYearText));
+        }
+        else if (year.HasValue)
+        {
+            var yPrefix = $"INV-{year.Value}";
+            query = query.Where(i => i.InvoiceNumber.StartsWith(yPrefix) || i.DueDate.Year == year.Value);
+        }
+        else if (month.HasValue && month.Value >= 1 && month.Value <= 12)
+        {
+            var mName = System.Globalization.CultureInfo.InvariantCulture.DateTimeFormat.GetMonthName(month.Value);
+            query = query.Where(i => i.DueDate.Month == month.Value || i.Title.Contains(mName));
         }
 
         var term = !string.IsNullOrWhiteSpace(searchTerm) ? searchTerm.Trim().ToLower() : null;

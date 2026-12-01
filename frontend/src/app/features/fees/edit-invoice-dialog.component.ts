@@ -1,6 +1,6 @@
 import { Component, Inject, OnInit, ViewChild, ElementRef, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
+import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, FormControl, Validators } from '@angular/forms';
 import { MatDialogRef, MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
@@ -117,11 +117,23 @@ interface MonthlyBreakdownRow {
           <mat-icon class="section-icon">format_list_bulleted</mat-icon>
           <span class="section-title">Invoice Fee Heads ({{ items.length }})</span>
         </div>
-        @if (data.invoice.paidAmount > 0) {
-          <span class="paid-badge">
-            Already Paid: ₹{{ data.invoice.paidAmount | number:'1.2-2' }}
-          </span>
-        }
+        <div class="section-right-actions">
+          @if (data.invoice.paidAmount > 0) {
+            <span class="paid-badge">
+              Already Paid: ₹{{ data.invoice.paidAmount | number:'1.2-2' }}
+            </span>
+          }
+          <button
+            type="button"
+            mat-stroked-button
+            color="primary"
+            class="calc-header-btn"
+            (click)="toggleCalculator(null)"
+            matTooltip="Open Smart Fee Calculator">
+            <mat-icon>calculate</mat-icon>
+            <span>{{ showCalculator ? 'Hide Calculator' : 'Calculator' }}</span>
+          </button>
+        </div>
       </div>
     
       <div class="items-table-card">
@@ -132,12 +144,12 @@ interface MonthlyBreakdownRow {
                 <th style="width: 40px;">#</th>
                 <th>Fee Head Particulars</th>
                 <th class="text-right" style="width: 140px;">Amount (₹)</th>
-                <th class="text-center" style="width: 70px;">Action</th>
+                <th class="text-center" style="width: 98px;">Action</th>
               </tr>
             </thead>
             <tbody>
               @for (it of items; track it; let idx = $index) {
-                <tr [class.is-new-row]="it.isNew">
+                <tr [class.is-new-row]="it.isNew" [class.calc-active-row]="showCalculator && calcTargetIndex === idx">
                   <td class="idx-col">{{ idx + 1 }}</td>
                   <td>
                     <div class="head-particulars-wrap">
@@ -169,15 +181,25 @@ interface MonthlyBreakdownRow {
                       />
                   </td>
                   <td class="text-center action-col">
-                    <button
-                      type="button"
-                      class="delete-item-btn"
-                      [disabled]="it.paidAmount > 0 || saving"
-                      (click)="removeItem(idx)"
-                      [matTooltip]="it.paidAmount > 0 ? 'Cannot remove already paid item' : 'Remove this fee head'"
-                      mat-icon-button>
-                      <mat-icon>delete_outline</mat-icon>
-                    </button>
+                    <div class="row-actions-flex">
+                      <button
+                        type="button"
+                        class="calc-row-btn"
+                        (click)="openCalculatorForRow(idx)"
+                        matTooltip="Calculate amount for this row"
+                        mat-icon-button>
+                        <mat-icon>calculate</mat-icon>
+                      </button>
+                      <button
+                        type="button"
+                        class="delete-item-btn"
+                        [disabled]="it.paidAmount > 0 || saving"
+                        (click)="removeItem(idx)"
+                        [matTooltip]="it.paidAmount > 0 ? 'Cannot remove already paid item' : 'Remove this fee head'"
+                        mat-icon-button>
+                        <mat-icon>delete_outline</mat-icon>
+                      </button>
+                    </div>
                   </td>
                 </tr>
               }
@@ -192,6 +214,77 @@ interface MonthlyBreakdownRow {
           </div>
         }
       </div>
+
+      <!-- Smart Inline Fee Calculator -->
+      @if (showCalculator) {
+        <div class="smart-calc-card">
+          <div class="sc-header">
+            <div class="sc-title-wrap">
+              <mat-icon>calculate</mat-icon>
+              <span>
+                @if (calcTargetIndex !== null && items[calcTargetIndex]) {
+                  Smart Calculator • <strong>{{ items[calcTargetIndex].headName }}</strong>
+                } @else {
+                  Smart Fee Calculator
+                }
+              </span>
+            </div>
+            <button type="button" mat-icon-button class="sc-close-btn" (click)="showCalculator = false" matTooltip="Close Calculator">
+              <mat-icon>close</mat-icon>
+            </button>
+          </div>
+
+          <div class="sc-body">
+            <div class="sc-display-col">
+              <mat-form-field appearance="outline" class="sc-expr-field">
+                <mat-label>Expression (e.g. 150 * 3 + 50, 450 - 10%)</mat-label>
+                <input
+                  matInput
+                  [formControl]="calcDisplayControl"
+                  (keydown.enter)="$event.preventDefault(); evaluateCalcExpression()"
+                  placeholder="Type math expression..." />
+              </mat-form-field>
+
+              <div class="sc-result-bar">
+                <span class="sc-res-lbl">Calculated Result:</span>
+                <strong class="sc-res-val">
+                  {{ calcLiveResult !== null ? ('₹' + (calcLiveResult | number:'1.2-2')) : '—' }}
+                </strong>
+              </div>
+
+              @if (calcTargetIndex !== null && items[calcTargetIndex]) {
+                <div class="sc-apply-row">
+                  <button
+                    type="button"
+                    mat-flat-button
+                    color="primary"
+                    class="sc-apply-btn"
+                    [disabled]="calcLiveResult === null || calcLiveResult <= 0 || items[calcTargetIndex].paidAmount > 0 || saving"
+                    (click)="applyCalcToTargetRow()">
+                    <mat-icon>check_circle</mat-icon>
+                    <span>Apply {{ calcLiveResult !== null && calcLiveResult > 0 ? ('₹' + (calcLiveResult | number:'1.0-2')) : '' }} to {{ items[calcTargetIndex].headName }}</span>
+                  </button>
+                </div>
+              }
+            </div>
+
+            <div class="sc-keypad">
+              @for (key of calcKeys; track key) {
+                <button
+                  type="button"
+                  mat-stroked-button
+                  class="sc-key-btn"
+                  [class.sc-op-btn]="isCalcOperator(key)"
+                  [class.sc-eq-btn]="key === '='"
+                  [class.sc-clr-btn]="key === 'C'"
+                  (click)="onCalcKeyPress(key)">
+                  {{ key }}
+                </button>
+              }
+            </div>
+          </div>
+        </div>
+      }
 
       <!-- Month-by-Month Breakdown (Quarterly / Half-Yearly / Yearly) -->
       @if (invoiceMonthsCount > 1 && items.length > 0) {
@@ -1363,6 +1456,203 @@ interface MonthlyBreakdownRow {
       }
     }
 
+    .section-right-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .calc-header-btn {
+      height: 30px;
+      line-height: 30px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 0 10px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .row-actions-flex {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      vertical-align: middle;
+    }
+
+    .calc-row-btn {
+      color: #2563eb !important;
+      width: 34px !important;
+      height: 34px !important;
+      min-width: 34px !important;
+      min-height: 34px !important;
+      padding: 0 !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      border-radius: 50% !important;
+      margin: 0 !important;
+      vertical-align: middle;
+      transition: all 0.15s ease-in-out;
+
+      mat-icon {
+        font-size: 20px !important;
+        width: 20px !important;
+        height: 20px !important;
+      }
+
+      &:hover {
+        background: #eff6ff;
+      }
+    }
+
+    .calc-active-row {
+      background: #eff6ff !important;
+    }
+
+    .smart-calc-card {
+      margin-bottom: 16px;
+      border: 1.5px solid #93c5fd;
+      border-radius: 10px;
+      background: #ffffff;
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.08);
+      overflow: hidden;
+
+      .sc-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 14px;
+        background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+        border-bottom: 1px solid #bfdbfe;
+
+        .sc-title-wrap {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          color: #1e3a8a;
+          font-size: 0.86rem;
+          font-weight: 600;
+
+          mat-icon {
+            font-size: 19px;
+            width: 19px;
+            height: 19px;
+            color: #2563eb;
+          }
+        }
+
+        .sc-close-btn {
+          width: 32px !important;
+          height: 32px !important;
+          min-width: 32px !important;
+          min-height: 32px !important;
+          padding: 0 !important;
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          border-radius: 50% !important;
+          color: #64748b;
+
+          mat-icon {
+            font-size: 18px !important;
+            width: 18px !important;
+            height: 18px !important;
+            line-height: 18px !important;
+          }
+        }
+      }
+
+      .sc-body {
+        padding: 12px 14px;
+        display: grid;
+        grid-template-columns: 1fr 220px;
+        gap: 14px;
+        align-items: start;
+
+        @media (max-width: 680px) {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .sc-display-col {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+
+        .sc-expr-field {
+          width: 100%;
+        }
+
+        .sc-result-bar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 8px 12px;
+          border-radius: 8px;
+          background: #f8fafc;
+          border: 1px solid #e2e8f0;
+
+          .sc-res-lbl {
+            font-size: 0.8rem;
+            color: #475569;
+            font-weight: 600;
+          }
+
+          .sc-res-val {
+            font-size: 1.1rem;
+            font-weight: 800;
+            color: #059669;
+          }
+        }
+
+        .sc-apply-btn {
+          width: 100%;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+          font-weight: 600;
+        }
+      }
+
+      .sc-keypad {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 6px;
+
+        .sc-key-btn {
+          min-width: 0;
+          height: 36px;
+          padding: 0;
+          font-weight: 700;
+          font-size: 0.9rem;
+          border-radius: 6px;
+        }
+
+        .sc-op-btn {
+          background: #eff6ff;
+          color: #1d4ed8;
+          border-color: #bfdbfe;
+        }
+
+        .sc-eq-btn {
+          background: #2563eb;
+          color: #ffffff;
+          border-color: #2563eb;
+        }
+
+        .sc-clr-btn {
+          background: #fef2f2;
+          color: #dc2626;
+          border-color: #fecaca;
+        }
+      }
+    }
+
     .dialog-actions {
       padding: 12px 24px;
       border-top: 1px solid #e2e8f0;
@@ -1397,6 +1687,148 @@ export class EditInvoiceDialogComponent implements OnInit {
   invoiceMonthsCount = 1;
   invoiceMonthsList: InvoiceMonthSlot[] = [];
   showMonthBreakdown = true;
+  showCalculator = false;
+  calcTargetIndex: number | null = null;
+  calcDisplayControl = new FormControl<string>('', { nonNullable: true });
+  readonly calcKeys = [
+    '7', '8', '9', '÷',
+    '4', '5', '6', '×',
+    '1', '2', '3', '-',
+    '0', '.', '%', '+',
+    'C', '⌫', '(', ')',
+    '='
+  ];
+
+  get calcLiveResult(): number | null {
+    return this.safeEvaluateArithmetic(this.calcDisplayControl.value);
+  }
+
+  toggleCalculator(rowIndex: number | null = null): void {
+    if (this.showCalculator && this.calcTargetIndex === rowIndex) {
+      this.showCalculator = false;
+      return;
+    }
+    this.calcTargetIndex = rowIndex;
+    if (rowIndex !== null && this.items[rowIndex]) {
+      this.calcDisplayControl.setValue(String(this.items[rowIndex].amount || 0));
+    } else if (!this.calcDisplayControl.value) {
+      this.calcDisplayControl.setValue('');
+    }
+    this.showCalculator = true;
+  }
+
+  openCalculatorForRow(rowIndex: number): void {
+    this.calcTargetIndex = rowIndex;
+    const item = this.items[rowIndex];
+    this.calcDisplayControl.setValue(item ? String(item.amount || 0) : '');
+    this.showCalculator = true;
+  }
+
+  isCalcOperator(key: string): boolean {
+    return ['÷', '×', '-', '+', '%', '(', ')'].includes(key);
+  }
+
+  onCalcKeyPress(key: string): void {
+    const cur = this.calcDisplayControl.value || '';
+    if (key === 'C') {
+      this.calcDisplayControl.setValue('');
+      return;
+    }
+    if (key === '⌫') {
+      this.calcDisplayControl.setValue(cur.slice(0, -1));
+      return;
+    }
+    if (key === '=') {
+      this.evaluateCalcExpression();
+      return;
+    }
+    const mapped = key === '×' ? '*' : (key === '÷' ? '/' : key);
+    this.calcDisplayControl.setValue(cur + mapped);
+  }
+
+  evaluateCalcExpression(): void {
+    const res = this.safeEvaluateArithmetic(this.calcDisplayControl.value);
+    if (res !== null) {
+      this.calcDisplayControl.setValue(String(res));
+    }
+  }
+
+  applyCalcToTargetRow(): void {
+    if (this.calcTargetIndex === null) return;
+    const item = this.items[this.calcTargetIndex];
+    const res = this.calcLiveResult;
+    if (!item || item.paidAmount > 0 || res === null || res <= 0) return;
+    item.amount = Math.round(res * 100) / 100;
+    this.onAmountChange();
+    this.showCalculator = false;
+  }
+
+  /**
+   * Evaluates basic arithmetic (+, -, *, /, %, parentheses) safely without eval().
+   */
+  private safeEvaluateArithmetic(rawExpr: string): number | null {
+    const cleaned = (rawExpr || '')
+      .replace(/×/g, '*')
+      .replace(/÷/g, '/')
+      .replace(/,/g, '')
+      .replace(/\s+/g, '');
+    if (!cleaned || !/^[0-9+\-*/.%()]+$/.test(cleaned)) return null;
+
+    // Handle percentage shorthand like 450-10% or 450+10% -> 450-(450*10/100)
+    const normalized = cleaned.replace(/(\d+(?:\.\d+)?)([+\-])(\d+(?:\.\d+)?)%/g, '($1$2($1*$3/100))')
+      .replace(/(\d+(?:\.\d+)?)%/g, '($1/100)');
+
+    try {
+      const tokens = normalized.match(/\d+(?:\.\d+)?|[+\-*/()]/g);
+      if (!tokens || tokens.join('') !== normalized) return null;
+
+      let pos = 0;
+      const parseExpr = (): number => {
+        let val = parseTerm();
+        while (pos < tokens.length && (tokens[pos] === '+' || tokens[pos] === '-')) {
+          const op = tokens[pos++];
+          const right = parseTerm();
+          val = op === '+' ? val + right : val - right;
+        }
+        return val;
+      };
+      const parseTerm = (): number => {
+        let val = parseFactor();
+        while (pos < tokens.length && (tokens[pos] === '*' || tokens[pos] === '/')) {
+          const op = tokens[pos++];
+          const right = parseFactor();
+          if (op === '/' && right === 0) throw new Error('Division by zero');
+          val = op === '*' ? val * right : val / right;
+        }
+        return val;
+      };
+      const parseFactor = (): number => {
+        const tok = tokens[pos];
+        if (tok === '+' || tok === '-') {
+          pos++;
+          const inner = parseFactor();
+          return tok === '-' ? -inner : inner;
+        }
+        if (tok === '(') {
+          pos++;
+          const val = parseExpr();
+          if (tokens[pos] !== ')') throw new Error('Unmatched (');
+          pos++;
+          return val;
+        }
+        pos++;
+        const num = Number(tok);
+        if (!Number.isFinite(num)) throw new Error('NaN');
+        return num;
+      };
+
+      const result = parseExpr();
+      if (pos !== tokens.length || !Number.isFinite(result)) return null;
+      return Math.round(result * 100) / 100;
+    } catch {
+      return null;
+    }
+  }
 
   get totalComputedAmount(): number {
     return this.items.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);

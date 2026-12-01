@@ -100,13 +100,25 @@ export class AuthService {
     return false;
   });
 
-  readonly hasSchoolModule = computed(() => this.currentUser()?.hasSchoolModule ?? true);
-  readonly hasCoachingModule = computed(() => this.currentUser()?.hasCoachingModule ?? true);
-  readonly hasHostelModule = computed(() => this.currentUser()?.hasHostelModule ?? true);
-  readonly hasLibraryModule = computed(() => this.currentUser()?.hasLibraryModule ?? true);
-  readonly hasTransportModule = computed(() => this.currentUser()?.hasTransportModule ?? true);
+  readonly hasSchoolModule = computed(() => this.isModuleEnabled('school', this.currentUser()?.hasSchoolModule, true));
+  readonly hasCoachingModule = computed(() => this.isModuleEnabled('coaching', this.currentUser()?.hasCoachingModule, true));
+  readonly hasHostelModule = computed(() => this.isModuleEnabled('hostel', this.currentUser()?.hasHostelModule, true));
+  readonly hasLibraryModule = computed(() => this.isModuleEnabled('library', this.currentUser()?.hasLibraryModule, true));
+  readonly hasTransportModule = computed(() => this.isModuleEnabled('transport', this.currentUser()?.hasTransportModule, true));
   readonly hasInventoryModule = computed(() => this.isModuleLicensed('inventory'));
   readonly licensedModules = computed(() => this.currentUser()?.licensedModules ?? null);
+
+  private isModuleEnabled(moduleKey: string, flag: boolean | undefined, fallback: boolean): boolean {
+    const user = this.currentUser();
+    if (!user) return false;
+    if (user.licensedModules) {
+      const parts = user.licensedModules.toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+      if (parts.length > 0 && !parts.includes(moduleKey)) {
+        return false;
+      }
+    }
+    return flag ?? fallback;
+  }
 
   /** Returns the institute / coaching center name for the current tenant */
   getInstituteName(): string {
@@ -120,10 +132,10 @@ export class AuthService {
     if (!user) return false;
 
     const normalized = moduleKey.toLowerCase().replace(/^has/, '').replace(/module$/, '');
-    if (user.licensedModules) {
-      const parts = user.licensedModules.toLowerCase().split(',').map(s => s.trim());
-      if (parts.includes(normalized)) {
-        return true;
+    if (user.licensedModules && normalized !== 'inventory') {
+      const parts = user.licensedModules.toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+      if (parts.length > 0 && !parts.includes(normalized)) {
+        return false;
       }
     }
 

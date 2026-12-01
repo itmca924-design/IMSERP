@@ -38,6 +38,7 @@ import { FeePolicyDialogComponent } from './fee-policy-dialog.component';
 import { EditInvoiceDialogComponent } from './edit-invoice-dialog.component';
 import { FeeInvoiceBreakdownDialogComponent, BreakdownDialogResult } from './fee-invoice-breakdown-dialog.component';
 import { BulkFeePrintDialogComponent } from './bulk-fee-print-dialog.component';
+import { AdvancedFeeFilterDialogComponent, AdvancedFeeFilterResult } from './advanced-fee-filter-dialog.component';
 import { FeeReminderDispatchDialogComponent } from '../dashboard/dialogs/fee-reminder-dispatch-dialog.component';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { QuickSettingsService } from '../../core/services/quick-settings.service';
@@ -461,6 +462,10 @@ export interface UpcomingBillingCycleInfo {
                 </mat-select>
               </mat-form-field>
             }
+            <button type="button" mat-stroked-button color="primary" class="adv-filter-btn" (click)="openAdvancedFilterDialog()" matTooltip="Open Advanced Search & Filter Popup">
+              <mat-icon>tune</mat-icon>
+              <span>Advanced Filters{{ activeAdvancedFilterCount > 0 ? ' (' + activeAdvancedFilterCount + ')' : '' }}</span>
+            </button>
             @if (hasActiveInvoiceFilters) {
               <button type="button" mat-stroked-button class="clear-filters-btn" (click)="resetInvoiceFilters()" matTooltip="Clear all filters">
                 <mat-icon>filter_alt_off</mat-icon>
@@ -468,6 +473,25 @@ export interface UpcomingBillingCycleInfo {
               </button>
             }
           </form>
+          @if (selectedRollNumberFilter || selectedBillingCycleFilter || selectedMonthFilter || selectedYearFilter) {
+            <div class="adv-active-chips-bar" style="display:flex;flex-wrap:wrap;gap:8px;padding:0 16px 12px;align-items:center;">
+              @if (selectedRollNumberFilter) {
+                <span style="background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe;border-radius:16px;padding:3px 10px;font-size:0.78rem;font-weight:600;">
+                  Roll: {{ selectedRollNumberFilter }}
+                </span>
+              }
+              @if (selectedBillingCycleFilter) {
+                <span style="background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;border-radius:16px;padding:3px 10px;font-size:0.78rem;font-weight:600;">
+                  Cycle: {{ selectedBillingCycleFilter | titlecase }}
+                </span>
+              }
+              @if (selectedMonthFilter || selectedYearFilter) {
+                <span style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;border-radius:16px;padding:3px 10px;font-size:0.78rem;font-weight:600;">
+                  Period: {{ selectedMonthFilter ? getMonthShortName(selectedMonthFilter) : 'All Months' }} {{ selectedYearFilter || '' }}
+                </span>
+              }
+            </div>
+          }
           <!-- Data Table -->
           <mat-card-content class="table-container">
             <table mat-table appResizableTable [dataSource]="invoices" matSort (matSortChange)="onSortChange($event)" class="full-width">
@@ -3615,6 +3639,10 @@ export class FeesComponent implements OnInit, OnDestroy {
   selectedBatchFilter = '';
   selectedClassFilter = '';
   selectedSectionFilter = '';
+  selectedRollNumberFilter = '';
+  selectedBillingCycleFilter = '';
+  selectedMonthFilter: number | null = null;
+  selectedYearFilter: number | null = null;
   availableSectionsForClass: SchoolSectionDto[] = [];
   sortBy = 'createdAt';
   sortDescending = true;
@@ -4056,7 +4084,11 @@ export class FeesComponent implements OnInit, OnDestroy {
         this.selectedStatusFilter,
         this.sortBy,
         this.sortDescending,
-        this.selectedSectionFilter
+        this.selectedSectionFilter,
+        this.selectedRollNumberFilter,
+        this.selectedBillingCycleFilter,
+        this.selectedMonthFilter,
+        this.selectedYearFilter
       )
       .subscribe({
         next: (result) => {
@@ -4099,14 +4131,82 @@ export class FeesComponent implements OnInit, OnDestroy {
     this.loadInvoices();
   }
 
+  get activeAdvancedFilterCount(): number {
+    let count = 0;
+    if (this.selectedRollNumberFilter) count++;
+    if (this.selectedBillingCycleFilter) count++;
+    if (this.selectedMonthFilter) count++;
+    if (this.selectedYearFilter) count++;
+    if (this.selectedSectionFilter) count++;
+    return count;
+  }
+
   get hasActiveInvoiceFilters(): boolean {
     return !!(
       this.searchTerm.trim() ||
       this.selectedStatusFilter ||
       this.selectedClassFilter ||
       this.selectedSectionFilter ||
-      this.selectedBatchFilter
+      this.selectedBatchFilter ||
+      this.selectedRollNumberFilter ||
+      this.selectedBillingCycleFilter ||
+      this.selectedMonthFilter ||
+      this.selectedYearFilter
     );
+  }
+
+  getMonthShortName(m: number): string {
+    const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return names[m - 1] || '';
+  }
+
+  openAdvancedFilterDialog(): void {
+    const dialogRef = this.dialog.open(AdvancedFeeFilterDialogComponent, {
+      width: '720px',
+      maxWidth: '96vw',
+      data: {
+        current: {
+          searchTerm: this.searchTerm,
+          rollNumber: this.selectedRollNumberFilter,
+          billingCycle: this.selectedBillingCycleFilter,
+          month: this.selectedMonthFilter,
+          year: this.selectedYearFilter,
+          status: this.selectedStatusFilter,
+          classId: this.selectedClassFilter,
+          sectionId: this.selectedSectionFilter,
+          batchId: this.selectedBatchFilter
+        },
+        hasSchoolModule: this.hasSchoolModule,
+        hasCoachingModule: this.hasCoachingModule,
+        schoolClasses: this.schoolClasses,
+        batches: this.batches
+      }
+    });
+
+    dialogRef.afterClosed().subscribe((result: AdvancedFeeFilterResult | null | undefined) => {
+      if (!result) return;
+      this.selectedRollNumberFilter = result.rollNumber;
+      this.selectedBillingCycleFilter = result.billingCycle;
+      this.selectedMonthFilter = result.month;
+      this.selectedYearFilter = result.year;
+
+      if (result.classId) {
+        const cls = this.schoolClasses.find(c => c.id === result.classId);
+        this.availableSectionsForClass = cls?.sections || [];
+      } else {
+        this.availableSectionsForClass = [];
+      }
+
+      this.invoiceFilterForm.patchValue({
+        searchTerm: result.searchTerm,
+        status: result.status,
+        classId: result.classId,
+        sectionId: result.sectionId,
+        batchId: result.batchId
+      }, { emitEvent: false });
+      this.syncFiltersFromForm();
+      this.onFilterChange();
+    });
   }
 
   syncFiltersFromForm(): void {
@@ -4129,6 +4229,10 @@ export class FeesComponent implements OnInit, OnDestroy {
 
   resetInvoiceFilters(): void {
     this.availableSectionsForClass = [];
+    this.selectedRollNumberFilter = '';
+    this.selectedBillingCycleFilter = '';
+    this.selectedMonthFilter = null;
+    this.selectedYearFilter = null;
     this.invoiceFilterForm.reset({
       searchTerm: '',
       status: '',

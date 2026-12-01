@@ -149,12 +149,14 @@ export interface BulkFeePrintDialogData {
           <!-- Tri-Modal Division Scope -->
           <div class="division-bar">
             <div class="div-pills">
-              <button type="button" class="div-pill"
-                [class.active]="division === 'all'"
-                (click)="onDivisionChange('all')">
-                <mat-icon>domain</mat-icon>
-                <span>All / Hybrid Consolidated</span>
-              </button>
+              @if (authService.hasSchoolModule() && authService.hasCoachingModule()) {
+                <button type="button" class="div-pill"
+                  [class.active]="division === 'all'"
+                  (click)="onDivisionChange('all')">
+                  <mat-icon>domain</mat-icon>
+                  <span>All / Hybrid Consolidated</span>
+                </button>
+              }
               @if (authService.hasSchoolModule()) {
                 <button type="button" class="div-pill school"
                   [class.active]="division === 'school'"
@@ -259,7 +261,7 @@ export interface BulkFeePrintDialogData {
             }
 
             <!-- Coaching Batch Selector (Cascaded strictly from Class) -->
-            @if (division !== 'school') {
+            @if (authService.hasCoachingModule() && division !== 'school') {
               <mat-form-field appearance="outline" class="dense-field">
                 <mat-label>Coaching Batch (कोचिंग बैच)</mat-label>
                 <mat-select formControlName="batchId" (selectionChange)="onFilterChange()">
@@ -1968,6 +1970,10 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       : curMonth >= 10 && curMonth <= 12 ? 3 : 4;
     const defaultHalfYear = curMonth >= 4 && curMonth <= 9 ? 1 : 2;
 
+    const hasSchool = this.authService.hasSchoolModule();
+    const hasCoaching = this.authService.hasCoachingModule();
+    const fallbackDivision = (hasSchool && hasCoaching) ? 'all' : (hasCoaching && !hasSchool ? 'coaching' : 'school');
+
     this.filterForm = this.fb.group({
       docType: new FormControl<'dues' | 'receipts' | 'register'>('dues'),
       cycleType: new FormControl<'Monthly' | 'Quarterly' | 'HalfYearly' | 'Yearly'>('Monthly'),
@@ -1975,7 +1981,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       year: new FormControl<number>(initialCalendarYear),
       quarter: new FormControl<number>(defaultQuarter),
       halfYear: new FormControl<number>(defaultHalfYear),
-      division: new FormControl<string>(data?.initialDivision || 'all'),
+      division: new FormControl<string>(data?.initialDivision || fallbackDivision),
       classId: new FormControl<string>(data?.initialClassId || ''),
       sectionId: new FormControl<string>(''),
       batchId: new FormControl<string>(''),
