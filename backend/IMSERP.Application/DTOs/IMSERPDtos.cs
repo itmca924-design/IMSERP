@@ -2106,7 +2106,8 @@ public record GenerateMonthlyInvoicesRequestDto(
     Guid? StudentId = null,
     List<StudentBillingCycleOverrideDto>? StudentCycleOverrides = null,
     Guid? BranchId = null,
-    bool AutoBillNewAdmissionsFromDoj = false
+    bool AutoBillNewAdmissionsFromDoj = false,
+    List<Guid>? ClassIds = null
 );
 
 public record GenerateMonthlyInvoicesResultDto(
@@ -4651,7 +4652,9 @@ public record TenantWhatsAppAutomationDto(
     string WhatsAppAbsentAlertTemplateLanguage = "en",
     string? WhatsAppFeeReceiptTemplateName = null,
     string WhatsAppFeeReceiptTemplateLanguage = "en",
-    bool SkipSundaysForWhatsApp = true
+    bool SkipSundaysForWhatsApp = true,
+    string? WhatsAppFeeReceiptLinkTemplateName = null,
+    string WhatsAppFeeReceiptLinkTemplateLanguage = "en"
 );
 
 public record UpdateTenantWhatsAppAutomationDto(
@@ -4671,7 +4674,9 @@ public record UpdateTenantWhatsAppAutomationDto(
     string? WhatsAppAbsentAlertTemplateLanguage = "en",
     string? WhatsAppFeeReceiptTemplateName = null,
     string? WhatsAppFeeReceiptTemplateLanguage = "en",
-    bool SkipSundaysForWhatsApp = true
+    bool SkipSundaysForWhatsApp = true,
+    string? WhatsAppFeeReceiptLinkTemplateName = null,
+    string? WhatsAppFeeReceiptLinkTemplateLanguage = "en"
 );
 
 public record RunAutomationJobResultDto(

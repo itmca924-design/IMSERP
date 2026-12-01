@@ -338,6 +338,8 @@ export interface TenantWhatsAppAutomationDto {
   whatsAppFeeReceiptTemplateName?: string | null;
   whatsAppFeeReceiptTemplateLanguage: string;
   skipSundaysForWhatsApp?: boolean;
+  whatsAppFeeReceiptLinkTemplateName?: string | null;
+  whatsAppFeeReceiptLinkTemplateLanguage?: string;
 }
 
 export interface UpdateTenantWhatsAppAutomationDto {
@@ -358,4 +360,6 @@ export interface UpdateTenantWhatsAppAutomationDto {
   whatsAppFeeReceiptTemplateName?: string | null;
   whatsAppFeeReceiptTemplateLanguage?: string | null;
   skipSundaysForWhatsApp?: boolean;
+  whatsAppFeeReceiptLinkTemplateName?: string | null;
+  whatsAppFeeReceiptLinkTemplateLanguage?: string | null;
 }

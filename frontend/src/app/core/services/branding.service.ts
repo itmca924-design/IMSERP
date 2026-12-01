@@ -38,15 +38,17 @@ export class BrandingService {
    * Initializes branding on page boot, resolving from active session,
    * persisted storage, or domain host before login.
    */
+  private hostResolvedTenantCode = '';
+
   private initBranding(): void {
     const user = this.authService.currentUser();
     this.applyTenantBranding(user);
 
     if (!user && typeof window !== 'undefined') {
-      const code = this.authService.getLastTenantCode() || this.extractTenantFromHost();
-      if (code && (!this.authService.getInstituteName() || !this.authService.getInstituteLogoUrl())) {
-        this.fetchPublicBranding(code);
-      }
+      const host = (window.location.hostname || '').toLowerCase();
+      const isLocal = !host || host === 'localhost' || host === '127.0.0.1' || /^\d+\.\d+\.\d+\.\d+$/.test(host);
+      const fallbackCode = isLocal ? (this.authService.getLastTenantCode() || '') : '';
+      this.fetchPublicBranding(fallbackCode, isLocal ? '' : host);
     }
   }
 
@@ -70,16 +72,22 @@ export class BrandingService {
   /**
    * Fetches public branding details for unauthenticated / login screen visitors.
    */
-  private fetchPublicBranding(code: string): void {
-    if (typeof window === 'undefined' || !code) return;
-    fetch(`/api/auth/public-branding?code=${encodeURIComponent(code)}`)
+  private fetchPublicBranding(code: string, host = ''): void {
+    if (typeof window === 'undefined' || (!code && !host)) return;
+    const params = new URLSearchParams();
+    if (code) params.set('code', code);
+    if (host) params.set('host', host);
+    fetch(`/api/auth/public-branding?${params.toString()}`)
       .then(r => r.ok ? r.json() : null)
       .then(data => {
         if (data && data.found) {
-          if (data.instituteName && !sessionStorage.getItem('instituteName') && !localStorage.getItem('instituteName')) {
+          if (data.tenantCode) {
+            this.hostResolvedTenantCode = String(data.tenantCode).trim().toUpperCase();
+          }
+          if (data.instituteName) {
             try { sessionStorage.setItem('instituteName', data.instituteName); } catch (_) {}
           }
-          if (data.logoUrl && !sessionStorage.getItem('profilePhoto') && !localStorage.getItem('profilePhoto')) {
+          if (data.logoUrl) {
             try { sessionStorage.setItem('profilePhoto', data.logoUrl); } catch (_) {}
           }
           this.applyTenantBranding(this.authService.currentUser());
@@ -97,7 +105,13 @@ export class BrandingService {
     if (typeof document === 'undefined') return;
 
     const companyName = user?.instituteName?.trim() || this.authService.getInstituteName() || '';
-    const tenantCode = (user?.tenantCode || this.authService.getLastTenantCode() || this.extractTenantFromHost() || '').trim().toUpperCase();
+    const tenantCode = (
+      user?.tenantCode ||
+      this.hostResolvedTenantCode ||
+      this.extractTenantFromHost() ||
+      this.authService.getLastTenantCode() ||
+      ''
+    ).trim().toUpperCase();
     
     // Strict Dynamic Short Name: Exactly matches tenant company code (e.g. 'JNANDEEP') for mobile home screen icon label
     const shortName = tenantCode || (companyName.length > 12 ? companyName.split(' ')[0] : companyName) || this.DEFAULT_SHORT_TITLE;

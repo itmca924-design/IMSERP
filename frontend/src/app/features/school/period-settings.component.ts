@@ -330,18 +330,19 @@ interface PeriodEditorRow {
                     </mat-form-field>
                   </div>
 
-                  <!-- 4. Routine Active Days -->
+                  <!-- 4. Active Bell & Routine Days (Mon - Sun Toggles) -->
                   <div class="control-row full-width-row">
-                    <label class="c-label">Routine Active Days (सक्रिय दिन)</label>
+                    <label class="c-label">Active Bell &amp; Routine Days (Mon – Sun / सक्रिय दिन)</label>
                     <div class="day-check-pills">
-                      @for (d of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']; track d) {
-                        <button type="button"
-                          class="day-check-btn"
-                          [class.active]="isAssemblyDayActive(d)"
-                          (click)="toggleAssemblyDay(d)">
-                          <mat-icon>{{ isAssemblyDayActive(d) ? 'check_circle' : 'radio_button_unchecked' }}</mat-icon>
-                          <span>{{ d }}</span>
-                        </button>
+                      @for (d of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']; track d) {
+                        <div class="day-toggle-card" [class.active]="isAssemblyDayActive(d)">
+                          <mat-slide-toggle
+                            color="primary"
+                            [checked]="isAssemblyDayActive(d)"
+                            (change)="toggleAssemblyDay(d)">
+                            <span class="day-toggle-lbl">{{ d }}</span>
+                          </mat-slide-toggle>
+                        </div>
                       }
                     </div>
                   </div>
@@ -1418,8 +1419,28 @@ interface PeriodEditorRow {
     .day-check-pills {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 10px;
       flex-wrap: wrap;
+    }
+
+    .day-toggle-card {
+      display: inline-flex;
+      align-items: center;
+      padding: 6px 12px;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      transition: all 0.2s ease;
+      &.active {
+        background: #fff7ed;
+        border-color: #fb923c;
+        box-shadow: 0 2px 6px rgba(249, 115, 22, 0.12);
+      }
+      .day-toggle-lbl {
+        font-weight: 700;
+        font-size: 0.85rem;
+        color: #1e293b;
+      }
     }
 
     .day-check-btn {
@@ -3143,18 +3164,21 @@ export class PeriodSettingsComponent implements OnInit {
 
   toggleAssemblyDay(day: string): void {
     const s = this.smartBell.settings();
-    let days = (s.assemblyDaysOfWeek || 'Mon,Tue,Wed,Thu,Fri,Sat').split(',').map(d => d.trim()).filter(Boolean);
+    const rawDays = s.assemblyDaysOfWeek ?? 'Mon,Tue,Wed,Thu,Fri,Sat';
+    let days = rawDays.split(',').map(d => d.trim()).filter(Boolean);
     if (days.includes(day)) {
       days = days.filter(d => d !== day);
     } else {
       days.push(day);
     }
     this.updateBellSetting('assemblyDaysOfWeek', days.join(','));
+    this.smartBell.tick();
   }
 
   isAssemblyDayActive(day: string): boolean {
     const s = this.smartBell.settings();
-    const days = (s.assemblyDaysOfWeek || 'Mon,Tue,Wed,Thu,Fri,Sat').split(',').map(d => d.trim());
+    const rawDays = s.assemblyDaysOfWeek ?? 'Mon,Tue,Wed,Thu,Fri,Sat';
+    const days = rawDays.split(',').map(d => d.trim()).filter(Boolean);
     return days.includes(day);
   }
 

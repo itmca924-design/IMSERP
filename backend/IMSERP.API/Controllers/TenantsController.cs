@@ -1095,7 +1095,9 @@ public class TenantsController : ControllerBase
             WhatsAppAbsentAlertTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppAbsentAlertTemplateLanguage) ? settings.WhatsAppAbsentAlertTemplateLanguage : "en",
             WhatsAppFeeReceiptTemplateName: settings?.WhatsAppFeeReceiptTemplateName,
             WhatsAppFeeReceiptTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppFeeReceiptTemplateLanguage) ? settings.WhatsAppFeeReceiptTemplateLanguage : "en",
-            SkipSundaysForWhatsApp: settings?.SkipSundaysForWhatsApp ?? true
+            SkipSundaysForWhatsApp: settings?.SkipSundaysForWhatsApp ?? true,
+            WhatsAppFeeReceiptLinkTemplateName: settings?.WhatsAppFeeReceiptLinkTemplateName,
+            WhatsAppFeeReceiptLinkTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppFeeReceiptLinkTemplateLanguage) ? settings.WhatsAppFeeReceiptLinkTemplateLanguage : "en"
         ));
     }
 
@@ -1151,6 +1153,8 @@ public class TenantsController : ControllerBase
         settings.WhatsAppAbsentAlertTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppAbsentAlertTemplateLanguage) ? "en" : dto.WhatsAppAbsentAlertTemplateLanguage.Trim();
         settings.WhatsAppFeeReceiptTemplateName = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReceiptTemplateName) ? null : dto.WhatsAppFeeReceiptTemplateName.Trim();
         settings.WhatsAppFeeReceiptTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReceiptTemplateLanguage) ? "en" : dto.WhatsAppFeeReceiptTemplateLanguage.Trim();
+        settings.WhatsAppFeeReceiptLinkTemplateName = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReceiptLinkTemplateName) ? null : dto.WhatsAppFeeReceiptLinkTemplateName.Trim();
+        settings.WhatsAppFeeReceiptLinkTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReceiptLinkTemplateLanguage) ? "en" : dto.WhatsAppFeeReceiptLinkTemplateLanguage.Trim();
         settings.UpdatedAt = DateTime.UtcNow;
 
         await _dbContext.SaveChangesAsync();
@@ -1178,7 +1182,10 @@ public class TenantsController : ControllerBase
             WhatsAppAbsentAlertTemplateName: settings.WhatsAppAbsentAlertTemplateName,
             WhatsAppAbsentAlertTemplateLanguage: settings.WhatsAppAbsentAlertTemplateLanguage ?? "en",
             WhatsAppFeeReceiptTemplateName: settings.WhatsAppFeeReceiptTemplateName,
-            WhatsAppFeeReceiptTemplateLanguage: settings.WhatsAppFeeReceiptTemplateLanguage ?? "en"
+            WhatsAppFeeReceiptTemplateLanguage: settings.WhatsAppFeeReceiptTemplateLanguage ?? "en",
+            SkipSundaysForWhatsApp: settings.SkipSundaysForWhatsApp,
+            WhatsAppFeeReceiptLinkTemplateName: settings.WhatsAppFeeReceiptLinkTemplateName,
+            WhatsAppFeeReceiptLinkTemplateLanguage: settings.WhatsAppFeeReceiptLinkTemplateLanguage ?? "en"
         ));
     }
 }

@@ -4,7 +4,7 @@ import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } 
 import { MatDialogRef, MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
-import { MatSelectModule } from '@angular/material/select';
+import { MatSelectModule, MatSelect } from '@angular/material/select';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -185,12 +185,24 @@ interface EditableInvoiceItem {
             <mat-icon class="section-icon add-icon">add_circle</mat-icon>
             <span class="section-title">Add New Fee Head</span>
           </div>
+          <button
+            type="button"
+            mat-stroked-button
+            color="primary"
+            class="quick-toggle-btn"
+            [disabled]="saving || creatingHead"
+            (click)="showQuickCreateHead ? cancelQuickCreateHead() : openQuickCreateHead(feeHeadSearchText)">
+            <mat-icon>{{ showQuickCreateHead ? 'close' : 'playlist_add' }}</mat-icon>
+            <span>{{ showQuickCreateHead ? 'Close Quick Create' : 'Create New Fee Head' }}</span>
+          </button>
         </div>
-    
+
+        @if (!showQuickCreateHead) {
         <form [formGroup]="addForm" (ngSubmit)="onAddHead()" class="add-head-form">
           <mat-form-field appearance="outline" class="head-select-field">
             <mat-label>Select Fee Head</mat-label>
             <mat-select
+              #feeHeadSelect="matSelect"
               formControlName="feeHeadId"
               panelClass="wide-fee-head-select-panel"
               (openedChange)="onFeeHeadDropdownOpened($event)"
@@ -257,7 +269,7 @@ interface EditableInvoiceItem {
                 </mat-option>
               }
     
-              <!-- No Results State -->
+              <!-- No Results State + Instant Quick-Create Option -->
               @if (filteredFeeHeads.length === 0) {
                 <mat-option disabled class="no-heads-option">
                   <div class="no-heads-wrap">
@@ -265,6 +277,14 @@ interface EditableInvoiceItem {
                     <span>No fee head matching "{{ feeHeadSearchText }}"</span>
                   </div>
                 </mat-option>
+                @if (feeHeadSearchText.trim()) {
+                  <mat-option [value]="'__QUICK_CREATE__'" class="quick-create-select-option">
+                    <div class="quick-create-option-row">
+                      <mat-icon>add_circle</mat-icon>
+                      <span>Create &amp; Add <strong>"{{ feeHeadSearchText.trim() }}"</strong> as New Fee Head</span>
+                    </div>
+                  </mat-option>
+                }
               }
             </mat-select>
             <mat-icon matSuffix color="primary">tune</mat-icon>
@@ -292,6 +312,83 @@ interface EditableInvoiceItem {
             <span>Add Head</span>
           </button>
         </form>
+        }
+
+        @if (showQuickCreateHead) {
+          <form [formGroup]="quickCreateForm" (ngSubmit)="onQuickCreateAndAdd()" class="quick-create-card">
+            <div class="quick-create-banner">
+              <mat-icon>bolt</mat-icon>
+              <span>Create a new Fee Head in Master &amp; add it directly to this invoice grid</span>
+            </div>
+
+            <div class="quick-create-grid">
+              <mat-form-field appearance="outline" class="qc-name-field">
+                <mat-label>Fee Head Name</mat-label>
+                <input matInput formControlName="name" placeholder="e.g. Paint, Lab, Uniform" />
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" class="qc-amount-field">
+                <mat-label>Amount (₹)</mat-label>
+                <input matInput type="number" formControlName="amount" min="1" />
+                <span matPrefix class="currency-prefix">₹&nbsp;</span>
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" class="qc-select-field">
+                <mat-label>Category</mat-label>
+                <mat-select formControlName="category">
+                  <mat-option value="Academic">Academic</mat-option>
+                  <mat-option value="Miscellaneous">Miscellaneous</mat-option>
+                  <mat-option value="Lab">Lab / Activity</mat-option>
+                  <mat-option value="Transport">Transport</mat-option>
+                  <mat-option value="Exam">Examination</mat-option>
+                  <mat-option value="Hostel">Hostel</mat-option>
+                </mat-select>
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" class="qc-select-field">
+                <mat-label>Frequency</mat-label>
+                <mat-select formControlName="frequency">
+                  <mat-option value="AdHoc">Ad-Hoc (One-time / Custom)</mat-option>
+                  <mat-option value="Monthly">Monthly</mat-option>
+                  <mat-option value="TermWise">Term-Wise</mat-option>
+                  <mat-option value="OneTime">One-Time (Admission)</mat-option>
+                </mat-select>
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" class="qc-select-field">
+                <mat-label>Applicable To</mat-label>
+                <mat-select formControlName="applicableTo">
+                  <mat-option value="Both">Both (School &amp; Coaching)</mat-option>
+                  <mat-option value="School">School Only</mat-option>
+                  <mat-option value="Coaching">Coaching Only</mat-option>
+                </mat-select>
+              </mat-form-field>
+            </div>
+
+            <div class="quick-create-actions">
+              <button
+                type="button"
+                mat-button
+                [disabled]="creatingHead"
+                (click)="cancelQuickCreateHead()">
+                Cancel
+              </button>
+              <button
+                type="submit"
+                mat-flat-button
+                color="primary"
+                class="qc-submit-btn"
+                [disabled]="quickCreateForm.invalid || creatingHead">
+                @if (creatingHead) {
+                  <mat-spinner diameter="16"></mat-spinner>
+                } @else {
+                  <mat-icon>add_task</mat-icon>
+                }
+                <span>{{ creatingHead ? 'Creating...' : 'Create & Add to Grid' }}</span>
+              </button>
+            </div>
+          </form>
+        }
       </div>
     </mat-dialog-content>
     
@@ -931,6 +1028,98 @@ interface EditableInvoiceItem {
       }
     }
 
+    .quick-toggle-btn {
+      font-size: 0.78rem;
+      font-weight: 600;
+      height: 32px;
+      line-height: 32px;
+      padding: 0 10px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .quick-create-card {
+      background: #f0f9ff;
+      border: 1.5px dashed #38bdf8;
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+
+      .quick-create-banner {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: #0369a1;
+
+        mat-icon {
+          font-size: 17px;
+          width: 17px;
+          height: 17px;
+          color: #0284c7;
+        }
+      }
+
+      .quick-create-grid {
+        display: grid;
+        grid-template-columns: minmax(160px, 2fr) minmax(110px, 1fr) repeat(3, minmax(125px, 1fr));
+        gap: 10px;
+
+        @media (max-width: 900px) {
+          grid-template-columns: repeat(2, 1fr);
+        }
+
+        @media (max-width: 560px) {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .quick-create-actions {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        gap: 8px;
+
+        .qc-submit-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          font-weight: 600;
+        }
+      }
+    }
+
+    ::ng-deep .wide-fee-head-select-panel .quick-create-select-option {
+      background: #eff6ff !important;
+      border-top: 1px solid #bfdbfe;
+      min-height: 44px !important;
+
+      .quick-create-option-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: #1d4ed8;
+        font-size: 0.86rem;
+        font-weight: 500;
+
+        mat-icon {
+          font-size: 19px;
+          width: 19px;
+          height: 19px;
+          color: #2563eb;
+        }
+
+        strong {
+          color: #1e3a8a;
+        }
+      }
+    }
+
     .dialog-actions {
       padding: 12px 24px;
       border-top: 1px solid #e2e8f0;
@@ -947,14 +1136,19 @@ interface EditableInvoiceItem {
 })
 export class EditInvoiceDialogComponent implements OnInit {
   @ViewChild('feeHeadSearchInput') feeHeadSearchInput?: ElementRef<HTMLInputElement>;
+  @ViewChild('feeHeadSelect') feeHeadSelect?: MatSelect;
 
   items: EditableInvoiceItem[] = [];
   availableFeeHeads: FeeHead[] = [];
   filteredFeeHeads: FeeHead[] = [];
   feeHeadSearchText = '';
+  private lastSearchTextBeforeClose = '';
 
   addForm: FormGroup;
+  quickCreateForm: FormGroup;
   isCustomHead = false;
+  showQuickCreateHead = false;
+  creatingHead = false;
   saving = false;
   invoicePeriodLabel = '';
   invoiceMonthsCount = 1;
@@ -975,6 +1169,18 @@ export class EditInvoiceDialogComponent implements OnInit {
       feeHeadId: ['', [Validators.required]],
       customName: [''],
       amount: [1000, [Validators.required, Validators.min(1)]]
+    });
+
+    const defaultScope = this.authService.hasSchoolModule() && !this.authService.hasCoachingModule()
+      ? 'School'
+      : (!this.authService.hasSchoolModule() && this.authService.hasCoachingModule() ? 'Coaching' : 'Both');
+
+    this.quickCreateForm = this.fb.group({
+      name: ['', [Validators.required, Validators.minLength(2)]],
+      amount: [1000, [Validators.required, Validators.min(1)]],
+      category: ['Miscellaneous', [Validators.required]],
+      frequency: ['AdHoc', [Validators.required]],
+      applicableTo: [defaultScope, [Validators.required]]
     });
   }
 
@@ -1027,6 +1233,7 @@ export class EditInvoiceDialogComponent implements OnInit {
         }
       }, 120);
     } else {
+      this.lastSearchTextBeforeClose = this.feeHeadSearchText;
       this.feeHeadSearchText = '';
       this.filteredFeeHeads = [...this.availableFeeHeads];
     }
@@ -1088,6 +1295,13 @@ export class EditInvoiceDialogComponent implements OnInit {
   }
 
   onFeeHeadSelected(feeHeadId: string): void {
+    if (feeHeadId === '__QUICK_CREATE__') {
+      const prefill = (this.lastSearchTextBeforeClose || this.feeHeadSearchText || '').trim();
+      this.addForm.get('feeHeadId')?.setValue('');
+      this.openQuickCreateHead(prefill);
+      return;
+    }
+
     const selected = this.availableFeeHeads.find(h => h.id === feeHeadId);
     if (selected) {
       // If selected head is Coaching Fee and student has a batch with standardMonthlyFee, suggest it
@@ -1097,6 +1311,115 @@ export class EditInvoiceDialogComponent implements OnInit {
         this.addForm.get('amount')?.setValue(1200);
       }
     }
+  }
+
+  openQuickCreateHead(prefillName = ''): void {
+    const cleanName = (prefillName || '').trim();
+    const currentAmount = Number(this.addForm.get('amount')?.value) || 1000;
+    const defaultScope = this.authService.hasSchoolModule() && !this.authService.hasCoachingModule()
+      ? 'School'
+      : (!this.authService.hasSchoolModule() && this.authService.hasCoachingModule() ? 'Coaching' : 'Both');
+
+    this.quickCreateForm.patchValue({
+      name: cleanName,
+      amount: currentAmount > 0 ? currentAmount : 1000,
+      category: 'Miscellaneous',
+      frequency: 'AdHoc',
+      applicableTo: defaultScope
+    });
+    this.showQuickCreateHead = true;
+    this.feeHeadSelect?.close();
+  }
+
+  cancelQuickCreateHead(): void {
+    this.showQuickCreateHead = false;
+  }
+
+  private generateFeeHeadCode(name: string): string {
+    const base = name
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 14) || 'HEAD';
+
+    const existingCodes = new Set(
+      this.availableFeeHeads.map(h => (h.code || '').toUpperCase())
+    );
+    if (!existingCodes.has(base)) return base;
+
+    let counter = 1;
+    while (existingCodes.has(`${base}_${counter}`)) {
+      counter++;
+    }
+    return `${base}_${counter}`;
+  }
+
+  onQuickCreateAndAdd(): void {
+    if (this.quickCreateForm.invalid || this.creatingHead) return;
+
+    const val = this.quickCreateForm.value;
+    const cleanName = (val.name || '').trim();
+    const amount = Number(val.amount);
+    if (!cleanName || amount <= 0) return;
+
+    // If a head with the exact same name already exists, reuse it directly
+    const existing = this.availableFeeHeads.find(
+      h => h.name.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (existing) {
+      this.items.push({
+        feeHeadId: existing.id,
+        headName: existing.name,
+        amount,
+        paidAmount: 0,
+        isNew: true
+      });
+      this.showQuickCreateHead = false;
+      this.feeHeadSearchText = '';
+      this.filteredFeeHeads = [...this.availableFeeHeads];
+      return;
+    }
+
+    this.creatingHead = true;
+    this.feesService.saveFeeHead({
+      name: cleanName,
+      code: this.generateFeeHeadCode(cleanName),
+      category: val.category || 'Miscellaneous',
+      frequency: val.frequency || 'AdHoc',
+      applicableTo: val.applicableTo || 'Both',
+      isActive: true,
+      isDefault: false,
+      sortOrder: this.availableFeeHeads.length + 1
+    }).subscribe({
+      next: (createdHead) => {
+        this.creatingHead = false;
+        this.availableFeeHeads = [...this.availableFeeHeads, createdHead];
+        this.filteredFeeHeads = [...this.availableFeeHeads];
+        this.items.push({
+          feeHeadId: createdHead.id,
+          headName: createdHead.name,
+          amount,
+          paidAmount: 0,
+          isNew: true
+        });
+        this.showQuickCreateHead = false;
+        this.feeHeadSearchText = '';
+        this.addForm.reset({
+          feeHeadId: '',
+          customName: '',
+          amount: 1000
+        });
+      },
+      error: (err) => {
+        this.creatingHead = false;
+        console.error('Failed to quick-create fee head', err);
+        this.confirmDialog.alert(
+          'Create Failed',
+          err.error?.message || err.message || 'Could not create fee head. Please try again.',
+          'danger'
+        );
+      }
+    });
   }
 
   onAmountChange(): void {

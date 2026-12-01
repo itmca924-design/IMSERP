@@ -1067,7 +1067,7 @@ export class PublicReceiptComponent implements OnInit {
   fetchReceipt(): void {
     this.loading = true;
     this.error = null;
-    this.feesService.getReceiptByNumber(this.receiptNumber).subscribe({
+    this.feesService.getPublicReceiptByNumber(this.receiptNumber).subscribe({
       next: (res) => {
         this.receipt = res;
         this.loading = false;

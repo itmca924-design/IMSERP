@@ -1820,13 +1820,15 @@ public class FeesController : ControllerBase
 
             if (dto.SendWhatsAppReceipt && isWhatsAppReceiptActive && student != null)
             {
+                var receiptUrl = await BuildTenantReceiptUrlAsync(_currentUser.TenantId, receiptNo);
                 await _whatsAppService.SendFeeReceiptAsync(
                     _currentUser.TenantId,
                     student.ParentWhatsAppPhone,
                     student.StudentName,
                     receiptNo,
                     dto.AmountPaid,
-                    totalOutstandingDue + remainingPendingLibFine
+                    totalOutstandingDue + remainingPendingLibFine,
+                    receiptUrl
                 );
             }
 
@@ -2070,15 +2072,52 @@ public class FeesController : ControllerBase
         });
     }
 
+    private async Task<string> BuildTenantReceiptUrlAsync(Guid tenantId, string receiptNo)
+    {
+        var baseUrl = await _dbContext.Tenants
+            .AsNoTracking()
+            .IgnoreQueryFilters()
+            .Where(t => t.Id == tenantId)
+            .Select(t => t.Website)
+            .FirstOrDefaultAsync();
+
+        var normalizedBase = (baseUrl ?? string.Empty).Trim().TrimEnd('/');
+        if (!string.IsNullOrWhiteSpace(normalizedBase))
+        {
+            if (!normalizedBase.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !normalizedBase.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                normalizedBase = $"https://{normalizedBase}";
+            }
+            return $"{normalizedBase}/receipt/{receiptNo}";
+        }
+
+        return $"{Request.Scheme}://{Request.Host}/receipt/{receiptNo}";
+    }
+
     [HttpGet("receipt/{receiptNumber}")]
-    [HttpGet("public-receipt/{receiptNumber}")]
     public async Task<ActionResult<FeePaymentReceiptDto>> GetReceiptByNumber(string receiptNumber)
     {
         if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View))
             return Forbid();
 
-        var payments = await _dbContext.FeePayments
-            .AsNoTracking()
+        return await BuildReceiptDtoAsync(receiptNumber, ignoreQueryFilters: false);
+    }
+
+    [HttpGet("public-receipt/{receiptNumber}")]
+    [AllowAnonymous]
+    public async Task<ActionResult<FeePaymentReceiptDto>> GetPublicReceiptByNumber(string receiptNumber)
+    {
+        return await BuildReceiptDtoAsync(receiptNumber, ignoreQueryFilters: true);
+    }
+
+    private async Task<ActionResult<FeePaymentReceiptDto>> BuildReceiptDtoAsync(string receiptNumber, bool ignoreQueryFilters)
+    {
+        var paymentsQuery = _dbContext.FeePayments.AsNoTracking();
+        if (ignoreQueryFilters)
+            paymentsQuery = paymentsQuery.IgnoreQueryFilters();
+
+        var payments = await paymentsQuery
             .Include(p => p.Branch)
             .Include(p => p.Invoice)
                 .ThenInclude(i => i!.Branch)
@@ -2102,8 +2141,10 @@ public class FeesController : ControllerBase
             .ThenBy(p => p.Invoice != null ? p.Invoice.InvoiceNumber : "")
             .ToListAsync();
 
-        var circulations = await _dbContext.LibraryCirculations
-            .AsNoTracking()
+        var circQuery = _dbContext.LibraryCirculations.AsNoTracking();
+        if (ignoreQueryFilters) circQuery = circQuery.IgnoreQueryFilters();
+
+        var circulations = await circQuery
             .Include(c => c.BookCopy)
                 .ThenInclude(bc => bc!.Book)
             .Include(c => c.Student)
@@ -2125,21 +2166,23 @@ public class FeesController : ControllerBase
         decimal totalFinePaid = circulations.Sum(c => c.FineAmount);
         decimal grandTotalPaid = payments.Sum(p => p.AmountPaid) + totalFinePaid;
 
+        var invQuery = _dbContext.FeeInvoices.AsNoTracking();
+        if (ignoreQueryFilters) invQuery = invQuery.IgnoreQueryFilters();
+
         var remainingDue = student != null
-            ? await _dbContext.FeeInvoices
+            ? await invQuery
                 .Where(i => i.StudentId == student.Id && i.Status != InvoiceStatus.Cancelled)
                 .SumAsync(i => i.TotalAmount - i.PaidAmount)
             : 0m;
 
         var remainingLibFine = student != null
-            ? await _dbContext.LibraryCirculations
+            ? await circQuery
                 .Where(c => c.StudentId == student.Id && c.FineStatus == "Pending")
                 .SumAsync(c => c.FineAmount)
             : 0m;
 
         var pendingArrearsInvoices = student != null
-            ? await _dbContext.FeeInvoices
-                .AsNoTracking()
+            ? await invQuery
                 .Where(i => i.StudentId == student.Id 
                          && i.Status != InvoiceStatus.Paid 
                          && i.Status != InvoiceStatus.Cancelled
@@ -2247,8 +2290,10 @@ public class FeesController : ControllerBase
         string? receiptHostelInfo = null;
         if (student != null)
         {
-            var receiptHostelAlloc = await _dbContext.HostelAllocations
-                .AsNoTracking()
+            var hostelQuery = _dbContext.HostelAllocations.AsNoTracking();
+            if (ignoreQueryFilters) hostelQuery = hostelQuery.IgnoreQueryFilters();
+
+            var receiptHostelAlloc = await hostelQuery
                 .Include(a => a.Bed)
                     .ThenInclude(b => b!.Room)
                         .ThenInclude(r => r!.Hostel)
@@ -2261,8 +2306,10 @@ public class FeesController : ControllerBase
         }
 
         var tenantId = student?.TenantId ?? firstPayment?.TenantId ?? circulations.FirstOrDefault()?.TenantId ?? _currentUser.TenantId;
+        var tenantQuery = _dbContext.Tenants.AsNoTracking();
+        if (ignoreQueryFilters) tenantQuery = tenantQuery.IgnoreQueryFilters();
         var tenant = tenantId != Guid.Empty
-            ? await _dbContext.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId)
+            ? await tenantQuery.FirstOrDefaultAsync(t => t.Id == tenantId)
             : null;
 
         DateTime refDt = firstPayment?.PaymentDate ?? DateTime.UtcNow;
@@ -2303,11 +2350,13 @@ public class FeesController : ControllerBase
         if (isFamilyReceiptRec)
         {
             var distinctStIds = distinctStudentsInReceipt.Select(s => s.Id).ToList();
-            var sibLinksRec = await _dbContext.StudentSiblings.AsNoTracking()
+            var sibQuery = _dbContext.StudentSiblings.AsNoTracking();
+            if (ignoreQueryFilters) sibQuery = sibQuery.IgnoreQueryFilters();
+            var sibLinksRec = await sibQuery
                 .Where(l => l.TenantId == tenantId && (distinctStIds.Contains(l.StudentId) || distinctStIds.Contains(l.SiblingStudentId)))
                 .ToListAsync();
 
-            var duesByStRec = await _dbContext.FeeInvoices.AsNoTracking()
+            var duesByStRec = await invQuery
                 .Where(i => distinctStIds.Contains(i.StudentId) && i.Status != InvoiceStatus.Cancelled)
                 .GroupBy(i => i.StudentId)
                 .Select(g => new { StudentId = g.Key, RemainingDue = g.Sum(x => x.TotalAmount - x.PaidAmount) })
@@ -3610,9 +3659,18 @@ public class FeesController : ControllerBase
             studentsQuery = studentsQuery.Where(s => s.Id == dto.StudentId.Value);
         }
 
-        if (dto.ClassId.HasValue && dto.ClassId != Guid.Empty)
+        var selectedClassIds = (dto.ClassIds ?? new List<Guid>())
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToList();
+        if (selectedClassIds.Count == 0 && dto.ClassId.HasValue && dto.ClassId.Value != Guid.Empty)
         {
-            studentsQuery = studentsQuery.Where(s => s.ClassId == dto.ClassId.Value);
+            selectedClassIds.Add(dto.ClassId.Value);
+        }
+
+        if (selectedClassIds.Count > 0)
+        {
+            studentsQuery = studentsQuery.Where(s => s.ClassId.HasValue && selectedClassIds.Contains(s.ClassId.Value));
         }
 
         if (dto.BatchId.HasValue && dto.BatchId != Guid.Empty)
@@ -3671,14 +3729,22 @@ public class FeesController : ControllerBase
                  (cfs.BatchId.HasValue && batchIds.Contains(cfs.BatchId.Value))))
             .ToListAsync();
 
-        // ── Validation Guard: If specific class requested, ensure fee matrix is configured ──
-        if (dto.ClassId.HasValue && dto.ClassId.Value != Guid.Empty)
+        // ── Validation Guard: If specific class(es) requested, ensure fee matrix is configured ──
+        if (selectedClassIds.Count > 0)
         {
-            bool hasClassStructure = feeStructures.Any(cfs => cfs.ClassId == dto.ClassId.Value && cfs.IsActive && cfs.Amount > 0);
-            if (!hasClassStructure)
+            var missingClassIds = selectedClassIds
+                .Where(cid => !feeStructures.Any(cfs => cfs.ClassId == cid && cfs.IsActive && cfs.Amount > 0))
+                .ToList();
+
+            if (missingClassIds.Count > 0)
             {
-                var targetClass = await _dbContext.SchoolClasses.AsNoTracking().FirstOrDefaultAsync(c => c.Id == dto.ClassId.Value);
-                return BadRequest(new { message = $"Cannot generate invoices: Fee structure has not been configured in Fee Matrix for '{targetClass?.Name ?? "Selected Class"}'. Please configure and save the Fee Structure Matrix first." });
+                var missingNames = await _dbContext.SchoolClasses
+                    .AsNoTracking()
+                    .Where(c => missingClassIds.Contains(c.Id))
+                    .Select(c => c.Name)
+                    .ToListAsync();
+                var namesLabel = missingNames.Count > 0 ? string.Join(", ", missingNames) : "Selected Class";
+                return BadRequest(new { message = $"Cannot generate invoices: Fee structure has not been configured in Fee Matrix for '{namesLabel}'. Please configure and save the Fee Structure Matrix first." });
             }
         }
 
@@ -6137,13 +6203,15 @@ public class FeesController : ControllerBase
             {
                 try
                 {
+                    var receiptUrl = await BuildTenantReceiptUrlAsync(invoice.TenantId, receiptNo);
                     await _whatsAppService.SendFeeReceiptAsync(
                         invoice.TenantId,
                         targetWhatsApp,
                         student?.StudentName ?? "Student",
                         receiptNo,
                         payAmount,
-                        totalRemainingDue
+                        totalRemainingDue,
+                        receiptUrl
                     );
                 }
                 catch { }
@@ -6366,13 +6434,15 @@ public class FeesController : ControllerBase
             {
                 try
                 {
+                    var receiptUrl = await BuildTenantReceiptUrlAsync(student.TenantId, receiptNo);
                     await _whatsAppService.SendFeeReceiptAsync(
                         student.TenantId,
                         targetWhatsAppFifo,
                         student.StudentName,
                         receiptNo,
                         totalAmountPaid,
-                        remainingTotalDue
+                        remainingTotalDue,
+                        receiptUrl
                     );
                 }
                 catch { }

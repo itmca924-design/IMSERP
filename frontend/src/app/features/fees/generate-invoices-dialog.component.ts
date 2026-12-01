@@ -5,6 +5,7 @@ import { MatDialogRef, MAT_DIALOG_DATA, MatDialogModule } from '@angular/materia
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
+import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
@@ -54,6 +55,7 @@ interface BillingCycleOption {
     MatFormFieldModule,
     MatInputModule,
     MatSelectModule,
+    MatCheckboxModule,
     MatButtonModule,
     MatIconModule,
     MatProgressSpinnerModule,
@@ -343,9 +345,21 @@ interface BillingCycleOption {
               <!-- Target School Class (Shown ONLY if 'By School Class' is active) -->
               @if (!data.targetStudentName && scopeMode === 'school' && hasSchoolModule) {
                 <mat-form-field appearance="outline" class="full-width">
-                  <mat-label>Target School Class</mat-label>
-                  <mat-select formControlName="classId" panelClass="smart-batch-panel invoice-dialog-select-panel" (selectionChange)="onClassSelectionChange($event.value)">
-                    <mat-option value="">✨ All School Classes</mat-option>
+                  <mat-label>Target School Class(es)</mat-label>
+                  <mat-select formControlName="classIds" multiple panelClass="smart-batch-panel invoice-dialog-select-panel" (selectionChange)="onClassIdsSelectionChange($event.value)">
+                    <mat-select-trigger>
+                      {{ getSelectedClassesTriggerLabel() }}
+                    </mat-select-trigger>
+                    <div class="dropdown-header-container select-all-class-row" (click)="$event.stopPropagation(); toggleSelectAllClasses()" (mousedown)="$event.stopPropagation()">
+                      <mat-checkbox
+                        color="primary"
+                        [checked]="isAllClassesSelected()"
+                        [indeterminate]="isSomeClassesSelected()"
+                        (click)="$event.stopPropagation()"
+                        (change)="toggleSelectAllClasses()">
+                        <span class="select-all-label">✨ All School Classes (Select All)</span>
+                      </mat-checkbox>
+                    </div>
                     @for (c of data.classes; track c) {
                       <mat-option [value]="c.id">
                         🏫 {{ c.name }}
@@ -1819,6 +1833,7 @@ export class GenerateInvoicesDialogComponent implements OnInit {
       month:   [defaultMonth, [Validators.required]],
       year:    [defaultYear,  [Validators.required]],
       classId: [data?.defaultClassId || ''],
+      classIds: [data?.defaultClassId ? [data.defaultClassId] : (data?.classes || []).map(c => c.id)],
       batchId: [data?.defaultBatchId || ''],
       studentId: [data?.targetStudentId || ''],
       dueDate: [defaultDueDate,            [Validators.required]]
@@ -2046,6 +2061,49 @@ export class GenerateInvoicesDialogComponent implements OnInit {
     });
   }
 
+  isAllClassesSelected(): boolean {
+    const all = this.data?.classes || [];
+    const sel: string[] = this.form?.get('classIds')?.value || [];
+    return all.length > 0 && sel.length === all.length;
+  }
+
+  isSomeClassesSelected(): boolean {
+    const all = this.data?.classes || [];
+    const sel: string[] = this.form?.get('classIds')?.value || [];
+    return sel.length > 0 && sel.length < all.length;
+  }
+
+  toggleSelectAllClasses(): void {
+    const all = (this.data?.classes || []).map(c => c.id);
+    const next = this.isAllClassesSelected() ? [] : all;
+    this.form.patchValue({ classIds: next });
+    this.onClassIdsSelectionChange(next);
+  }
+
+  getSelectedClassesTriggerLabel(): string {
+    const all = this.data?.classes || [];
+    const sel: string[] = this.form?.get('classIds')?.value || [];
+    if (sel.length === 0 || (all.length > 0 && sel.length === all.length)) {
+      return '✨ All School Classes';
+    }
+    const first = all.find(c => c.id === sel[0])?.name || 'Selected Class';
+    if (sel.length === 1) return `🏫 ${first}`;
+    return `🏫 ${first} + ${sel.length - 1} more (${sel.length} Classes)`;
+  }
+
+  onClassIdsSelectionChange(ids: string[]): void {
+    const selected = Array.isArray(ids) ? ids : [];
+    if (selected.length === 1) {
+      this.form.patchValue({ classId: selected[0] });
+      this.onClassSelectionChange(selected[0]);
+    } else {
+      this.form.patchValue({ classId: '', studentId: '' });
+      this.selectedClassWarning = '';
+      this.selectedClassFeeInfo = null;
+      this.classStudents = [];
+    }
+  }
+
   onClassSelectionChange(classId: string): void {
     this.selectedClassWarning = '';
     this.selectedClassFeeInfo = null;
@@ -2124,13 +2182,24 @@ export class GenerateInvoicesDialogComponent implements OnInit {
     }
     const selectedStudentId = this.form.get('studentId')?.value;
     if (this.scopeMode === 'school') {
-      const classId = this.form.get('classId')?.value;
-      const c = classId ? this.data.classes?.find(x => x.id === classId) : null;
-      if (selectedStudentId) {
-        const st = this.classStudents.find(s => s.id === selectedStudentId);
-        return `👤 ${st?.studentName || 'Selected Student'} • ${c?.name || 'School Class'}`;
+      const selIds: string[] = this.form.get('classIds')?.value || [];
+      const allClasses = this.data.classes || [];
+      if (selIds.length === 1) {
+        const c = allClasses.find(x => x.id === selIds[0]);
+        if (selectedStudentId) {
+          const st = this.classStudents.find(s => s.id === selectedStudentId);
+          return `👤 ${st?.studentName || 'Selected Student'} • ${c?.name || 'School Class'}`;
+        }
+        return c ? `🏫 ${c.name} (${this.classStudents.length} Students)` : '🏫 Selected Class';
       }
-      return c ? `🏫 ${c.name} (${this.classStudents.length} Students)` : '🏫 All School Classes';
+      if (selIds.length > 1 && selIds.length < allClasses.length) {
+        const names = selIds
+          .map(id => allClasses.find(x => x.id === id)?.name)
+          .filter(Boolean) as string[];
+        const preview = names.slice(0, 2).join(', ');
+        return names.length > 2 ? `🏫 ${preview} + ${names.length - 2} more` : `🏫 ${preview}`;
+      }
+      return '🏫 All School Classes';
     }
     if (this.scopeMode === 'coaching') {
       const batchId = this.form.get('batchId')?.value;
@@ -2149,6 +2218,7 @@ export class GenerateInvoicesDialogComponent implements OnInit {
     this.form.get('studentId')?.setValue('');
     if (mode === 'all') {
       this.form.get('classId')?.setValue('');
+      this.form.get('classIds')?.setValue((this.data?.classes || []).map(c => c.id));
       this.form.get('batchId')?.setValue('');
       this.selectedClassWarning = '';
       this.selectedClassFeeInfo = null;
@@ -2157,8 +2227,13 @@ export class GenerateInvoicesDialogComponent implements OnInit {
     } else if (mode === 'school') {
       this.form.get('batchId')?.setValue('');
       this.batchStudents = [];
+      const curIds: string[] = this.form.get('classIds')?.value || [];
+      if (curIds.length === 0 && (this.data?.classes?.length || 0) > 0) {
+        this.form.get('classIds')?.setValue((this.data.classes || []).map(c => c.id));
+      }
     } else if (mode === 'coaching') {
       this.form.get('classId')?.setValue('');
+      this.form.get('classIds')?.setValue([]);
       this.classStudents = [];
     }
   }
@@ -2377,7 +2452,10 @@ export class GenerateInvoicesDialogComponent implements OnInit {
 
   private executeInvoiceGeneration(val: any): void {
     this.saving = true;
-    const targetClassId = (this.scopeMode === 'school' && val.classId) ? val.classId : null;
+    const rawIds: string[] = Array.isArray(val.classIds) ? val.classIds : [];
+    const allSelected = this.isAllClassesSelected() || rawIds.length === 0;
+    const targetClassIds = (this.scopeMode === 'school' && !allSelected) ? rawIds : null;
+    const targetClassId = (this.scopeMode === 'school' && rawIds.length === 1) ? rawIds[0] : null;
     const targetBatchId = (this.scopeMode === 'coaching' && val.batchId) ? val.batchId : null;
     const targetStudentId = val.studentId || this.data?.targetStudentId || null;
 
@@ -2385,6 +2463,7 @@ export class GenerateInvoicesDialogComponent implements OnInit {
       year:         Number(val.year),
       month:        Number(val.month),
       classId:      targetClassId,
+      classIds:     targetClassIds,
       batchId:      targetBatchId,
       studentId:    targetStudentId,
       dueDate:      val.dueDate,

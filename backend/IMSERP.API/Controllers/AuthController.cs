@@ -83,6 +83,46 @@ public class AuthController : ControllerBase
             return Unauthorized(new { message = $"Invalid Institute Code '{request.TenantCode}' or Institute is inactive." });
         }
 
+        // Strict Multi-Tenant Domain Isolation:
+        // If this tenant has a dedicated Website domain configured (and this is not SYSTEM or localhost/IP),
+        // block logging in from another customer's domain so users never end up on the wrong portal URL.
+        if (!string.Equals(tenant.Code, "SYSTEM", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(tenant.Website))
+        {
+            var reqHost = (Request.Host.Host ?? string.Empty).Trim().ToLowerInvariant();
+            if (reqHost.StartsWith("www.")) reqHost = reqHost.Substring(4);
+
+            var isLocalOrIp = string.IsNullOrWhiteSpace(reqHost) ||
+                              reqHost == "localhost" ||
+                              System.Net.IPAddress.TryParse(reqHost, out _);
+
+            if (!isLocalOrIp)
+            {
+                var rawSite = tenant.Website.Trim();
+                if (!rawSite.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                    !rawSite.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    rawSite = $"https://{rawSite}";
+                }
+
+                if (Uri.TryCreate(rawSite, UriKind.Absolute, out var tenantUri))
+                {
+                    var tenantHost = tenantUri.Host.Trim().ToLowerInvariant();
+                    if (tenantHost.StartsWith("www.")) tenantHost = tenantHost.Substring(4);
+
+                    if (!string.IsNullOrWhiteSpace(tenantHost) &&
+                        !string.Equals(reqHost, tenantHost, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var portalUrl = rawSite.TrimEnd('/');
+                        return Unauthorized(new
+                        {
+                            message = $"Access denied on '{Request.Host.Host}'. Please open your institute's official portal ({portalUrl}) to log in to {tenant.Name}."
+                        });
+                    }
+                }
+            }
+        }
+
         // Strict Enforcement: In SYSTEM tenant (Platform Console), only 'superadmin' is authorized to login
         if (string.Equals(tenant.Code, "SYSTEM", StringComparison.OrdinalIgnoreCase))
         {
@@ -475,47 +515,67 @@ public class AuthController : ControllerBase
     [AllowAnonymous]
     public async Task<ActionResult> GetPublicBranding([FromQuery] string? code = null, [FromQuery] string? host = null)
     {
-        string? targetCode = code?.Trim();
-        if (string.IsNullOrWhiteSpace(targetCode) && !string.IsNullOrWhiteSpace(host))
-        {
-            var parts = host.Split(':', StringSplitOptions.RemoveEmptyEntries)[0].Split('.');
-            if (parts.Length > 0 && parts[0] != "localhost" && parts[0] != "127" && parts[0] != "www")
-            {
-                targetCode = parts[0];
-            }
-        }
-        else if (string.IsNullOrWhiteSpace(targetCode))
-        {
-            var hostHeader = Request.Host.Host;
-            var parts = hostHeader.Split('.');
-            if (parts.Length > 0 && parts[0] != "localhost" && parts[0] != "127" && parts[0] != "www")
-            {
-                targetCode = parts[0];
-            }
-        }
+        var effectiveHost = (!string.IsNullOrWhiteSpace(host) ? host : Request.Host.Host) ?? string.Empty;
+        effectiveHost = effectiveHost.Split(':', StringSplitOptions.RemoveEmptyEntries)[0].Trim().ToLowerInvariant();
+        if (effectiveHost.StartsWith("www.")) effectiveHost = effectiveHost.Substring(4);
 
-        if (string.IsNullOrWhiteSpace(targetCode))
+        Tenant? tenant = null;
+
+        // 1. Prefer exact domain match against Tenant.Website when a real domain is present
+        if (!string.IsNullOrWhiteSpace(effectiveHost) &&
+            effectiveHost != "localhost" &&
+            !System.Net.IPAddress.TryParse(effectiveHost, out _))
         {
-            return Ok(new
+            var tenantsWithWeb = await _dbContext.Tenants
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(t => t.IsActive && !string.IsNullOrEmpty(t.Website))
+                .ToListAsync();
+
+            tenant = tenantsWithWeb.FirstOrDefault(t =>
             {
-                found = false,
-                shortName = "SMSERP",
-                instituteName = "SMSERP",
-                logoUrl = (string?)null
+                var raw = (t.Website ?? string.Empty).Trim();
+                if (!raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                    !raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    raw = $"https://{raw}";
+                }
+                if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri)) return false;
+                var wHost = uri.Host.Trim().ToLowerInvariant();
+                if (wHost.StartsWith("www.")) wHost = wHost.Substring(4);
+                return string.Equals(wHost, effectiveHost, StringComparison.OrdinalIgnoreCase);
             });
         }
 
-        var tenant = await _dbContext.Tenants
-            .IgnoreQueryFilters()
-            .FirstOrDefaultAsync(t => t.Code.ToLower() == targetCode.ToLower() && t.IsActive);
+        // 2. Fallback to explicit code or subdomain prefix
+        string? targetCode = code?.Trim();
+        if (tenant == null)
+        {
+            if (string.IsNullOrWhiteSpace(targetCode) && !string.IsNullOrWhiteSpace(effectiveHost))
+            {
+                var parts = effectiveHost.Split('.');
+                if (parts.Length > 0 && parts[0] != "localhost" && parts[0] != "127" && parts[0] != "www")
+                {
+                    targetCode = parts[0];
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(targetCode))
+            {
+                tenant = await _dbContext.Tenants
+                    .IgnoreQueryFilters()
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(t => t.Code.ToLower() == targetCode.ToLower() && t.IsActive);
+            }
+        }
 
         if (tenant == null)
         {
             return Ok(new
             {
                 found = false,
-                shortName = targetCode.ToUpper(),
-                instituteName = targetCode.ToUpper(),
+                shortName = !string.IsNullOrWhiteSpace(targetCode) ? targetCode.ToUpper() : "SMSERP",
+                instituteName = !string.IsNullOrWhiteSpace(targetCode) ? targetCode.ToUpper() : "SMSERP",
                 logoUrl = (string?)null
             });
         }

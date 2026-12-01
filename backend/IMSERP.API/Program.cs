@@ -1031,6 +1031,16 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE AutomationSettings ADD WhatsAppFeeReceiptTemplateLanguage NVARCHAR(20) NULL CONSTRAINT DF_AutomationSettings_WhatsAppFeeReceiptTemplateLanguage DEFAULT 'en';
                     END
 
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'WhatsAppFeeReceiptLinkTemplateName' AND object_id = OBJECT_ID('AutomationSettings'))
+                    BEGIN
+                        ALTER TABLE AutomationSettings ADD WhatsAppFeeReceiptLinkTemplateName NVARCHAR(200) NULL;
+                    END
+
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'WhatsAppFeeReceiptLinkTemplateLanguage' AND object_id = OBJECT_ID('AutomationSettings'))
+                    BEGIN
+                        ALTER TABLE AutomationSettings ADD WhatsAppFeeReceiptLinkTemplateLanguage NVARCHAR(20) NULL CONSTRAINT DF_AutomationSettings_WhatsAppFeeReceiptLinkTemplateLanguage DEFAULT 'en';
+                    END
+
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'SkipSundaysForWhatsApp' AND object_id = OBJECT_ID('AutomationSettings'))
                     BEGIN
                         ALTER TABLE AutomationSettings ADD SkipSundaysForWhatsApp BIT NOT NULL CONSTRAINT DF_AutomationSettings_SkipSundaysForWhatsApp DEFAULT 1;

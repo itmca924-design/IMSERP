@@ -140,7 +140,7 @@ public interface IIMSERPDbContext
 
 public interface IWhatsAppService
 {
-    Task<bool> SendFeeReceiptAsync(Guid tenantId, string recipientPhone, string studentName, string receiptNo, decimal amount, decimal balanceDue);
+    Task<bool> SendFeeReceiptAsync(Guid tenantId, string recipientPhone, string studentName, string receiptNo, decimal amount, decimal balanceDue, string? receiptUrl = null);
     Task<bool> SendFeeReminderAsync(Guid tenantId, string recipientPhone, string studentName, string invoiceNo, decimal amountDue, DateTime dueDate);
     Task<bool> SendFeeDueWithVoiceAsync(
         Guid tenantId,

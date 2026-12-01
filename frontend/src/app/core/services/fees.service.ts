@@ -316,6 +316,7 @@ export interface GenerateInvoicesPayload {
   month: number;
   batchId?: string | null;
   classId?: string | null;
+  classIds?: string[] | null;
   studentId?: string | null;
   dueDate: string;
   billingCycle?: number; // 1=Monthly, 3=Quarterly, 6=HalfYearly, 12=Yearly
@@ -549,6 +550,10 @@ export class FeesService {
 
   getReceiptByNumber(receiptNumber: string): Observable<FeePaymentReceipt> {
     return this.http.get<FeePaymentReceipt>(`${this.apiUrl}/receipt/${receiptNumber}`);
+  }
+
+  getPublicReceiptByNumber(receiptNumber: string): Observable<FeePaymentReceipt> {
+    return this.http.get<FeePaymentReceipt>(`${this.apiUrl}/public-receipt/${encodeURIComponent(receiptNumber)}`);
   }
 
   getStudentDueSlip(studentId: string, invoiceId?: string): Observable<FeeDueSlip> {

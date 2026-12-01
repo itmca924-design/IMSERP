@@ -171,9 +171,10 @@ export class SmartBellService {
     const istDate = new Date(now.getTime() + istOffsetMs);
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const currentDay = dayNames[istDate.getUTCDay()];
-    const activeDays = (s.assemblyDaysOfWeek || 'Mon,Tue,Wed,Thu,Fri,Sat')
+    const activeDays = (s.assemblyDaysOfWeek ?? 'Mon,Tue,Wed,Thu,Fri,Sat')
       .split(',')
-      .map(d => d.trim().toLowerCase());
+      .map(d => d.trim().toLowerCase())
+      .filter(Boolean);
 
     if (!activeDays.includes(currentDay.toLowerCase())) {
       this.currentSlot.set(null);
@@ -356,9 +357,10 @@ export class SmartBellService {
       this.isAssemblyUpcoming.set(false);
     }
 
-    const activeDays = (s.assemblyDaysOfWeek || 'Mon,Tue,Wed,Thu,Fri,Sat')
+    const activeDays = (s.assemblyDaysOfWeek ?? 'Mon,Tue,Wed,Thu,Fri,Sat')
       .split(',')
-      .map(d => d.trim().toLowerCase());
+      .map(d => d.trim().toLowerCase())
+      .filter(Boolean);
 
     if (!activeDays.includes(currentDay.toLowerCase())) {
       this.isAssemblyLive.set(false);

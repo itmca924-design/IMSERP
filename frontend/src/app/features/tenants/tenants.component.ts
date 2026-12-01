@@ -1146,6 +1146,20 @@ import { environment } from '../../../environments/environment';
                                           <mat-icon matPrefix>translate</mat-icon>
                                           <mat-hint>e.g. en, en_US, hi</mat-hint>
                                         </mat-form-field>
+
+                                        <!-- 4. Fee Receipt Link Template (with PDF/Web Link) -->
+                                        <mat-form-field appearance="outline">
+                                          <mat-label>Fee Receipt Link Template (6 Vars)</mat-label>
+                                          <input matInput formControlName="whatsAppFeeReceiptLinkTemplateName" placeholder="e.g. school_fee_receipt_link">
+                                          <mat-icon matPrefix>link</mat-icon>
+                                          <mat-hint>Vars: (paid_amount, student, receipt_no, payment_date, school_name, receipt_link)</mat-hint>
+                                        </mat-form-field>
+                                        <mat-form-field appearance="outline">
+                                          <mat-label>Receipt Link Language</mat-label>
+                                          <input matInput formControlName="whatsAppFeeReceiptLinkTemplateLanguage" placeholder="en">
+                                          <mat-icon matPrefix>translate</mat-icon>
+                                          <mat-hint>e.g. en, en_US, hi</mat-hint>
+                                        </mat-form-field>
                                       }
                                     </div>
                                   </div>
@@ -3286,6 +3300,8 @@ export class TenantsComponent implements OnInit {
       whatsAppAbsentAlertTemplateLanguage: ['en'],
       whatsAppFeeReceiptTemplateName: [''],
       whatsAppFeeReceiptTemplateLanguage: ['en'],
+      whatsAppFeeReceiptLinkTemplateName: [''],
+      whatsAppFeeReceiptLinkTemplateLanguage: ['en'],
       upiId: [''],
       upiMerchantName: [''],
       upiMerchantCode: ['8211'],
@@ -3608,6 +3624,8 @@ export class TenantsComponent implements OnInit {
       whatsAppAbsentAlertTemplateLanguage: 'en',
       whatsAppFeeReceiptTemplateName: '',
       whatsAppFeeReceiptTemplateLanguage: 'en',
+      whatsAppFeeReceiptLinkTemplateName: '',
+      whatsAppFeeReceiptLinkTemplateLanguage: 'en',
       upiId: tenant.upiId || '',
       upiMerchantName: tenant.upiMerchantName || tenant.name || '',
       upiMerchantCode: tenant.upiMerchantCode || '8211',
@@ -3658,7 +3676,9 @@ export class TenantsComponent implements OnInit {
           whatsAppAbsentAlertTemplateName: wa.whatsAppAbsentAlertTemplateName || '',
           whatsAppAbsentAlertTemplateLanguage: wa.whatsAppAbsentAlertTemplateLanguage || 'en',
           whatsAppFeeReceiptTemplateName: wa.whatsAppFeeReceiptTemplateName || '',
-          whatsAppFeeReceiptTemplateLanguage: wa.whatsAppFeeReceiptTemplateLanguage || 'en'
+          whatsAppFeeReceiptTemplateLanguage: wa.whatsAppFeeReceiptTemplateLanguage || 'en',
+          whatsAppFeeReceiptLinkTemplateName: wa.whatsAppFeeReceiptLinkTemplateName || '',
+          whatsAppFeeReceiptLinkTemplateLanguage: wa.whatsAppFeeReceiptLinkTemplateLanguage || 'en'
         });
       },
       error: () => {}
@@ -4106,7 +4126,9 @@ export class TenantsComponent implements OnInit {
             whatsAppAbsentAlertTemplateName: val.whatsAppAbsentAlertTemplateName?.trim() || null,
             whatsAppAbsentAlertTemplateLanguage: val.whatsAppAbsentAlertTemplateLanguage?.trim() || 'en',
             whatsAppFeeReceiptTemplateName: val.whatsAppFeeReceiptTemplateName?.trim() || null,
-            whatsAppFeeReceiptTemplateLanguage: val.whatsAppFeeReceiptTemplateLanguage?.trim() || 'en'
+            whatsAppFeeReceiptTemplateLanguage: val.whatsAppFeeReceiptTemplateLanguage?.trim() || 'en',
+            whatsAppFeeReceiptLinkTemplateName: val.whatsAppFeeReceiptLinkTemplateName?.trim() || null,
+            whatsAppFeeReceiptLinkTemplateLanguage: val.whatsAppFeeReceiptLinkTemplateLanguage?.trim() || 'en'
           }).subscribe({ error: () => {} });
           this.formSaving = false;
           // Optimistically update tenant card in list

@@ -29,11 +29,12 @@ public class WhatsAppService : IWhatsAppService
         _httpClient = httpClient;
     }
 
-    public async Task<bool> SendFeeReceiptAsync(Guid tenantId, string recipientPhone, string studentName, string receiptNo, decimal amount, decimal balanceDue)
+    public async Task<bool> SendFeeReceiptAsync(Guid tenantId, string recipientPhone, string studentName, string receiptNo, decimal amount, decimal balanceDue, string? receiptUrl = null)
     {
         if (string.IsNullOrWhiteSpace(recipientPhone)) return false;
         var instName = await GetTenantNameAsync(tenantId);
-        var content = $"*FEE RECEIPT ACKNOWLEDGMENT*\nDear Parent, We have received payment of *₹{amount:N2}* for *{studentName}*. Receipt No: #{receiptNo}. Remaining Balance Due: ₹{balanceDue:N2}. Thank you!";
+        var linkLine = !string.IsNullOrWhiteSpace(receiptUrl) ? $" Download Receipt: {receiptUrl}" : "";
+        var content = $"*FEE RECEIPT ACKNOWLEDGMENT*\nDear Parent, We have received payment of *₹{amount:N2}* for *{studentName}*. Receipt No: #{receiptNo}. Remaining Balance Due: ₹{balanceDue:N2}.{linkLine} Thank you!";
 
         var settings = await _dbContext.AutomationSettings
             .AsNoTracking()
@@ -42,15 +43,36 @@ public class WhatsAppService : IWhatsAppService
             .FirstOrDefaultAsync();
 
         var istNow = DateTime.UtcNow.AddHours(5).AddMinutes(30);
-        // Template school_fee_receipt_msg variables: [paid_amount, student_name, receipt_no, payment_date, school_name]
-        var templateParams = new[]
-        {
-            $"₹{amount:N0}",
-            studentName,
-            receiptNo,
-            istNow.ToString("dd-MMM-yyyy"),
-            instName
-        };
+        var useLinkTemplate = !string.IsNullOrWhiteSpace(settings?.WhatsAppFeeReceiptLinkTemplateName) && !string.IsNullOrWhiteSpace(receiptUrl);
+
+        var templateName = useLinkTemplate
+            ? settings!.WhatsAppFeeReceiptLinkTemplateName
+            : settings?.WhatsAppFeeReceiptTemplateName;
+
+        var templateLang = useLinkTemplate
+            ? (settings!.WhatsAppFeeReceiptLinkTemplateLanguage ?? settings.WhatsAppFeeReceiptTemplateLanguage)
+            : settings?.WhatsAppFeeReceiptTemplateLanguage;
+
+        // school_fee_receipt_link (6 vars): [paid_amount, student_name, receipt_no, payment_date, school_name, receipt_link]
+        // school_fee_receipt_utility / msg (5 vars): [paid_amount, student_name, receipt_no, payment_date, school_name]
+        var templateParams = useLinkTemplate
+            ? new[]
+            {
+                $"₹{amount:N0}",
+                studentName,
+                receiptNo,
+                istNow.ToString("dd-MMM-yyyy"),
+                instName,
+                receiptUrl!
+            }
+            : new[]
+            {
+                $"₹{amount:N0}",
+                studentName,
+                receiptNo,
+                istNow.ToString("dd-MMM-yyyy"),
+                instName
+            };
 
         return await SendMetaOrLogAsync(
             tenantId,
@@ -58,8 +80,8 @@ public class WhatsAppService : IWhatsAppService
             studentName,
             MessageType.FeeReceipt,
             content,
-            settings?.WhatsAppFeeReceiptTemplateName,
-            settings?.WhatsAppFeeReceiptTemplateLanguage,
+            templateName,
+            templateLang,
             templateParams,
             settings);
     }
