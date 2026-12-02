@@ -2752,8 +2752,65 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
     `;
   }
 
-  private renderGrid4DueSlipCard(slip: BulkDueSlipItem, meta: any): string {
-    const rowsHtml = slip.invoices.map((inv, idx) => {
+  private renderDueSlipInvoiceRows(invoices: BulkDueSlipItem['invoices'], prefix: 'g3' | 'g4'): string {
+    const list = invoices || [];
+    const arrearInvoices = list.filter(i => i.isArrear);
+    const currentInvoices = list.filter(i => !i.isArrear);
+    const useCompactGrid = arrearInvoices.length >= 3;
+
+    let arrearSectionHtml = '';
+    if (useCompactGrid) {
+      const arrearBilledSum = arrearInvoices.reduce((s, i) => s + Number(i.finalAmount || 0), 0);
+      const arrearPaidSum = arrearInvoices.reduce((s, i) => s + Number((i.paidAmount || 0) + (i.advanceAdjustedAmount || 0)), 0);
+      const arrearDueSum = arrearInvoices.reduce((s, i) => s + Number(invBalance(i)), 0);
+
+      function invBalance(inv: BulkDueSlipItem['invoices'][number]): number {
+        return Number(inv.balanceDue || 0);
+      }
+
+      const firstPeriod = this.getInvoicePeriodLabel(arrearInvoices[0]);
+      const lastPeriod = this.getInvoicePeriodLabel(arrearInvoices[arrearInvoices.length - 1]);
+      const rangeText = firstPeriod && lastPeriod && firstPeriod !== lastPeriod
+        ? `${firstPeriod} – ${lastPeriod}`
+        : `${arrearInvoices.length} Months`;
+
+      const pillsHtml = arrearInvoices.map(inv => {
+        const periodLabel = this.getInvoicePeriodLabel(inv);
+        const shortLabel = periodLabel.replace(/(\w{3})\w*\s+(\d{4})/, '$1 $2');
+        const paid = Number((inv.paidAmount || 0) + (inv.advanceAdjustedAmount || 0));
+        return `
+          <div class="arr-chip">
+            <div class="arr-chip-top">
+              <span class="arr-chip-m">${shortLabel}</span>
+              <strong class="arr-chip-amt">₹${Number(inv.balanceDue).toLocaleString('en-IN')}</strong>
+            </div>
+            ${paid > 0 ? `<div class="arr-chip-paid">Paid: ₹${paid.toLocaleString('en-IN')}</div>` : ''}
+          </div>
+        `;
+      }).join('');
+
+      arrearSectionHtml = `
+        <tr class="${prefix}-period-row">
+          <td>
+            <strong>Previous Arrears (${rangeText})</strong>
+            <span class="arr-pill">${arrearInvoices.length} Months</span>
+          </td>
+          <td class="r"><strong>₹${arrearBilledSum.toLocaleString('en-IN')}</strong></td>
+          <td class="r" style="color:#047857;font-weight:700;">${arrearPaidSum > 0 ? '₹' + arrearPaidSum.toLocaleString('en-IN') : '—'}</td>
+          <td class="r"><strong style="color:#b91c1c;">₹${arrearDueSum.toLocaleString('en-IN')}</strong></td>
+        </tr>
+        <tr>
+          <td colspan="4" class="arr-compact-cell">
+            <div class="arr-compact-grid ${prefix === 'g4' ? 'cols-2' : 'cols-4'}">
+              ${pillsHtml}
+            </div>
+          </td>
+        </tr>
+      `;
+    }
+
+    const detailInvoices = useCompactGrid ? currentInvoices : list;
+    const detailHtml = detailInvoices.map((inv) => {
       const heads = inv.heads || [];
       const periodLabel = this.getInvoicePeriodLabel(inv);
       const paidOrAdv = (inv.paidAmount > 0 || inv.advanceAdjustedAmount > 0)
@@ -2761,37 +2818,35 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
         : '—';
 
       if (heads.length > 1) {
-        // Multi-head invoice: Period header row, then each head with amount in Billed column, then Subtotal row
         const headRows = heads.map((h, hIdx) => `
-          <tr class="g4-head-row">
-            <td class="g4-head-name-td">&nbsp;&nbsp;${hIdx + 1}. ${h.headName}</td>
-            <td class="r g4-head-amt-td">₹${Number(h.amount).toLocaleString('en-IN')}</td>
-            <td class="r g4-dim-td">—</td>
-            <td class="r g4-dim-td">—</td>
+          <tr class="${prefix}-head-row">
+            <td class="${prefix}-head-name-td">&nbsp;&nbsp;${hIdx + 1}. ${h.headName}</td>
+            <td class="r ${prefix}-head-amt-td">₹${Number(h.amount).toLocaleString('en-IN')}</td>
+            <td class="r ${prefix}-dim-td">—</td>
+            <td class="r ${prefix}-dim-td">—</td>
           </tr>
         `).join('');
 
         return `
-          <tr class="g4-period-row">
+          <tr class="${prefix}-period-row">
             <td colspan="4">
               <strong>${periodLabel}</strong> ${inv.isArrear ? '<span class="arr-pill">Arrear</span>' : ''}
             </td>
           </tr>
           ${headRows}
-          <tr class="g4-subtotal-row">
-            <td class="g4-subtotal-lbl"><em>${periodLabel} Total:</em></td>
-            <td class="r g4-subtotal-billed"><strong>₹${Number(inv.finalAmount).toLocaleString('en-IN')}</strong></td>
+          <tr class="${prefix}-subtotal-row">
+            <td class="${prefix}-subtotal-lbl"><em>${periodLabel} Total:</em></td>
+            <td class="r ${prefix}-subtotal-billed"><strong>₹${Number(inv.finalAmount).toLocaleString('en-IN')}</strong></td>
             <td class="r">${paidOrAdv}</td>
             <td class="r"><strong style="color:#b91c1c;">₹${Number(inv.balanceDue).toLocaleString('en-IN')}</strong></td>
           </tr>
         `;
       } else if (heads.length === 1) {
-        // Single head invoice: Period and head in 1 row with amount in Billed column
         return `
-          <tr class="g4-single-row">
+          <tr class="${prefix}-single-row">
             <td>
               <strong>${periodLabel}</strong> ${inv.isArrear ? '<span class="arr-pill">Arrear</span>' : ''}
-              <div class="g4-single-head-sub">1. ${heads[0].headName}</div>
+              <div class="${prefix}-single-head-sub">1. ${heads[0].headName}</div>
             </td>
             <td class="r" style="vertical-align:middle;"><strong>₹${Number(heads[0].amount || inv.finalAmount).toLocaleString('en-IN')}</strong></td>
             <td class="r" style="vertical-align:middle;">${paidOrAdv}</td>
@@ -2799,9 +2854,8 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           </tr>
         `;
       } else {
-        // Fallback for invoice with no heads broken down
         return `
-          <tr class="g4-single-row">
+          <tr class="${prefix}-single-row">
             <td>
               <strong>${periodLabel}</strong> ${inv.isArrear ? '<span class="arr-pill">Arrear</span>' : ''}
             </td>
@@ -2812,6 +2866,12 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
         `;
       }
     }).join('');
+
+    return arrearSectionHtml + detailHtml;
+  }
+
+  private renderGrid4DueSlipCard(slip: BulkDueSlipItem, meta: any): string {
+    const rowsHtml = this.renderDueSlipInvoiceRows(slip.invoices, 'g4');
 
     return `
       <div class="slip-card card-grid-4">
@@ -2939,62 +2999,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
   }
 
   private renderGrid3DueSlipCard(slip: BulkDueSlipItem, meta: any): string {
-    const rowsHtml = slip.invoices.map((inv) => {
-      const heads = inv.heads || [];
-      const periodLabel = this.getInvoicePeriodLabel(inv);
-      const paidOrAdv = (inv.paidAmount > 0 || inv.advanceAdjustedAmount > 0)
-        ? '₹' + Number(inv.paidAmount + inv.advanceAdjustedAmount).toLocaleString('en-IN')
-        : '—';
-
-      if (heads.length > 1) {
-        const headRows = heads.map((h, hIdx) => `
-          <tr class="g3-head-row">
-            <td class="g3-head-name-td">&nbsp;&nbsp;${hIdx + 1}. ${h.headName}</td>
-            <td class="r g3-head-amt-td">₹${Number(h.amount).toLocaleString('en-IN')}</td>
-            <td class="r g3-dim-td">—</td>
-            <td class="r g3-dim-td">—</td>
-          </tr>
-        `).join('');
-
-        return `
-          <tr class="g3-period-row">
-            <td colspan="4">
-              <strong>${periodLabel}</strong> ${inv.isArrear ? '<span class="arr-pill">Arrear</span>' : ''}
-            </td>
-          </tr>
-          ${headRows}
-          <tr class="g3-subtotal-row">
-            <td class="g3-subtotal-lbl"><em>${periodLabel} Total:</em></td>
-            <td class="r g3-subtotal-billed"><strong>₹${Number(inv.finalAmount).toLocaleString('en-IN')}</strong></td>
-            <td class="r">${paidOrAdv}</td>
-            <td class="r"><strong style="color:#b91c1c;">₹${Number(inv.balanceDue).toLocaleString('en-IN')}</strong></td>
-          </tr>
-        `;
-      } else if (heads.length === 1) {
-        return `
-          <tr class="g3-single-row">
-            <td>
-              <strong>${periodLabel}</strong> ${inv.isArrear ? '<span class="arr-pill">Arrear</span>' : ''}
-              <div class="g3-single-head-sub">1. ${heads[0].headName}</div>
-            </td>
-            <td class="r" style="vertical-align:middle;"><strong>₹${Number(heads[0].amount || inv.finalAmount).toLocaleString('en-IN')}</strong></td>
-            <td class="r" style="vertical-align:middle;">${paidOrAdv}</td>
-            <td class="r" style="vertical-align:middle;"><strong style="color:#b91c1c;">₹${Number(inv.balanceDue).toLocaleString('en-IN')}</strong></td>
-          </tr>
-        `;
-      } else {
-        return `
-          <tr class="g3-single-row">
-            <td>
-              <strong>${periodLabel}</strong> ${inv.isArrear ? '<span class="arr-pill">Arrear</span>' : ''}
-            </td>
-            <td class="r" style="vertical-align:middle;"><strong>₹${Number(inv.finalAmount).toLocaleString('en-IN')}</strong></td>
-            <td class="r" style="vertical-align:middle;">${paidOrAdv}</td>
-            <td class="r" style="vertical-align:middle;"><strong style="color:#b91c1c;">₹${Number(inv.balanceDue).toLocaleString('en-IN')}</strong></td>
-          </tr>
-        `;
-      }
-    }).join('');
+    const rowsHtml = this.renderDueSlipInvoiceRows(slip.invoices, 'g3');
 
     return `
       <div class="slip-card card-grid-3">
@@ -4024,7 +4029,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             margin-bottom: 1.5mm;
           }
           .flow-gap-4 .print-row-block {
-            margin-bottom: 2.5mm;
+            margin-bottom: 1.5mm;
           }
 
           .a4-page {
@@ -4652,11 +4657,11 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           .card-grid-3 {
             border: 1.5px dashed #475569;
             border-radius: 6px;
-            padding: 6px 8px;
+            padding: 4px 7px;
             display: flex;
             flex-direction: column;
             justify-content: flex-start;
-            gap: 4px;
+            gap: 2px;
             box-sizing: border-box;
             page-break-inside: avoid;
             break-inside: avoid;
@@ -4670,8 +4675,8 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             justify-content: space-between;
             align-items: center;
             border-bottom: 1.5px solid #cbd5e1;
-            padding-bottom: 3px;
-            margin-bottom: 3px;
+            padding-bottom: 2px;
+            margin-bottom: 2px;
             gap: 8px;
           }
           .g3-brand {
@@ -4792,6 +4797,57 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
+          }
+          .arr-compact-cell {
+            padding: 3px 4px !important;
+            background: #f8fafc;
+          }
+          .arr-compact-grid {
+            display: grid;
+            gap: 3px 4px;
+          }
+          .arr-compact-grid.cols-4 {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+          }
+          .arr-compact-grid.cols-3 {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+          }
+          .arr-compact-grid.cols-2 {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+          .arr-chip {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            background: #ffffff;
+            border: 1px solid #cbd5e1;
+            border-left: 2.5px solid #f59e0b;
+            border-radius: 3px;
+            padding: 2px 5px;
+            font-size: 7.5px;
+            line-height: 1.15;
+          }
+          .arr-chip-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 4px;
+          }
+          .arr-chip-m {
+            color: #1e293b;
+            font-weight: 700;
+            white-space: nowrap;
+          }
+          .arr-chip-amt {
+            color: #b91c1c;
+            font-weight: 800;
+            white-space: nowrap;
+          }
+          .arr-chip-paid {
+            color: #047857;
+            font-weight: 700;
+            font-size: 6.5px;
+            margin-top: 1px;
           }
           .g3-head-amt-td {
             font-weight: 700;
