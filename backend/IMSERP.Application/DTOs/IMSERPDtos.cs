@@ -1699,6 +1699,17 @@ public record PagedResultDto<T>(
     int PageSize
 );
 
+public record SiblingFeeSummaryDto(
+    Guid StudentId,
+    string StudentName,
+    string RollNumber,
+    string ClassName,
+    string SectionName,
+    string BatchName,
+    decimal BalanceDue,
+    decimal DiscountPercent
+);
+
 public record FeeInvoicePagedItemDto(
     Guid Id,
     Guid StudentId,
@@ -1726,7 +1737,11 @@ public record FeeInvoicePagedItemDto(
     string? ParentName = null,
     DateTime? StudentJoiningDate = null,
     DateTime? CreatedAt = null,
-    bool IsPromoted = false
+    bool IsPromoted = false,
+    decimal SiblingDiscountPercent = 0m,
+    bool HasSiblings = false,
+    List<SiblingFeeSummaryDto>? SiblingsInfo = null,
+    decimal FamilyTotalDue = 0m
 );
 
 public record LedgerInvoiceDetailDto(

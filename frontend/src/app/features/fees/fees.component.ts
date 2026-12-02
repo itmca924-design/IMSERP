@@ -541,7 +541,12 @@ export interface UpcomingBillingCycleInfo {
                 <th mat-header-cell *matHeaderCellDef mat-sort-header="studentName">Student</th>
                 <td mat-cell *matCellDef="let inv">
                   <div class="st-cell">
-                    <span class="st-name-text">{{ inv.studentName }} <small class="st-roll-text" *ngIf="inv.rollNumber">({{ inv.rollNumber }})</small></span>
+                    <span class="st-name-text">
+                      {{ inv.studentName }} <small class="st-roll-text" *ngIf="inv.rollNumber">({{ inv.rollNumber }})</small>
+                      @if (inv.siblingDiscountPercent && inv.siblingDiscountPercent > 0) {
+                        <span class="inv-sib-disc-pill" matTooltip="Sibling Fee Concession Applied">🎁 {{ inv.siblingDiscountPercent }}% Sibling</span>
+                      }
+                    </span>
                     @if (inv.parentName || inv.parentWhatsAppPhone) {
                       <div class="st-guardian-meta">
                         @if (inv.parentName) {
@@ -550,6 +555,19 @@ export interface UpcomingBillingCycleInfo {
                         @if (inv.parentWhatsAppPhone) {
                           <span class="st-guardian-phone" matTooltip="Parent Mobile / WhatsApp">{{ inv.parentName ? '• ' : '' }}{{ inv.parentWhatsAppPhone }}</span>
                         }
+                      </div>
+                    }
+                    @if (inv.siblingsInfo && inv.siblingsInfo.length > 0) {
+                      <div class="inv-sibling-family-badge" (click)="openCombinedFamilyDemandBill(inv); $event.stopPropagation()" matTooltip="Click to view / print Combined Family Demand Bill for all siblings">
+                        <span class="fam-txt">
+                          👨‍👩‍👧‍👦 <strong>Sibling:</strong>
+                          @for (sib of inv.siblingsInfo; track sib.studentId; let isLast = $last) {
+                            <strong>{{ sib.studentName }}</strong> ({{ sib.className || sib.batchName || 'Gen' }}: ₹{{ sib.balanceDue | number:'1.0-0' }}){{ !isLast ? ', ' : '' }}
+                          }
+                          @if (inv.familyTotalDue && inv.familyTotalDue > 0) {
+                            <span class="fam-tot-pill">• Family Total: ₹{{ inv.familyTotalDue | number:'1.0-0' }}</span>
+                          }
+                        </span>
                       </div>
                     }
                   </div>
@@ -753,6 +771,15 @@ export interface UpcomingBillingCycleInfo {
                           (click)="openDueReceiptModal(inv)">
                           <mat-icon class="menu-icon-amber">receipt_long</mat-icon>
                           <span>Print Due Slip (बकाया पर्ची)</span>
+                        </button>
+                      }
+                      <!-- Combined Family Demand Bill (Siblings) -->
+                      @if (inv.siblingsInfo && inv.siblingsInfo.length > 0 && inv.status !== 'Cancelled' && !isKitOrInventoryInvoice(inv)) {
+                        <button
+                          mat-menu-item
+                          (click)="openCombinedFamilyDemandBill(inv)">
+                          <mat-icon class="menu-icon-blue">family_restroom</mat-icon>
+                          <span>Combined Family Due Bill (भाई-बहन बकाया)</span>
                         </button>
                       }
                       <!-- View / Print Paid Receipt -->
@@ -2504,6 +2531,47 @@ export interface UpcomingBillingCycleInfo {
         font-weight: 500;
         color: #2563eb;
         white-space: nowrap;
+      }
+      .inv-sib-disc-pill {
+        display: inline-block;
+        margin-left: 5px;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: #fef3c7;
+        border: 1px solid #fcd34d;
+        color: #92400e;
+        font-size: 0.65rem;
+        font-weight: 700;
+        vertical-align: middle;
+        white-space: nowrap;
+      }
+      .inv-sibling-family-badge {
+        display: inline-block;
+        margin-top: 5px;
+        padding: 3px 8px;
+        border-radius: 5px;
+        background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+        border: 1px solid #93c5fd;
+        color: #1e3a8a;
+        font-size: 0.67rem;
+        line-height: 1.35;
+        max-width: 280px;
+        white-space: normal;
+        text-align: left;
+        cursor: pointer;
+        transition: all 0.15s ease;
+
+        &:hover {
+          border-color: #2563eb;
+          box-shadow: 0 2px 6px rgba(37, 99, 235, 0.18);
+        }
+
+        .fam-tot-pill {
+          color: #b91c1c;
+          font-weight: 800;
+          margin-left: 3px;
+          white-space: nowrap;
+        }
       }
       .inv-no-cell {
         display: flex;
@@ -4683,6 +4751,35 @@ export class FeesComponent implements OnInit, OnDestroy {
         instituteName: this.authService.getInstituteName(),
         branchName: inv.branchName || this.authService.getCurrentBranchName(),
         autoShareWhatsApp
+      }
+    });
+
+    dialogRef.afterClosed().subscribe((action) => {
+      if (action === 'COLLECT_NOW') {
+        this.openCollectFeeModal(inv);
+      }
+    });
+  }
+
+  openCombinedFamilyDemandBill(inv: FeeInvoicePagedItem): void {
+    if (!inv) return;
+    const dialogRef = this.dialog.open(FeeDueReceiptDialogComponent, {
+      width: '840px',
+      maxWidth: '96vw',
+      panelClass: 'receipt-dialog-panel',
+      data: {
+        studentId: inv.studentId,
+        invoiceId: inv.id,
+        studentName: inv.studentName,
+        rollNumber: inv.rollNumber,
+        batchName: inv.batchName,
+        className: inv.className,
+        sectionName: inv.sectionName,
+        parentWhatsAppPhone: inv.parentWhatsAppPhone,
+        invoice: inv,
+        instituteName: this.authService.getInstituteName(),
+        branchName: inv.branchName || this.authService.getCurrentBranchName(),
+        initialCombinedFamilyMode: true
       }
     });
 

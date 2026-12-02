@@ -120,6 +120,10 @@ export interface FeeInvoicePagedItem {
   parentName?: string | null;
   studentJoiningDate?: string | null;
   createdAt?: string | null;
+  siblingDiscountPercent?: number;
+  hasSiblings?: boolean;
+  siblingsInfo?: BulkSiblingDueInfo[];
+  familyTotalDue?: number;
 }
 
 export interface LedgerInvoiceDetail {

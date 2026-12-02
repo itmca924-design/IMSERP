@@ -264,6 +264,137 @@ public class FeesController : ControllerBase
             ))
             .ToListAsync();
 
+        if (items.Count > 0)
+        {
+            static string NormalizePhone10(string? rawPhone)
+            {
+                if (string.IsNullOrWhiteSpace(rawPhone)) return "";
+                var digits = new string(rawPhone.Where(char.IsDigit).ToArray());
+                if (digits.Length == 12 && digits.StartsWith("91")) digits = digits.Substring(2);
+                return digits.Length == 10 ? digits : "";
+            }
+
+            var pageStudentIds = items.Select(x => x.StudentId).Distinct().ToList();
+
+            var sibLinks = await _dbContext.StudentSiblings.AsNoTracking()
+                .Where(l => l.TenantId == tenantId && (pageStudentIds.Contains(l.StudentId) || pageStudentIds.Contains(l.SiblingStudentId)))
+                .ToListAsync();
+
+            var allTenantActiveStudents = await _dbContext.Students.AsNoTracking()
+                .Where(s => s.TenantId == tenantId && s.IsActive)
+                .Select(s => new
+                {
+                    s.Id,
+                    s.StudentName,
+                    RollNumber = s.SchoolRollNumber ?? s.RollNumber ?? "",
+                    ClassName = s.Class != null ? s.Class.Name : "",
+                    SectionName = s.Section != null ? s.Section.Name : "",
+                    BatchName = s.Batch != null ? s.Batch.Name : "",
+                    s.ParentWhatsAppPhone
+                })
+                .ToListAsync();
+
+            var activeStudentById = allTenantActiveStudents.ToDictionary(s => s.Id);
+            var phoneToStudentsMap = allTenantActiveStudents
+                .Select(s => new { Student = s, NormPhone = NormalizePhone10(s.ParentWhatsAppPhone) })
+                .Where(x => x.NormPhone.Length == 10)
+                .GroupBy(x => x.NormPhone)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.Student).ToList());
+
+            var studentSiblingIdsMap = new Dictionary<Guid, HashSet<Guid>>();
+            var allRelevantStudentIds = new HashSet<Guid>(pageStudentIds);
+
+            foreach (var stId in pageStudentIds)
+            {
+                var sibSet = new HashSet<Guid>();
+                foreach (var link in sibLinks)
+                {
+                    if (link.StudentId == stId) sibSet.Add(link.SiblingStudentId);
+                    else if (link.SiblingStudentId == stId) sibSet.Add(link.StudentId);
+                }
+
+                if (activeStudentById.TryGetValue(stId, out var stObj))
+                {
+                    var normPhone = NormalizePhone10(stObj.ParentWhatsAppPhone);
+                    if (normPhone.Length == 10 && phoneToStudentsMap.TryGetValue(normPhone, out var samePhoneList))
+                    {
+                        foreach (var sp in samePhoneList)
+                        {
+                            if (sp.Id != stId) sibSet.Add(sp.Id);
+                        }
+                    }
+                }
+
+                studentSiblingIdsMap[stId] = sibSet;
+                foreach (var sid in sibSet) allRelevantStudentIds.Add(sid);
+            }
+
+            var relevantStudentIdList = allRelevantStudentIds.ToList();
+            var unpaidDuesByStudent = await _dbContext.FeeInvoices.AsNoTracking()
+                .Where(i => i.TenantId == tenantId && relevantStudentIdList.Contains(i.StudentId) && i.Status != InvoiceStatus.Cancelled && i.TotalAmount > i.PaidAmount)
+                .GroupBy(i => i.StudentId)
+                .Select(g => new { StudentId = g.Key, TotalDue = g.Sum(x => x.TotalAmount - x.PaidAmount) })
+                .ToDictionaryAsync(x => x.StudentId, x => x.TotalDue);
+
+            // Also fetch discount percents for any siblings that appear as StudentId in StudentSiblings
+            var siblingIdsNeedingDiscount = allRelevantStudentIds.Where(id => !pageStudentIds.Contains(id)).ToList();
+            var siblingOwnDiscounts = siblingIdsNeedingDiscount.Count > 0
+                ? await _dbContext.StudentSiblings.AsNoTracking()
+                    .Where(l => l.TenantId == tenantId && siblingIdsNeedingDiscount.Contains(l.StudentId))
+                    .GroupBy(l => l.StudentId)
+                    .Select(g => new { StudentId = g.Key, MaxDisc = g.Max(x => x.DiscountPercent) })
+                    .ToDictionaryAsync(x => x.StudentId, x => x.MaxDisc)
+                : new Dictionary<Guid, decimal>();
+
+            for (int idx = 0; idx < items.Count; idx++)
+            {
+                var it = items[idx];
+                var sibSet = studentSiblingIdsMap.TryGetValue(it.StudentId, out var sSet) ? sSet : new HashSet<Guid>();
+
+                var ownDiscountPct = sibLinks
+                    .Where(l => l.StudentId == it.StudentId)
+                    .Select(l => (decimal?)l.DiscountPercent)
+                    .Max() ?? 0m;
+
+                var siblingsInfoList = sibSet
+                    .Where(sid => activeStudentById.ContainsKey(sid))
+                    .Select(sid =>
+                    {
+                        var sibObj = activeStudentById[sid];
+                        unpaidDuesByStudent.TryGetValue(sid, out var sibBalDue);
+                        var sibDisc = sibLinks
+                            .Where(l => l.StudentId == sid)
+                            .Select(l => (decimal?)l.DiscountPercent)
+                            .Max()
+                            ?? (siblingOwnDiscounts.TryGetValue(sid, out var sd) ? sd : 0m);
+
+                        return new SiblingFeeSummaryDto(
+                            sibObj.Id,
+                            sibObj.StudentName,
+                            sibObj.RollNumber,
+                            sibObj.ClassName,
+                            sibObj.SectionName,
+                            sibObj.BatchName,
+                            sibBalDue,
+                            sibDisc
+                        );
+                    })
+                    .OrderBy(s => s.StudentName)
+                    .ToList();
+
+                unpaidDuesByStudent.TryGetValue(it.StudentId, out var stTotalDue);
+                decimal familyTotalDue = stTotalDue + siblingsInfoList.Sum(s => s.BalanceDue);
+
+                items[idx] = it with
+                {
+                    SiblingDiscountPercent = ownDiscountPct,
+                    HasSiblings = siblingsInfoList.Count > 0,
+                    SiblingsInfo = siblingsInfoList,
+                    FamilyTotalDue = familyTotalDue
+                };
+            }
+        }
+
         return Ok(new PagedResultDto<FeeInvoicePagedItemDto>(items, totalCount, pageNumber, pageSize));
     }
 
