@@ -1101,6 +1101,9 @@ public class AutomationSettings
     public string? WhatsAppAutoPilotInvoiceTemplateLanguage { get; set; } = "en";
     public bool WhatsAppFeeReceiptLinkEnabled { get; set; } = true;
     public bool WhatsAppAutoPilotInvoiceAlertEnabled { get; set; } = true;
+    public bool WhatsAppDemandBillOnPrintEnabled { get; set; } = false;
+    public string? WhatsAppDemandBillTemplateName { get; set; }
+    public string? WhatsAppDemandBillTemplateLanguage { get; set; } = "en";
 
     public bool BiometricSyncEnabled { get; set; } = true;
     public DateTime? LastBiometricSyncAt { get; set; }

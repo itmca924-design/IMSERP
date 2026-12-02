@@ -1400,6 +1400,21 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                                   <span>Adm: {{ s.admissionNumber || s.admissionNo || s.rollNumber || s.coachingRollNumber }}</span>
                                 </div>
                               }
+                              @if (s.siblings && s.siblings.length > 0) {
+                                <div class="sibling-dir-row">
+                                  <button type="button"
+                                    class="sibling-dir-pill"
+                                    (click)="filterByFamilySiblings(s); $event.stopPropagation()"
+                                    [matTooltip]="getSiblingTooltip(s)">
+                                    <span>👨‍👩‍👧‍👦</span>
+                                    @if (s.siblings.length === 1) {
+                                      <span>Sibling: <strong>{{ s.siblings[0].studentName }}</strong>@if (s.siblings[0].className) { ({{ s.siblings[0].className }}{{ s.siblings[0].sectionName ? '-' + s.siblings[0].sectionName : '' }}) }</span>
+                                    } @else {
+                                      <span><strong>{{ s.siblings.length }} Siblings:</strong> {{ s.siblings[0].studentName }} +{{ s.siblings.length - 1 }}</span>
+                                    }
+                                  </button>
+                                </div>
+                              }
                               @if (getVisibleCustomFieldEntries(s).length > 0) {
                                 <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">
                                   @for (cfEntry of getVisibleCustomFieldEntries(s); track cfEntry.key) {
@@ -3459,6 +3474,31 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
     }
 
     /* Student Name Column */
+    .sibling-dir-row {
+      margin-top: 4px;
+    }
+    .sibling-dir-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      line-height: 1.25;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1e40af;
+      cursor: pointer;
+      max-width: 240px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .sibling-dir-pill:hover {
+      background: #dbeafe;
+      border-color: #93c5fd;
+    }
     .name-cell-wrap {
       display: flex;
       flex-direction: column;
@@ -5821,6 +5861,25 @@ export class StudentsComponent implements OnInit, OnDestroy {
       this.pageIndex = 0;
       this.loadStudents();
     }
+  }
+
+  getSiblingTooltip(s: any): string {
+    const list = (s?.siblings || []).map((sib: any) =>
+      `${sib.studentName}${sib.className ? ' (' + sib.className + (sib.sectionName ? '-' + sib.sectionName : '') + ')' : ''}`
+    ).join(', ');
+    return `Siblings: ${list} — Click to show all family siblings together`;
+  }
+
+  filterByFamilySiblings(s: any): void {
+    const rawPhone = (s?.parentWhatsAppPhone || s?.siblings?.[0]?.parentPhone || '').replace(/\D/g, '');
+    const phone10 = rawPhone.length === 12 && rawPhone.startsWith('91') ? rawPhone.slice(2) : rawPhone;
+    const query = phone10.length >= 10 ? phone10 : (s?.siblings?.[0]?.studentName || s?.studentName || '');
+    if (!query) return;
+    this.searchTerm = query;
+    this.selectedClassFilter = '';
+    this.selectedSectionFilter = '';
+    this.pageIndex = 0;
+    this.loadStudents();
   }
 
   onSearchInput(): void {

@@ -802,7 +802,11 @@ export interface BulkFeePrintDialogData {
           <mat-icon>info</mat-icon>
           <span>
             @if (docType === 'dues') {
-              Ready to print <strong>{{ selectedDueStudentIds.size }}</strong> official Fee Due Slips ({{ bulkData?.periodLabel }})
+              @if (dueSlipsTotalCount > 0) {
+                Ready to print <strong>{{ selectedDueStudentIds.size }}</strong> official Fee Due Slips ({{ bulkData?.periodLabel }})
+              } @else {
+                Invoices not generated yet for <strong>{{ bulkData?.periodLabel }}</strong> — Print &amp; WhatsApp button activates once invoices are generated.
+              }
             } @else if (docType === 'receipts') {
               Ready to print <strong>{{ selectedReceiptNumbers.size }}</strong> official Fee Payment Receipts ({{ bulkData?.periodLabel }})
             } @else {
@@ -814,20 +818,22 @@ export interface BulkFeePrintDialogData {
           <button mat-stroked-button type="button" (click)="dialogRef.close()">
             Close
           </button>
-          <button id="app-filled-btn" mat-flat-button type="button" class="print-cta-btn"
-            [disabled]="isLoading || isPrintDisabled()"
-            (click)="executeBulkPrint()">
-            <mat-icon>print</mat-icon>
-            <span>
-              @if (docType === 'dues') {
-                Print Demand Bills / Slips ({{ selectedDueStudentIds.size }})
-              } @else if (docType === 'receipts') {
-                Print Selected Receipts ({{ selectedReceiptNumbers.size }})
-              } @else {
-                Print Consolidated Register ({{ filteredRegisterRows.length }})
-              }
-            </span>
-          </button>
+          @if (docType !== 'dues' || dueSlipsTotalCount > 0) {
+            <button id="app-filled-btn" mat-flat-button type="button" class="print-cta-btn"
+              [disabled]="isLoading || isPrintDisabled()"
+              (click)="executeBulkPrint()">
+              <mat-icon>print</mat-icon>
+              <span>
+                @if (docType === 'dues') {
+                  Print Demand Bills / Slips ({{ selectedDueStudentIds.size }})
+                } @else if (docType === 'receipts') {
+                  Print Selected Receipts ({{ selectedReceiptNumbers.size }})
+                } @else {
+                  Print Consolidated Register ({{ filteredRegisterRows.length }})
+                }
+              </span>
+            </button>
+          }
         </div>
       </div>
     </div>
@@ -1951,6 +1957,8 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
   availableYears: number[] = [];
   payeeUpiId = 'imserp.fees@sbi';
   payeeMerchantName = '';
+  demandBillWhatsAppEnabled = false;
+  isSendingWhatsApp = false;
 
   constructor(
     public dialogRef: MatDialogRef<BulkFeePrintDialogComponent>,
@@ -2024,6 +2032,15 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       },
       error: () => {
         this.payeeMerchantName = this.authService.getInstituteName();
+      }
+    });
+
+    this.feesService.getDemandBillWhatsAppStatus().subscribe({
+      next: (st) => {
+        this.demandBillWhatsAppEnabled = st?.enabled === true;
+      },
+      error: () => {
+        this.demandBillWhatsAppEnabled = false;
       }
     });
 
@@ -2531,6 +2548,71 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
 
   // ─── Dynamic Multi-Page A4 Print Engine (Zero Hardcoding) ───
   async executeBulkPrint(): Promise<void> {
+    if (this.docType === 'dues' && this.demandBillWhatsAppEnabled && this.selectedDueStudentIds.size > 0) {
+      const selectedCount = this.selectedDueStudentIds.size;
+      const sendWhatsApp = await new Promise<boolean>((resolve) => {
+        this.confirmDialog.confirm(
+          'Print & Send Demand Bills on WhatsApp?',
+          `WhatsApp Auto-Dispatch is ACTIVE in Admin Settings. Send Demand Bill links to ${selectedCount} selected student(s) (siblings will automatically receive 1 combined family bill)?`,
+          'Print & Send WhatsApp',
+          'Print Only (No WhatsApp)',
+          'info'
+        ).subscribe(res => resolve(!!res));
+      });
+
+      if (sendWhatsApp) {
+        this.dispatchDemandBillsWhatsApp(Array.from(this.selectedDueStudentIds));
+      }
+    }
+    await this.runPrintPipeline();
+  }
+
+  private dispatchDemandBillsWhatsApp(studentIds: string[]): void {
+    if (this.isSendingWhatsApp || !studentIds.length) return;
+    this.isSendingWhatsApp = true;
+    const fv = this.filterForm.getRawValue();
+    const activeBranchId = this.authService.selectedBranchId() || this.authService.currentUser()?.branchId || null;
+    const cycleMap: Record<string, string> = {
+      monthly: 'Monthly',
+      quarterly: 'Quarterly',
+      half_yearly: 'HalfYearly',
+      yearly: 'Yearly'
+    };
+
+    this.feesService.sendBulkDemandBillsWhatsApp({
+      studentIds,
+      cycleType: this.cycleType || 'Monthly',
+      year: fv.year,
+      month: fv.month,
+      quarter: fv.quarter,
+      halfYear: fv.halfYear,
+      includeArrears: fv.includeArrears !== false,
+      division: this.division || 'all',
+      branchId: activeBranchId
+    }).subscribe({
+      next: (res) => {
+        this.isSendingWhatsApp = false;
+        if (!res.enabled) return;
+        this.confirmDialog.alert(
+          'Demand Bill WhatsApp Dispatch',
+          `${res.message}\n\n• Students: ${res.totalStudents}\n• Unique Families: ${res.uniqueFamilies}\n• Newly Sent: ${res.sentCount}\n• Already Sent (Duplicate Skipped): ${res.skippedAlreadySentCount ?? 0}\n• Skipped (No Phone): ${res.skippedNoPhoneCount}\n• Failed: ${res.failedCount}`,
+          res.failedCount > 0 && res.sentCount === 0 ? 'warning' : 'success'
+        );
+        this.cdr.markForCheck();
+      },
+      error: (err) => {
+        this.isSendingWhatsApp = false;
+        this.confirmDialog.alert(
+          'WhatsApp Dispatch Error',
+          err?.error?.message || 'Failed to dispatch Demand Bills on WhatsApp.',
+          'danger'
+        );
+        this.cdr.markForCheck();
+      }
+    });
+  }
+
+  private async runPrintPipeline(): Promise<void> {
     const instituteName = this.authService.getInstituteName();
     const logoUrl = this.authService.getInstituteLogoUrl();
     const sealUrl = this.authService.getOfficialSealUrl();

@@ -2802,17 +2802,96 @@ public class StudentsController : ControllerBase
                 .Select(g => new { StudentId = g.Key, Due = g.Sum(x => x.TotalAmount - x.PaidAmount) })
                 .ToDictionaryAsync(x => x.StudentId, x => x.Due);
 
-            if (kitByStudent.Count > 0 || duesByStudent.Count > 0)
+            static string NormPhone10(string? raw)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) return "";
+                var d = new string(raw.Where(char.IsDigit).ToArray());
+                if (d.Length == 12 && d.StartsWith("91")) d = d.Substring(2);
+                return d.Length == 10 ? d : "";
+            }
+
+            var tenantStudentsLite = await _dbContext.Students
+                .AsNoTracking()
+                .Where(s => s.TenantId == _currentUser.TenantId && s.IsActive)
+                .Select(s => new
+                {
+                    s.Id,
+                    s.StudentName,
+                    ClassName = s.Class != null ? s.Class.Name : (s.Batch != null && s.Batch.Class != null ? s.Batch.Class.Name : null),
+                    SectionName = s.Section != null ? s.Section.Name : null,
+                    RollNumber = s.SchoolRollNumber ?? s.RollNumber ?? s.CoachingRollNumber,
+                    s.ParentWhatsAppPhone
+                })
+                .ToListAsync();
+
+            var liteById = tenantStudentsLite.ToDictionary(x => x.Id);
+            var liteByPhone = tenantStudentsLite
+                .Select(x => new { Item = x, Norm = NormPhone10(x.ParentWhatsAppPhone) })
+                .Where(x => x.Norm.Length == 10)
+                .GroupBy(x => x.Norm)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.Item).ToList());
+
+            var sibLinks = await _dbContext.StudentSiblings
+                .AsNoTracking()
+                .Where(l => l.TenantId == _currentUser.TenantId &&
+                            (pagedStudentIds.Contains(l.StudentId) || pagedStudentIds.Contains(l.SiblingStudentId)))
+                .Select(l => new { l.StudentId, l.SiblingStudentId })
+                .ToListAsync();
+
+            var siblingsByStudent = new Dictionary<Guid, List<StudentDirectorySiblingDto>>();
+            foreach (var it in items)
+            {
+                var relatedIds = new HashSet<Guid>();
+                foreach (var link in sibLinks)
+                {
+                    if (link.StudentId == it.Id && link.SiblingStudentId != it.Id)
+                        relatedIds.Add(link.SiblingStudentId);
+                    else if (link.SiblingStudentId == it.Id && link.StudentId != it.Id)
+                        relatedIds.Add(link.StudentId);
+                }
+
+                var myPhone = NormPhone10(it.ParentWhatsAppPhone);
+                if (myPhone.Length == 10 && liteByPhone.TryGetValue(myPhone, out var samePhoneList))
+                {
+                    foreach (var sp in samePhoneList)
+                    {
+                        if (sp.Id != it.Id) relatedIds.Add(sp.Id);
+                    }
+                }
+
+                if (relatedIds.Count > 0)
+                {
+                    var sibDtos = relatedIds
+                        .Where(rid => liteById.ContainsKey(rid))
+                        .Select(rid => liteById[rid])
+                        .OrderBy(x => x.StudentName)
+                        .Select(x => new StudentDirectorySiblingDto(
+                            x.Id,
+                            x.StudentName,
+                            x.ClassName,
+                            x.SectionName,
+                            x.RollNumber,
+                            x.ParentWhatsAppPhone))
+                        .ToList();
+
+                    if (sibDtos.Count > 0)
+                        siblingsByStudent[it.Id] = sibDtos;
+                }
+            }
+
+            if (kitByStudent.Count > 0 || duesByStudent.Count > 0 || siblingsByStudent.Count > 0)
             {
                 items = items.Select(it =>
                 {
                     var hasKit = kitByStudent.TryGetValue(it.Id, out var status);
                     var due = duesByStudent.TryGetValue(it.Id, out var d) ? d : 0m;
+                    siblingsByStudent.TryGetValue(it.Id, out var sibs);
                     return it with
                     {
                         HasAdmissionKit = hasKit ? true : it.HasAdmissionKit,
                         KitStatus = hasKit ? status : it.KitStatus,
-                        PendingFeeDues = due
+                        PendingFeeDues = due,
+                        Siblings = sibs
                     };
                 }).ToList();
             }

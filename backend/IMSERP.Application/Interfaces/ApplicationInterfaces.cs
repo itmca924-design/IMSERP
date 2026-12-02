@@ -167,6 +167,7 @@ public interface IWhatsAppService
     Task<bool> SendTeacherLeaveDecisionAlertAsync(Guid tenantId, string recipientPhone, string teacherName, string leaveType, string status, DateTime fromDate, DateTime toDate, string? remarks, string reviewerName);
     Task<bool> SendDailyDiaryAlertAsync(Guid tenantId, string recipientPhone, string studentName, string rollNumber, string dateStr, string messageContent);
     Task<bool> SendAutoPilotInvoiceAlertAsync(Guid tenantId, string recipientPhone, string instituteName, string periodLabel, int generatedCount, decimal totalBilledAmount, DateTime dueDate);
+    Task<bool> SendDemandBillAsync(Guid tenantId, string recipientPhone, string studentNames, string classNames, string periodLabel, decimal totalDue, string? demandBillUrl = null);
 }
 
 public interface ICurrentUserService

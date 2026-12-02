@@ -3517,6 +3517,508 @@ public class FeesController : ControllerBase
         });
     }
 
+    private async Task<string> BuildTenantDemandBillUrlAsync(
+        Guid tenantId,
+        Guid studentId,
+        string cycleType,
+        int? year,
+        int? month,
+        int? quarter,
+        int? halfYear,
+        bool includeArrears,
+        bool family)
+    {
+        var baseUrl = await _dbContext.Tenants
+            .AsNoTracking()
+            .IgnoreQueryFilters()
+            .Where(t => t.Id == tenantId)
+            .Select(t => t.Website)
+            .FirstOrDefaultAsync();
+
+        var normalizedBase = (baseUrl ?? string.Empty).Trim().TrimEnd('/');
+        if (!string.IsNullOrWhiteSpace(normalizedBase))
+        {
+            if (!normalizedBase.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !normalizedBase.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                normalizedBase = $"https://{normalizedBase}";
+            }
+        }
+        else
+        {
+            normalizedBase = $"{Request.Scheme}://{Request.Host}";
+        }
+
+        var qs = new List<string>
+        {
+            $"cycle={Uri.EscapeDataString(cycleType ?? "Monthly")}",
+            $"includeArrears={(includeArrears ? "true" : "false")}",
+            $"family={(family ? "1" : "0")}"
+        };
+        if (year.HasValue) qs.Add($"year={year.Value}");
+        if (month.HasValue) qs.Add($"month={month.Value}");
+        if (quarter.HasValue) qs.Add($"quarter={quarter.Value}");
+        if (halfYear.HasValue) qs.Add($"halfYear={halfYear.Value}");
+
+        return $"{normalizedBase}/demand-bill/{studentId}?{string.Join("&", qs)}";
+    }
+
+    [HttpGet("demand-bill-whatsapp-status")]
+    public async Task<ActionResult> GetDemandBillWhatsAppStatus()
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View))
+            return Forbid();
+
+        var settings = await _dbContext.AutomationSettings
+            .AsNoTracking()
+            .Where(s => s.TenantId == _currentUser.TenantId)
+            .OrderByDescending(s => s.UpdatedAt)
+            .FirstOrDefaultAsync();
+
+        return Ok(new
+        {
+            enabled = settings?.WhatsAppDemandBillOnPrintEnabled ?? false,
+            templateName = settings?.WhatsAppDemandBillTemplateName,
+            fallbackTemplateName = settings?.WhatsAppFeeReminderTemplateName,
+            hasTemplate = !string.IsNullOrWhiteSpace(settings?.WhatsAppDemandBillTemplateName)
+                || !string.IsNullOrWhiteSpace(settings?.WhatsAppFeeReminderTemplateName)
+        });
+    }
+
+    [HttpGet("public-demand-bill/{studentId:guid}")]
+    [AllowAnonymous]
+    public async Task<ActionResult> GetPublicDemandBill(
+        Guid studentId,
+        [FromQuery] string cycleType = "Monthly",
+        [FromQuery] int? year = null,
+        [FromQuery] int? month = null,
+        [FromQuery] int? quarter = null,
+        [FromQuery] int? halfYear = null,
+        [FromQuery] bool includeArrears = true,
+        [FromQuery] bool family = true)
+    {
+        var primary = await _dbContext.Students
+            .AsNoTracking()
+            .IgnoreQueryFilters()
+            .Include(s => s.Class)
+            .Include(s => s.Section)
+            .Include(s => s.Batch)
+            .Include(s => s.Branch)
+            .FirstOrDefaultAsync(s => s.Id == studentId && s.IsActive);
+
+        if (primary == null)
+            return NotFound(new { message = "Demand Bill not found or student is inactive." });
+
+        var tenantId = primary.TenantId;
+        var tenant = await _dbContext.Tenants
+            .AsNoTracking()
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(t => t.Id == tenantId);
+
+        var nowIst = DateTime.UtcNow.AddHours(5.5);
+        int baseYear = year ?? (nowIst.Month >= 4 ? nowIst.Year : nowIst.Year - 1);
+        var monthNames = new[] { "", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
+        var targetMonths = new List<(int Month, int Year)>();
+        string periodLabel;
+
+        string cycleNorm = (cycleType ?? "Monthly").Trim().ToLowerInvariant();
+        if (cycleNorm == "quarterly")
+        {
+            int q = quarter ?? 1;
+            if (q == 1) { targetMonths.AddRange(new[] { (4, baseYear), (5, baseYear), (6, baseYear) }); periodLabel = $"Quarter 1 (Apr – Jun {baseYear})"; }
+            else if (q == 2) { targetMonths.AddRange(new[] { (7, baseYear), (8, baseYear), (9, baseYear) }); periodLabel = $"Quarter 2 (Jul – Sep {baseYear})"; }
+            else if (q == 3) { targetMonths.AddRange(new[] { (10, baseYear), (11, baseYear), (12, baseYear) }); periodLabel = $"Quarter 3 (Oct – Dec {baseYear})"; }
+            else { targetMonths.AddRange(new[] { (1, baseYear + 1), (2, baseYear + 1), (3, baseYear + 1) }); periodLabel = $"Quarter 4 (Jan – Mar {baseYear + 1})"; }
+        }
+        else if (cycleNorm == "halfyearly" || cycleNorm == "half-yearly")
+        {
+            int hy = halfYear ?? 1;
+            if (hy == 1) { for (int m = 4; m <= 9; m++) targetMonths.Add((m, baseYear)); periodLabel = $"Half-Yearly Term 1 (Apr – Sep {baseYear})"; }
+            else { for (int m = 10; m <= 12; m++) targetMonths.Add((m, baseYear)); for (int m = 1; m <= 3; m++) targetMonths.Add((m, baseYear + 1)); periodLabel = $"Half-Yearly Term 2 (Oct {baseYear} – Mar {baseYear + 1})"; }
+        }
+        else if (cycleNorm == "yearly" || cycleNorm == "annual")
+        {
+            for (int m = 4; m <= 12; m++) targetMonths.Add((m, baseYear));
+            for (int m = 1; m <= 3; m++) targetMonths.Add((m, baseYear + 1));
+            periodLabel = $"Annual Session ({baseYear}–{(baseYear + 1) % 100:D2})";
+        }
+        else
+        {
+            int m = month ?? nowIst.Month;
+            int y = year ?? nowIst.Year;
+            targetMonths.Add((m, y));
+            periodLabel = $"{monthNames[Math.Clamp(m, 1, 12)]} {y}";
+        }
+
+        var lastPair = targetMonths.Last();
+        var periodEndUtc = new DateTime(lastPair.Year, lastPair.Month, DateTime.DaysInMonth(lastPair.Year, lastPair.Month), 23, 59, 59, DateTimeKind.Utc);
+
+        var familyStudentIds = new HashSet<Guid> { primary.Id };
+        if (family)
+        {
+            static string NormPhone(string? raw)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) return "";
+                var d = new string(raw.Where(char.IsDigit).ToArray());
+                if (d.Length == 12 && d.StartsWith("91")) d = d.Substring(2);
+                return d.Length == 10 ? d : "";
+            }
+
+            var sibLinks = await _dbContext.StudentSiblings
+                .AsNoTracking()
+                .IgnoreQueryFilters()
+                .Where(l => l.TenantId == tenantId && (l.StudentId == primary.Id || l.SiblingStudentId == primary.Id))
+                .ToListAsync();
+
+            foreach (var l in sibLinks)
+            {
+                familyStudentIds.Add(l.StudentId);
+                familyStudentIds.Add(l.SiblingStudentId);
+            }
+
+            var pNorm = NormPhone(primary.ParentWhatsAppPhone);
+            if (pNorm.Length == 10)
+            {
+                var samePhoneIds = await _dbContext.Students
+                    .AsNoTracking()
+                    .IgnoreQueryFilters()
+                    .Where(s => s.TenantId == tenantId && s.IsActive && s.ParentWhatsAppPhone != null)
+                    .Select(s => new { s.Id, s.ParentWhatsAppPhone })
+                    .ToListAsync();
+
+                foreach (var sp in samePhoneIds)
+                {
+                    if (NormPhone(sp.ParentWhatsAppPhone) == pNorm)
+                        familyStudentIds.Add(sp.Id);
+                }
+            }
+        }
+
+        var familyStudents = await _dbContext.Students
+            .AsNoTracking()
+            .IgnoreQueryFilters()
+            .Include(s => s.Class)
+            .Include(s => s.Section)
+            .Include(s => s.Batch)
+            .Where(s => s.TenantId == tenantId && s.IsActive && familyStudentIds.Contains(s.Id))
+            .OrderBy(s => s.Id == primary.Id ? 0 : 1)
+            .ThenBy(s => s.StudentName)
+            .ToListAsync();
+
+        var invs = await _dbContext.FeeInvoices
+            .AsNoTracking()
+            .IgnoreQueryFilters()
+            .Include(i => i.Items)
+            .Where(i => i.TenantId == tenantId && familyStudentIds.Contains(i.StudentId) && i.Status != InvoiceStatus.Cancelled && i.TotalAmount > i.PaidAmount)
+            .OrderBy(i => i.DueDate)
+            .ToListAsync();
+
+        bool CoversTarget(FeeInvoice inv) =>
+            targetMonths.Any(tm => FeeInvoice.CheckCoversPeriod(inv.InvoiceNumber, inv.Title, inv.DueDate, tm.Year, tm.Month));
+
+        var filteredInvs = invs
+            .Where(inv => includeArrears ? (CoversTarget(inv) || inv.DueDate <= periodEndUtc) : CoversTarget(inv))
+            .ToList();
+
+        var studentPayloads = familyStudents.Select(st =>
+        {
+            var stInvs = filteredInvs.Where(i => i.StudentId == st.Id).ToList();
+            var invItems = stInvs.Select(i => new
+            {
+                invoiceId = i.Id,
+                invoiceNumber = i.InvoiceNumber,
+                title = string.IsNullOrWhiteSpace(i.Title) ? "Monthly Fee" : i.Title,
+                periodLabel = ResolveInvoicePeriod(i.Title, i.InvoiceNumber, i.DueDate, monthNames),
+                dueDate = i.DueDate,
+                totalAmount = i.TotalAmount,
+                advanceAdjusted = i.AdvanceAdjustedAmount,
+                paidAmount = i.PaidAmount,
+                balanceDue = Math.Max(0m, i.TotalAmount - i.PaidAmount),
+                isArrear = !CoversTarget(i),
+                items = (i.Items ?? new List<FeeInvoiceItem>()).Select(li => new
+                {
+                    headName = li.HeadName,
+                    amount = li.Amount
+                }).ToList()
+            }).ToList();
+
+            return new
+            {
+                studentId = st.Id,
+                studentName = st.StudentName,
+                admissionNumber = st.AdmissionNumber ?? st.RollNumber,
+                rollNumber = st.SchoolRollNumber ?? st.RollNumber,
+                className = st.Class?.Name ?? "",
+                sectionName = st.Section?.Name ?? "",
+                batchName = st.Batch?.Name ?? "",
+                totalInvoiced = invItems.Sum(x => x.totalAmount),
+                totalPaid = invItems.Sum(x => x.paidAmount),
+                totalBalanceDue = invItems.Sum(x => x.balanceDue),
+                invoices = invItems
+            };
+        }).Where(s => s.invoices.Any()).ToList();
+
+        return Ok(new
+        {
+            instituteName = tenant?.Name ?? "Institute",
+            instituteLogoUrl = tenant?.ProfilePhoto,
+            instituteAddress = primary.Branch?.Address ?? tenant?.Address,
+            institutePhone = primary.Branch?.ContactPhone ?? tenant?.ContactPhone,
+            branchName = primary.Branch?.Name,
+            upiId = tenant?.UpiId,
+            parentName = primary.ParentName,
+            parentPhone = primary.ParentWhatsAppPhone,
+            periodLabel,
+            generatedAtIst = nowIst,
+            isCombinedFamily = studentPayloads.Count > 1,
+            grandTotalDue = studentPayloads.Sum(s => s.totalBalanceDue),
+            students = studentPayloads
+        });
+    }
+
+    [HttpPost("send-bulk-demand-bills-whatsapp")]
+    public async Task<ActionResult<SendBulkDemandBillsWhatsAppResultDto>> SendBulkDemandBillsWhatsApp(
+        [FromBody] SendBulkDemandBillsWhatsAppRequest request)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Create))
+            return Forbid();
+
+        if (request.StudentIds == null || request.StudentIds.Count == 0)
+            return BadRequest(new { message = "Please select at least one student." });
+
+        var tenantId = _currentUser.TenantId;
+        var effectiveBranchId = request.BranchId ?? _currentUser.BranchId;
+
+        var settings = await _dbContext.AutomationSettings
+            .AsNoTracking()
+            .Where(s => s.TenantId == tenantId)
+            .OrderByDescending(s => s.UpdatedAt)
+            .FirstOrDefaultAsync();
+
+        if (settings == null || !settings.WhatsAppDemandBillOnPrintEnabled)
+        {
+            return Ok(new SendBulkDemandBillsWhatsAppResultDto(
+                Enabled: false,
+                TotalStudents: request.StudentIds.Count,
+                UniqueFamilies: 0,
+                SentCount: 0,
+                SkippedNoPhoneCount: 0,
+                FailedCount: 0,
+                Message: "Demand Bill WhatsApp dispatch is currently OFF in Admin Settings."
+            ));
+        }
+
+        var nowIst = DateTime.UtcNow.AddHours(5.5);
+        int baseYear = request.Year ?? (nowIst.Month >= 4 ? nowIst.Year : nowIst.Year - 1);
+        var monthNames = new[] { "", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
+        var targetMonths = new List<(int Month, int Year)>();
+        string periodLabel;
+
+        string cycleNorm = (request.CycleType ?? "Monthly").Trim().ToLowerInvariant();
+        if (cycleNorm == "quarterly")
+        {
+            int q = request.Quarter ?? 1;
+            if (q == 1) { targetMonths.AddRange(new[] { (4, baseYear), (5, baseYear), (6, baseYear) }); periodLabel = $"Quarter 1 (Apr – Jun {baseYear})"; }
+            else if (q == 2) { targetMonths.AddRange(new[] { (7, baseYear), (8, baseYear), (9, baseYear) }); periodLabel = $"Quarter 2 (Jul – Sep {baseYear})"; }
+            else if (q == 3) { targetMonths.AddRange(new[] { (10, baseYear), (11, baseYear), (12, baseYear) }); periodLabel = $"Quarter 3 (Oct – Dec {baseYear})"; }
+            else { targetMonths.AddRange(new[] { (1, baseYear + 1), (2, baseYear + 1), (3, baseYear + 1) }); periodLabel = $"Quarter 4 (Jan – Mar {baseYear + 1})"; }
+        }
+        else if (cycleNorm == "halfyearly" || cycleNorm == "half-yearly")
+        {
+            int hy = request.HalfYear ?? 1;
+            if (hy == 1) { for (int m = 4; m <= 9; m++) targetMonths.Add((m, baseYear)); periodLabel = $"Half-Yearly Term 1 (Apr – Sep {baseYear})"; }
+            else { for (int m = 10; m <= 12; m++) targetMonths.Add((m, baseYear)); for (int m = 1; m <= 3; m++) targetMonths.Add((m, baseYear + 1)); periodLabel = $"Half-Yearly Term 2 (Oct {baseYear} – Mar {baseYear + 1})"; }
+        }
+        else if (cycleNorm == "yearly" || cycleNorm == "annual")
+        {
+            for (int m = 4; m <= 12; m++) targetMonths.Add((m, baseYear));
+            for (int m = 1; m <= 3; m++) targetMonths.Add((m, baseYear + 1));
+            periodLabel = $"Annual Session ({baseYear}–{(baseYear + 1) % 100:D2})";
+        }
+        else
+        {
+            int m = request.Month ?? nowIst.Month;
+            int y = request.Year ?? nowIst.Year;
+            targetMonths.Add((m, y));
+            periodLabel = $"{monthNames[Math.Clamp(m, 1, 12)]} {y}";
+        }
+
+        var lastPair = targetMonths.Last();
+        var periodEndUtc = new DateTime(lastPair.Year, lastPair.Month, DateTime.DaysInMonth(lastPair.Year, lastPair.Month), 23, 59, 59, DateTimeKind.Utc);
+
+        var selectedIds = request.StudentIds.Distinct().ToList();
+        var studentsQuery = _dbContext.Students
+            .AsNoTracking()
+            .Include(s => s.Class)
+            .Include(s => s.Section)
+            .Where(s => s.TenantId == tenantId && s.IsActive && selectedIds.Contains(s.Id));
+
+        if (effectiveBranchId.HasValue)
+            studentsQuery = studentsQuery.Where(s => s.BranchId == effectiveBranchId.Value);
+
+        var selectedStudents = await studentsQuery.OrderBy(s => s.StudentName).ToListAsync();
+        if (!selectedStudents.Any())
+        {
+            return Ok(new SendBulkDemandBillsWhatsAppResultDto(true, 0, 0, 0, 0, 0, "No matching active students found."));
+        }
+
+        var selectedIdSet = selectedStudents.Select(s => s.Id).ToHashSet();
+        var invoices = await _dbContext.FeeInvoices
+            .AsNoTracking()
+            .Where(i => i.TenantId == tenantId && selectedIdSet.Contains(i.StudentId) && i.Status != InvoiceStatus.Cancelled && i.TotalAmount > i.PaidAmount)
+            .ToListAsync();
+
+        bool CoversTarget(FeeInvoice inv) =>
+            targetMonths.Any(tm => FeeInvoice.CheckCoversPeriod(inv.InvoiceNumber, inv.Title, inv.DueDate, tm.Year, tm.Month));
+
+        var dueByStudent = invoices
+            .Where(inv => request.IncludeArrears ? (CoversTarget(inv) || inv.DueDate <= periodEndUtc) : CoversTarget(inv))
+            .GroupBy(i => i.StudentId)
+            .ToDictionary(g => g.Key, g => g.Sum(x => Math.Max(0m, x.TotalAmount - x.PaidAmount)));
+
+        var sibLinks = await _dbContext.StudentSiblings
+            .AsNoTracking()
+            .Where(l => l.TenantId == tenantId)
+            .ToListAsync();
+
+        static string Normalize10(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            var d = new string(raw.Where(char.IsDigit).ToArray());
+            if (d.Length == 12 && d.StartsWith("91")) d = d.Substring(2);
+            return d.Length == 10 ? d : "";
+        }
+
+        // Union-Find style family grouping among selected students: linked siblings OR shared 10-digit parent WhatsApp phone
+        var parentByStudent = selectedStudents.ToDictionary(s => s.Id, s => s.Id);
+        Guid FindRoot(Guid id)
+        {
+            while (parentByStudent[id] != id)
+            {
+                parentByStudent[id] = parentByStudent[parentByStudent[id]];
+                id = parentByStudent[id];
+            }
+            return id;
+        }
+        void Union(Guid a, Guid b)
+        {
+            var ra = FindRoot(a);
+            var rb = FindRoot(b);
+            if (ra != rb)
+            {
+                if (ra.CompareTo(rb) < 0) parentByStudent[rb] = ra;
+                else parentByStudent[ra] = rb;
+            }
+        }
+
+        foreach (var link in sibLinks)
+        {
+            if (selectedIdSet.Contains(link.StudentId) && selectedIdSet.Contains(link.SiblingStudentId))
+                Union(link.StudentId, link.SiblingStudentId);
+        }
+
+        foreach (var phoneGrp in selectedStudents
+            .Select(s => new { s.Id, Phone = Normalize10(s.ParentWhatsAppPhone) })
+            .Where(x => x.Phone.Length == 10)
+            .GroupBy(x => x.Phone))
+        {
+            var firstId = phoneGrp.First().Id;
+            foreach (var item in phoneGrp.Skip(1))
+                Union(firstId, item.Id);
+        }
+
+        var familyGroups = selectedStudents
+            .Where(s => dueByStudent.TryGetValue(s.Id, out var due) && due > 0)
+            .GroupBy(s => FindRoot(s.Id))
+            .ToList();
+
+        // Cycle-wise duplicate guard: skip any family phone that already received a non-failed Demand Bill for this periodLabel
+        var demandMarker = $"FEE DEMAND BILL ({periodLabel})";
+        var priorLogs = await _dbContext.WhatsAppLogs
+            .AsNoTracking()
+            .Where(l => l.TenantId == tenantId
+                && l.MessageType == MessageType.FeeReminder
+                && !l.Status.Contains("Failed")
+                && l.Content.Contains(demandMarker))
+            .Select(l => l.RecipientPhone)
+            .ToListAsync();
+
+        var alreadySentPhones = priorLogs
+            .Select(Normalize10)
+            .Where(p => p.Length == 10)
+            .ToHashSet();
+
+        int sentCount = 0;
+        int skippedNoPhoneCount = 0;
+        int skippedAlreadySentCount = 0;
+        int failedCount = 0;
+
+        foreach (var fam in familyGroups)
+        {
+            var members = fam.OrderBy(s => s.StudentName).ToList();
+            var phone = members
+                .Select(m => m.ParentWhatsAppPhone)
+                .FirstOrDefault(p => Normalize10(p).Length == 10);
+
+            if (string.IsNullOrWhiteSpace(phone))
+            {
+                skippedNoPhoneCount++;
+                continue;
+            }
+
+            var normPhone = Normalize10(phone);
+            if (alreadySentPhones.Contains(normPhone))
+            {
+                skippedAlreadySentCount++;
+                continue;
+            }
+
+            var primaryMember = members.First();
+            var studentNames = string.Join(" & ", members.Select(m => m.StudentName));
+            var classNames = string.Join(", ", members.Select(m => m.Class != null ? m.Class.Name : "Class").Distinct());
+            var totalFamilyDue = members.Sum(m => dueByStudent.TryGetValue(m.Id, out var d) ? d : 0m);
+            var isFamily = members.Count > 1;
+
+            var demandBillUrl = await BuildTenantDemandBillUrlAsync(
+                tenantId,
+                primaryMember.Id,
+                request.CycleType,
+                request.Year,
+                request.Month,
+                request.Quarter,
+                request.HalfYear,
+                request.IncludeArrears,
+                isFamily);
+
+            var ok = await _whatsAppService.SendDemandBillAsync(
+                tenantId,
+                phone,
+                studentNames,
+                classNames,
+                periodLabel,
+                totalFamilyDue,
+                demandBillUrl);
+
+            if (ok)
+            {
+                sentCount++;
+                alreadySentPhones.Add(normPhone);
+            }
+            else failedCount++;
+        }
+
+        return Ok(new SendBulkDemandBillsWhatsAppResultDto(
+            Enabled: true,
+            TotalStudents: selectedStudents.Count,
+            UniqueFamilies: familyGroups.Count,
+            SentCount: sentCount,
+            SkippedNoPhoneCount: skippedNoPhoneCount,
+            FailedCount: failedCount,
+            Message: $"Demand Bill WhatsApp dispatch complete: {sentCount} newly sent, {skippedAlreadySentCount} already sent earlier (duplicate skipped) across {familyGroups.Count} unique families.",
+            SkippedAlreadySentCount: skippedAlreadySentCount
+        ));
+    }
+
     [HttpPost("send-reminder/{invoiceId}")]
     public async Task<ActionResult> SendWhatsAppReminder(Guid invoiceId)
     {
@@ -4267,43 +4769,53 @@ public class FeesController : ControllerBase
                 effectiveSchoolDate.AddMonths(1) >= studentPeriodStart && effectiveSchoolDate.AddMonths(1) <= studentPeriodEnd && !hasPriorSchoolInvoice);
             bool isFirstSchoolInvoice = !hasPriorSchoolInvoice || isSchoolAdmissionMonth || isRolledOverSchoolMonth;
 
-            var applicableSchoolHeads = new List<ClassFeeStructure>();
-            foreach (var cfs in schoolStructures)
+            List<ClassFeeStructure> SelectApplicableFeeHeads(
+                List<ClassFeeStructure> structures,
+                bool isFirstInvoice,
+                HashSet<Guid> billedOneTimeIds)
             {
-                bool isOneTime = cfs.FeeHead != null && (cfs.FeeHead.Frequency == "OneTime" || cfs.FeeHead.Category == "OneTime");
-                bool isAnnual = cfs.FeeHead != null && cfs.FeeHead.Frequency == "Annual";
-
-                if (isOneTime)
+                var selected = new List<ClassFeeStructure>();
+                foreach (var cfs in structures)
                 {
-                    if (schoolBilledOneTime.Contains(cfs.FeeHeadId)) continue;
-                    if (!isFirstSchoolInvoice) continue;
-                }
+                    bool isOneTime = cfs.FeeHead != null && (cfs.FeeHead.Frequency == "OneTime" || cfs.FeeHead.Category == "OneTime");
+                    bool isAnnual = cfs.FeeHead != null && cfs.FeeHead.Frequency == "Annual";
 
-                if (isAnnual && alreadyBilledHeadIds.Contains(cfs.FeeHeadId)) continue;
-
-                bool isMonthly = cfs.FeeHead != null && cfs.FeeHead.Frequency == "Monthly";
-                bool isTermWiseOrAdHoc = cfs.FeeHead != null && (cfs.FeeHead.Frequency == "TermWise" || cfs.FeeHead.Frequency == "AdHoc");
-
-                if (isMonthly || cfs.ApplicableMonth == studentStartMonth)
-                {
-                    applicableSchoolHeads.Add(cfs);
-                }
-                else if (isOneTime || isAnnual)
-                {
-                    if (isFirstSchoolInvoice && !alreadyBilledHeadIds.Contains(cfs.FeeHeadId) && !schoolBilledOneTime.Contains(cfs.FeeHeadId))
+                    if (isOneTime)
                     {
-                        applicableSchoolHeads.Add(cfs);
+                        if (billedOneTimeIds.Contains(cfs.FeeHeadId)) continue;
+                        if (cfs.ApplicableMonth == null && !isFirstInvoice) continue;
+                    }
+
+                    if (isAnnual && alreadyBilledHeadIds.Contains(cfs.FeeHeadId)) continue;
+
+                    bool isMonthly = cfs.FeeHead != null && cfs.FeeHead.Frequency == "Monthly";
+                    bool isTermWiseOrAdHoc = cfs.FeeHead != null && (cfs.FeeHead.Frequency == "TermWise" || cfs.FeeHead.Frequency == "AdHoc");
+
+                    // Monthly heads always apply; heads with a fixed ApplicableMonth apply ONLY in that configured month
+                    if (isMonthly || cfs.ApplicableMonth == studentStartMonth)
+                    {
+                        selected.Add(cfs);
+                    }
+                    // Heads WITHOUT a fixed ApplicableMonth apply on first invoice (never hijack month-specific Annual/OneTime heads)
+                    else if ((isOneTime || isAnnual) && cfs.ApplicableMonth == null)
+                    {
+                        if (isFirstInvoice && !alreadyBilledHeadIds.Contains(cfs.FeeHeadId) && !billedOneTimeIds.Contains(cfs.FeeHeadId))
+                        {
+                            selected.Add(cfs);
+                        }
+                    }
+                    else if (isTermWiseOrAdHoc)
+                    {
+                        if (cfs.ApplicableMonth == null && (isFirstInvoice || !alreadyBilledHeadIds.Contains(cfs.FeeHeadId)))
+                        {
+                            selected.Add(cfs);
+                        }
                     }
                 }
-                else if (isTermWiseOrAdHoc)
-                {
-                    if (cfs.ApplicableMonth == null && (isFirstSchoolInvoice || !alreadyBilledHeadIds.Contains(cfs.FeeHeadId)))
-                    {
-                        applicableSchoolHeads.Add(cfs);
-                    }
-                }
+                return selected.GroupBy(h => h.FeeHeadId).Select(g => g.First()).ToList();
             }
-            applicableSchoolHeads = applicableSchoolHeads.GroupBy(h => h.FeeHeadId).Select(g => g.First()).ToList();
+
+            var applicableSchoolHeads = SelectApplicableFeeHeads(schoolStructures, isFirstSchoolInvoice, schoolBilledOneTime);
 
             // Coaching registration checks
             bool hasPriorCoachingInvoice = studentsWithPriorCoachingInvoiceSet.Contains(s.Id);
@@ -4312,43 +4824,7 @@ public class FeesController : ControllerBase
                 effectiveCoachingDate.AddMonths(1) >= studentPeriodStart && effectiveCoachingDate.AddMonths(1) <= studentPeriodEnd && !hasPriorCoachingInvoice);
             bool isFirstCoachingInvoice = !hasPriorCoachingInvoice || isCoachingAdmissionMonth || isRolledOverCoachingMonth;
 
-            var applicableCoachingHeads = new List<ClassFeeStructure>();
-            foreach (var cfs in coachingStructures)
-            {
-                bool isOneTime = cfs.FeeHead != null && (cfs.FeeHead.Frequency == "OneTime" || cfs.FeeHead.Category == "OneTime");
-                bool isAnnual = cfs.FeeHead != null && cfs.FeeHead.Frequency == "Annual";
-
-                if (isOneTime)
-                {
-                    if (coachingBilledOneTime.Contains(cfs.FeeHeadId)) continue;
-                    if (!isFirstCoachingInvoice) continue;
-                }
-
-                if (isAnnual && alreadyBilledHeadIds.Contains(cfs.FeeHeadId)) continue;
-
-                bool isCoachingMonthly = cfs.FeeHead != null && cfs.FeeHead.Frequency == "Monthly";
-                bool isCoachingTermOrAdHoc = cfs.FeeHead != null && (cfs.FeeHead.Frequency == "TermWise" || cfs.FeeHead.Frequency == "AdHoc");
-
-                if (isCoachingMonthly || cfs.ApplicableMonth == studentStartMonth)
-                {
-                    applicableCoachingHeads.Add(cfs);
-                }
-                else if (isOneTime || isAnnual)
-                {
-                    if (isFirstCoachingInvoice && !alreadyBilledHeadIds.Contains(cfs.FeeHeadId) && !coachingBilledOneTime.Contains(cfs.FeeHeadId))
-                    {
-                        applicableCoachingHeads.Add(cfs);
-                    }
-                }
-                else if (isCoachingTermOrAdHoc)
-                {
-                    if (cfs.ApplicableMonth == null && (isFirstCoachingInvoice || !alreadyBilledHeadIds.Contains(cfs.FeeHeadId)))
-                    {
-                        applicableCoachingHeads.Add(cfs);
-                    }
-                }
-            }
-            applicableCoachingHeads = applicableCoachingHeads.GroupBy(h => h.FeeHeadId).Select(g => g.First()).ToList();
+            var applicableCoachingHeads = SelectApplicableFeeHeads(coachingStructures, isFirstCoachingInvoice, coachingBilledOneTime);
 
             var invoiceItems = new List<FeeInvoiceItem>();
             decimal totalAmount = 0;

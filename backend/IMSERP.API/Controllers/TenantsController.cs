@@ -1103,7 +1103,10 @@ public class TenantsController : ControllerBase
             WhatsAppAutoPilotInvoiceTemplateName: settings?.WhatsAppAutoPilotInvoiceTemplateName,
             WhatsAppAutoPilotInvoiceTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppAutoPilotInvoiceTemplateLanguage) ? settings.WhatsAppAutoPilotInvoiceTemplateLanguage : "en",
             WhatsAppFeeReceiptLinkEnabled: settings?.WhatsAppFeeReceiptLinkEnabled ?? true,
-            WhatsAppAutoPilotInvoiceAlertEnabled: settings?.WhatsAppAutoPilotInvoiceAlertEnabled ?? true
+            WhatsAppAutoPilotInvoiceAlertEnabled: settings?.WhatsAppAutoPilotInvoiceAlertEnabled ?? true,
+            WhatsAppDemandBillOnPrintEnabled: settings?.WhatsAppDemandBillOnPrintEnabled ?? false,
+            WhatsAppDemandBillTemplateName: settings?.WhatsAppDemandBillTemplateName,
+            WhatsAppDemandBillTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppDemandBillTemplateLanguage) ? settings.WhatsAppDemandBillTemplateLanguage : "en"
         ));
     }
 
@@ -1167,6 +1170,9 @@ public class TenantsController : ControllerBase
         settings.WhatsAppAutoPilotInvoiceTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppAutoPilotInvoiceTemplateLanguage) ? "en" : dto.WhatsAppAutoPilotInvoiceTemplateLanguage.Trim();
         settings.WhatsAppFeeReceiptLinkEnabled = dto.WhatsAppFeeReceiptLinkEnabled;
         settings.WhatsAppAutoPilotInvoiceAlertEnabled = dto.WhatsAppAutoPilotInvoiceAlertEnabled;
+        settings.WhatsAppDemandBillOnPrintEnabled = dto.WhatsAppDemandBillOnPrintEnabled;
+        settings.WhatsAppDemandBillTemplateName = string.IsNullOrWhiteSpace(dto.WhatsAppDemandBillTemplateName) ? null : dto.WhatsAppDemandBillTemplateName.Trim();
+        settings.WhatsAppDemandBillTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppDemandBillTemplateLanguage) ? "en" : dto.WhatsAppDemandBillTemplateLanguage.Trim();
         settings.UpdatedAt = DateTime.UtcNow;
 
         await _dbContext.SaveChangesAsync();
@@ -1203,7 +1209,10 @@ public class TenantsController : ControllerBase
             WhatsAppAutoPilotInvoiceTemplateName: settings.WhatsAppAutoPilotInvoiceTemplateName,
             WhatsAppAutoPilotInvoiceTemplateLanguage: settings.WhatsAppAutoPilotInvoiceTemplateLanguage ?? "en",
             WhatsAppFeeReceiptLinkEnabled: settings.WhatsAppFeeReceiptLinkEnabled,
-            WhatsAppAutoPilotInvoiceAlertEnabled: settings.WhatsAppAutoPilotInvoiceAlertEnabled
+            WhatsAppAutoPilotInvoiceAlertEnabled: settings.WhatsAppAutoPilotInvoiceAlertEnabled,
+            WhatsAppDemandBillOnPrintEnabled: settings.WhatsAppDemandBillOnPrintEnabled,
+            WhatsAppDemandBillTemplateName: settings.WhatsAppDemandBillTemplateName,
+            WhatsAppDemandBillTemplateLanguage: settings.WhatsAppDemandBillTemplateLanguage ?? "en"
         ));
     }
 }

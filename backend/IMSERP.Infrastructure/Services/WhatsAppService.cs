@@ -202,6 +202,76 @@ public class WhatsAppService : IWhatsAppService
             settings);
     }
 
+    public async Task<bool> SendDemandBillAsync(
+        Guid tenantId,
+        string recipientPhone,
+        string studentNames,
+        string classNames,
+        string periodLabel,
+        decimal totalDue,
+        string? demandBillUrl = null)
+    {
+        if (string.IsNullOrWhiteSpace(recipientPhone)) return false;
+
+        var settings = await _dbContext.AutomationSettings
+            .AsNoTracking()
+            .Where(s => s.TenantId == tenantId)
+            .OrderByDescending(s => s.UpdatedAt)
+            .FirstOrDefaultAsync();
+
+        if (settings == null || !settings.WhatsAppDemandBillOnPrintEnabled) return false;
+
+        var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+        var instName = tenantMeta.Name;
+        var amountStr = $"₹{totalDue:N0}";
+        var linkLine = !string.IsNullOrWhiteSpace(demandBillUrl) ? $" View/Download Demand Bill: {demandBillUrl}" : "";
+        var content = $"*FEE DEMAND BILL ({periodLabel})*\nDear Parent, Total fee due for *{studentNames}* ({classNames}) is *{amountStr}*.{linkLine} - {instName} ({tenantMeta.ContactPhone})";
+
+        var hasDedicatedTemplate = !string.IsNullOrWhiteSpace(settings.WhatsAppDemandBillTemplateName);
+        var templateName = hasDedicatedTemplate
+            ? settings.WhatsAppDemandBillTemplateName!.Trim()
+            : settings.WhatsAppFeeReminderTemplateName;
+        var templateLang = hasDedicatedTemplate
+            ? (!string.IsNullOrWhiteSpace(settings.WhatsAppDemandBillTemplateLanguage) ? settings.WhatsAppDemandBillTemplateLanguage.Trim() : "en")
+            : (!string.IsNullOrWhiteSpace(settings.WhatsAppFeeReminderTemplateLanguage) ? settings.WhatsAppFeeReminderTemplateLanguage.Trim() : "en");
+
+        // Dedicated template school_demand_bill_link_v1 (7 vars):
+        // [total_due, student_names, class_names, period_label, school_name, demand_bill_link, contact_phone]
+        // Fallback school_fee_due_msg (6 vars):
+        // [due_amount, student_name, class_section, fee_month, due_date, school_name]
+        var templateParams = hasDedicatedTemplate
+            ? new[]
+            {
+                amountStr,
+                studentNames,
+                classNames,
+                periodLabel,
+                instName,
+                demandBillUrl ?? "-",
+                tenantMeta.ContactPhone
+            }
+            : new[]
+            {
+                amountStr,
+                studentNames,
+                classNames,
+                periodLabel,
+                "Immediate / Due Now",
+                instName
+            };
+
+        return await SendMetaOrLogAsync(
+            tenantId,
+            recipientPhone,
+            studentNames,
+            MessageType.FeeReminder,
+            content,
+            templateName,
+            templateLang,
+            templateParams,
+            settings);
+    }
+
     public async Task<bool> SendFeeDueWithVoiceAsync(
         Guid tenantId,
         string recipientPhone,

@@ -346,6 +346,9 @@ export interface TenantWhatsAppAutomationDto {
   whatsAppAutoPilotInvoiceTemplateLanguage?: string;
   whatsAppFeeReceiptLinkEnabled?: boolean;
   whatsAppAutoPilotInvoiceAlertEnabled?: boolean;
+  whatsAppDemandBillOnPrintEnabled?: boolean;
+  whatsAppDemandBillTemplateName?: string | null;
+  whatsAppDemandBillTemplateLanguage?: string;
 }
 
 export interface UpdateTenantWhatsAppAutomationDto {
@@ -374,4 +377,7 @@ export interface UpdateTenantWhatsAppAutomationDto {
   whatsAppAutoPilotInvoiceTemplateLanguage?: string | null;
   whatsAppFeeReceiptLinkEnabled?: boolean;
   whatsAppAutoPilotInvoiceAlertEnabled?: boolean;
+  whatsAppDemandBillOnPrintEnabled?: boolean;
+  whatsAppDemandBillTemplateName?: string | null;
+  whatsAppDemandBillTemplateLanguage?: string | null;
 }

@@ -741,6 +741,53 @@ export class FeesService {
     return this.http.get<BulkPrintDataResponse>(`${this.apiUrl}/bulk-print-data`, { params });
   }
 
+  getDemandBillWhatsAppStatus(): Observable<{ enabled: boolean; templateName?: string | null; fallbackTemplateName?: string | null; hasTemplate: boolean }> {
+    return this.http.get<{ enabled: boolean; templateName?: string | null; fallbackTemplateName?: string | null; hasTemplate: boolean }>(`${this.apiUrl}/demand-bill-whatsapp-status`);
+  }
+
+  sendBulkDemandBillsWhatsApp(payload: {
+    studentIds: string[];
+    cycleType: string;
+    year?: number | null;
+    month?: number | null;
+    quarter?: number | null;
+    halfYear?: number | null;
+    includeArrears: boolean;
+    division?: string | null;
+    branchId?: string | null;
+  }): Observable<{
+    enabled: boolean;
+    totalStudents: number;
+    uniqueFamilies: number;
+    sentCount: number;
+    skippedNoPhoneCount: number;
+    skippedAlreadySentCount?: number;
+    failedCount: number;
+    message: string;
+  }> {
+    return this.http.post<any>(`${this.apiUrl}/send-bulk-demand-bills-whatsapp`, payload);
+  }
+
+  getPublicDemandBill(studentId: string, options: {
+    cycleType?: string;
+    year?: number | null;
+    month?: number | null;
+    quarter?: number | null;
+    halfYear?: number | null;
+    includeArrears?: boolean;
+    family?: boolean;
+  }): Observable<any> {
+    let params = new HttpParams();
+    if (options.cycleType) params = params.set('cycleType', options.cycleType);
+    if (options.year) params = params.set('year', options.year.toString());
+    if (options.month) params = params.set('month', options.month.toString());
+    if (options.quarter) params = params.set('quarter', options.quarter.toString());
+    if (options.halfYear) params = params.set('halfYear', options.halfYear.toString());
+    if (options.includeArrears !== undefined) params = params.set('includeArrears', options.includeArrears.toString());
+    if (options.family !== undefined) params = params.set('family', options.family.toString());
+    return this.http.get<any>(`${this.apiUrl}/public-demand-bill/${studentId}`, { params });
+  }
+
   // ─── Dynamic Bharat UPI QR & Online Fee Collection Methods ───────────
 
   getInvoiceUpiIntent(invoiceId: string): Observable<UpiIntentResponse> {

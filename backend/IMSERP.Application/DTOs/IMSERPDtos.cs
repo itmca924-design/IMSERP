@@ -652,7 +652,17 @@ public record StudentDto(
     string? Block = null,
     string? CityOrVillage = null,
     string? PinCode = null,
-    string? HouseStreet = null
+    string? HouseStreet = null,
+    List<StudentDirectorySiblingDto>? Siblings = null
+);
+
+public record StudentDirectorySiblingDto(
+    Guid StudentId,
+    string StudentName,
+    string? ClassName,
+    string? SectionName,
+    string? RollNumber,
+    string? ParentPhone
 );
 
 public record StudentLeavingClearanceDto(
@@ -4662,7 +4672,10 @@ public record TenantWhatsAppAutomationDto(
     string? WhatsAppAutoPilotInvoiceTemplateName = null,
     string WhatsAppAutoPilotInvoiceTemplateLanguage = "en",
     bool WhatsAppFeeReceiptLinkEnabled = true,
-    bool WhatsAppAutoPilotInvoiceAlertEnabled = true
+    bool WhatsAppAutoPilotInvoiceAlertEnabled = true,
+    bool WhatsAppDemandBillOnPrintEnabled = false,
+    string? WhatsAppDemandBillTemplateName = null,
+    string WhatsAppDemandBillTemplateLanguage = "en"
 );
 
 public record UpdateTenantWhatsAppAutomationDto(
@@ -4690,7 +4703,33 @@ public record UpdateTenantWhatsAppAutomationDto(
     string? WhatsAppAutoPilotInvoiceTemplateName = null,
     string? WhatsAppAutoPilotInvoiceTemplateLanguage = "en",
     bool WhatsAppFeeReceiptLinkEnabled = true,
-    bool WhatsAppAutoPilotInvoiceAlertEnabled = true
+    bool WhatsAppAutoPilotInvoiceAlertEnabled = true,
+    bool WhatsAppDemandBillOnPrintEnabled = false,
+    string? WhatsAppDemandBillTemplateName = null,
+    string? WhatsAppDemandBillTemplateLanguage = "en"
+);
+
+public record SendBulkDemandBillsWhatsAppRequest(
+    List<Guid> StudentIds,
+    string CycleType = "Monthly",
+    int? Year = null,
+    int? Month = null,
+    int? Quarter = null,
+    int? HalfYear = null,
+    bool IncludeArrears = true,
+    string? Division = null,
+    Guid? BranchId = null
+);
+
+public record SendBulkDemandBillsWhatsAppResultDto(
+    bool Enabled,
+    int TotalStudents,
+    int UniqueFamilies,
+    int SentCount,
+    int SkippedNoPhoneCount,
+    int FailedCount,
+    string Message,
+    int SkippedAlreadySentCount = 0
 );
 
 public record RunAutomationJobResultDto(

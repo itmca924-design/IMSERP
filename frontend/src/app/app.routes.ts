@@ -65,6 +65,10 @@ export const routes: Routes = [
     loadComponent: () => import('./features/fees/public-receipt.component').then(m => m.PublicReceiptComponent)
   },
   {
+    path: 'demand-bill/:studentId',
+    loadComponent: () => import('./features/fees/public-demand-bill.component').then(m => m.PublicDemandBillComponent)
+  },
+  {
     path: 'pay/:invoiceId',
     loadComponent: () => import('./features/fees/public-invoice-pay.component').then(m => m.PublicInvoicePayComponent)
   },

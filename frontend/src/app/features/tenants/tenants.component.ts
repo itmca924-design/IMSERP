@@ -1260,6 +1260,32 @@ import { environment } from '../../../environments/environment';
                                             </mat-form-field>
                                           </div>
                                         </div>
+
+                                        <!-- 7. Demand Bill on Print Template (7 Vars — Auto Sibling Combined) -->
+                                        <div class="span-2" style="padding:12px 14px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px; display:flex; flex-direction:column; gap:10px;">
+                                          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                                            <mat-slide-toggle formControlName="whatsAppDemandBillOnPrintEnabled" color="primary">
+                                              <strong>7. Send Demand Bill on Print (Auto Sibling Combined • 7 Vars)</strong>
+                                            </mat-slide-toggle>
+                                            <span [style.background]="tenantForm.get('whatsAppDemandBillOnPrintEnabled')?.value ? '#dcfce7' : '#fee2e2'" [style.color]="tenantForm.get('whatsAppDemandBillOnPrintEnabled')?.value ? '#166534' : '#991b1b'" style="font-size:11px; font-weight:700; padding:2px 10px; border-radius:999px;">
+                                              {{ tenantForm.get('whatsAppDemandBillOnPrintEnabled')?.value ? 'ACTIVE' : 'STOPPED' }}
+                                            </span>
+                                          </div>
+                                          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+                                            <mat-form-field appearance="outline">
+                                              <mat-label>Demand Bill Template (7 Vars)</mat-label>
+                                              <input matInput formControlName="whatsAppDemandBillTemplateName" placeholder="e.g. school_demand_bill_link_v1">
+                                              <mat-icon matPrefix>request_quote</mat-icon>
+                                              <mat-hint>Vars: (total_due, student_names, class_names, period_label, school_name, bill_link, contact_phone)</mat-hint>
+                                            </mat-form-field>
+                                            <mat-form-field appearance="outline">
+                                              <mat-label>Demand Bill Language</mat-label>
+                                              <input matInput formControlName="whatsAppDemandBillTemplateLanguage" placeholder="en">
+                                              <mat-icon matPrefix>translate</mat-icon>
+                                              <mat-hint>e.g. en, en_US, hi</mat-hint>
+                                            </mat-form-field>
+                                          </div>
+                                        </div>
                                       }
                                     </div>
                                   </div>
@@ -3408,6 +3434,9 @@ export class TenantsComponent implements OnInit {
       whatsAppAutoPilotInvoiceTemplateLanguage: ['en'],
       whatsAppFeeReceiptLinkEnabled: [true],
       whatsAppAutoPilotInvoiceAlertEnabled: [true],
+      whatsAppDemandBillOnPrintEnabled: [false],
+      whatsAppDemandBillTemplateName: [''],
+      whatsAppDemandBillTemplateLanguage: ['en'],
       upiId: [''],
       upiMerchantName: [''],
       upiMerchantCode: ['8211'],
@@ -3738,6 +3767,9 @@ export class TenantsComponent implements OnInit {
       whatsAppAutoPilotInvoiceTemplateLanguage: 'en',
       whatsAppFeeReceiptLinkEnabled: true,
       whatsAppAutoPilotInvoiceAlertEnabled: true,
+      whatsAppDemandBillOnPrintEnabled: false,
+      whatsAppDemandBillTemplateName: '',
+      whatsAppDemandBillTemplateLanguage: 'en',
       upiId: tenant.upiId || '',
       upiMerchantName: tenant.upiMerchantName || tenant.name || '',
       upiMerchantCode: tenant.upiMerchantCode || '8211',
@@ -3796,7 +3828,10 @@ export class TenantsComponent implements OnInit {
           whatsAppAutoPilotInvoiceTemplateName: wa.whatsAppAutoPilotInvoiceTemplateName || '',
           whatsAppAutoPilotInvoiceTemplateLanguage: wa.whatsAppAutoPilotInvoiceTemplateLanguage || 'en',
           whatsAppFeeReceiptLinkEnabled: wa.whatsAppFeeReceiptLinkEnabled !== false,
-          whatsAppAutoPilotInvoiceAlertEnabled: wa.whatsAppAutoPilotInvoiceAlertEnabled !== false
+          whatsAppAutoPilotInvoiceAlertEnabled: wa.whatsAppAutoPilotInvoiceAlertEnabled !== false,
+          whatsAppDemandBillOnPrintEnabled: wa.whatsAppDemandBillOnPrintEnabled === true,
+          whatsAppDemandBillTemplateName: wa.whatsAppDemandBillTemplateName || '',
+          whatsAppDemandBillTemplateLanguage: wa.whatsAppDemandBillTemplateLanguage || 'en'
         });
       },
       error: () => {}
@@ -4252,7 +4287,10 @@ export class TenantsComponent implements OnInit {
             whatsAppAutoPilotInvoiceTemplateName: val.whatsAppAutoPilotInvoiceTemplateName?.trim() || null,
             whatsAppAutoPilotInvoiceTemplateLanguage: val.whatsAppAutoPilotInvoiceTemplateLanguage?.trim() || 'en',
             whatsAppFeeReceiptLinkEnabled: val.whatsAppFeeReceiptLinkEnabled !== false,
-            whatsAppAutoPilotInvoiceAlertEnabled: val.whatsAppAutoPilotInvoiceAlertEnabled !== false
+            whatsAppAutoPilotInvoiceAlertEnabled: val.whatsAppAutoPilotInvoiceAlertEnabled !== false,
+            whatsAppDemandBillOnPrintEnabled: val.whatsAppDemandBillOnPrintEnabled === true,
+            whatsAppDemandBillTemplateName: val.whatsAppDemandBillTemplateName?.trim() || null,
+            whatsAppDemandBillTemplateLanguage: val.whatsAppDemandBillTemplateLanguage?.trim() || 'en'
           }).subscribe({ error: () => {} });
           this.formSaving = false;
           // Optimistically update tenant card in list
