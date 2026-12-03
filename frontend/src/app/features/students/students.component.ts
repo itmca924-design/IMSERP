@@ -41,6 +41,7 @@ import { StudentProfile360DialogComponent } from './student-profile-360-dialog.c
 import { StudentRollSequencerDialogComponent } from './student-roll-sequencer-dialog.component';
 import { StudentPortalLoginDialogComponent } from './student-portal-login-dialog.component';
 import { StudentTransitGpsDialogComponent } from './student-transit-gps-dialog.component';
+import { QuickAddTransportStopDialogComponent } from './quick-add-transport-stop-dialog.component';
 import { AuthService } from '../../core/services/auth.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { UppercaseAutocorrectDirective } from '../../shared/directives/uppercase-autocorrect.directive';
@@ -660,8 +661,20 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                       </mat-option>
                     }
                   </mat-select>
+                  <button
+                    mat-icon-button
+                    matSuffix
+                    type="button"
+                    color="primary"
+                    [disabled]="!studentForm.value.transportRouteId"
+                    (click)="openQuickAddStopDialog(); $event.stopPropagation()"
+                    matTooltip="Quick Add New Stop to Selected Route">
+                    <mat-icon>add_location_alt</mat-icon>
+                  </button>
                   @if (selectedTransportFare) {
                     <mat-hint>Monthly Transport Fare: ₹{{ selectedTransportFare | number }}</mat-hint>
+                  } @else {
+                    <mat-hint>Select stop or click + icon to quick-add a new stop</mat-hint>
                   }
                 </mat-form-field>
                 <mat-form-field appearance="outline">
@@ -4868,12 +4881,24 @@ export class StudentsComponent implements OnInit, OnDestroy {
   }
 
   getVisibleCustomFieldEntries(student: any): Array<{ key: string; label: string; value: string }> {
-    if (!student?.customFieldsJson || !this.customFieldDefinitions.length) return [];
-    const parsed = this.customFieldsService.parseCustomFieldsJson(student.customFieldsJson);
     const out: Array<{ key: string; label: string; value: string }> = [];
+    const parsed = student?.customFieldsJson
+      ? this.customFieldsService.parseCustomFieldsJson(student.customFieldsJson)
+      : {};
+    let hasPermanentAddressBadge = false;
+
     for (const cf of this.customFieldDefinitions) {
       if (!cf.showInTable) continue;
       const val = parsed[cf.fieldKey];
+      const isPermAddr = cf.fieldLabel?.toLowerCase().includes('permanent address') || cf.fieldKey?.toLowerCase() === 'permanent_address';
+      if (isPermAddr) {
+        const resolved = (student?.address && String(student.address).trim()) || (val !== undefined && val !== null ? String(val).trim() : '');
+        if (resolved) {
+          out.push({ key: cf.fieldKey, label: cf.fieldLabel, value: resolved });
+          hasPermanentAddressBadge = true;
+        }
+        continue;
+      }
       if (val !== undefined && val !== null && String(val).trim() !== '') {
         out.push({
           key: cf.fieldKey,
@@ -4881,6 +4906,14 @@ export class StudentsComponent implements OnInit, OnDestroy {
           value: typeof val === 'boolean' ? (val ? 'Yes' : 'No') : String(val)
         });
       }
+    }
+
+    if (!hasPermanentAddressBadge && student?.address && String(student.address).trim() !== '') {
+      out.push({
+        key: '__permanent_address',
+        label: 'Permanent Address',
+        value: String(student.address).trim()
+      });
     }
     return out;
   }
@@ -5355,6 +5388,37 @@ export class StudentsComponent implements OnInit, OnDestroy {
     } else {
       this.selectedTransportFare = null;
     }
+  }
+
+  openQuickAddStopDialog(): void {
+    const routeId = this.studentForm.value.transportRouteId;
+    if (!routeId) {
+      this.confirmDialog.alert('Select Route First', 'Please select a Transport Route before adding a new stop.');
+      return;
+    }
+    const route = this.transportRoutes.find(r => r.id === routeId);
+    const routeLabel = route ? `${route.routeCode} — ${route.routeName}` : 'Selected Route';
+    const nextOrder = (this.transportStops?.length || 0) + 1;
+
+    const dialogRef = this.dialog.open(QuickAddTransportStopDialogComponent, {
+      width: '520px',
+      maxWidth: '95vw',
+      data: { routeId, routeLabel, nextOrder }
+    });
+
+    dialogRef.afterClosed().subscribe((createdStop: TransportRouteStopDto | undefined) => {
+      if (!createdStop) return;
+      this.transportStops = [...this.transportStops, createdStop];
+      if (route) {
+        route.stops = [...(route.stops || []), createdStop];
+      }
+      this.selectedTransportFare = createdStop.monthlyFare;
+      this.studentForm.patchValue({
+        transportRouteStopId: createdStop.id,
+        monthlyTransportFare: createdStop.monthlyFare
+      });
+      this.cdr.markForCheck();
+    });
   }
 
   // ── Inventory Admission Kit Helpers ──────────────────────
@@ -6360,6 +6424,17 @@ export class StudentsComponent implements OnInit, OnDestroy {
 
     this.patchCustomFieldsFromJson(student.customFieldsJson);
 
+    // If legacy address is empty but Permanent Address custom field has a value, bind it to Complete Formatted Address
+    if (!student.address || !String(student.address).trim()) {
+      const permCf = this.customFieldDefinitions.find(
+        cf => cf.fieldLabel?.toLowerCase().includes('permanent address') || cf.fieldKey?.toLowerCase() === 'permanent_address'
+      );
+      const permVal = permCf ? this.customFieldsForm.get(permCf.fieldKey)?.value : null;
+      if (permVal && String(permVal).trim()) {
+        this.studentForm.patchValue({ address: String(permVal).trim() }, { emitEvent: false });
+      }
+    }
+
     this.onStreamCheckChanged();
 
     // Immediately check sibling / family linkage when opening Edit Student
@@ -6823,7 +6898,18 @@ export class StudentsComponent implements OnInit, OnDestroy {
       emergencyContactPhone: formVal.emergencyContactPhone ? formVal.emergencyContactPhone.trim() : null,
       previousSchoolName: formVal.previousSchoolName ? formVal.previousSchoolName.trim() : null,
       previousBoard: formVal.previousBoard || null,
-      customFieldsJson: this.customFieldsService.serializeCustomFields(this.customFieldsForm.value),
+      customFieldsJson: (() => {
+        const cfVal = { ...(this.customFieldsForm.value || {}) };
+        if (formVal.address && String(formVal.address).trim()) {
+          const permCf = this.customFieldDefinitions.find(
+            cf => cf.fieldLabel?.toLowerCase().includes('permanent address') || cf.fieldKey?.toLowerCase() === 'permanent_address'
+          );
+          if (permCf) {
+            cfVal[permCf.fieldKey] = String(formVal.address).trim();
+          }
+        }
+        return this.customFieldsService.serializeCustomFields(cfVal);
+      })(),
       linkedSiblingStudentId: (formVal.linkSibling && this.siblingInfo?.studentId) ? this.siblingInfo.studentId : null,
       siblingRelationship: (formVal.linkSibling && this.siblingInfo?.studentId) ? (formVal.siblingRelationship || null) : null,
       siblingDiscountPercent: (formVal.linkSibling && this.siblingInfo?.studentId) ? (Number(formVal.siblingDiscountPercent) || 0) : null,
