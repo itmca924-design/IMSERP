@@ -2370,14 +2370,135 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
   private renderSiblingFamilyNoteHtml(slip: BulkDueSlipItem, compact = false): string {
     const sibsWithDues = (slip.siblingsInfo || []).filter(s => s.balanceDue > 0);
     if (sibsWithDues.length === 0) return '';
-    const sibText = sibsWithDues
-      .map(s => `${s.studentName} (${s.className || s.batchName || 'Gen'}: ₹${Number(s.balanceDue).toLocaleString('en-IN')})`)
-      .join(', ');
+
     const famTotal = Number(slip.familyTotalDue || (slip.totalBalanceDue + sibsWithDues.reduce((a, b) => a + b.balanceDue, 0))).toLocaleString('en-IN');
-    if (compact) {
-      return `<div style="font-size:7.2px;line-height:1.3;background:#eff6ff;border:1px solid #93c5fd;color:#1e3a8a;border-radius:3px;padding:2.5px 5px;margin-bottom:3px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:2px 6px;"><span>👨‍👩‍👧‍👦 Sibling: <strong>${sibText}</strong></span><strong style="color:#b91c1c;white-space:nowrap;">Family Total: ₹${famTotal}</strong></div>`;
-    }
-    return `<div style="font-size:8px;line-height:1.35;background:#eff6ff;border:1px solid #93c5fd;color:#1e3a8a;border-radius:4px;padding:3px 6px;margin-bottom:4px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:3px 8px;"><span>👨‍👩‍👧‍👦 <strong>Family Sibling Dues:</strong> ${sibText}</span><strong style="color:#b91c1c;white-space:nowrap;">Total Family Due: ₹${famTotal}</strong></div>`;
+    const fontSz = compact ? '6.8px' : '7.8px';
+    const hdrSz = compact ? '7.2px' : '8.2px';
+    const pad = compact ? '3px 5px' : '4px 7px';
+
+    const sibBlocksHtml = sibsWithDues.map(sib => {
+      const clsLabel = [sib.className, sib.sectionName].filter(Boolean).join('-') || sib.batchName || 'Gen';
+      const rollText = sib.rollNumber ? `R: ${sib.rollNumber}` : '';
+      const metaParts = [rollText, clsLabel].filter(Boolean).join(' • ');
+      const sibInvs = (sib.invoices || []).filter(inv => inv.balanceDue > 0);
+
+      let breakdownHtml = '';
+      if (sibInvs.length > 0) {
+        const arrearInvs = sibInvs.filter(inv => inv.isArrear);
+        const currentInvs = sibInvs.filter(inv => !inv.isArrear);
+        const rows: string[] = [];
+
+        if (arrearInvs.length > 0) {
+          const arrBilled = arrearInvs.reduce((acc, inv) => acc + Number(inv.finalAmount || inv.baseAmount || 0), 0);
+          const arrPaid = arrearInvs.reduce((acc, inv) => acc + Number((inv.paidAmount || 0) + (inv.advanceAdjustedAmount || 0)), 0);
+          const arrDue = arrearInvs.reduce((acc, inv) => acc + Number(inv.balanceDue || 0), 0);
+
+          rows.push(
+            `<tr style="background:#fef3c7;">` +
+              `<td style="padding:2px 4px;font-weight:700;color:#9a3412;">Previous Arrears (${arrearInvs.length} ${arrearInvs.length === 1 ? 'Month' : 'Months'})</td>` +
+              `<td style="padding:2px 4px;text-align:right;font-weight:700;color:#1e293b;">₹${arrBilled.toLocaleString('en-IN')}</td>` +
+              `<td style="padding:2px 4px;text-align:right;font-weight:700;color:${arrPaid > 0 ? '#047857' : '#94a3b8'};">${arrPaid > 0 ? '₹' + arrPaid.toLocaleString('en-IN') : '—'}</td>` +
+              `<td style="padding:2px 4px;text-align:right;font-weight:700;color:#b91c1c;">₹${arrDue.toLocaleString('en-IN')}</td>` +
+            `</tr>`
+          );
+
+          for (const inv of arrearInvs) {
+            const shortP = compact ? (inv.period || '').replace(/\s+20(\d{2})/, ' $1') : (inv.period || '');
+            const billed = Number(inv.finalAmount || inv.baseAmount || 0);
+            const paid = Number((inv.paidAmount || 0) + (inv.advanceAdjustedAmount || 0));
+            const due = Number(inv.balanceDue || 0);
+            rows.push(
+              `<tr style="border-top:1px solid #e2e8f0;background:#ffffff;">` +
+                `<td style="padding:1.5px 4px 1.5px 10px;color:#334155;">• ${shortP}</td>` +
+                `<td style="padding:1.5px 4px;text-align:right;color:#334155;">₹${billed.toLocaleString('en-IN')}</td>` +
+                `<td style="padding:1.5px 4px;text-align:right;font-weight:${paid > 0 ? '700' : '400'};color:${paid > 0 ? '#047857' : '#94a3b8'};">${paid > 0 ? '₹' + paid.toLocaleString('en-IN') : '—'}</td>` +
+                `<td style="padding:1.5px 4px;text-align:right;font-weight:700;color:#b91c1c;">₹${due.toLocaleString('en-IN')}</td>` +
+              `</tr>`
+            );
+          }
+        }
+
+        for (const cur of currentInvs) {
+          const curBilled = Number(cur.finalAmount || cur.baseAmount || 0);
+          const curPaid = Number((cur.paidAmount || 0) + (cur.advanceAdjustedAmount || 0));
+          const curDue = Number(cur.balanceDue || 0);
+
+          rows.push(
+            `<tr style="background:#eff6ff;border-top:1px solid #bfdbfe;">` +
+              `<td colspan="4" style="padding:2px 4px;font-weight:700;color:#1d4ed8;">${cur.period}</td>` +
+            `</tr>`
+          );
+
+          if (cur.heads && cur.heads.length > 0) {
+            cur.heads.forEach((h, i) => {
+              rows.push(
+                `<tr style="border-top:1px dotted #e2e8f0;background:#ffffff;">` +
+                  `<td style="padding:1.5px 4px 1.5px 10px;color:#1e293b;">${i + 1}. ${h.headName}</td>` +
+                  `<td style="padding:1.5px 4px;text-align:right;color:#1e293b;">₹${Number(h.amount).toLocaleString('en-IN')}</td>` +
+                  `<td style="padding:1.5px 4px;text-align:right;color:#94a3b8;">—</td>` +
+                  `<td style="padding:1.5px 4px;text-align:right;color:#94a3b8;">—</td>` +
+                `</tr>`
+              );
+            });
+          } else {
+            rows.push(
+              `<tr style="border-top:1px dotted #e2e8f0;background:#ffffff;">` +
+                `<td style="padding:1.5px 4px 1.5px 10px;color:#1e293b;">${cur.title}</td>` +
+                `<td style="padding:1.5px 4px;text-align:right;color:#1e293b;">₹${curBilled.toLocaleString('en-IN')}</td>` +
+                `<td style="padding:1.5px 4px;text-align:right;color:#94a3b8;">—</td>` +
+                `<td style="padding:1.5px 4px;text-align:right;color:#94a3b8;">—</td>` +
+              `</tr>`
+            );
+          }
+
+          rows.push(
+            `<tr style="border-top:1px solid #cbd5e1;background:#f8fafc;font-weight:700;">` +
+              `<td style="padding:1.5px 4px;text-align:right;color:#0f172a;font-style:italic;">${cur.period} Total:</td>` +
+              `<td style="padding:1.5px 4px;text-align:right;color:#0f172a;">₹${curBilled.toLocaleString('en-IN')}</td>` +
+              `<td style="padding:1.5px 4px;text-align:right;color:${curPaid > 0 ? '#047857' : '#94a3b8'};">${curPaid > 0 ? '₹' + curPaid.toLocaleString('en-IN') : '—'}</td>` +
+              `<td style="padding:1.5px 4px;text-align:right;color:#b91c1c;">₹${curDue.toLocaleString('en-IN')}</td>` +
+            `</tr>`
+          );
+        }
+
+        breakdownHtml = `<table style="width:100%;border-collapse:collapse;margin-top:3px;border:1px solid #cbd5e1;font-size:${fontSz};">` +
+          `<thead>` +
+            `<tr style="background:#e2e8f0;color:#0f172a;font-weight:700;">` +
+              `<th style="padding:2px 4px;text-align:left;">Fee Particulars / Month</th>` +
+              `<th style="padding:2px 4px;text-align:right;width:16%;">Billed</th>` +
+              `<th style="padding:2px 4px;text-align:right;width:16%;">Paid</th>` +
+              `<th style="padding:2px 4px;text-align:right;width:18%;">Net Due</th>` +
+            `</tr>` +
+          `</thead>` +
+          `<tbody>${rows.join('')}</tbody>` +
+        `</table>`;
+      }
+
+      return `<div style="border-top:1px dashed #93c5fd;padding-top:2.5px;margin-top:2.5px;">` +
+        `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:${hdrSz};">` +
+          `<span>👨‍👩‍👧‍👦 <strong>${sib.studentName}</strong> <span style="color:#475569;">(${metaParts})</span></span>` +
+          `<strong style="color:#b91c1c;white-space:nowrap;">Sibling Due: ₹${Number(sib.balanceDue).toLocaleString('en-IN')}</strong>` +
+        `</div>` +
+        `<div style="font-size:${fontSz};line-height:1.3;">${breakdownHtml}</div>` +
+      `</div>`;
+    }).join('');
+
+    const sumParts = [
+      `${slip.studentName}: ₹${Number(slip.totalBalanceDue).toLocaleString('en-IN')}`,
+      ...sibsWithDues.map(s => `${s.studentName}: ₹${Number(s.balanceDue).toLocaleString('en-IN')}`)
+    ].join(' + ');
+
+    return `<div style="font-size:${fontSz};line-height:1.3;background:#eff6ff;border:1px solid #93c5fd;color:#1e3a8a;border-radius:4px;padding:${pad};margin-bottom:4px;">` +
+      `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:${hdrSz};font-weight:800;color:#1e3a8a;">` +
+        `<span>👨‍👩‍👧‍👦 COMBINED SIBLING / FAMILY FEE DETAILS</span>` +
+        `<strong style="color:#b91c1c;white-space:nowrap;">Family Total: ₹${famTotal}</strong>` +
+      `</div>` +
+      `${sibBlocksHtml}` +
+      `<div style="border-top:1px solid #93c5fd;margin-top:3px;padding-top:2px;display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:${hdrSz};background:#dbeafe;padding:2px 4px;border-radius:3px;">` +
+        `<span style="color:#1e40af;font-weight:600;">${sumParts}</span>` +
+        `<strong style="color:#b91c1c;white-space:nowrap;">GRAND TOTAL: ₹${famTotal}</strong>` +
+      `</div>` +
+    `</div>`;
   }
 
   getSelectedDueSlipsTotal(): number {
@@ -2871,24 +2992,54 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
         `;
       }).join('');
 
-      arrearSectionHtml = `
-        <tr class="${prefix}-period-row">
-          <td>
-            <strong>Previous Arrears (${rangeText})</strong>
-            <span class="arr-pill">${arrearInvoices.length} Months</span>
-          </td>
-          <td class="r"><strong>₹${arrearBilledSum.toLocaleString('en-IN')}</strong></td>
-          <td class="r" style="color:#047857;font-weight:700;">${arrearPaidSum > 0 ? '₹' + arrearPaidSum.toLocaleString('en-IN') : '—'}</td>
-          <td class="r"><strong style="color:#b91c1c;">₹${arrearDueSum.toLocaleString('en-IN')}</strong></td>
-        </tr>
-        <tr>
-          <td colspan="4" class="arr-compact-cell">
-            <div class="arr-compact-grid ${prefix === 'g4' ? 'cols-2' : 'cols-4'}">
-              ${pillsHtml}
-            </div>
-          </td>
-        </tr>
-      `;
+      if (prefix === 'g3') {
+        const arrearRowsHtml = arrearInvoices.map(inv => {
+          const periodLabel = this.getInvoicePeriodLabel(inv);
+          const paid = Number((inv.paidAmount || 0) + (inv.advanceAdjustedAmount || 0));
+          const billed = Number(inv.finalAmount || 0);
+          const due = Number(inv.balanceDue || 0);
+          return `
+            <tr class="${prefix}-head-row">
+              <td class="${prefix}-head-name-td">&nbsp;&nbsp;• ${periodLabel}</td>
+              <td class="r ${prefix}-head-amt-td">₹${billed.toLocaleString('en-IN')}</td>
+              <td class="r" style="color:${paid > 0 ? '#047857' : '#94a3b8'};font-weight:${paid > 0 ? '600' : '400'};">${paid > 0 ? '₹' + paid.toLocaleString('en-IN') : '—'}</td>
+              <td class="r"><strong style="color:#b91c1c;">₹${due.toLocaleString('en-IN')}</strong></td>
+            </tr>
+          `;
+        }).join('');
+
+        arrearSectionHtml = `
+          <tr class="${prefix}-period-row">
+            <td>
+              <strong>Previous Arrears (${rangeText})</strong>
+              <span class="arr-pill">${arrearInvoices.length} Months</span>
+            </td>
+            <td class="r"><strong>₹${arrearBilledSum.toLocaleString('en-IN')}</strong></td>
+            <td class="r" style="color:#047857;font-weight:700;">${arrearPaidSum > 0 ? '₹' + arrearPaidSum.toLocaleString('en-IN') : '—'}</td>
+            <td class="r"><strong style="color:#b91c1c;">₹${arrearDueSum.toLocaleString('en-IN')}</strong></td>
+          </tr>
+          ${arrearRowsHtml}
+        `;
+      } else {
+        arrearSectionHtml = `
+          <tr class="${prefix}-period-row">
+            <td>
+              <strong>Previous Arrears (${rangeText})</strong>
+              <span class="arr-pill">${arrearInvoices.length} Months</span>
+            </td>
+            <td class="r"><strong>₹${arrearBilledSum.toLocaleString('en-IN')}</strong></td>
+            <td class="r" style="color:#047857;font-weight:700;">${arrearPaidSum > 0 ? '₹' + arrearPaidSum.toLocaleString('en-IN') : '—'}</td>
+            <td class="r"><strong style="color:#b91c1c;">₹${arrearDueSum.toLocaleString('en-IN')}</strong></td>
+          </tr>
+          <tr>
+            <td colspan="4" class="arr-compact-cell">
+              <div class="arr-compact-grid cols-2">
+                ${pillsHtml}
+              </div>
+            </td>
+          </tr>
+        `;
+      }
     }
 
     const detailInvoices = useCompactGrid ? currentInvoices : list;

@@ -1112,11 +1112,13 @@ export interface BulkSiblingDueInfo {
   studentId: string;
   studentName: string;
   rollNumber: string;
+  admissionNumber?: string;
   className: string;
   sectionName: string;
   batchName: string;
   balanceDue: number;
   discountPercent: number;
+  invoices?: BulkDueSlipInvoiceItem[];
 }
 
 export interface BulkDueSlipItem {

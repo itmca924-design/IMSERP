@@ -3121,6 +3121,7 @@ public class FeesController : ControllerBase
                 s.Id,
                 s.StudentName,
                 RollNumber = s.SchoolRollNumber ?? s.RollNumber ?? "",
+                AdmissionNumber = s.AdmissionNumber ?? s.SchoolRollNumber ?? s.RollNumber ?? "",
                 ClassName = s.Class != null ? s.Class.Name : "",
                 SectionName = s.Section != null ? s.Section.Name : "",
                 BatchName = s.Batch != null ? s.Batch.Name : "",
@@ -3132,11 +3133,18 @@ public class FeesController : ControllerBase
             .Where(l => l.TenantId == tenantId)
             .ToListAsync();
 
-        var allTenantUnpaidDues = await _dbContext.FeeInvoices.AsNoTracking()
+        var allTenantUnpaidInvoicesList = await _dbContext.FeeInvoices.AsNoTracking()
             .Where(i => i.TenantId == tenantId && i.Status != InvoiceStatus.Cancelled && i.TotalAmount > i.PaidAmount)
+            .Include(i => i.Items)
+            .OrderBy(i => i.DueDate)
+            .ToListAsync();
+
+        var allTenantUnpaidInvoicesByStudent = allTenantUnpaidInvoicesList
             .GroupBy(i => i.StudentId)
-            .Select(g => new { StudentId = g.Key, TotalDue = g.Sum(x => x.TotalAmount - x.PaidAmount) })
-            .ToDictionaryAsync(x => x.StudentId, x => x.TotalDue);
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var allTenantUnpaidDues = allTenantUnpaidInvoicesByStudent
+            .ToDictionary(kv => kv.Key, kv => kv.Value.Sum(x => x.TotalAmount - x.PaidAmount));
 
         var phoneToStudentsMap = allTenantActiveStudents
             .Select(s => new { Student = s, NormPhone = NormalizePhone10(s.ParentWhatsAppPhone) })
@@ -3247,16 +3255,55 @@ public class FeesController : ControllerBase
                         .Where(l => l.StudentId == sid)
                         .Select(l => (decimal?)l.DiscountPercent)
                         .Max() ?? 0m;
+                    var sibUnpaidInvs = allTenantUnpaidInvoicesByStudent.TryGetValue(sid, out var sInvList)
+                        ? sInvList.Select(inv =>
+                        {
+                            decimal bal = Math.Max(0m, inv.TotalAmount - inv.PaidAmount);
+                            decimal cashPaidOnInv = Math.Max(0m, inv.PaidAmount - inv.AdvanceAdjustedAmount);
+                            string resolvedPeriod = ResolveInvoicePeriod(inv.Title, inv.InvoiceNumber, inv.DueDate, monthNames);
+                            var heads = inv.Items != null && inv.Items.Any()
+                                ? inv.Items.Select(li => new
+                                {
+                                    headName = li.HeadName,
+                                    amount = li.Amount
+                                }).ToList<object>()
+                                : new List<object>
+                                {
+                                    new { headName = string.IsNullOrWhiteSpace(inv.Title) ? $"Fee ({resolvedPeriod})" : inv.Title, amount = inv.TotalAmount }
+                                };
+                            return new
+                            {
+                                invoiceId = inv.Id,
+                                invoiceNumber = inv.InvoiceNumber,
+                                title = string.IsNullOrWhiteSpace(inv.Title) ? $"Tuition & Academic Fee ({resolvedPeriod})" : inv.Title,
+                                period = resolvedPeriod,
+                                isArrear = !IsInvoiceInCycle(inv),
+                                dueDate = inv.DueDate,
+                                baseAmount = inv.TotalAmount,
+                                discountAmount = 0m,
+                                lateFeeAmount = 0m,
+                                finalAmount = inv.TotalAmount,
+                                advanceAdjustedAmount = inv.AdvanceAdjustedAmount,
+                                advanceAdjustedFromReceipt = inv.AdvanceAdjustedFromReceipt,
+                                paidAmount = cashPaidOnInv,
+                                balanceDue = bal,
+                                status = inv.Status.ToString(),
+                                heads
+                            };
+                        }).ToList()
+                        : new();
                     return new
                     {
                         studentId = sibObj.Id,
                         studentName = sibObj.StudentName,
                         rollNumber = sibObj.RollNumber,
+                        admissionNumber = sibObj.AdmissionNumber,
                         className = sibObj.ClassName,
                         sectionName = sibObj.SectionName,
                         batchName = sibObj.BatchName,
                         balanceDue = sibBalDue,
-                        discountPercent = sibDisc
+                        discountPercent = sibDisc,
+                        invoices = sibUnpaidInvs
                     };
                 })
                 .OrderBy(s => s.studentName)
