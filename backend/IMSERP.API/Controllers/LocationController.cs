@@ -57,10 +57,16 @@ public class LocationController : ControllerBase
             return BadRequest(new { message = "Please enter a valid 6-digit PIN code." });
         }
 
+        var result = await FetchPinCodeLookupAsync(cleanPin);
+        return Ok(result);
+    }
+
+    private async Task<PinCodeLookupDto> FetchPinCodeLookupAsync(string cleanPin)
+    {
         var cacheKey = $"loc_pin_{cleanPin}";
         if (_cache.TryGetValue(cacheKey, out PinCodeLookupDto? cached) && cached != null)
         {
-            return Ok(cached);
+            return cached;
         }
 
         try
@@ -70,14 +76,14 @@ public class LocationController : ControllerBase
             var response = await client.GetAsync($"https://api.postalpincode.in/pincode/{cleanPin}");
             if (!response.IsSuccessStatusCode)
             {
-                return Ok(new PinCodeLookupDto(false, cleanPin, null, null, null, null, new List<PostOfficeItemDto>()));
+                return new PinCodeLookupDto(false, cleanPin, null, null, null, null, new List<PostOfficeItemDto>());
             }
 
             var json = await response.Content.ReadAsStringAsync();
             using var doc = JsonDocument.Parse(json);
             if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0)
             {
-                return Ok(new PinCodeLookupDto(false, cleanPin, null, null, null, null, new List<PostOfficeItemDto>()));
+                return new PinCodeLookupDto(false, cleanPin, null, null, null, null, new List<PostOfficeItemDto>());
             }
 
             var first = doc.RootElement[0];
@@ -87,7 +93,7 @@ public class LocationController : ControllerBase
                 poArr.ValueKind != JsonValueKind.Array ||
                 poArr.GetArrayLength() == 0)
             {
-                return Ok(new PinCodeLookupDto(false, cleanPin, null, null, null, null, new List<PostOfficeItemDto>()));
+                return new PinCodeLookupDto(false, cleanPin, null, null, null, null, new List<PostOfficeItemDto>());
             }
 
             var offices = new List<PostOfficeItemDto>();
@@ -133,11 +139,11 @@ public class LocationController : ControllerBase
                 _cache.Set(cacheKey, result, TimeSpan.FromHours(24));
             }
 
-            return Ok(result);
+            return result;
         }
         catch
         {
-            return Ok(new PinCodeLookupDto(false, cleanPin, null, null, null, null, new List<PostOfficeItemDto>()));
+            return new PinCodeLookupDto(false, cleanPin, null, null, null, null, new List<PostOfficeItemDto>());
         }
     }
 
@@ -323,20 +329,32 @@ public class LocationController : ControllerBase
         }
 
         var offices = await FetchOfficesByDistrictAsync(cleanDist, state);
-        var blocks = offices
+        var blockMap = offices
             .Where(o => !string.IsNullOrWhiteSpace(o.Block))
             .GroupBy(o => o.Block!.Trim().ToUpperInvariant())
-            .Select(g =>
+            .ToDictionary(
+                g => g.Key,
+                g =>
+                {
+                    var primaryPin = g
+                        .Where(x => !string.IsNullOrWhiteSpace(x.PinCode))
+                        .GroupBy(x => x.PinCode!)
+                        .OrderByDescending(pg => pg.Count())
+                        .Select(pg => pg.Key)
+                        .FirstOrDefault();
+                    return new BlockOptionDto(g.Key, primaryPin, g.Count());
+                },
+                StringComparer.OrdinalIgnoreCase);
+
+        foreach (var known in IndiaGeoData.GetBlocksForDistrict(cleanDist))
+        {
+            if (!blockMap.ContainsKey(known.Name))
             {
-                // Pick the most frequent PIN code in this block (1 block -> 1 primary PIN)
-                var primaryPin = g
-                    .Where(x => !string.IsNullOrWhiteSpace(x.PinCode))
-                    .GroupBy(x => x.PinCode!)
-                    .OrderByDescending(pg => pg.Count())
-                    .Select(pg => pg.Key)
-                    .FirstOrDefault();
-                return new BlockOptionDto(g.Key, primaryPin, g.Count());
-            })
+                blockMap[known.Name] = new BlockOptionDto(known.Name, known.PrimaryPin, 0);
+            }
+        }
+
+        var blocks = blockMap.Values
             .OrderBy(b => b.Name)
             .ToList();
 
@@ -359,23 +377,66 @@ public class LocationController : ControllerBase
         var offices = await FetchOfficesByDistrictAsync(cleanDist, state);
         if (!string.IsNullOrWhiteSpace(cleanBlock))
         {
-            // Also query India Post directly by block name for richer branch/village coverage
-            var blockOffices = await FetchOfficesBySearchAsync(cleanBlock, cleanDist, state);
+            // Query India Post by block name AND known block PINs for comprehensive village coverage
+            var blockOfficesTask = FetchOfficesBySearchAsync(cleanBlock, cleanDist, state);
+            var knownPins = IndiaGeoData.GetPinsForBlock(cleanDist, cleanBlock);
+            var pinTasks = knownPins.Select(pin => FetchPinCodeLookupAsync(pin)).ToList();
+
+            await Task.WhenAll(pinTasks.Cast<Task>().Append(blockOfficesTask));
+
+            var pinOffices = pinTasks
+                .SelectMany(t => t.Result.PostOffices ?? new List<PostOfficeItemDto>())
+                .Where(o => string.IsNullOrWhiteSpace(o.Block) || string.Equals(o.Block, cleanBlock, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
             var merged = offices
                 .Where(o => string.Equals(o.Block, cleanBlock, StringComparison.OrdinalIgnoreCase))
-                .Concat(blockOffices)
-                .GroupBy(o => $"{o.Name}|{o.PinCode}")
-                .Select(g => g.First())
+                .Concat(blockOfficesTask.Result)
+                .Concat(pinOffices)
+                .ToList();
+
+            var panchayats = IndiaGeoData.GetPanchayatsForBlock(cleanDist, cleanBlock);
+            foreach (var pName in panchayats)
+            {
+                if (!merged.Any(o => string.Equals(o.Name, pName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    merged.Add(new PostOfficeItemDto(
+                        pName,
+                        "Village / Panchayat",
+                        null,
+                        cleanBlock.ToUpperInvariant(),
+                        cleanDist.ToUpperInvariant(),
+                        string.IsNullOrWhiteSpace(state) ? null : state.Trim().ToUpperInvariant(),
+                        knownPins.FirstOrDefault()
+                    ));
+                }
+            }
+
+            var deduped = merged
+                .GroupBy(o => o.Name.Trim().ToUpperInvariant())
+                .Select(g => g.OrderByDescending(x => !string.IsNullOrWhiteSpace(x.PinCode)).First())
                 .OrderBy(o => o.Name)
                 .ToList();
 
-            if (merged.Count > 0)
+            if (deduped.Count > 0)
             {
-                return Ok(merged);
+                return Ok(deduped);
             }
         }
 
         return Ok(offices.OrderBy(o => o.Name).ToList());
+    }
+
+    [HttpGet("panchayats")]
+    public ActionResult<List<string>> GetPanchayats(
+        [FromQuery] string district = "",
+        [FromQuery] string block = "")
+    {
+        if (string.IsNullOrWhiteSpace(district) || string.IsNullOrWhiteSpace(block))
+        {
+            return Ok(new List<string>());
+        }
+        return Ok(IndiaGeoData.GetPanchayatsForBlock(district, block));
     }
 
     private async Task<List<PostOfficeItemDto>> FetchOfficesBySearchAsync(string query, string district, string? state)
@@ -420,6 +481,8 @@ public class LocationController : ControllerBase
                 var deliveryStatus = po.TryGetProperty("DeliveryStatus", out var ds) ? ds.GetString()?.Trim() : null;
 
                 if (poBlock == "NA" || poBlock == "N/A") poBlock = null;
+                if (!string.IsNullOrWhiteSpace(poBlock) && !string.Equals(poBlock, cleanQuery, StringComparison.OrdinalIgnoreCase))
+                    continue;
                 if (!string.IsNullOrWhiteSpace(poDist) && !poDist.Contains(cleanDist, StringComparison.OrdinalIgnoreCase) && !cleanDist.Contains(poDist, StringComparison.OrdinalIgnoreCase))
                     continue;
                 if (!string.IsNullOrWhiteSpace(cleanState) && !string.IsNullOrWhiteSpace(poState) && !string.Equals(poState, cleanState, StringComparison.OrdinalIgnoreCase))

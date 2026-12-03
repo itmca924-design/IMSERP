@@ -40,6 +40,7 @@ export class LocationService {
   private citiesCache = new Map<string, Observable<string[]>>();
   private blocksCache = new Map<string, Observable<BlockOptionItem[]>>();
   private blockOfficesCache = new Map<string, Observable<PostOfficeItem[]>>();
+  private panchayatsCache = new Map<string, Observable<string[]>>();
 
   constructor(private http: HttpClient) {}
 
@@ -126,5 +127,22 @@ export class LocationService {
       this.blockOfficesCache.set(cacheKey, req$);
     }
     return this.blockOfficesCache.get(cacheKey)!;
+  }
+
+  getPanchayats(district: string, block: string): Observable<string[]> {
+    const dKey = (district || '').trim().toUpperCase();
+    const bKey = (block || '').trim().toUpperCase();
+    if (!dKey || !bKey) return of([]);
+
+    const cacheKey = `${dKey}::${bKey}`;
+    if (!this.panchayatsCache.has(cacheKey)) {
+      const params = new HttpParams().set('district', dKey).set('block', bKey);
+      const req$ = this.http.get<string[]>(`${this.apiUrl}/panchayats`, { params }).pipe(
+        catchError(() => of([])),
+        shareReplay(1)
+      );
+      this.panchayatsCache.set(cacheKey, req$);
+    }
+    return this.panchayatsCache.get(cacheKey)!;
   }
 }
