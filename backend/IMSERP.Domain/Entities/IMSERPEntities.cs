@@ -1844,6 +1844,7 @@ public class FeeInvoiceItem
     public Guid? FeeHeadId { get; set; }
     public string HeadName { get; set; } = string.Empty;
     public string? Description { get; set; }
+    public string? TargetMonthKey { get; set; }
     public decimal Amount { get; set; } = 0.00m;
     public decimal PaidAmount { get; set; } = 0.00m;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

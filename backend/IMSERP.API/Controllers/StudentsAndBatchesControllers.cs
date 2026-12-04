@@ -392,13 +392,23 @@ public class StudentsController : ControllerBase
     public async Task<ActionResult<IEnumerable<StudentDto>>> GetStudents(
         [FromQuery] Guid? batchId,
         [FromQuery] Guid? classId = null,
-        [FromQuery] Guid? branchId = null)
+        [FromQuery] Guid? branchId = null,
+        [FromQuery] Guid? studentId = null)
     {
         var query = _dbContext.Students.AsNoTracking()
             .Include(s => s.Batch)
             .Include(s => s.Class)
             .Include(s => s.Section)
             .AsQueryable();
+
+        if (studentId.HasValue && studentId.Value != Guid.Empty)
+        {
+            query = query.Where(s => s.Id == studentId.Value &&
+                                     s.TenantId == _currentUser.TenantId &&
+                                     (_currentUser.BranchId == null ||
+                                      s.BranchId == null ||
+                                      s.BranchId == _currentUser.BranchId));
+        }
 
         if (branchId.HasValue && branchId.Value != Guid.Empty)
         {
@@ -445,10 +455,10 @@ public class StudentsController : ControllerBase
             s.BloodGroup,
             s.IsHostelStudent,
             s.HostelBedId,
-            null,
-            null,
-            null,
-            null,
+            s.HostelBed != null && s.HostelBed.Room != null && s.HostelBed.Room.Hostel != null ? s.HostelBed.Room.Hostel.Name : null,
+            s.HostelBed != null && s.HostelBed.Room != null ? s.HostelBed.Room.RoomNumber : null,
+            s.HostelBed != null ? s.HostelBed.BedCode : null,
+            s.HostelBed != null && s.HostelBed.Room != null ? (Guid?)s.HostelBed.Room.HostelId : null,
             s.LeavingDate,
             s.LeavingReason,
             s.TCNumber,

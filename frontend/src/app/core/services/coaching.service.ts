@@ -59,6 +59,12 @@ export class CoachingService {
     return this.http.get<any[]>(`${this.BASE_URL}/students`, { params });
   }
 
+  getStudentAdmissionRecord(studentId: string, branchId?: string): Observable<any[]> {
+    const params: any = { studentId };
+    if (branchId) params.branchId = branchId;
+    return this.http.get<any[]>(`${this.BASE_URL}/students`, { params });
+  }
+
   getStudentsPaged(
     pageNumber: number = 1,
     pageSize: number = 10,

@@ -714,6 +714,8 @@ using (var scope = app.Services.CreateScope())
 
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('FeeInvoiceItems') AND name = 'Description')
                         ALTER TABLE FeeInvoiceItems ADD Description NVARCHAR(300) NULL;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('FeeInvoiceItems') AND name = 'TargetMonthKey')
+                        ALTER TABLE FeeInvoiceItems ADD TargetMonthKey NVARCHAR(7) NULL;
 
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Users') AND name = 'ActiveSessionId')
                         ALTER TABLE Users ADD ActiveSessionId NVARCHAR(100) NULL;

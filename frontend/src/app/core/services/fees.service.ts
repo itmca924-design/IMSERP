@@ -11,6 +11,7 @@ export interface FeeInvoiceItem {
   amount: number;
   paidAmount: number;
   description?: string;
+  targetMonthKey?: string | null;
 }
 
 export interface FeeHead {
@@ -677,7 +678,7 @@ export class FeesService {
     return this.http.post<any>(`${this.apiUrl}/structures`, payload);
   }
 
-  addInvoiceItem(invoiceId: string, payload: { feeHeadId?: string; headName: string; amount: number }): Observable<any> {
+  addInvoiceItem(invoiceId: string, payload: { feeHeadId?: string; headName: string; amount: number; targetMonthKey?: string }): Observable<any> {
     return this.http.post<any>(`${this.apiUrl}/invoices/${invoiceId}/items`, payload);
   }
 
@@ -685,7 +686,7 @@ export class FeesService {
     return this.http.delete<any>(`${this.apiUrl}/invoices/${invoiceId}/items/${itemId}`);
   }
 
-  updateInvoiceItems(invoiceId: string, items: { feeHeadId?: string; headName: string; amount: number }[]): Observable<any> {
+  updateInvoiceItems(invoiceId: string, items: { feeHeadId?: string; headName: string; amount: number; targetMonthKey?: string }[]): Observable<any> {
     return this.http.put<any>(`${this.apiUrl}/invoices/${invoiceId}/items`, { items });
   }
 

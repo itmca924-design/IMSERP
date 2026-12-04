@@ -96,13 +96,15 @@ export interface QuickAddStopDialogData {
         <div class="dialog-actions">
           <button mat-stroked-button type="button" (click)="dialogRef.close()" [disabled]="saving">Cancel</button>
           <button mat-flat-button color="primary" type="submit" [disabled]="saving || form.invalid">
-            @if (saving) {
-              <mat-spinner diameter="18" style="display:inline-block;margin-right:6px;vertical-align:middle;"></mat-spinner>
-              <span>Saving...</span>
-            } @else {
-              <mat-icon>check_circle</mat-icon>
-              <span>Add &amp; Select Stop</span>
-            }
+            <span class="button-content">
+              @if (saving) {
+                <mat-spinner diameter="18"></mat-spinner>
+                <span>Saving...</span>
+              } @else {
+                <mat-icon>check_circle</mat-icon>
+                <span>Add &amp; Select Stop</span>
+              }
+            </span>
           </button>
         </div>
       </form>
@@ -178,6 +180,11 @@ export interface QuickAddStopDialogData {
       padding: 12px 18px;
       border-top: 1px solid #e2e8f0;
       background: #f8fafc;
+    }
+    .button-content {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
     }
     @media (max-width: 600px) {
       .form-grid {

@@ -9,6 +9,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { MatExpansionModule } from '@angular/material/expansion';
 import { FeesService, FeeInvoicePagedItem, FeeHead } from '../../core/services/fees.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
@@ -38,7 +39,7 @@ interface InvoiceMonthSlot {
 interface MonthlyBreakdownRow {
   monthLabel: string;
   monthKey: string;
-  heads: Array<{ name: string; amount: number }>;
+  heads: Array<{ name: string; amount: number; itemIndex: number; paidAmount: number }>;
   monthTotal: number;
 }
 
@@ -56,7 +57,8 @@ interface MonthlyBreakdownRow {
     MatButtonModule,
     MatIconModule,
     MatTooltipModule,
-    MatProgressSpinnerModule
+    MatProgressSpinnerModule,
+    MatExpansionModule
   ],
   template: `
     <div class="edit-dialog-wrapper">
@@ -287,7 +289,7 @@ interface MonthlyBreakdownRow {
       }
 
       <!-- Month-by-Month Breakdown (Quarterly / Half-Yearly / Yearly) -->
-      @if (invoiceMonthsCount > 1 && items.length > 0) {
+      @if (invoiceMonthsCount > 1) {
         <div class="month-breakdown-card">
           <div class="mb-header" (click)="showMonthBreakdown = !showMonthBreakdown">
             <div class="mb-title-wrap">
@@ -303,51 +305,69 @@ interface MonthlyBreakdownRow {
           </div>
 
           @if (showMonthBreakdown) {
-            <div class="table-responsive">
-              <table class="mb-table">
-                <thead>
-                  <tr>
-                    <th style="width: 110px;">Month</th>
-                    <th>Fee Heads Included</th>
-                    <th class="text-right" style="width: 115px;">Month Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  @for (row of monthlyBreakdownRows; track row.monthKey) {
-                    <tr>
-                      <td class="mb-month-cell"><strong>{{ row.monthLabel }}</strong></td>
-                      <td>
-                        <div class="mb-chips-wrap">
-                          @for (h of row.heads; track h.name) {
-                            <span class="mb-head-chip">
-                              {{ h.name }}: <strong>₹{{ h.amount | number:'1.0-2' }}</strong>
-                            </span>
-                          }
-                          @if (row.heads.length === 0) {
-                            <span class="mb-empty-txt">No heads</span>
-                          }
+            <mat-accordion class="invoice-month-accordion" multi>
+              @for (row of monthlyBreakdownRows; track row.monthKey; let first = $first) {
+                <mat-expansion-panel [expanded]="first">
+                  <mat-expansion-panel-header>
+                    <mat-panel-title>
+                      <mat-icon class="invoice-month-icon">event</mat-icon>
+                      <strong>{{ row.monthLabel }}</strong>
+                    </mat-panel-title>
+                    <mat-panel-description>
+                      {{ row.heads.length }} fee heads
+                      <strong>₹{{ row.monthTotal | number:'1.2-2' }}</strong>
+                    </mat-panel-description>
+                  </mat-expansion-panel-header>
+
+                  @if (row.heads.length > 0) {
+                    <div class="invoice-month-heads">
+                      @for (head of row.heads; track head.itemIndex) {
+                        <div class="invoice-month-head">
+                          <div class="invoice-month-head-name">{{ head.name }}</div>
+                          <strong class="invoice-month-head-amount">₹{{ head.amount | number:'1.2-2' }}</strong>
+                          <button
+                            type="button"
+                            mat-icon-button
+                            class="invoice-month-remove"
+                            [disabled]="head.paidAmount > 0 || saving"
+                            [matTooltip]="head.paidAmount > 0 ? 'Cannot remove an item with recorded payment' : 'Remove this fee head from ' + row.monthLabel"
+                            [attr.aria-label]="'Remove ' + head.name + ' from ' + row.monthLabel"
+                            (click)="removeItemFromMonth(row.monthKey, head.itemIndex)">
+                            <mat-icon>delete_outline</mat-icon>
+                          </button>
                         </div>
-                      </td>
-                      <td class="text-right mb-total-cell">
-                        <strong>₹{{ row.monthTotal | number:'1.2-2' }}</strong>
-                      </td>
-                    </tr>
+                      }
+                    </div>
+                  } @else {
+                    <div class="invoice-month-empty">
+                      <mat-icon>info</mat-icon>
+                      <span>No fee heads are scheduled for this month.</span>
+                    </div>
                   }
-                </tbody>
-                <tfoot>
-                  <tr>
-                    <td colspan="2" class="text-right mb-grand-lbl">Grand Total ({{ invoiceMonthsCount }} Months):</td>
-                    <td class="text-right mb-grand-val">₹{{ monthlyBreakdownTotal | number:'1.2-2' }}</td>
-                  </tr>
-                </tfoot>
-              </table>
+
+                  <button
+                    type="button"
+                    mat-stroked-button
+                    color="primary"
+                    class="invoice-month-add"
+                    [disabled]="saving"
+                    (click)="prepareAddForMonth(row.monthKey)">
+                    <mat-icon>add</mat-icon>
+                    <span>Add fee head to {{ row.monthLabel }}</span>
+                  </button>
+                </mat-expansion-panel>
+              }
+            </mat-accordion>
+            <div class="mb-grand-total">
+              <span>Grand Total ({{ invoiceMonthsCount }} Months)</span>
+              <strong>₹{{ monthlyBreakdownTotal | number:'1.2-2' }}</strong>
             </div>
           }
         </div>
       }
     
       <!-- Add New Fee Head Form -->
-      <div class="add-head-section">
+      <div class="add-head-section" #addHeadSection>
         <div class="section-title-row">
           <div class="title-with-icon">
             <mat-icon class="section-icon add-icon">add_circle</mat-icon>
@@ -1359,88 +1379,111 @@ interface MonthlyBreakdownRow {
         }
       }
 
-      .table-responsive {
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
+      .invoice-month-accordion {
+        display: block;
+        padding: 8px;
+
+        ::ng-deep .mat-expansion-panel {
+          margin-bottom: 8px;
+          border: 1px solid #bfdbfe;
+          border-radius: 8px;
+          box-shadow: none;
+        }
+
+        ::ng-deep .mat-expansion-panel-header {
+          min-height: 52px;
+          background: #eff6ff;
+        }
+
+        ::ng-deep .mat-expansion-panel-header.mat-expanded {
+          border-bottom: 1px solid #dbeafe;
+        }
+
+        mat-panel-title {
+          align-items: center;
+          gap: 8px;
+          color: #1e3a8a;
+        }
+
+        mat-panel-description {
+          justify-content: flex-end;
+          gap: 12px;
+          color: #475569;
+
+          strong {
+            min-width: 88px;
+            color: #059669;
+            text-align: right;
+            white-space: nowrap;
+          }
+        }
       }
 
-      .mb-table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 0.82rem;
+      .invoice-month-icon {
+        color: #2563eb;
+      }
+
+      .invoice-month-heads {
+        display: grid;
+        gap: 8px;
+        padding: 4px 0 12px;
+      }
+
+      .invoice-month-head {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto auto;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 10px;
+        border: 1px solid #e2e8f0;
+        border-radius: 7px;
         background: #ffffff;
+      }
 
-        th {
-          padding: 7px 12px;
-          text-align: left;
-          font-size: 0.72rem;
-          text-transform: uppercase;
-          letter-spacing: 0.4px;
-          color: #475569;
-          background: #f1f5f9;
-          border-bottom: 1px solid #e2e8f0;
-          white-space: nowrap;
-        }
+      .invoice-month-head-name {
+        min-width: 0;
+        color: #334155;
+        overflow-wrap: anywhere;
+      }
 
-        td {
-          padding: 8px 12px;
-          border-bottom: 1px solid #f1f5f9;
-          vertical-align: middle;
-        }
+      .invoice-month-head-amount {
+        color: #059669;
+        white-space: nowrap;
+      }
 
-        .mb-month-cell {
-          white-space: nowrap;
-          color: #0f172a;
-        }
+      .invoice-month-remove {
+        color: #dc2626;
+      }
 
-        .mb-chips-wrap {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 5px;
+      .invoice-month-empty {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 0 14px;
+        color: #64748b;
+        font-size: 0.82rem;
+      }
 
-          .mb-head-chip {
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
-            padding: 2px 8px;
-            border-radius: 6px;
-            background: #f1f5f9;
-            border: 1px solid #e2e8f0;
-            color: #334155;
-            font-size: 0.75rem;
-            white-space: nowrap;
+      .invoice-month-empty mat-icon {
+        color: #2563eb;
+      }
 
-            strong { color: #0f172a; }
-          }
+      .invoice-month-add {
+        margin: 0 0 4px;
+      }
 
-          .mb-empty-txt {
-            color: #94a3b8;
-            font-style: italic;
-            font-size: 0.75rem;
-          }
-        }
+      .mb-grand-total {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 14px;
+        border-top: 1px solid #dbeafe;
+        color: #334155;
+        font-weight: 700;
 
-        .mb-total-cell {
-          white-space: nowrap;
+        strong {
           color: #059669;
-        }
-
-        tfoot td {
-          background: #f8fafc;
-          border-top: 1.5px solid #cbd5e1;
-          border-bottom: none;
-          padding: 8px 12px;
-        }
-
-        .mb-grand-lbl {
-          font-weight: 700;
-          color: #334155;
-        }
-
-        .mb-grand-val {
-          font-weight: 800;
-          color: #059669;
-          font-size: 0.9rem;
           white-space: nowrap;
         }
       }
@@ -1670,6 +1713,7 @@ interface MonthlyBreakdownRow {
 export class EditInvoiceDialogComponent implements OnInit {
   @ViewChild('feeHeadSearchInput') feeHeadSearchInput?: ElementRef<HTMLInputElement>;
   @ViewChild('feeHeadSelect') feeHeadSelect?: MatSelect;
+  @ViewChild('addHeadSection') addHeadSection?: ElementRef<HTMLElement>;
 
   items: EditableInvoiceItem[] = [];
   availableFeeHeads: FeeHead[] = [];
@@ -1850,15 +1894,26 @@ export class EditInvoiceDialogComponent implements OnInit {
     }
 
     const slots = this.invoiceMonthsList;
-    for (const it of this.items) {
+    const addHeadToMonth = (slot: InvoiceMonthSlot, item: EditableInvoiceItem, itemIndex: number, amount: number): void => {
+      const row = rowMap.get(slot.key);
+      if (!row) return;
+      row.heads.push({
+        name: item.headName,
+        amount,
+        itemIndex,
+        paidAmount: item.paidAmount
+      });
+      row.monthTotal = Math.round((row.monthTotal + amount) * 100) / 100;
+    };
+
+    for (const [itemIndex, it] of this.items.entries()) {
       const amount = Number(it.amount) || 0;
       if (amount <= 0) continue;
 
       // 1. Explicit user-selected month on this item
-      if (it.targetMonthKey && rowMap.has(it.targetMonthKey)) {
-        const row = rowMap.get(it.targetMonthKey)!;
-        row.heads.push({ name: it.headName, amount });
-        row.monthTotal += amount;
+      if (it.targetMonthKey) {
+        const slot = slots.find(month => month.key === it.targetMonthKey);
+        if (slot) addHeadToMonth(slot, it, itemIndex, amount);
         continue;
       }
 
@@ -1878,9 +1933,7 @@ export class EditInvoiceDialogComponent implements OnInit {
             ? Math.round((amount - distributed) * 100) / 100
             : basePerMonth;
           distributed += share;
-          const row = rowMap.get(slot.key)!;
-          row.heads.push({ name: it.headName, amount: share });
-          row.monthTotal = Math.round((row.monthTotal + share) * 100) / 100;
+          addHeadToMonth(slot, it, itemIndex, share);
         });
         continue;
       }
@@ -1899,17 +1952,13 @@ export class EditInvoiceDialogComponent implements OnInit {
             ? Math.round((amount - distributed) * 100) / 100
             : baseShare;
           distributed += share;
-          const row = rowMap.get(slot.key)!;
-          row.heads.push({ name: it.headName, amount: share });
-          row.monthTotal = Math.round((row.monthTotal + share) * 100) / 100;
+          addHeadToMonth(slot, it, itemIndex, share);
         });
         continue;
       }
 
       // 4. Fallback (OneTime / AdHoc / Unmapped) -> first month of the invoice window
-      const firstRow = rowMap.get(slots[0].key)!;
-      firstRow.heads.push({ name: it.headName, amount });
-      firstRow.monthTotal = Math.round((firstRow.monthTotal + amount) * 100) / 100;
+      addHeadToMonth(slots[0], it, itemIndex, amount);
     }
 
     return Array.from(rowMap.values());
@@ -1919,6 +1968,43 @@ export class EditInvoiceDialogComponent implements OnInit {
     return Math.round(
       this.monthlyBreakdownRows.reduce((sum, r) => sum + r.monthTotal, 0) * 100
     ) / 100;
+  }
+
+  prepareAddForMonth(monthKey: string): void {
+    this.showQuickCreateHead = false;
+    this.addForm.patchValue({
+      feeHeadId: '',
+      customName: '',
+      amount: 1000,
+      targetMonthKey: monthKey
+    });
+    this.addHeadSection?.nativeElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  removeItemFromMonth(monthKey: string, itemIndex: number): void {
+    const item = this.items[itemIndex];
+    if (!item || item.paidAmount > 0 || this.saving) return;
+
+    const allocations = this.monthlyBreakdownRows
+      .flatMap(row => row.heads
+        .filter(head => head.itemIndex === itemIndex)
+        .map(head => ({ monthKey: row.monthKey, amount: head.amount })));
+    if (!allocations.some(allocation => allocation.monthKey === monthKey)) return;
+
+    if (item.targetMonthKey) {
+      this.items.splice(itemIndex, 1);
+      return;
+    }
+
+    const remainingAllocations = allocations.filter(allocation => allocation.monthKey !== monthKey);
+    this.items.splice(itemIndex, 1, ...remainingAllocations.map(allocation => ({
+      ...item,
+      id: undefined,
+      amount: allocation.amount,
+      paidAmount: 0,
+      isNew: true,
+      targetMonthKey: allocation.monthKey
+    })));
   }
 
   constructor(
@@ -1961,7 +2047,8 @@ export class EditInvoiceDialogComponent implements OnInit {
         headName: it.headName,
         amount: it.amount,
         paidAmount: it.paidAmount || 0,
-        isNew: false
+        isNew: false,
+        targetMonthKey: it.targetMonthKey || undefined
       }));
     } else {
       // Fallback row if invoice had no child items
@@ -2091,7 +2178,8 @@ export class EditInvoiceDialogComponent implements OnInit {
       amount: currentAmount > 0 ? currentAmount : 1000,
       category: 'Miscellaneous',
       frequency: 'AdHoc',
-      applicableTo: defaultScope
+      applicableTo: defaultScope,
+      targetMonthKey: this.addForm.get('targetMonthKey')?.value || ''
     });
     this.showQuickCreateHead = true;
     this.feeHeadSelect?.close();
@@ -2138,7 +2226,8 @@ export class EditInvoiceDialogComponent implements OnInit {
         headName: existing.name,
         amount,
         paidAmount: 0,
-        isNew: true
+        isNew: true,
+        targetMonthKey: val.targetMonthKey || undefined
       });
       this.showQuickCreateHead = false;
       this.feeHeadSearchText = '';
@@ -2174,7 +2263,8 @@ export class EditInvoiceDialogComponent implements OnInit {
         this.addForm.reset({
           feeHeadId: '',
           customName: '',
-          amount: 1000
+          amount: 1000,
+          targetMonthKey: val.targetMonthKey || ''
         });
       },
       error: (err) => {
@@ -2208,13 +2298,14 @@ export class EditInvoiceDialogComponent implements OnInit {
 
     if (!headName || amount <= 0) return;
 
+    const targetMonthKey = val.targetMonthKey || '';
     this.items.push({
       feeHeadId: val.feeHeadId || undefined,
       headName: headName,
       amount: amount,
       paidAmount: 0,
       isNew: true,
-      targetMonthKey: val.targetMonthKey || undefined
+      targetMonthKey: targetMonthKey || undefined
     });
 
     // Reset add form
@@ -2222,7 +2313,7 @@ export class EditInvoiceDialogComponent implements OnInit {
       feeHeadId: '',
       customName: '',
       amount: 1000,
-      targetMonthKey: ''
+      targetMonthKey
     });
     this.feeHeadSearchText = '';
     this.filteredFeeHeads = [...this.availableFeeHeads];
@@ -2235,7 +2326,8 @@ export class EditInvoiceDialogComponent implements OnInit {
     const payload = this.items.map(it => ({
       feeHeadId: it.feeHeadId,
       headName: it.headName,
-      amount: Number(it.amount)
+      amount: Number(it.amount),
+      targetMonthKey: it.targetMonthKey
     }));
 
     this.feesService.updateInvoiceItems(this.data.invoice.id, payload).subscribe({

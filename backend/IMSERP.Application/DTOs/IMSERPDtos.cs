@@ -2170,7 +2170,8 @@ public record CancelInvoiceDto(
 public record AddFeeInvoiceItemDto(
     Guid? FeeHeadId,
     string HeadName,
-    decimal Amount
+    decimal Amount,
+    string? TargetMonthKey = null
 );
 
 public record UpdateInvoiceHeadsRequestDto(
@@ -3329,7 +3330,8 @@ public record FeeInvoiceItemDto(
     string HeadName,
     decimal Amount,
     decimal PaidAmount,
-    string? Description = null
+    string? Description = null,
+    string? TargetMonthKey = null
 );
 
 public record FeeHeadDto(

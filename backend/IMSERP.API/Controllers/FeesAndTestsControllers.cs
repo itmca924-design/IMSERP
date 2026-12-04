@@ -240,7 +240,7 @@ public class FeesController : ControllerBase
                 i.Status.ToString(),
                 i.CancellationReason,
                 i.CancelledAt,
-                i.Items.Select(it => new FeeInvoiceItemDto(it.Id, it.InvoiceId, it.FeeHeadId, it.HeadName, it.Amount, it.PaidAmount, it.Description)).ToList(),
+                i.Items.Select(it => new FeeInvoiceItemDto(it.Id, it.InvoiceId, it.FeeHeadId, it.HeadName, it.Amount, it.PaidAmount, it.Description, it.TargetMonthKey)).ToList(),
                 i.ClassName ?? (i.Student != null && i.Student.Class != null ? i.Student.Class.Name : null),
                 i.SectionName ?? (i.Student != null && i.Student.Section != null ? i.Student.Section.Name : null),
                 i.Student != null && i.Student.IsSchoolStudent,
@@ -528,7 +528,7 @@ public class FeesController : ControllerBase
             i.Status.ToString(),
             i.CancellationReason,
             i.CancelledAt,
-            i.Items.Select(it => new FeeInvoiceItemDto(it.Id, it.InvoiceId, it.FeeHeadId, it.HeadName, it.Amount, it.PaidAmount, it.Description)).ToList(),
+            i.Items.Select(it => new FeeInvoiceItemDto(it.Id, it.InvoiceId, it.FeeHeadId, it.HeadName, it.Amount, it.PaidAmount, it.Description, it.TargetMonthKey)).ToList(),
             i.AdvanceAdjustedAmount,
             i.AdvanceAdjustedFromReceipt
         )).ToList();
@@ -1476,7 +1476,7 @@ public class FeesController : ControllerBase
                 i.TotalAmount,
                 i.PaidAmount,
                 i.TotalAmount - i.PaidAmount,
-                i.Items.Select(it => new FeeInvoiceItemDto(it.Id, it.InvoiceId, it.FeeHeadId, it.HeadName, it.Amount, it.PaidAmount, it.Description)).ToList(),
+                i.Items.Select(it => new FeeInvoiceItemDto(it.Id, it.InvoiceId, it.FeeHeadId, it.HeadName, it.Amount, it.PaidAmount, it.Description, it.TargetMonthKey)).ToList(),
                 i.AdvanceAdjustedAmount,
                 i.AdvanceAdjustedFromReceipt
             )).ToList();
@@ -2745,7 +2745,7 @@ public class FeesController : ControllerBase
             i.TotalAmount,
             i.PaidAmount,
             i.TotalAmount - i.PaidAmount,
-            i.Items.Select(it => new FeeInvoiceItemDto(it.Id, it.InvoiceId, it.FeeHeadId, it.HeadName, it.Amount, it.PaidAmount, it.Description)).ToList(),
+            i.Items.Select(it => new FeeInvoiceItemDto(it.Id, it.InvoiceId, it.FeeHeadId, it.HeadName, it.Amount, it.PaidAmount, it.Description, it.TargetMonthKey)).ToList(),
             i.AdvanceAdjustedAmount,
             i.AdvanceAdjustedFromReceipt
         )).ToList();
@@ -5814,6 +5814,7 @@ public class FeesController : ControllerBase
             FeeHeadId = dto.FeeHeadId,
             HeadName = dto.HeadName.Trim(),
             Amount = dto.Amount,
+            TargetMonthKey = dto.TargetMonthKey,
             PaidAmount = 0
         };
 
@@ -5924,6 +5925,7 @@ public class FeesController : ControllerBase
                     FeeHeadId = itemDto.FeeHeadId,
                     HeadName = itemDto.HeadName.Trim(),
                     Amount = itemDto.Amount,
+                    TargetMonthKey = itemDto.TargetMonthKey,
                     PaidAmount = 0
                 });
             }
@@ -6642,7 +6644,8 @@ public class FeesController : ControllerBase
                 allUnpaid.Count > 1 ? $"[{inv.Title}] {it.HeadName}" : it.HeadName,
                 it.Amount,
                 it.PaidAmount,
-                it.Description
+                it.Description,
+                it.TargetMonthKey
             )))
             .ToList();
 
@@ -7539,7 +7542,7 @@ public class FeesController : ControllerBase
                 i.Status.ToString(),
                 i.CancellationReason,
                 i.CancelledAt,
-                i.Items.Select(it => new FeeInvoiceItemDto(it.Id, it.InvoiceId, it.FeeHeadId, it.HeadName, it.Amount, it.PaidAmount, null)).ToList(),
+                i.Items.Select(it => new FeeInvoiceItemDto(it.Id, it.InvoiceId, it.FeeHeadId, it.HeadName, it.Amount, it.PaidAmount, null, it.TargetMonthKey)).ToList(),
                 i.CreatedByName
             )).ToList();
 

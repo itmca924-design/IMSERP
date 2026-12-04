@@ -14,6 +14,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatSortModule, Sort } from '@angular/material/sort';
+import { MatExpansionModule } from '@angular/material/expansion';
 import { FeesService, FeeHead, ClassFeeStructureItem, SaveClassFeeStructureBatch } from '../../core/services/fees.service';
 import { BatchesService, BatchDto } from '../../core/services/batches.service';
 import { SchoolService, SchoolClassDto } from '../../core/services/school.service';
@@ -42,7 +43,8 @@ import { ClassFeeMatrixReportDialogComponent } from './class-fee-matrix-report-d
     MatTooltipModule,
     MatCheckboxModule,
     MatPaginatorModule,
-    MatSortModule
+    MatSortModule,
+    MatExpansionModule
   ],
   template: `
     <div class="dialog-container">
@@ -621,9 +623,29 @@ import { ClassFeeMatrixReportDialogComponent } from './class-fee-matrix-report-d
                   </button>
                 </div>
 
-                <div class="mobile-table-hint">
-                  <mat-icon>swipe</mat-icon>
-                  <span>Swipe sideways to edit amounts &amp; months &bull; तालिका दाएं-बाएं स्क्रॉल करें</span>
+                @if (matrixViewMode === 'table') {
+                  <div class="mobile-table-hint">
+                    <mat-icon>swipe</mat-icon>
+                    <span>Swipe sideways to edit amounts &amp; months &bull; तालिका दाएं-बाएं स्क्रॉल करें</span>
+                  </div>
+                }
+
+                <div class="matrix-view-switch" role="group" aria-label="Fee structure view">
+                  <span class="matrix-view-label">View fee heads by:</span>
+                  <button type="button"
+                    [class.active]="matrixViewMode === 'months'"
+                    [attr.aria-pressed]="matrixViewMode === 'months'"
+                    (click)="matrixViewMode = 'months'">
+                    <mat-icon>calendar_month</mat-icon>
+                    <span>Academic Month</span>
+                  </button>
+                  <button type="button"
+                    [class.active]="matrixViewMode === 'table'"
+                    [attr.aria-pressed]="matrixViewMode === 'table'"
+                    (click)="matrixViewMode = 'table'">
+                    <mat-icon>view_list</mat-icon>
+                    <span>All Fee Heads</span>
+                  </button>
                 </div>
 
                 <!-- Strict Single Loader Rule -->
@@ -634,7 +656,7 @@ import { ClassFeeMatrixReportDialogComponent } from './class-fee-matrix-report-d
                   </div>
                 }
 
-                @if (!loadingMatrix) {
+                @if (!loadingMatrix && matrixViewMode === 'table') {
                   <div class="matrix-table-wrapper">
                     <table class="styled-table matrix-table">
                       <thead>
@@ -736,6 +758,88 @@ import { ClassFeeMatrixReportDialogComponent } from './class-fee-matrix-report-d
                     </mat-paginator>
                   }
                 }
+
+                @if (!loadingMatrix && matrixViewMode === 'months') {
+                  <mat-accordion class="month-breakdown-accordion">
+                    @for (month of academicMonths; track month.value) {
+                      <mat-expansion-panel>
+                        <mat-expansion-panel-header>
+                          <mat-panel-title>
+                            <mat-icon class="month-panel-icon">{{ month.value === null ? 'autorenew' : 'event' }}</mat-icon>
+                            <span>{{ month.label }}</span>
+                          </mat-panel-title>
+                          <mat-panel-description>
+                            {{ getMonthActiveCount(month.value) }} active
+                            @if (getMonthRows(month.value).length !== getMonthActiveCount(month.value)) {
+                              <span> · {{ getMonthRows(month.value).length - getMonthActiveCount(month.value) }} inactive</span>
+                            }
+                            <strong>
+                              ₹{{ getMonthTotal(month.value) | number:'1.2-2' }}
+                              <span>{{ month.value === null ? 'per month' : 'this month' }}</span>
+                            </strong>
+                          </mat-panel-description>
+                        </mat-expansion-panel-header>
+
+                        @if (getMonthRows(month.value).length === 0) {
+                          <div class="month-empty-state">
+                            <mat-icon>info</mat-icon>
+                            <span>No fee heads assigned to this month. Assign one from “All Fee Heads”.</span>
+                          </div>
+                        } @else {
+                          <div class="month-fee-list">
+                            @for (row of getMonthRows(month.value); track row.feeHeadId) {
+                              <div class="month-fee-row" [class.row-disabled]="!row.isActive">
+                                <div class="month-fee-info">
+                                  <strong>{{ row.feeHeadName }}</strong>
+                                  <span class="code-sub">{{ row.feeHeadCode }} · {{ row.category }} · {{ row.frequency }}</span>
+                                  @if (!row.isActive) {
+                                    <span class="month-inactive-label">Not included in this fee structure</span>
+                                  }
+                                </div>
+                                <mat-form-field appearance="outline" class="month-fee-amount" subscriptSizing="dynamic">
+                                  <mat-label>Amount</mat-label>
+                                  <span matPrefix class="rupee-prefix">₹&nbsp;</span>
+                                  <input matInput
+                                    type="number"
+                                    min="0"
+                                    [ngModel]="row.isActive ? row.amount : 0"
+                                    (ngModelChange)="row.amount = $event; onAmountChange(row)"
+                                    [disabled]="!row.isActive" />
+                                </mat-form-field>
+                                <mat-form-field appearance="outline" class="month-fee-applicable" subscriptSizing="dynamic">
+                                  <mat-label>Applicable month</mat-label>
+                                  <mat-select [(ngModel)]="row.applicableMonth" [disabled]="!row.isActive || row.frequency === 'Monthly'">
+                                    @for (m of academicMonths; track m.value) {
+                                      <mat-option [value]="m.value">{{ m.label }}</mat-option>
+                                    }
+                                  </mat-select>
+                                </mat-form-field>
+                                @if (row.isActive) {
+                                  <button type="button"
+                                    class="month-fee-action remove"
+                                    (click)="removeMatrixRow(row)"
+                                    [attr.aria-label]="'Remove ' + row.feeHeadName + ' from this fee structure'">
+                                    <mat-icon>remove_circle_outline</mat-icon>
+                                    <span>Remove</span>
+                                  </button>
+                                } @else {
+                                  <button type="button"
+                                    class="month-fee-action add"
+                                    (click)="setMatrixRowActive(row, true)"
+                                    [attr.aria-label]="'Add ' + row.feeHeadName + ' back to this fee structure'">
+                                    <mat-icon>add_circle_outline</mat-icon>
+                                    <span>Add back</span>
+                                  </button>
+                                }
+                              </div>
+                            }
+                          </div>
+                        }
+                      </mat-expansion-panel>
+                    }
+                  </mat-accordion>
+                }
+
                 <div class="matrix-save-bar">
                   <span class="save-hint">💡 Changes will apply to generated invoices for this {{ targetType === 'class' ? 'School Class' : 'Coaching Batch' }}.</span>
                   <button color="primary" class="save-matrix-btn app-button-save" (click)="onSaveMatrix()" [disabled]="savingMatrix" matButton="filled">
@@ -1935,6 +2039,180 @@ import { ClassFeeMatrixReportDialogComponent } from './class-fee-matrix-report-d
       width: 200px;
       margin-bottom: 0;
     }
+    .matrix-view-switch {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 0 0 12px;
+      color: #475569;
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+    .matrix-view-switch button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 36px;
+      padding: 6px 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #ffffff;
+      color: #475569;
+      cursor: pointer;
+      font: inherit;
+    }
+    .matrix-view-switch button.active {
+      border-color: #93c5fd;
+      background: #eff6ff;
+      color: #1d4ed8;
+    }
+    .matrix-view-switch button mat-icon {
+      width: 18px;
+      height: 18px;
+      font-size: 18px;
+    }
+    .month-breakdown-accordion {
+      display: block;
+      margin-bottom: 12px;
+    }
+    .month-panel-icon {
+      margin-right: 8px;
+      color: #2563eb;
+    }
+    .month-breakdown-accordion mat-panel-description {
+      justify-content: flex-end;
+      gap: 8px;
+      color: #475569;
+    }
+    .month-breakdown-accordion mat-panel-description strong {
+      min-width: 88px;
+      color: #0f172a;
+      text-align: right;
+    }
+    .month-breakdown-accordion mat-panel-description strong span {
+      display: block;
+      color: #64748b;
+      font-size: 0.68rem;
+      font-weight: 500;
+    }
+    .month-fee-list {
+      display: grid;
+      gap: 10px;
+      padding: 4px 0;
+    }
+    .month-fee-row {
+      display: grid;
+      grid-template-columns: minmax(150px, 1.4fr) minmax(125px, 0.8fr) minmax(175px, 1fr) auto;
+      align-items: center;
+      gap: 12px;
+      padding: 12px;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      background: #ffffff;
+    }
+    .month-fee-info {
+      display: flex;
+      min-width: 0;
+      flex-direction: column;
+      gap: 3px;
+      overflow-wrap: anywhere;
+    }
+    .month-fee-info strong {
+      color: #0f172a;
+    }
+    .month-fee-amount,
+    .month-fee-applicable {
+      width: 100%;
+      margin-bottom: 0;
+    }
+    .month-fee-action {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      min-height: 38px;
+      padding: 6px 10px;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      background: transparent;
+      cursor: pointer;
+      font: inherit;
+      font-size: 0.8rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .month-fee-action.remove {
+      color: #b91c1c;
+    }
+    .month-fee-action.remove:hover {
+      background: #fef2f2;
+      border-color: #fecaca;
+    }
+    .month-fee-action.add {
+      color: #15803d;
+    }
+    .month-fee-action.add:hover {
+      background: #f0fdf4;
+      border-color: #bbf7d0;
+    }
+    .month-fee-action mat-icon {
+      width: 18px;
+      height: 18px;
+      font-size: 18px;
+    }
+    .month-inactive-label {
+      color: #64748b;
+      font-size: 0.75rem;
+    }
+    .month-empty-state {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px;
+      color: #64748b;
+      font-size: 0.85rem;
+    }
+    .month-empty-state mat-icon {
+      color: #2563eb;
+    }
+    @media (max-width: 760px) {
+      .month-fee-row {
+        grid-template-columns: minmax(0, 1fr) minmax(120px, 0.8fr);
+      }
+      .month-fee-info {
+        grid-column: 1 / -1;
+      }
+      .month-fee-action {
+        justify-self: end;
+      }
+    }
+    @media (max-width: 480px) {
+      .matrix-view-switch {
+        align-items: stretch;
+      }
+      .matrix-view-label {
+        flex: 1 1 100%;
+      }
+      .matrix-view-switch button {
+        flex: 1 1 auto;
+        padding: 6px 8px;
+        font-size: 0.75rem;
+      }
+      .month-fee-row {
+        grid-template-columns: 1fr;
+      }
+      .month-fee-info {
+        grid-column: auto;
+      }
+      .month-fee-action {
+        justify-self: stretch;
+      }
+      .month-breakdown-accordion mat-panel-description {
+        display: none;
+      }
+    }
     ::ng-deep .inline-amt-field .mat-mdc-form-field-subscript-wrapper,
     ::ng-deep .inline-month-field .mat-mdc-form-field-subscript-wrapper,
     ::ng-deep .select-target-full .mat-mdc-form-field-subscript-wrapper,
@@ -2657,6 +2935,7 @@ export class FeeMasterDialogComponent implements OnInit {
   matrixPageSize = 10;
   matrixSortColumn: string = 'feeHeadName';
   matrixSortDirection: 'asc' | 'desc' = 'asc';
+  matrixViewMode: 'months' | 'table' = 'months';
 
   totalMonthlyAmount: number = 0;
   totalAnnualExtras: number = 0;
@@ -3182,6 +3461,41 @@ export class FeeMasterDialogComponent implements OnInit {
       row.isActive = true;
     }
     this.calculateTotals();
+  }
+
+  getMonthRows(month: number | null): (typeof this.matrixRows)[number][] {
+    return this.filteredMatrixRows.filter(row =>
+      row.frequency === 'Monthly'
+        ? month === null
+        : row.applicableMonth === month
+    );
+  }
+
+  getMonthActiveCount(month: number | null): number {
+    return this.getMonthRows(month).filter(row => row.isActive).length;
+  }
+
+  getMonthTotal(month: number | null): number {
+    return this.getMonthRows(month)
+      .filter(row => row.isActive)
+      .reduce((total, row) => total + (Number(row.amount) || 0), 0);
+  }
+
+  setMatrixRowActive(row: (typeof this.matrixRows)[number], isActive: boolean): void {
+    row.isActive = isActive;
+    this.onRowActiveChange(row);
+  }
+
+  removeMatrixRow(row: (typeof this.matrixRows)[number]): void {
+    this.confirmDialog.danger(
+      'Remove Fee Head',
+      `Remove '${row.feeHeadName}' from ${this.selectedTargetName}? This only deactivates it for this fee structure; the fee head remains in the master list.`,
+      'Remove'
+    ).subscribe((confirmed) => {
+      if (confirmed) {
+        this.setMatrixRowActive(row, false);
+      }
+    });
   }
 
   calculateTotals(): void {

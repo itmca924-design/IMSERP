@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, ViewChild, HostListener, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
+import { Component, OnInit, OnDestroy, ViewChild, HostListener, ChangeDetectionStrategy, ChangeDetectorRef, Inject, Optional } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Subscription } from 'rxjs';
 import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
@@ -19,7 +19,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatCheckboxModule } from '@angular/material/checkbox';
-import { MatDialog, MatDialogModule } from '@angular/material/dialog';
+import { MAT_DIALOG_DATA, MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatExpansionModule, MatExpansionPanel } from '@angular/material/expansion';
@@ -55,6 +55,10 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
 import { environment } from '../../../environments/environment';
 
 const API_BASE = environment.apiBaseUrl;
+
+export interface StudentAdmissionDialogData {
+  studentId: string;
+}
 
 export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
   isErrorState(control: FormControl | null, form: any | null): boolean {
@@ -94,7 +98,22 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
     SmartAddressComponent
   ],
   template: `
-    <div class="students-wrapper">
+    <div class="students-wrapper" [class.admission-dialog-mode]="isAdmissionDialogMode">
+      @if (isAdmissionDialogMode) {
+        <div class="admission-dialog-header">
+          <div class="admission-dialog-heading">
+            <div class="admission-dialog-icon"><mat-icon>manage_accounts</mat-icon></div>
+            <div>
+              <h2>Edit Student Admission Record</h2>
+              <p>Update the complete admission and enrollment form.</p>
+            </div>
+          </div>
+          <button mat-icon-button type="button" class="admission-dialog-close" (click)="closeAdmissionDialog()" [disabled]="saving" aria-label="Close">
+            <mat-icon>close</mat-icon>
+          </button>
+        </div>
+      }
+      @if (!isAdmissionDialogMode) {
       <div class="header-actions">
         <div>
           <h2>Student Directory &amp; Admissions</h2>
@@ -191,9 +210,16 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
           }
         </div>
       </div>
+      }
     
       <!-- Add/Edit Student Form Card -->
-      @if (showForm) {
+      @if (isAdmissionDialogMode && loading) {
+        <div class="admission-dialog-loading">
+          <mat-spinner diameter="32"></mat-spinner>
+          <span>Loading complete student admission record...</span>
+        </div>
+      }
+      @if (showForm && (!isAdmissionDialogMode || !loading)) {
         <mat-card class="form-card mat-elevation-z2">
           <mat-card-content>
             <div class="form-title-bar full-span">
@@ -1809,6 +1835,78 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
       max-width: 100%;
       min-width: 0;
       box-sizing: border-box;
+    }
+    .students-wrapper.admission-dialog-mode {
+      height: 100%;
+      max-height: 92vh;
+      min-height: 0;
+      gap: 0;
+      overflow: hidden;
+      background: #ffffff;
+    }
+    .admission-dialog-header {
+      display: flex;
+      flex: 0 0 auto;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 18px;
+      background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+      border-bottom: 1px solid #bfdbfe;
+    }
+    .admission-dialog-heading {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+      h2 {
+        margin: 0;
+        color: #1e3a8a;
+        font-size: 1.05rem;
+        font-weight: 700;
+      }
+      p {
+        margin: 3px 0 0;
+        color: #3b82f6;
+        font-size: 0.8rem;
+      }
+    }
+    .admission-dialog-icon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 40px;
+      height: 40px;
+      flex: 0 0 40px;
+      border-radius: 10px;
+      background: #2563eb;
+      color: #ffffff;
+      box-shadow: 0 4px 6px -1px rgba(37, 99, 235, 0.25);
+    }
+    .admission-dialog-close {
+      flex: 0 0 auto;
+      color: #64748b;
+      &:hover {
+        color: #1e293b;
+      }
+    }
+    .admission-dialog-loading {
+      display: flex;
+      flex: 1 1 auto;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      min-height: 220px;
+      color: #475569;
+    }
+    .admission-dialog-mode .form-card {
+      height: 0;
+      flex: 1 1 0;
+      min-height: 0;
+      margin: 0;
+      overflow-y: auto;
+      border-radius: 0;
+      box-shadow: none !important;
     }
     .header-actions {
       display: flex;
@@ -4546,6 +4644,10 @@ export class StudentsComponent implements OnInit, OnDestroy {
     return !!this.aiAdmissionService.getSavedGeminiKey();
   }
 
+  get isAdmissionDialogMode(): boolean {
+    return !!this.admissionDialogData?.studentId;
+  }
+
   constructor(
     private coachingService: CoachingService,
     private schoolService: SchoolService,
@@ -4561,7 +4663,9 @@ export class StudentsComponent implements OnInit, OnDestroy {
     private aiAdmissionService: AiAdmissionAssistantService,
     private customFieldsService: CustomFieldsService,
     private http: HttpClient,
-    private cdr: ChangeDetectorRef
+    private cdr: ChangeDetectorRef,
+    @Optional() @Inject(MAT_DIALOG_DATA) public admissionDialogData: StudentAdmissionDialogData | null,
+    @Optional() private admissionDialogRef: MatDialogRef<StudentsComponent, boolean> | null
   ) {
     const hasSchool = this.authService.hasSchoolModule();
     const hasCoaching = this.authService.hasCoachingModule();
@@ -4720,7 +4824,12 @@ export class StudentsComponent implements OnInit, OnDestroy {
       this.coachingService.getBatches().subscribe(b => this.batches = b || []);
     }
     if (this.authService.hasSchoolModule()) {
-      this.schoolService.getClasses(false).subscribe(c => this.schoolClasses = c || []);
+      this.schoolService.getClasses(false).subscribe(c => {
+        this.schoolClasses = c || [];
+        if (this.isEditMode && this.selectedStudent?.classId) {
+          this.formSections = this.schoolClasses.find(cls => cls.id === this.selectedStudent.classId)?.sections || [];
+        }
+      });
     }
     if (this.authService.hasHostelModule()) {
       this.hostelService.getHostels().subscribe(h => this.hostelsList = h || []);
@@ -4736,7 +4845,14 @@ export class StudentsComponent implements OnInit, OnDestroy {
       this.selectedStreamFilter = 'school';
     }
 
-    this.loadStudents();
+    const admissionStudentId = this.admissionDialogData?.studentId;
+    if (admissionStudentId) {
+      this.showForm = true;
+      this.isEditMode = true;
+      this.loadStudentAdmissionRecord(admissionStudentId);
+    } else {
+      this.loadStudents();
+    }
     this.setupBatchIdWatcher();
   }
 
@@ -4767,6 +4883,9 @@ export class StudentsComponent implements OnInit, OnDestroy {
       next: (defs) => {
         this.customFieldDefinitions = defs || [];
         this.rebuildCustomFieldsForm(this.customFieldsForm?.value || {});
+        if (this.isEditMode && this.selectedStudent?.customFieldsJson) {
+          this.patchCustomFieldsFromJson(this.selectedStudent.customFieldsJson);
+        }
         this.cdr.markForCheck();
       },
       error: () => {
@@ -5994,6 +6113,44 @@ export class StudentsComponent implements OnInit, OnDestroy {
     });
   }
 
+  private loadStudentAdmissionRecord(studentId: string): void {
+    this.loading = true;
+    this.coachingService.getStudentAdmissionRecord(
+      studentId,
+      this.authService.selectedBranchId() || undefined
+    ).subscribe({
+      next: (students) => {
+        const student = (students || []).find(item =>
+          String(item.id || '').toLowerCase() === studentId.toLowerCase()
+        );
+        this.loading = false;
+
+        if (!student) {
+          this.confirmDialog.alert(
+            'Student Record Not Found',
+            'The selected student admission record is not available in the active branch.',
+            'danger'
+          ).subscribe(() => this.admissionDialogRef?.close(false));
+          return;
+        }
+
+        this.editStudent(student);
+      },
+      error: (error) => {
+        this.loading = false;
+        const message = error?.error?.message || error?.message || 'Unable to load the student admission record.';
+        this.confirmDialog.alert('Unable to Load Student', message, 'danger')
+          .subscribe(() => this.admissionDialogRef?.close(false));
+      }
+    });
+  }
+
+  closeAdmissionDialog(): void {
+    if (!this.saving) {
+      this.admissionDialogRef?.close(false);
+    }
+  }
+
   // ── Student Leaving / TC Workflow ─────────────────────────
 
   openStudentLeavingModal(student: any, isViewOnly: boolean = false): void {
@@ -6215,6 +6372,11 @@ export class StudentsComponent implements OnInit, OnDestroy {
   // ── Add / Edit Form Actions ──────────────────────────────
 
   toggleForm(): void {
+    if (this.isAdmissionDialogMode) {
+      this.closeAdmissionDialog();
+      return;
+    }
+
     this.showForm = !this.showForm;
     const hasSchool = this.authService.hasSchoolModule();
     const hasCoaching = this.authService.hasCoachingModule();
@@ -6937,6 +7099,12 @@ export class StudentsComponent implements OnInit, OnDestroy {
     if (this.isEditMode && this.selectedStudent) {
       this.coachingService.updateStudent(this.selectedStudent.id, payload).subscribe({
         next: () => {
+          if (this.isAdmissionDialogMode) {
+            this.saving = false;
+            this.admissionDialogRef?.close(true);
+            return;
+          }
+
           this.saving = false;
           this.showForm = false;
           this.isEditMode = false;

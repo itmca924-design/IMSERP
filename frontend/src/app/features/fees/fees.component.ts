@@ -40,6 +40,7 @@ import { FeeInvoiceBreakdownDialogComponent, BreakdownDialogResult } from './fee
 import { BulkFeePrintDialogComponent } from './bulk-fee-print-dialog.component';
 import { AdvancedFeeFilterDialogComponent, AdvancedFeeFilterResult } from './advanced-fee-filter-dialog.component';
 import { FeeReminderDispatchDialogComponent } from '../dashboard/dialogs/fee-reminder-dispatch-dialog.component';
+import { StudentsComponent } from '../students/students.component';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { QuickSettingsService } from '../../core/services/quick-settings.service';
 import { AiErpCopilotService } from '../../core/services/ai-erp-copilot.service';
@@ -773,6 +774,12 @@ export interface UpcomingBillingCycleInfo {
                           <span>Print Due Slip (बकाया पर्ची)</span>
                         </button>
                       }
+                      <button
+                        mat-menu-item
+                        (click)="openEditStudentDialog(inv)">
+                        <mat-icon class="menu-icon-blue">manage_accounts</mat-icon>
+                        <span>Edit Student Details</span>
+                      </button>
                       <!-- Combined Family Demand Bill (Siblings) -->
                       @if (inv.siblingsInfo && inv.siblingsInfo.length > 0 && inv.status !== 'Cancelled' && !isKitOrInventoryInvoice(inv)) {
                         <button
@@ -5076,6 +5083,25 @@ export class FeesComponent implements OnInit, OnDestroy {
       if (refreshed) {
         this.loadInvoices();
         this.loadPendingStudents();
+      }
+    });
+  }
+
+  openEditStudentDialog(inv: FeeInvoicePagedItem): void {
+    const dialogRef = this.dialog.open(StudentsComponent, {
+      width: '1200px',
+      maxWidth: '98vw',
+      height: '90vh',
+      minHeight: '90vh',
+      maxHeight: '95vh',
+      panelClass: 'student-admission-edit-dialog',
+      data: { studentId: inv.studentId }
+    });
+
+    dialogRef.afterClosed().subscribe((updated) => {
+      if (updated) {
+        this.loadInvoices();
+        this.confirmDialog.alert('Student Updated', 'Student details updated successfully.', 'success');
       }
     });
   }

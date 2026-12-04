@@ -405,6 +405,7 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
         modelBuilder.Entity<ClassFeeStructure>().HasQueryFilter(x =>
             (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
             (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<FeeInvoiceItem>().Property(x => x.TargetMonthKey).HasMaxLength(7);
         modelBuilder.Entity<FeeInvoiceItem>().HasQueryFilter(x =>
             (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)));
 
