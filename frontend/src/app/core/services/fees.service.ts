@@ -248,6 +248,8 @@ export interface StudentLedger {
   branchName?: string;
   reversedPayments?: StudentLedgerPaymentItem[];
   advanceBalance?: number;
+  className?: string | null;
+  sectionName?: string | null;
 }
 
 export interface PagedResult<T> {

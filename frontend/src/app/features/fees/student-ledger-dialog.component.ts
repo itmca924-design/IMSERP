@@ -79,11 +79,18 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
                 <mat-icon>person</mat-icon>
               </div>
               <div class="profile-info">
-                <h3 class="st-name">{{ ledger.studentName }}</h3>
+                <h3 class="st-name">
+                  <span>{{ ledger.studentName }}</span>
+                  @if (ledger.className) {
+                    <span class="st-class-badge">{{ ledger.className }}{{ ledger.sectionName ? ' (' + ledger.sectionName + ')' : '' }}</span>
+                  }
+                </h3>
                 <div class="st-meta-row">
                   <span class="st-roll">Roll: <strong>{{ ledger.rollNumber }}</strong></span>
-                  <span class="st-sep">|</span>
-                  <span class="st-batch">Batch: <strong>{{ ledger.batchName }}</strong></span>
+                  @if (showBatchMeta) {
+                    <span class="st-sep">|</span>
+                    <span class="st-batch">Batch: <strong>{{ ledger.batchName }}</strong></span>
+                  }
                   @if (effectiveBranchName) {
                     <span class="st-sep">|</span>
                     <span class="st-branch">🏛️ Branch: <strong>{{ effectiveBranchName }}</strong></span>
@@ -351,6 +358,9 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
                             @if (p.isAdvanceAdjustment) {
                               <span class="settled-waiver-label" style="margin-left: 6px;">FIFO ADVANCE ADJUSTED</span>
                             }
+                            @if (getPaymentInvoiceMonth(p.invoiceNumber); as invMonth) {
+                              <div class="receipt-month-sub">📅 {{ invMonth }}</div>
+                            }
                           </td>
                           <td class="nowrap-col date-col">{{ formatToIST(p.paymentDate) }}</td>
                           <td class="nowrap-col inv-ref-text">{{ p.invoiceNumber || '—' }}</td>
@@ -434,6 +444,9 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
                         <tr>
                           <td class="nowrap-col">
                             <span class="strikethrough-receipt">{{ rp.receiptNumber }}</span>
+                            @if (getPaymentInvoiceMonth(rp.invoiceNumber); as invMonth) {
+                              <div class="receipt-month-sub">📅 {{ invMonth }}</div>
+                            }
                           </td>
                           <td class="nowrap-col date-col">{{ formatToIST(rp.paymentDate) }}</td>
                           <td class="nowrap-col inv-ref-text">{{ rp.invoiceNumber || '—' }}</td>
@@ -634,7 +647,26 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
           display: flex;
           flex-direction: column;
           min-width: 0;
-          .st-name { margin: 0; font-size: 1.05rem; font-weight: 700; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .st-name {
+            margin: 0;
+            font-size: 1.05rem;
+            font-weight: 700;
+            color: #0f172a;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+          }
+          .st-class-badge {
+            font-size: 0.72rem;
+            font-weight: 700;
+            color: #1e40af;
+            background: #eff6ff;
+            border: 1px solid #bfdbfe;
+            padding: 2px 8px;
+            border-radius: 999px;
+            line-height: 1.3;
+          }
           .st-meta-row {
             display: flex;
             align-items: center;
@@ -993,6 +1025,13 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
       color: #0f172a;
       font-weight: 700;
       letter-spacing: 0.02em;
+    }
+    .receipt-month-sub {
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: #2563eb;
+      margin-top: 2px;
+      line-height: 1.2;
     }
     .date-col {
       color: #334155;
@@ -1499,6 +1538,10 @@ export class StudentLedgerDialogComponent implements OnInit {
     return 'Main Branch';
   }
 
+  get showBatchMeta(): boolean {
+    return this.authService.hasCoachingModule() && !!this.ledger?.batchName;
+  }
+
   constructor(
     private feesService: FeesService,
     private authService: AuthService,
@@ -1598,6 +1641,33 @@ export class StudentLedgerDialogComponent implements OnInit {
       case 3: return 'Cheque';
       default: return 'Online';
     }
+  }
+
+  getPaymentInvoiceMonth(invoiceNumber?: string): string {
+    if (!invoiceNumber) return '';
+    const inv = this.ledger?.invoices?.find(i => i.invoiceNumber === invoiceNumber);
+    if (inv) {
+      if (inv.title) {
+        const cleaned = inv.title.replace(/\s*Fee\s*\([^)]*\)/i, '').trim();
+        if (cleaned) return cleaned;
+      }
+      if (inv.dueDate) {
+        const dt = new Date(inv.dueDate);
+        if (!isNaN(dt.getTime())) {
+          return new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(dt);
+        }
+      }
+    }
+    const m = invoiceNumber.match(/INV-(\d{4})(\d{2})-/i);
+    if (m) {
+      const yr = Number(m[1]);
+      const mo = Number(m[2]);
+      if (yr >= 2000 && mo >= 1 && mo <= 12) {
+        const dt = new Date(Date.UTC(yr, mo - 1, 15));
+        return new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(dt);
+      }
+    }
+    return '';
   }
   isTuitionHead(headName?: string): boolean {
     return !!headName && /tuition/i.test(headName);

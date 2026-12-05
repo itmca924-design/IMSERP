@@ -738,8 +738,69 @@ public class AutomationService : IAutomationService
                  (cfs.BatchId.HasValue && batchIds.Contains(cfs.BatchId.Value))))
             .ToListAsync();
 
-        // Active hostel allocations
+        // ── Load Tenant Admission Cutoff & Academic Session Settings (100% Dynamic) ──
+        int cutoffDay = settings.AdmissionCutoffDay > 0 ? Math.Clamp(settings.AdmissionCutoffDay, 1, 28) : 20;
+        string rolloverPolicy = !string.IsNullOrWhiteSpace(settings.AdmissionRolloverPolicy) ? settings.AdmissionRolloverPolicy : "NextMonthFull";
+        int fyStartMonth = settings.FinancialYearStartMonth > 0 ? Math.Clamp(settings.FinancialYearStartMonth, 1, 12) : 4;
+        int sessionStartYear = (targetMonth >= fyStartMonth) ? targetYear : (targetYear - 1);
+        var sessionStartDate = new DateTime(sessionStartYear, fyStartMonth, 1);
+        var sessionEndDate = sessionStartDate.AddYears(1).AddDays(-1).Add(new TimeSpan(23, 59, 59));
+
         var studentIds = students.Select(s => s.Id).ToList();
+
+        // Pre-load all FeeHeadIds previously billed in the current academic session (prevents Annual double-billing)
+        var billedHeadsInSession = await _db.FeeInvoiceItems
+            .AsNoTracking()
+            .Where(it => studentIds.Contains(it.Invoice!.StudentId) &&
+                         it.Invoice!.Status != InvoiceStatus.Cancelled &&
+                         it.Invoice.InvoiceCategory != "Inventory" &&
+                         it.Invoice.DueDate >= sessionStartDate && it.Invoice.DueDate <= sessionEndDate &&
+                         it.FeeHeadId.HasValue)
+            .Select(it => new { it.Invoice!.StudentId, it.FeeHeadId!.Value })
+            .ToListAsync();
+
+        var billedHeadsLookup = billedHeadsInSession
+            .GroupBy(x => x.StudentId)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.Value).ToHashSet());
+
+        // Pre-load lifetime OneTime fee items previously billed (prevents OneTime repeat billing)
+        var lifetimeOneTimeBilled = await _db.FeeInvoiceItems
+            .AsNoTracking()
+            .Where(it => studentIds.Contains(it.Invoice!.StudentId) &&
+                         it.Invoice!.Status != InvoiceStatus.Cancelled &&
+                         it.Invoice.InvoiceCategory != "Inventory" &&
+                         it.FeeHeadId.HasValue &&
+                         (it.FeeHead!.Frequency == "OneTime" || it.FeeHead.Category == "OneTime"))
+            .Select(it => new
+            {
+                it.Invoice!.StudentId,
+                it.FeeHeadId!.Value,
+                IsCoaching = (it.Description != null && it.Description.StartsWith("Coaching:")) ||
+                             (it.FeeHead != null && it.FeeHead.ApplicableTo == "Coaching")
+            })
+            .ToListAsync();
+
+        var lifetimeSchoolOneTimeSet = lifetimeOneTimeBilled
+            .Where(x => !x.IsCoaching)
+            .GroupBy(x => x.StudentId)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.Value).ToHashSet());
+
+        var lifetimeCoachingOneTimeSet = lifetimeOneTimeBilled
+            .Where(x => x.IsCoaching)
+            .GroupBy(x => x.StudentId)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.Value).ToHashSet());
+
+        var studentsWithPriorInvoiceSet = (await _db.FeeInvoices
+            .AsNoTracking()
+            .Where(i => studentIds.Contains(i.StudentId) &&
+                        i.Status != InvoiceStatus.Cancelled &&
+                        i.InvoiceCategory != "Inventory" &&
+                        i.DueDate >= sessionStartDate && i.DueDate <= sessionEndDate)
+            .Select(i => i.StudentId)
+            .Distinct()
+            .ToListAsync()).ToHashSet();
+
+        // Active hostel allocations
         var activeAllocations = await _db.HostelAllocations
             .AsNoTracking()
             .Include(a => a.Bed)
@@ -786,6 +847,31 @@ public class AutomationService : IAutomationService
 
         foreach (var s in students)
         {
+            // Enforce dynamic Admission Cutoff & Past-Month Shield
+            var effectiveSchoolDate = s.JoiningDate;
+            var effectiveCoachingDate = s.CoachingJoiningDate ?? s.JoiningDate;
+            var effectiveEarliestDate = (s.IsSchoolStudent && s.IsCoachingStudent)
+                ? (effectiveSchoolDate < effectiveCoachingDate ? effectiveSchoolDate : effectiveCoachingDate)
+                : (s.IsCoachingStudent ? effectiveCoachingDate : effectiveSchoolDate);
+
+            if (effectiveEarliestDate > DateTime.MinValue)
+            {
+                if (effectiveEarliestDate.Date > periodEnd.Date)
+                {
+                    skippedCount++;
+                    continue;
+                }
+                if (effectiveEarliestDate.Day > cutoffDay && rolloverPolicy == "NextMonthFull")
+                {
+                    var effectiveBillingStart = new DateTime(effectiveEarliestDate.Year, effectiveEarliestDate.Month, 1).AddMonths(1);
+                    if (periodEnd.Date < effectiveBillingStart.Date)
+                    {
+                        skippedCount++;
+                        continue;
+                    }
+                }
+            }
+
             bool alreadyBilled = existingStudentInvoices.Any(e => e.StudentId == s.Id && (e.ClassId == null || e.ClassId == s.ClassId));
             if (alreadyBilled)
             {
@@ -794,6 +880,7 @@ public class AutomationService : IAutomationService
             }
 
             List<ClassFeeStructure> studentStructures;
+            bool isCoachingOnly = !s.IsSchoolStudent && s.IsCoachingStudent;
 
             if (s.IsSchoolStudent && !s.IsCoachingStudent)
             {
@@ -827,8 +914,52 @@ public class AutomationService : IAutomationService
                     .ToList();
             }
 
-            var applicableHeads = studentStructures
-                .Where(cfs => cfs.ApplicableMonth == null || cfs.ApplicableMonth == targetMonth)
+            var alreadyBilledHeadIds = billedHeadsLookup.GetValueOrDefault(s.Id) ?? new HashSet<Guid>();
+            var billedOneTimeIds = (isCoachingOnly
+                ? lifetimeCoachingOneTimeSet.GetValueOrDefault(s.Id)
+                : lifetimeSchoolOneTimeSet.GetValueOrDefault(s.Id)) ?? new HashSet<Guid>();
+            bool hasPriorInvoice = studentsWithPriorInvoiceSet.Contains(s.Id);
+            bool isAdmissionMonth = (effectiveEarliestDate.Date >= periodStart.Date && effectiveEarliestDate.Date <= periodEnd.Date);
+            bool isRolledOverMonth = (effectiveEarliestDate.Day > cutoffDay && rolloverPolicy == "NextMonthFull" &&
+                effectiveEarliestDate.Date.AddMonths(1) >= periodStart.Date && effectiveEarliestDate.Date.AddMonths(1) <= periodEnd.Date && !hasPriorInvoice);
+            bool isFirstInvoice = !hasPriorInvoice || isAdmissionMonth || isRolledOverMonth;
+
+            var applicableHeads = new List<ClassFeeStructure>();
+            foreach (var cfs in studentStructures)
+            {
+                bool isOneTime = cfs.FeeHead != null && (cfs.FeeHead.Frequency == "OneTime" || cfs.FeeHead.Category == "OneTime");
+                bool isAnnual = cfs.FeeHead != null && cfs.FeeHead.Frequency == "Annual";
+                bool isMonthly = cfs.FeeHead != null && cfs.FeeHead.Frequency == "Monthly";
+                bool isTermWiseOrAdHoc = cfs.FeeHead != null && (cfs.FeeHead.Frequency == "TermWise" || cfs.FeeHead.Frequency == "AdHoc");
+
+                if (isOneTime)
+                {
+                    if (billedOneTimeIds.Contains(cfs.FeeHeadId)) continue;
+                    if (cfs.ApplicableMonth == null && !isFirstInvoice) continue;
+                }
+
+                if (isAnnual && alreadyBilledHeadIds.Contains(cfs.FeeHeadId)) continue;
+
+                if (isMonthly || cfs.ApplicableMonth == targetMonth)
+                {
+                    applicableHeads.Add(cfs);
+                }
+                else if ((isOneTime || isAnnual) && cfs.ApplicableMonth == null)
+                {
+                    if (isFirstInvoice && !alreadyBilledHeadIds.Contains(cfs.FeeHeadId) && !billedOneTimeIds.Contains(cfs.FeeHeadId))
+                    {
+                        applicableHeads.Add(cfs);
+                    }
+                }
+                else if (isTermWiseOrAdHoc)
+                {
+                    if (cfs.ApplicableMonth == null && (isFirstInvoice || !alreadyBilledHeadIds.Contains(cfs.FeeHeadId)))
+                    {
+                        applicableHeads.Add(cfs);
+                    }
+                }
+            }
+            applicableHeads = applicableHeads
                 .GroupBy(cfs => cfs.FeeHeadId)
                 .Select(g => g.First())
                 .ToList();

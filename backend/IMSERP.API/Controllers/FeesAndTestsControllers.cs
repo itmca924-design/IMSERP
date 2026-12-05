@@ -479,6 +479,8 @@ public class FeesController : ControllerBase
             {
                 student = await _dbContext.Students
                     .AsNoTracking()
+                    .Include(s => s.Class)
+                    .Include(s => s.Section)
                     .Include(s => s.Batch)
                         .ThenInclude(b => b!.Branch)
                     .Include(s => s.Branch)
@@ -604,7 +606,9 @@ public class FeesController : ControllerBase
             pendingLibFine,
             ledgerBranchName,
             reversedPaymentDtos,
-            student.AdvanceBalance
+            student.AdvanceBalance,
+            student.Class?.Name,
+            student.Section?.Name
         ));
     }
 
@@ -4819,6 +4823,13 @@ public class FeesController : ControllerBase
                 ? (effectiveSchoolDate < effectiveCoachingDate ? effectiveSchoolDate : effectiveCoachingDate)
                 : (s.IsCoachingStudent ? effectiveCoachingDate : effectiveSchoolDate);
 
+            // Dynamic Admission Cutoff Billing Start Date (always enforced from tenant settings, regardless of prior invoices)
+            DateTime effectiveBillingStartDate = effectiveEarliestDate > DateTime.MinValue
+                ? (effectiveEarliestDate.Day > cutoffDay && rolloverPolicy == "NextMonthFull"
+                    ? new DateTime(effectiveEarliestDate.Year, effectiveEarliestDate.Month, 1).AddMonths(1)
+                    : new DateTime(effectiveEarliestDate.Year, effectiveEarliestDate.Month, 1))
+                : DateTime.MinValue;
+
             if (hasOverride && customOverride!.StartMonth.HasValue && customOverride.StartYear.HasValue)
             {
                 studentStartMonth = customOverride.StartMonth.Value;
@@ -4827,38 +4838,27 @@ public class FeesController : ControllerBase
             else if (!dto.StudentId.HasValue && dto.AutoBillNewAdmissionsFromDoj && isNewAdmission && effectiveEarliestDate > DateTime.MinValue && effectiveEarliestDate.Year <= dto.Year)
             {
                 // Dynamic Admission Cutoff Rule (Day 1 to CutoffDay = Same Month; Day > CutoffDay = Next Month)
-                if (effectiveEarliestDate.Day > cutoffDay && rolloverPolicy == "NextMonthFull")
-                {
-                    var rollDate = new DateTime(effectiveEarliestDate.Year, effectiveEarliestDate.Month, 1).AddMonths(1);
-                    studentStartMonth = rollDate.Month;
-                    studentStartYear = rollDate.Year;
-                }
-                else
-                {
-                    studentStartMonth = effectiveEarliestDate.Month;
-                    studentStartYear = effectiveEarliestDate.Year;
-                }
+                studentStartMonth = effectiveBillingStartDate.Month;
+                studentStartYear = effectiveBillingStartDate.Year;
             }
-            else if (isNewAdmission && effectiveEarliestDate > DateTime.MinValue && effectiveEarliestDate.Year == dto.Year && effectiveEarliestDate.Month == dto.Month)
+            else if (effectiveEarliestDate > DateTime.MinValue && effectiveEarliestDate.Year == dto.Year && effectiveEarliestDate.Month == dto.Month)
             {
-                // Even if AutoBillNewAdmissionsFromDoj is unchecked, if target month is student's joining month and they joined after cutoffDay:
-                // Their billing must NOT begin in this month; it rolls over to next month!
+                // Even if AutoBillNewAdmissionsFromDoj is unchecked or other months' invoices already exist,
+                // if target month is student's joining month and they joined after cutoffDay, billing rolls over to next month!
                 if (effectiveEarliestDate.Day > cutoffDay && rolloverPolicy == "NextMonthFull")
                 {
                     if (dto.StudentId.HasValue && dto.StudentId.Value == s.Id)
                     {
                         // Targeted single student invoice: automatically roll over to next month!
-                        var rollDate = new DateTime(effectiveEarliestDate.Year, effectiveEarliestDate.Month, 1).AddMonths(1);
-                        studentStartMonth = rollDate.Month;
-                        studentStartYear = rollDate.Year;
+                        studentStartMonth = effectiveBillingStartDate.Month;
+                        studentStartYear = effectiveBillingStartDate.Year;
                     }
                     else
                     {
-                        var rollDate = new DateTime(effectiveEarliestDate.Year, effectiveEarliestDate.Month, 1).AddMonths(1);
-                        string rollMonthName = rollDate.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+                        string rollMonthName = effectiveBillingStartDate.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
                         string targetMonthName = new DateTime(dto.Year, dto.Month, 1).ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
-                        skipReasonsEn.Add($"{s.StudentName} (Roll: {s.RollNumber ?? "N/A"}): Admitted on {effectiveEarliestDate:dd MMM yyyy} (after the {cutoffDay}th monthly cutoff). {targetMonthName} tuition is waived as orientation period; billing begins in {rollMonthName}. (Please select Month: {rollDate:MMMM} to generate).");
-                        skipReasonsHi.Add($"{s.StudentName} (Roll: {s.RollNumber ?? "N/A"}): एडमिशन {effectiveEarliestDate:dd MMM yyyy} को हुआ ({cutoffDay} तारीख कट-ऑफ के बाद)। {targetMonthName} की फीस वेव (माफ़) है; बिलिंग {rollMonthName} से शुरू होगी। (कृपया इनवॉइस बनाने हेतु महीना: {rollDate:MMMM} चुनें)।");
+                        skipReasonsEn.Add($"{s.StudentName} (Roll: {s.RollNumber ?? "N/A"}): Admitted on {effectiveEarliestDate:dd MMM yyyy} (after the {cutoffDay}th monthly cutoff). {targetMonthName} tuition is waived as orientation period; billing begins in {rollMonthName}. (Please select Month: {effectiveBillingStartDate:MMMM} to generate).");
+                        skipReasonsHi.Add($"{s.StudentName} (Roll: {s.RollNumber ?? "N/A"}): एडमिशन {effectiveEarliestDate:dd MMM yyyy} को हुआ ({cutoffDay} तारीख कट-ऑफ के बाद)। {targetMonthName} की फीस वेव (माफ़) है; बिलिंग {rollMonthName} से शुरू होगी। (कृपया इनवॉइस बनाने हेतु महीना: {effectiveBillingStartDate:MMMM} चुनें)।");
                         skippedCount++;
                         continue;
                     }
@@ -4888,13 +4888,22 @@ public class FeesController : ControllerBase
                 _                       => ""
             };
 
-            // Safeguard 1: Past-Month Invoicing Shield
-            // If student took admission AFTER this billing window ends, they were not enrolled yet!
-            // e.g. A student admitted on 10 October 2026 cannot be billed for April/May/June/July/August/September 2026.
+            // Safeguard 1: Past-Month & Cutoff-Rollover Invoicing Shield
+            // If student took admission AFTER this billing window ends, or before their dynamic cutoff rollover start date, skip!
             if (effectiveEarliestDate.Date > studentPeriodEnd.Date)
             {
                 skipReasonsEn.Add($"{s.StudentName} (Roll: {s.RollNumber ?? "N/A"}): Admitted on {effectiveEarliestDate:dd MMM yyyy}, which is after {studentPeriodLabel}. Cannot bill prior to admission date.");
                 skipReasonsHi.Add($"{s.StudentName} (Roll: {s.RollNumber ?? "N/A"}): एडमिशन {effectiveEarliestDate:dd MMM yyyy} को हुआ, जो {studentPeriodLabel} के बाद है। एडमिशन से पहले के महीने का बिल नहीं बन सकता।");
+                skippedCount++;
+                continue;
+            }
+            if (!(hasOverride && customOverride!.StartMonth.HasValue && customOverride.StartYear.HasValue) &&
+                effectiveBillingStartDate > DateTime.MinValue &&
+                studentPeriodEnd.Date < effectiveBillingStartDate.Date)
+            {
+                string rollMonthName = effectiveBillingStartDate.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+                skipReasonsEn.Add($"{s.StudentName} (Roll: {s.RollNumber ?? "N/A"}): Admitted on {effectiveEarliestDate:dd MMM yyyy} (after the {cutoffDay}th monthly cutoff). Billing starts from {rollMonthName}, cannot bill for {studentPeriodLabel}.");
+                skipReasonsHi.Add($"{s.StudentName} (Roll: {s.RollNumber ?? "N/A"}): एडमिशन {effectiveEarliestDate:dd MMM yyyy} को हुआ ({cutoffDay} तारीख कट-ऑफ के बाद)। बिलिंग {rollMonthName} से शुरू होगी, {studentPeriodLabel} का बिल नहीं बन सकता।");
                 skippedCount++;
                 continue;
             }
@@ -4940,11 +4949,11 @@ public class FeesController : ControllerBase
             var schoolBilledOneTime = lifetimeSchoolOneTimeSet.GetValueOrDefault(s.Id) ?? new HashSet<Guid>();
             var coachingBilledOneTime = lifetimeCoachingOneTimeSet.GetValueOrDefault(s.Id) ?? new HashSet<Guid>();
 
-            // School admission checks
+            // School admission checks (date-only comparison prevents time-of-day cutoff edge cases)
             bool hasPriorSchoolInvoice = studentsWithPriorSchoolInvoiceSet.Contains(s.Id);
-            bool isSchoolAdmissionMonth = (effectiveSchoolDate >= studentPeriodStart && effectiveSchoolDate <= studentPeriodEnd);
+            bool isSchoolAdmissionMonth = (effectiveSchoolDate.Date >= studentPeriodStart.Date && effectiveSchoolDate.Date <= studentPeriodEnd.Date);
             bool isRolledOverSchoolMonth = (effectiveSchoolDate.Day > cutoffDay && rolloverPolicy == "NextMonthFull" &&
-                effectiveSchoolDate.AddMonths(1) >= studentPeriodStart && effectiveSchoolDate.AddMonths(1) <= studentPeriodEnd && !hasPriorSchoolInvoice);
+                effectiveSchoolDate.Date.AddMonths(1) >= studentPeriodStart.Date && effectiveSchoolDate.Date.AddMonths(1) <= studentPeriodEnd.Date && !hasPriorSchoolInvoice);
             bool isFirstSchoolInvoice = !hasPriorSchoolInvoice || isSchoolAdmissionMonth || isRolledOverSchoolMonth;
 
             List<ClassFeeStructure> SelectApplicableFeeHeads(
@@ -4995,11 +5004,11 @@ public class FeesController : ControllerBase
 
             var applicableSchoolHeads = SelectApplicableFeeHeads(schoolStructures, isFirstSchoolInvoice, schoolBilledOneTime);
 
-            // Coaching registration checks
+            // Coaching registration checks (date-only comparison prevents time-of-day cutoff edge cases)
             bool hasPriorCoachingInvoice = studentsWithPriorCoachingInvoiceSet.Contains(s.Id);
-            bool isCoachingAdmissionMonth = (effectiveCoachingDate >= studentPeriodStart && effectiveCoachingDate <= studentPeriodEnd);
+            bool isCoachingAdmissionMonth = (effectiveCoachingDate.Date >= studentPeriodStart.Date && effectiveCoachingDate.Date <= studentPeriodEnd.Date);
             bool isRolledOverCoachingMonth = (effectiveCoachingDate.Day > cutoffDay && rolloverPolicy == "NextMonthFull" &&
-                effectiveCoachingDate.AddMonths(1) >= studentPeriodStart && effectiveCoachingDate.AddMonths(1) <= studentPeriodEnd && !hasPriorCoachingInvoice);
+                effectiveCoachingDate.Date.AddMonths(1) >= studentPeriodStart.Date && effectiveCoachingDate.Date.AddMonths(1) <= studentPeriodEnd.Date && !hasPriorCoachingInvoice);
             bool isFirstCoachingInvoice = !hasPriorCoachingInvoice || isCoachingAdmissionMonth || isRolledOverCoachingMonth;
 
             var applicableCoachingHeads = SelectApplicableFeeHeads(coachingStructures, isFirstCoachingInvoice, coachingBilledOneTime);

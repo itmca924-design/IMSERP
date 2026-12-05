@@ -1864,7 +1864,9 @@ public record StudentLedgerDto(
     decimal PendingLibraryFine = 0,
     string? BranchName = null,
     List<StudentLedgerPaymentItemDto>? ReversedPayments = null,
-    decimal AdvanceBalance = 0
+    decimal AdvanceBalance = 0,
+    string? ClassName = null,
+    string? SectionName = null
 );
 
 public record FeeCardMonthEntryDto(
