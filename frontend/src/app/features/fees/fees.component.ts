@@ -3729,22 +3729,11 @@ export class FeesComponent implements OnInit, OnDestroy {
       return false;
     }
 
-    const today = new Date();
-    const currentDate = today.getDate();
-
-    // From 25th onwards: show when upcoming cycle bills are pending to be generated
-    // Once bills are created on/after 25th, upcomingCycle becomes null / 0 pending -> auto-hide!
-    if (currentDate >= 25) {
-      return !!(this.upcomingCycle && this.upcomingCycle.uninvoicedStudentsCount > 0);
-    }
-
-    // Days 1 to 24: bills were created on previous 25th. Only show if current month is uninvoiced.
-    if (this.pendingStudents && this.pendingStudents.length > 0) {
-      return true;
-    }
-
-    // Bills are created -> Auto-hide!
-    return false;
+    // Strict IST (Asia/Kolkata) day check: visible ONLY on the 25th of the month (hidden on Days 1-24 and 26-31)
+    const istDay = Number(
+      new Intl.DateTimeFormat('en-IN', { day: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date())
+    );
+    return istDay === 25;
   }
 
   getGenerateInvoiceTooltip(): string {

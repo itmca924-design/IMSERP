@@ -605,17 +605,58 @@ public class StudentsController : ControllerBase
         });
     }
 
-    [HttpGet("next-admission-number")]
-    public async Task<ActionResult<object>> GetNextAdmissionNumber([FromQuery] int? year = null)
+    private async Task<(string InstPrefix, string EstYear, string FyCode)> ResolveTenantAdmissionTokensAsync(DateTime referenceDate)
     {
-        var targetYear = (year.HasValue && year.Value >= 2000 && year.Value <= 2100)
-            ? year.Value
-            : DateTime.UtcNow.Year;
-        var prefix = $"ADM-{targetYear}-";
+        var tenant = await _dbContext.Tenants
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Id == _currentUser.TenantId);
+
+        var settings = await _dbContext.AutomationSettings
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(a => a.TenantId == _currentUser.TenantId)
+            .OrderByDescending(a => a.UpdatedAt)
+            .FirstOrDefaultAsync();
+
+        string rawSource = !string.IsNullOrWhiteSpace(tenant?.Code)
+            ? tenant!.Code
+            : (tenant?.Name ?? "");
+        string lettersOnly = new string(rawSource.Where(char.IsLetter).ToArray()).ToUpperInvariant();
+        string instPrefix = lettersOnly.Length >= 2 ? lettersOnly.Substring(0, 2) : (lettersOnly.Length == 1 ? lettersOnly : "AD");
+
+        string estDigits = new string((tenant?.EstablishedYear ?? "").Where(char.IsDigit).ToArray());
+        string estYear = estDigits.Length >= 4 ? estDigits.Substring(0, 4) : estDigits;
+
+        int fyStartMonth = Math.Clamp(settings?.FinancialYearStartMonth ?? 4, 1, 12);
+        int fyStartYear = referenceDate.Month >= fyStartMonth ? referenceDate.Year : referenceDate.Year - 1;
+        string fyCode = $"{fyStartYear % 100:D2}{(fyStartYear + 1) % 100:D2}";
+
+        return (instPrefix, estYear, fyCode);
+    }
+
+    [HttpGet("next-admission-number")]
+    public async Task<ActionResult<object>> GetNextAdmissionNumber([FromQuery] int? year = null, [FromQuery] string? joiningDate = null)
+    {
+        var istNow = DateTime.UtcNow.AddMinutes(330);
+        DateTime refDate = istNow;
+
+        if (!string.IsNullOrWhiteSpace(joiningDate) && DateTime.TryParse(joiningDate, out var parsedDoj))
+        {
+            refDate = parsedDoj;
+        }
+        else if (year.HasValue && year.Value >= 2000 && year.Value <= 2100)
+        {
+            refDate = new DateTime(year.Value, istNow.Month, Math.Min(istNow.Day, 28));
+        }
+
+        var (instPrefix, estYear, fyCode) = await ResolveTenantAdmissionTokensAsync(refDate);
+        var prefix = $"{instPrefix}{estYear}{fyCode}";
+
         var existingAdmNos = await _dbContext.Students
             .IgnoreQueryFilters()
             .AsNoTracking()
-            .Where(s => s.TenantId == _currentUser.TenantId && s.AdmissionNumber != null && s.AdmissionNumber.StartsWith(prefix))
+            .Where(s => s.TenantId == _currentUser.TenantId && !s.IsDeleted && s.AdmissionNumber != null && s.AdmissionNumber.StartsWith(prefix))
             .Select(s => s.AdmissionNumber!)
             .ToListAsync();
 
@@ -626,8 +667,8 @@ public class StudentsController : ControllerBase
             if (int.TryParse(tail, out var num) && num > maxSeq) maxSeq = num;
         }
 
-        var admissionNumber = $"{prefix}{(maxSeq + 1):D4}";
-        return Ok(new { admissionNumber });
+        var admissionNumber = $"{prefix}{(maxSeq + 1):D3}";
+        return Ok(new { admissionNumber, prefix, instPrefix, establishedYear = estYear, financialYear = fyCode });
     }
 
     [HttpGet("next-school-roll-number")]
@@ -5445,14 +5486,59 @@ public class StudentsController : ControllerBase
     [HttpPost("resequence-roll-numbers")]
     public async Task<ActionResult<ResequenceRollNumbersResultDto>> ResequenceRollNumbers([FromBody] ResequenceRollNumbersRequestDto dto)
     {
-        bool isCoaching = string.Equals(dto.TargetScope, "coaching", StringComparison.OrdinalIgnoreCase) ||
-                          (dto.BatchId.HasValue && dto.BatchId.Value != Guid.Empty);
+        bool isAdmission = string.Equals(dto.TargetScope, "admission", StringComparison.OrdinalIgnoreCase);
+        bool isCoaching = !isAdmission && (string.Equals(dto.TargetScope, "coaching", StringComparison.OrdinalIgnoreCase) ||
+                          (dto.BatchId.HasValue && dto.BatchId.Value != Guid.Empty));
 
         List<Student> students;
         string resolvedPrefix = dto.Prefix?.Trim() ?? "";
         int padding = Math.Clamp(dto.NumberPadding, 1, 6);
 
-        if (isCoaching)
+        var istNow = DateTime.UtcNow.AddMinutes(330);
+        var (instPrefix, estYear, fyCode) = await ResolveTenantAdmissionTokensAsync(istNow);
+
+        if (!string.IsNullOrEmpty(resolvedPrefix))
+        {
+            resolvedPrefix = resolvedPrefix
+                .Replace("{INST}", instPrefix, StringComparison.OrdinalIgnoreCase)
+                .Replace("{EST}", estYear, StringComparison.OrdinalIgnoreCase)
+                .Replace("{FY}", fyCode, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (isAdmission)
+        {
+            var query = _dbContext.Students.Where(s => s.IsActive && !s.IsDeleted);
+            if (dto.ClassId.HasValue && dto.ClassId.Value != Guid.Empty)
+            {
+                var schoolClass = await _dbContext.SchoolClasses
+                    .Include(c => c.Branch)
+                    .FirstOrDefaultAsync(c => c.Id == dto.ClassId.Value);
+
+                if (!string.IsNullOrEmpty(resolvedPrefix) && schoolClass != null)
+                {
+                    resolvedPrefix = resolvedPrefix
+                        .Replace("{CLASS}", schoolClass.Name ?? "", StringComparison.OrdinalIgnoreCase)
+                        .Replace("{BRANCH}", schoolClass.Branch?.Code ?? schoolClass.Branch?.Name ?? "MAIN", StringComparison.OrdinalIgnoreCase)
+                        .Replace("{YEAR}", istNow.Year.ToString(), StringComparison.OrdinalIgnoreCase);
+                }
+
+                query = query.Where(s => s.ClassId == dto.ClassId.Value);
+                if (dto.SectionId.HasValue && dto.SectionId.Value != Guid.Empty)
+                {
+                    query = query.Where(s => s.SectionId == dto.SectionId.Value);
+                }
+            }
+            else if (!string.IsNullOrEmpty(resolvedPrefix))
+            {
+                resolvedPrefix = resolvedPrefix
+                    .Replace("{CLASS}", "", StringComparison.OrdinalIgnoreCase)
+                    .Replace("{BRANCH}", "MAIN", StringComparison.OrdinalIgnoreCase)
+                    .Replace("{YEAR}", istNow.Year.ToString(), StringComparison.OrdinalIgnoreCase);
+            }
+
+            students = await query.ToListAsync();
+        }
+        else if (isCoaching)
         {
             if (!dto.BatchId.HasValue || dto.BatchId.Value == Guid.Empty)
             {
@@ -5517,9 +5603,11 @@ public class StudentsController : ControllerBase
             return Ok(new ResequenceRollNumbersResultDto(0, 0, dto.IsDryRun, dto.SortRule, new List<StudentRollNumberPreviewItemDto>()));
         }
 
-        Func<Student, string?> getCurrentRoll = (s) => isCoaching
-            ? (!string.IsNullOrWhiteSpace(s.CoachingRollNumber) ? s.CoachingRollNumber : null)
-            : (!string.IsNullOrWhiteSpace(s.SchoolRollNumber) ? s.SchoolRollNumber : (!string.IsNullOrWhiteSpace(s.RollNumber) ? s.RollNumber : null));
+        Func<Student, string?> getCurrentRoll = (s) => isAdmission
+            ? (!string.IsNullOrWhiteSpace(s.AdmissionNumber) ? s.AdmissionNumber : null)
+            : (isCoaching
+                ? (!string.IsNullOrWhiteSpace(s.CoachingRollNumber) ? s.CoachingRollNumber : null)
+                : (!string.IsNullOrWhiteSpace(s.SchoolRollNumber) ? s.SchoolRollNumber : (!string.IsNullOrWhiteSpace(s.RollNumber) ? s.RollNumber : null)));
 
         Func<IEnumerable<Student>, IEnumerable<Student>> applySort = (list) => dto.SortRule?.ToLower() switch
         {
@@ -5600,7 +5688,11 @@ public class StudentsController : ControllerBase
 
                 if (!dto.IsDryRun)
                 {
-                    if (isCoaching)
+                    if (isAdmission)
+                    {
+                        student.AdmissionNumber = newRoll;
+                    }
+                    else if (isCoaching)
                     {
                         student.CoachingRollNumber = newRoll;
                         if (!student.IsSchoolStudent || string.IsNullOrWhiteSpace(student.RollNumber))
@@ -5644,7 +5736,11 @@ public class StudentsController : ControllerBase
 
                 if (!dto.IsDryRun)
                 {
-                    if (isCoaching)
+                    if (isAdmission)
+                    {
+                        student.AdmissionNumber = newRoll;
+                    }
+                    else if (isCoaching)
                     {
                         student.CoachingRollNumber = newRoll;
                         if (!student.IsSchoolStudent || string.IsNullOrWhiteSpace(student.RollNumber))

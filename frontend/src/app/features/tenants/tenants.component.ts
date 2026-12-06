@@ -1060,9 +1060,18 @@ import { environment } from '../../../environments/environment';
                                       <!-- WhatsApp Access Token -->
                                       <mat-form-field appearance="outline" class="span-2">
                                         <mat-label>WhatsApp Permanent Access Token</mat-label>
-                                        <input matInput formControlName="whatsAppAccessToken" [placeholder]="waHasPermanentToken ? 'Leave blank to keep existing permanent token' : 'Paste Meta Graph API System User Token'">
+                                        <input matInput formControlName="whatsAppAccessToken" [placeholder]="waHasPermanentToken ? 'Saved permanent token loaded' : 'Paste Meta Graph API System User Token'">
                                         <mat-icon matPrefix>security</mat-icon>
-                                        <mat-hint>{{ waHasPermanentToken ? 'Permanent token is already saved. Enter a new token only if rotating.' : 'System User Permanent Token from Meta Business Suite' }}</mat-hint>
+                                        @if (tenantForm.get('whatsAppAccessToken')?.value) {
+                                          <button type="button" mat-icon-button matSuffix
+                                            (click)="copyWhatsAppToken()"
+                                            [matTooltip]="waTokenCopied ? 'Copied!' : 'Copy Permanent Token'">
+                                            <mat-icon [style.color]="waTokenCopied ? '#16a34a' : '#2563eb'">
+                                              {{ waTokenCopied ? 'check_circle' : 'content_copy' }}
+                                            </mat-icon>
+                                          </button>
+                                        }
+                                        <mat-hint>{{ waHasPermanentToken ? 'Saved permanent token is populated above. You can copy it or replace it if rotating.' : 'System User Permanent Token from Meta Business Suite' }}</mat-hint>
                                       </mat-form-field>
 
                                       @if (isSuperAdmin) {
@@ -3701,6 +3710,16 @@ export class TenantsComponent implements OnInit {
 
   waHasPermanentToken = false;
   waSentLast24Hours = 0;
+  waTokenCopied = false;
+
+  copyWhatsAppToken(): void {
+    const token = (this.tenantForm.get('whatsAppAccessToken')?.value || '').trim();
+    if (!token) return;
+    navigator.clipboard?.writeText(token).then(() => {
+      this.waTokenCopied = true;
+      setTimeout(() => { this.waTokenCopied = false; }, 2000);
+    }).catch(() => {});
+  }
 
   openEditModal(tenant: TenantDto): void {
     this.isEditing = true;
@@ -3807,6 +3826,7 @@ export class TenantsComponent implements OnInit {
         this.tenantForm.patchValue({
           whatsAppPhoneId: wa.whatsAppPhoneNumberId || tenant.whatsAppPhoneId || '',
           whatsAppWabaId: wa.whatsAppBusinessAccountId || '',
+          whatsAppAccessToken: wa.whatsAppCloudApiToken || '',
           feeDueRemindersEnabled: wa.feeDueRemindersEnabled,
           dailyAbsenteeAlertEnabled: wa.dailyAbsenteeAlertEnabled,
           whatsAppFeeReceiptsEnabled: wa.whatsAppFeeReceiptsEnabled,

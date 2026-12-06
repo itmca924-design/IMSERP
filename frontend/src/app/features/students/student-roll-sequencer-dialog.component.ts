@@ -50,12 +50,12 @@ export interface RollSequencerDialogData {
   <div class="modal-header">
     <div class="header-left">
       <div class="header-icon-box">
-        <mat-icon>{{ targetScope === 'coaching' ? 'school' : 'format_list_numbered' }}</mat-icon>
+        <mat-icon>{{ targetScope === 'coaching' ? 'school' : (targetScope === 'admission' ? 'badge' : 'format_list_numbered') }}</mat-icon>
       </div>
       <div>
         <h2 class="modal-title">
-          {{ targetScope === 'coaching' ? 'Coaching Batch Roll Sequencer' : 'Class Roll Number Auto-Sequencer' }}
-          <span class="hindi-title">({{ targetScope === 'coaching' ? 'कोचिंग बैच रोल नंबर ऑटो-सीक्वेंसिंग' : 'कक्षा रोल नंबर री-सीक्वेंसिंग' }})</span>
+          {{ targetScope === 'coaching' ? 'Coaching Batch Roll Sequencer' : (targetScope === 'admission' ? 'Admission / SR Number Auto-Sequencer' : 'Class Roll Number Auto-Sequencer') }}
+          <span class="hindi-title">({{ targetScope === 'coaching' ? 'कोचिंग बैच रोल नंबर ऑटो-सीक्वेंसिंग' : (targetScope === 'admission' ? 'दाखिला / एसआर नंबर ऑटो-सीक्वेंसिंग' : 'कक्षा रोल नंबर री-सीक्वेंसिंग') }})</span>
         </h2>
         <p class="modal-subtitle">
           Auto-generate and sequence roll numbers &bull;
@@ -77,39 +77,37 @@ export interface RollSequencerDialogData {
   <div class="modal-body">
     <!-- Dedicated Scope Context Strip (Clean, Focused, Zero Confusion) -->
     <div class="scope-nav-container">
-      @if (!isScopeLocked()) {
-        <div class="scope-pills">
-          @if (isScopeAllowed('school')) {
-            <button
-              type="button"
-              class="scope-pill-btn"
-              [class.active]="targetScope === 'school'"
-              (click)="setScope('school')" matButton="filled">
-              <mat-icon class="pill-icon">account_balance</mat-icon>
-              <span>School Classes (स्कूल कक्षाएं)</span>
-            </button>
-          }
+      <div class="scope-pills">
+        @if (isScopeAllowed('school')) {
+          <button
+            type="button"
+            class="scope-pill-btn"
+            [class.active]="targetScope === 'school'"
+            (click)="setScope('school')" matButton="filled">
+            <mat-icon class="pill-icon">account_balance</mat-icon>
+            <span>School Roll No (कक्षा रोल नंबर)</span>
+          </button>
+          <button
+            type="button"
+            class="scope-pill-btn"
+            [class.active]="targetScope === 'admission'"
+            (click)="setScope('admission')" matButton="filled">
+            <mat-icon class="pill-icon">badge</mat-icon>
+            <span>Admission / SR No (दाखिला क्र.)</span>
+          </button>
+        }
 
-          @if (isScopeAllowed('coaching')) {
-            <button
-              type="button"
-              class="scope-pill-btn"
-              [class.active]="targetScope === 'coaching'"
-              (click)="setScope('coaching')" matButton="filled">
-              <mat-icon class="pill-icon">groups</mat-icon>
-              <span>Coaching Batches (कोचिंग बैचेस)</span>
-            </button>
-          }
-        </div>
-      } @else {
-        <div class="dedicated-scope-tag" [class.coaching]="targetScope === 'coaching'" [class.school]="targetScope === 'school'">
-          <mat-icon class="scope-tag-icon">{{ targetScope === 'coaching' ? 'groups' : 'account_balance' }}</mat-icon>
-          <div class="scope-tag-texts">
-            <span class="scope-tag-title">{{ targetScope === 'coaching' ? 'Coaching Batches Scope (कोचिंग बैच मोड)' : 'School Classes Scope (स्कूल कक्षा मोड)' }}</span>
-            <span class="scope-tag-sub">{{ targetScope === 'coaching' ? 'Sequence roll numbers specifically for coaching cohorts' : 'Sequence roll numbers specifically for school classes & sections' }}</span>
-          </div>
-        </div>
-      }
+        @if (isScopeAllowed('coaching')) {
+          <button
+            type="button"
+            class="scope-pill-btn"
+            [class.active]="targetScope === 'coaching'"
+            (click)="setScope('coaching')" matButton="filled">
+            <mat-icon class="pill-icon">groups</mat-icon>
+            <span>Coaching Batches (कोचिंग बैचेस)</span>
+          </button>
+        }
+      </div>
 
       <div class="scope-meta-badge">
         <mat-icon>verified_user</mat-icon>
@@ -119,18 +117,24 @@ export interface RollSequencerDialogData {
         @if (targetScope === 'school') {
           <span>Target: <strong>School Roll Number</strong> (कक्षा रोल नंबर)</span>
         }
+        @if (targetScope === 'admission') {
+          <span>Target: <strong>Admission / SR Number</strong> (दाखिला / Reg No)</span>
+        }
       </div>
     </div>
 
     <!-- Configuration Controls Card -->
     <div class="config-card">
       <!-- Target Selection Row -->
-      <div class="config-row-primary" [class.coaching-grid]="targetScope === 'coaching'" [class.school-grid]="targetScope === 'school'">
-        <!-- School Scope Controls -->
-        @if (targetScope === 'school') {
+      <div class="config-row-primary" [class.coaching-grid]="targetScope === 'coaching'" [class.school-grid]="targetScope === 'school' || targetScope === 'admission'">
+        <!-- School / Admission Scope Controls -->
+        @if (targetScope === 'school' || targetScope === 'admission') {
           <mat-form-field appearance="outline" class="form-item class-select-field">
-            <mat-label>School Class *</mat-label>
+            <mat-label>{{ targetScope === 'admission' ? 'School Class (Optional — All Classes)' : 'School Class *' }}</mat-label>
             <mat-select [(ngModel)]="classId" (selectionChange)="onClassChange($event.value)">
+              @if (targetScope === 'admission') {
+                <mat-option value="">All Classes (Whole School)</mat-option>
+              }
               @for (c of schoolClasses; track c) {
                 <mat-option [value]="c.id">
                   {{ c.name }}
@@ -222,6 +226,27 @@ export interface RollSequencerDialogData {
         <div class="token-helper-wrap">
           <span class="token-label">Dynamic Tokens:</span>
           <div class="token-chips-group">
+            <button
+              type="button"
+              class="token-chip-btn"
+              (click)="insertToken('{INST}')"
+              matTooltip="Inserts Institute 2-letter Code (e.g. DR)" matButton="filled">
+              +&#123;INST&#125;
+            </button>
+            <button
+              type="button"
+              class="token-chip-btn"
+              (click)="insertToken('{EST}')"
+              matTooltip="Inserts Tenant Established Year (e.g. 2020)" matButton="filled">
+              +&#123;EST&#125;
+            </button>
+            <button
+              type="button"
+              class="token-chip-btn"
+              (click)="insertToken('{FY}')"
+              matTooltip="Inserts Current Financial Year (e.g. 2627)" matButton="filled">
+              +&#123;FY&#125;
+            </button>
             @if (targetScope === 'coaching') {
               <button
                 type="button"
@@ -244,14 +269,14 @@ export interface RollSequencerDialogData {
               type="button"
               class="token-chip-btn"
               (click)="insertToken('{BRANCH}')"
-              matTooltip="Inserts active Branch Code intoPrefix" matButton="filled">
+              matTooltip="Inserts active Branch Code into Prefix" matButton="filled">
               +&#123;BRANCH&#125;
             </button>
             <button
               type="button"
               class="token-chip-btn"
               (click)="insertToken('{YEAR}')"
-              matTooltip="Inserts Session Year intoPrefix" matButton="filled">
+              matTooltip="Inserts Session Year into Prefix" matButton="filled">
               +&#123;YEAR&#125;
             </button>
           </div>
@@ -1176,7 +1201,7 @@ export interface RollSequencerDialogData {
   `]
 })
 export class StudentRollSequencerDialogComponent implements OnInit {
-  targetScope: 'school' | 'coaching' = 'school';
+  targetScope: 'school' | 'coaching' | 'admission' = 'school';
 
   // School filters
   classId: string = '';
@@ -1340,10 +1365,26 @@ export class StudentRollSequencerDialogComponent implements OnInit {
     return a.toString().toLowerCase() === b.toString().toLowerCase();
   }
 
-  setScope(scope: 'school' | 'coaching'): void {
+  setScope(scope: 'school' | 'coaching' | 'admission'): void {
     if (this.targetScope === scope) return;
     this.targetScope = scope;
     this.clearPreview();
+
+    if (scope === 'admission') {
+      this.classId = '';
+      this.sectionId = '';
+      this.availableSections = [];
+      this.numberPadding = 3; // 001, 002, 003...
+      this.prefix = '{INST}{EST}{FY}';
+      this.sortRule = 'admission_date';
+      this.loadPreview();
+      return;
+    }
+
+    // Reset admission pattern when switching back to roll numbers
+    if (this.prefix === '{INST}{EST}{FY}') {
+      this.prefix = '';
+    }
 
     // Adjust defaults appropriately for scope
     if (scope === 'coaching') {
@@ -1372,14 +1413,14 @@ export class StudentRollSequencerDialogComponent implements OnInit {
     const selClass = (this.schoolClasses || []).find(c => this.isSameId(c.id, selectedId));
     this.availableSections = selClass?.sections || [];
     this.sectionId = '';
-    if (this.classId) {
+    if (this.classId || this.targetScope === 'admission') {
       this.loadPreview();
     }
   }
 
   onSectionChange(): void {
     this.clearPreview();
-    if (this.classId) {
+    if (this.classId || this.targetScope === 'admission') {
       this.loadPreview();
     }
   }
@@ -1405,6 +1446,9 @@ export class StudentRollSequencerDialogComponent implements OnInit {
   }
 
   isGenerateDisabled(): boolean {
+    if (this.targetScope === 'admission') {
+      return false;
+    }
     if (this.targetScope === 'school') {
       return !this.classId;
     }
@@ -1427,8 +1471,8 @@ export class StudentRollSequencerDialogComponent implements OnInit {
     this.loading = true;
     this.coachingService.resequenceRollNumbers({
       targetScope: this.targetScope,
-      classId: this.targetScope === 'school' ? (this.classId || undefined) : undefined,
-      sectionId: this.targetScope === 'school' ? (this.sectionId || undefined) : undefined,
+      classId: (this.targetScope === 'school' || this.targetScope === 'admission') ? (this.classId || undefined) : undefined,
+      sectionId: (this.targetScope === 'school' || this.targetScope === 'admission') ? (this.sectionId || undefined) : undefined,
       batchId: this.targetScope === 'coaching' ? (this.batchId || undefined) : undefined,
       sortRule: this.sortRule,
       startFrom: this.startFrom || 1,
@@ -1452,13 +1496,15 @@ export class StudentRollSequencerDialogComponent implements OnInit {
     if (this.isGenerateDisabled() || !this.previewResult || this.previewResult.students.length === 0) return;
 
     const count = this.previewResult.students.length;
-    const targetLabel = this.targetScope === 'coaching' ? 'Coaching Batch' : 'School Class';
+    const targetLabel = this.targetScope === 'coaching'
+      ? 'Coaching Batch'
+      : (this.targetScope === 'admission' ? 'Admission / SR Numbers' : 'School Class');
 
     this.confirmDialog.confirm(
-      'Confirm Roll Number Sequencing',
-      `Are you sure you want to apply and save roll numbers for ${count} students in this ${targetLabel}? ` +
-      (this.fillBlanksOnly ? 'Existing roll numbers will be preserved; only unassigned students will receive new numbers.' : 'Roll numbers will be updated according to your configured rule.'),
-      'Yes, Apply New Roll Numbers',
+      this.targetScope === 'admission' ? 'Confirm Admission / SR Number Sequencing' : 'Confirm Roll Number Sequencing',
+      `Are you sure you want to apply and save ${this.targetScope === 'admission' ? 'Admission / SR Numbers' : 'roll numbers'} for ${count} students (${targetLabel})? ` +
+      (this.fillBlanksOnly ? 'Existing numbers will be preserved; only unassigned students will receive new numbers.' : 'Numbers will be updated according to your configured pattern.'),
+      this.targetScope === 'admission' ? 'Yes, Apply Admission Numbers' : 'Yes, Apply New Roll Numbers',
       'Cancel',
       'warning'
     ).subscribe(confirmed => {
@@ -1467,8 +1513,8 @@ export class StudentRollSequencerDialogComponent implements OnInit {
       this.applying = true;
       this.coachingService.resequenceRollNumbers({
         targetScope: this.targetScope,
-        classId: this.targetScope === 'school' ? (this.classId || undefined) : undefined,
-        sectionId: this.targetScope === 'school' ? (this.sectionId || undefined) : undefined,
+        classId: (this.targetScope === 'school' || this.targetScope === 'admission') ? (this.classId || undefined) : undefined,
+        sectionId: (this.targetScope === 'school' || this.targetScope === 'admission') ? (this.sectionId || undefined) : undefined,
         batchId: this.targetScope === 'coaching' ? (this.batchId || undefined) : undefined,
         sortRule: this.sortRule,
         startFrom: this.startFrom || 1,
@@ -1483,7 +1529,7 @@ export class StudentRollSequencerDialogComponent implements OnInit {
           this.previewResult = res;
           this.confirmDialog.alert(
             'Success',
-            `Successfully saved roll numbers for ${res.updatedCount} students in ${targetLabel}!`,
+            `Successfully saved ${this.targetScope === 'admission' ? 'Admission / SR Numbers' : 'roll numbers'} for ${res.updatedCount} students!`,
             'success'
           );
         },

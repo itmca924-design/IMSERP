@@ -1106,7 +1106,8 @@ public class TenantsController : ControllerBase
             WhatsAppAutoPilotInvoiceAlertEnabled: settings?.WhatsAppAutoPilotInvoiceAlertEnabled ?? true,
             WhatsAppDemandBillOnPrintEnabled: settings?.WhatsAppDemandBillOnPrintEnabled ?? false,
             WhatsAppDemandBillTemplateName: settings?.WhatsAppDemandBillTemplateName,
-            WhatsAppDemandBillTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppDemandBillTemplateLanguage) ? settings.WhatsAppDemandBillTemplateLanguage : "en"
+            WhatsAppDemandBillTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppDemandBillTemplateLanguage) ? settings.WhatsAppDemandBillTemplateLanguage : "en",
+            WhatsAppCloudApiToken: !string.IsNullOrWhiteSpace(settings?.WhatsAppCloudApiToken) ? settings!.WhatsAppCloudApiToken : tenant.WhatsAppAccessToken
         ));
     }
 
@@ -1212,7 +1213,8 @@ public class TenantsController : ControllerBase
             WhatsAppAutoPilotInvoiceAlertEnabled: settings.WhatsAppAutoPilotInvoiceAlertEnabled,
             WhatsAppDemandBillOnPrintEnabled: settings.WhatsAppDemandBillOnPrintEnabled,
             WhatsAppDemandBillTemplateName: settings.WhatsAppDemandBillTemplateName,
-            WhatsAppDemandBillTemplateLanguage: settings.WhatsAppDemandBillTemplateLanguage ?? "en"
+            WhatsAppDemandBillTemplateLanguage: settings.WhatsAppDemandBillTemplateLanguage ?? "en",
+            WhatsAppCloudApiToken: !string.IsNullOrWhiteSpace(settings.WhatsAppCloudApiToken) ? settings.WhatsAppCloudApiToken : tenant.WhatsAppAccessToken
         ));
     }
 }

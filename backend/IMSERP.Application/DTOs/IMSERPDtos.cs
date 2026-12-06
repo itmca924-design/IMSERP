@@ -4697,7 +4697,8 @@ public record TenantWhatsAppAutomationDto(
     bool WhatsAppAutoPilotInvoiceAlertEnabled = true,
     bool WhatsAppDemandBillOnPrintEnabled = false,
     string? WhatsAppDemandBillTemplateName = null,
-    string WhatsAppDemandBillTemplateLanguage = "en"
+    string WhatsAppDemandBillTemplateLanguage = "en",
+    string? WhatsAppCloudApiToken = null
 );
 
 public record UpdateTenantWhatsAppAutomationDto(

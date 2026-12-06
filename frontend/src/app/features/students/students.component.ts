@@ -52,6 +52,7 @@ import { CustomFieldsService, CustomFieldDefinitionDto } from '../../core/servic
 import { ManageCustomFieldsDialogComponent } from './manage-custom-fields-dialog.component';
 import { StudentBulkImportDialogComponent } from './student-bulk-import-dialog.component';
 import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.directive';
+import { ResizableTableDirective } from '../../shared/directives/resizable-table.directive';
 import { environment } from '../../../environments/environment';
 
 const API_BASE = environment.apiBaseUrl;
@@ -74,6 +75,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
   imports: [
     CommonModule,
     IstDatetimeDirective,
+    ResizableTableDirective,
     RouterModule,
     ReactiveFormsModule,
     FormsModule,
@@ -1376,7 +1378,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                       <mat-progress-bar mode="indeterminate" class="grid-loader"></mat-progress-bar>
                     }
                     <mat-card-content class="table-container">
-                      <table mat-table [dataSource]="students" matSort (matSortChange)="onSortChange($event)" class="full-width">
+                      <table mat-table appResizableTable [dataSource]="students" matSort (matSortChange)="onSortChange($event)" class="full-width">
                         <!-- Photo Column -->
                         <ng-container matColumnDef="photo">
                           <th mat-header-cell *matHeaderCellDef class="photo-cell">Photo</th>
@@ -1615,10 +1617,10 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                             }
                           </td>
                         </ng-container>
-                        <!-- Actions Column -->
-                        <ng-container matColumnDef="actions">
+                        <!-- Actions Column (Sticky Right) -->
+                        <ng-container matColumnDef="actions" stickyEnd>
                           <th mat-header-cell *matHeaderCellDef class="text-right actions-th"><mat-icon class="actions-header-icon" matTooltip="Actions">settings</mat-icon></th>
-                          <td mat-cell *matCellDef="let s" class="text-right">
+                          <td mat-cell *matCellDef="let s" class="text-right actions-td">
                             <div class="action-buttons">
                               <!-- Primary 1: Student 360° Profile & KYC Dossier -->
                               <button
@@ -4024,10 +4026,28 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
     }
 
     .mat-column-actions {
-      width: 125px !important;
-      min-width: 125px !important;
+      width: 112px !important;
+      min-width: 112px !important;
       text-align: right;
       white-space: nowrap;
+      position: sticky !important;
+      right: 0 !important;
+      border-left: 1px solid #e2e8f0 !important;
+      box-shadow: -6px 0 10px -6px rgba(15, 23, 42, 0.14);
+    }
+
+    th.mat-column-actions {
+      z-index: 20 !important;
+      background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%) !important;
+    }
+
+    td.mat-column-actions {
+      z-index: 5 !important;
+      background: #ffffff !important;
+    }
+
+    tr.mat-mdc-row:hover td.mat-column-actions {
+      background: #f8fafc !important;
     }
 
     .action-buttons {
@@ -4993,7 +5013,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
       this.studentForm.updateValueAndValidity({ emitEvent: false });
       if (!this.isEditMode && this.showForm && this.studentForm.get('isSchoolStudent')?.value && val) {
         const currentAdm = String(this.studentForm.get('admissionNumber')?.value || '').trim();
-        if (!currentAdm || /^ADM-\d{4}-\d+$/i.test(currentAdm)) {
+        if (!currentAdm || /^(ADM-\d{4}-\d+|[A-Z]{2,6}\d{6,14})$/i.test(currentAdm)) {
           this.generateAdmissionNumber(true);
         }
       }
@@ -5523,11 +5543,15 @@ export class StudentsComponent implements OnInit, OnDestroy {
     if (!this.isEditMode || force) {
       const dojVal = this.studentForm.get('joiningDate')?.value;
       let year: number | undefined;
+      let joiningDateStr: string | undefined;
       if (dojVal) {
         const d = new Date(dojVal);
-        if (!isNaN(d.getTime())) year = d.getFullYear();
+        if (!isNaN(d.getTime())) {
+          year = d.getFullYear();
+          joiningDateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        }
       }
-      this.coachingService.getNextAdmissionNumber(year).subscribe({
+      this.coachingService.getNextAdmissionNumber(year, joiningDateStr).subscribe({
         next: (res) => this.studentForm.get('admissionNumber')?.setValue(res.admissionNumber),
         error: () => { }
       });

@@ -322,6 +322,7 @@ export interface TenantWhatsAppAutomationDto {
   tenantId: string;
   whatsAppPhoneNumberId?: string | null;
   whatsAppBusinessAccountId?: string | null;
+  whatsAppCloudApiToken?: string | null;
   hasPermanentToken: boolean;
   feeDueRemindersEnabled: boolean;
   feeDueVoiceNoteEnabled: boolean;

@@ -130,8 +130,11 @@ export class CoachingService {
     });
   }
 
-  getNextAdmissionNumber(year?: number): Observable<{ admissionNumber: string }> {
-    const query = year && year >= 2000 && year <= 2100 ? `?year=${year}` : '';
+  getNextAdmissionNumber(year?: number, joiningDate?: string): Observable<{ admissionNumber: string }> {
+    const params: string[] = [];
+    if (year && year >= 2000 && year <= 2100) params.push(`year=${year}`);
+    if (joiningDate) params.push(`joiningDate=${encodeURIComponent(joiningDate)}`);
+    const query = params.length > 0 ? `?${params.join('&')}` : '';
     return this.http.get<{ admissionNumber: string }>(`${this.BASE_URL}/students/next-admission-number${query}`);
   }
 
@@ -576,7 +579,7 @@ export interface ResequenceRollNumbersRequestDto {
   startFrom: number;
   prefix?: string;
   isDryRun: boolean;
-  targetScope?: 'school' | 'coaching';
+  targetScope?: 'school' | 'coaching' | 'admission';
   batchId?: string | null;
   numberPadding?: number;
   fillBlanksOnly?: boolean;

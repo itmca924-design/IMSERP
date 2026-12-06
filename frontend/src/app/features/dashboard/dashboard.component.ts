@@ -24,6 +24,9 @@ import { EventFormDialogComponent } from '../events/event-form-dialog.component'
 import { EventGalleryDialogComponent } from '../events/event-gallery-dialog.component';
 import { StudentVoiceDialogComponent } from '../finance/dialogs/student-voice-dialog.component';
 import { FeeReminderDispatchDialogComponent } from './dialogs/fee-reminder-dispatch-dialog.component';
+import { ActiveStudentsSnapshotDialogComponent } from './active-students-snapshot-dialog.component';
+import { MonthlyCollectionSnapshotDialogComponent } from './monthly-collection-snapshot-dialog.component';
+import { PendingDuesSnapshotDialogComponent } from './pending-dues-snapshot-dialog.component';
 import { AiErpCopilotService, ExecutiveQueryResult } from '../../core/services/ai-erp-copilot.service';
 import { ResizableTableDirective } from '../../shared/directives/resizable-table.directive';
 import { environment } from '../../../environments/environment';
@@ -1008,7 +1011,10 @@ import ApexCharts from 'apexcharts';
 
           <!-- 1. Top KPI Stat Cards -->
           <div class="card-container">
-            <mat-card class="stat-card blue mat-elevation-z2">
+            <mat-card class="stat-card blue mat-elevation-z2"
+              style="cursor: pointer;"
+              (click)="openActiveStudentsSnapshot()"
+              matTooltip="Click to view Active Students 360° Snapshot (Class Strength, Alerts & Quick Roster)">
               <mat-card-content class="stat-content">
                 <div class="stat-header">
                   <span class="label">Total Active Students</span>
@@ -1026,7 +1032,10 @@ import ApexCharts from 'apexcharts';
               </mat-card-content>
             </mat-card>
     
-            <mat-card class="stat-card green mat-elevation-z2">
+            <mat-card class="stat-card green mat-elevation-z2"
+              style="cursor: pointer;"
+              (click)="openMonthlyCollectionSnapshot()"
+              matTooltip="Click to view Monthly Collection 360° Snapshot (Mode Split, Class Breakdown & Receipts)">
               <mat-card-content class="stat-content">
                 <div class="stat-header">
                   <span class="label">Monthly Fee Collected</span>
@@ -1044,7 +1053,10 @@ import ApexCharts from 'apexcharts';
               </mat-card-content>
             </mat-card>
     
-            <mat-card class="stat-card orange mat-elevation-z2" routerLink="/fees" style="cursor: pointer;" matTooltip="Open Fee Collection & Counter Dues Desk">
+            <mat-card class="stat-card orange mat-elevation-z2"
+              style="cursor: pointer;"
+              (click)="openPendingDuesSnapshot()"
+              matTooltip="Click to view Pending Receivables & Recovery 360° (Overdue Ageing, Class Dues & Defaulters)">
               <mat-card-content class="stat-content">
                 <div class="stat-header">
                   <span class="label">Pending Fee Dues</span>
@@ -5932,5 +5944,38 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
       case 'Academic': return 'linear-gradient(135deg, #6366f1 0%, #4338ca 100%)';
       default: return 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)';
     }
+  }
+
+  openActiveStudentsSnapshot(): void {
+    this.dialog.open(ActiveStudentsSnapshotDialogComponent, {
+      width: 'min(1240px, 96vw)',
+      maxWidth: '96vw',
+      height: 'min(850px, 92vh)',
+      maxHeight: '92vh',
+      panelClass: 'active-students-snapshot-dialog',
+      autoFocus: false
+    });
+  }
+
+  openMonthlyCollectionSnapshot(): void {
+    this.dialog.open(MonthlyCollectionSnapshotDialogComponent, {
+      width: 'min(1240px, 96vw)',
+      maxWidth: '96vw',
+      height: 'min(850px, 92vh)',
+      maxHeight: '92vh',
+      panelClass: 'active-students-snapshot-dialog',
+      autoFocus: false
+    });
+  }
+
+  openPendingDuesSnapshot(): void {
+    this.dialog.open(PendingDuesSnapshotDialogComponent, {
+      width: 'min(1240px, 96vw)',
+      maxWidth: '96vw',
+      height: 'min(850px, 92vh)',
+      maxHeight: '92vh',
+      panelClass: 'active-students-snapshot-dialog',
+      autoFocus: false
+    });
   }
 }

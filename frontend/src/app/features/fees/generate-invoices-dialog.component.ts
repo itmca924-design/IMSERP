@@ -1,6 +1,7 @@
 import { Component, Inject, OnInit, ChangeDetectionStrategy, ViewChild, ElementRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, FormGroup, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
+import { firstValueFrom } from 'rxjs';
 import { MatDialogRef, MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
@@ -243,7 +244,7 @@ interface BillingCycleOption {
             </div>
             <div class="form-grid">
               <mat-form-field appearance="outline" class="field-month">
-                <mat-label>Starting Month</mat-label>
+                <mat-label>{{ isMultiMonthRangeActive() ? 'From Month' : 'Starting Month' }}</mat-label>
                 <mat-select formControlName="month" (selectionChange)="onMonthYearChange()">
                   @for (m of months; track m) {
                     <mat-option [value]="m.value">{{ m.name }}</mat-option>
@@ -286,7 +287,7 @@ interface BillingCycleOption {
               </mat-form-field>
     
               <mat-form-field appearance="outline" class="field-year">
-                <mat-label>Year</mat-label>
+                <mat-label>{{ isMultiMonthRangeActive() ? 'From Year' : 'Year' }}</mat-label>
                 <mat-select formControlName="year" (selectionChange)="onMonthYearChange()">
                   @for (y of years; track y) {
                     <mat-option [value]="y">{{ y }}</mat-option>
@@ -297,6 +298,91 @@ interface BillingCycleOption {
                   <mat-error>Year is required</mat-error>
                 }
               </mat-form-field>
+
+              <!-- Optional Manual Bulk Multi-Month Range (From -> To) for Monthly Cycle -->
+              @if (selectedCycle === 1) {
+                <div class="month-range-box full-width" [class.active]="isMultiMonthRangeActive()">
+                  <div class="month-range-header">
+                    <mat-checkbox
+                      formControlName="enableMonthRange"
+                      color="primary"
+                      (change)="onEnableMonthRangeChange()">
+                      <span class="range-toggle-title">Generate Multiple Months at Once (From &rarr; To Range)</span>
+                    </mat-checkbox>
+                    @if (isMultiMonthRangeActive()) {
+                      <span class="range-count-pill">
+                        {{ selectedRangeMonths.length }} {{ selectedRangeMonths.length === 1 ? 'Month' : 'Months' }} Selected
+                      </span>
+                    }
+                  </div>
+
+                  @if (isMultiMonthRangeActive()) {
+                    <div class="month-range-body">
+                      <div class="to-period-grid">
+                        <mat-form-field appearance="outline" class="field-month">
+                          <mat-label>To Month</mat-label>
+                          <mat-select formControlName="toMonth">
+                            @for (m of months; track m) {
+                              <mat-option [value]="m.value">{{ m.name }}</mat-option>
+                            }
+                          </mat-select>
+                          <mat-icon matSuffix color="primary">event</mat-icon>
+                        </mat-form-field>
+
+                        <mat-form-field appearance="outline" class="field-year">
+                          <mat-label>To Year</mat-label>
+                          <mat-select formControlName="toYear">
+                            @for (y of years; track y) {
+                              <mat-option [value]="y">{{ y }}</mat-option>
+                            }
+                          </mat-select>
+                          <mat-icon matSuffix color="primary">calendar_today</mat-icon>
+                        </mat-form-field>
+                      </div>
+
+                      @if (isRangeInvalid()) {
+                        <div class="range-alert error">
+                          <mat-icon>error_outline</mat-icon>
+                          <span><strong>To Month/Year</strong> must be same as or after <strong>From Month/Year</strong>.</span>
+                        </div>
+                      } @else {
+                        @if (isRangeCapped()) {
+                          <div class="range-alert warn">
+                            <mat-icon>info</mat-icon>
+                            <span>Range is capped at maximum <strong>24 months</strong> per batch for safety.</span>
+                          </div>
+                        }
+                        <div class="range-chips-label">
+                          <span>Months to Generate</span>
+                          <small>(Click any chip to include/exclude • Already billed months are auto-skipped)</small>
+                        </div>
+                        <div class="range-chips-wrap">
+                          @for (rm of rangeMonthsList; track rm.key) {
+                            <button
+                              type="button"
+                              class="range-month-chip"
+                              [class.billed]="rm.alreadyBilled"
+                              [class.excluded]="!rm.alreadyBilled && rm.excluded"
+                              [class.selected]="!rm.alreadyBilled && !rm.excluded"
+                              [disabled]="rm.alreadyBilled"
+                              (click)="toggleRangeMonthChip(rm.key, rm.alreadyBilled)"
+                              [matTooltip]="rm.alreadyBilled ? 'Already billed for this student (will be skipped)' : (rm.excluded ? 'Excluded — click to include' : 'Included — click to exclude')">
+                              <mat-icon class="chip-ic">
+                                {{ rm.alreadyBilled ? 'check_circle' : (rm.excluded ? 'remove_circle_outline' : 'event_available') }}
+                              </mat-icon>
+                              <span>{{ rm.shortLabel }}</span>
+                            </button>
+                          }
+                        </div>
+                        <div class="range-due-note">
+                          <mat-icon>schedule</mat-icon>
+                          <span>Each monthly invoice will automatically use Day <strong>{{ settingsService.lateFineDueCutoffDay() || 10 }}</strong> of its respective month as the payment due date.</span>
+                        </div>
+                      }
+                    </div>
+                  }
+                </div>
+              }
     
               <!-- Target Scope Mode Selector (Universal vs By School Class vs By Coaching Batch) -->
               @if (!data.targetStudentName && (hasSchoolModule || hasCoachingModule)) {
@@ -695,7 +781,7 @@ interface BillingCycleOption {
           <mat-dialog-actions align="end" class="dialog-actions">
             <button type="button" (click)="onCancel()" [disabled]="saving" matButton="filled" class="app-button-cancel">Cancel</button>
             <button color="primary" type="submit"
-              [disabled]="form.invalid || saving || isPreAdmissionMonthSelected()"
+              [disabled]="form.invalid || saving || isPreAdmissionMonthSelected() || (isMultiMonthRangeActive() && selectedRangeMonths.length === 0)"
               [class.btn-blocked]="isPreAdmissionMonthSelected()"
               class="submit-btn" matButton="filled">
               @if (saving) {
@@ -708,9 +794,7 @@ interface BillingCycleOption {
                 <mat-icon>block</mat-icon>
               }
               <span>
-                {{ saving ? 'Generating...' :
-                (isPreAdmissionMonthSelected() ? 'Cannot Bill Pre-Admission Period' :
-                (getSelectedStudentName() ? 'Generate ' + (getSelectedCycleOption()?.label || 'Monthly') + ' Invoice for ' + getSelectedStudentName() : 'Generate ' + (getSelectedCycleOption()?.label || 'Monthly') + ' Invoices')) }}
+                {{ getSubmitButtonLabel() }}
               </span>
             </button>
           </mat-dialog-actions>
@@ -1766,6 +1850,175 @@ interface BillingCycleOption {
         padding: 12px 16px !important;
       }
     }
+
+    .month-range-box {
+      border: 1px dashed #cbd5e1;
+      border-radius: 12px;
+      padding: 10px 14px;
+      background: #f8fafc;
+      transition: all 0.2s ease;
+
+      &.active {
+        border: 1.5px solid #93c5fd;
+        background: linear-gradient(180deg, #eff6ff 0%, #f8fafc 100%);
+        padding: 12px 14px 14px;
+      }
+
+      .month-range-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .range-toggle-title {
+        font-size: 0.86rem;
+        font-weight: 700;
+        color: #1e3a8a;
+      }
+
+      .range-count-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px 10px;
+        border-radius: 999px;
+        background: #2563eb;
+        color: #ffffff;
+        font-size: 0.74rem;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      .month-range-body {
+        margin-top: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .to-period-grid {
+        display: grid;
+        grid-template-columns: 1.5fr 1fr;
+        gap: 12px;
+
+        @media (max-width: 600px) {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .range-alert {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        border-radius: 8px;
+        font-size: 0.8rem;
+
+        mat-icon { font-size: 18px; width: 18px; height: 18px; flex-shrink: 0; }
+
+        &.error {
+          background: #fef2f2;
+          border: 1px solid #fecaca;
+          color: #b91c1c;
+        }
+
+        &.warn {
+          background: #fffbeb;
+          border: 1px solid #fde68a;
+          color: #92400e;
+        }
+      }
+
+      .range-chips-label {
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 6px;
+        font-size: 0.78rem;
+        font-weight: 700;
+        color: #334155;
+
+        small {
+          font-weight: 500;
+          color: #64748b;
+          font-size: 0.72rem;
+        }
+      }
+
+      .range-chips-wrap {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .range-month-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 5px 10px;
+        border-radius: 999px;
+        font-size: 0.76rem;
+        font-weight: 600;
+        cursor: pointer;
+        border: 1px solid #bfdbfe;
+        background: #ffffff;
+        color: #1e40af;
+        transition: all 0.15s ease;
+
+        .chip-ic {
+          font-size: 14px;
+          width: 14px;
+          height: 14px;
+        }
+
+        &.selected {
+          background: #2563eb;
+          border-color: #1d4ed8;
+          color: #ffffff;
+
+          &:hover {
+            background: #1d4ed8;
+          }
+        }
+
+        &.excluded {
+          background: #f1f5f9;
+          border-color: #cbd5e1;
+          color: #64748b;
+          text-decoration: line-through;
+
+          &:hover {
+            background: #e2e8f0;
+          }
+        }
+
+        &.billed {
+          background: #ecfdf5;
+          border-color: #a7f3d0;
+          color: #047857;
+          cursor: not-allowed;
+          opacity: 0.85;
+        }
+      }
+
+      .range-due-note {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.74rem;
+        color: #475569;
+        padding-top: 2px;
+
+        mat-icon {
+          font-size: 15px;
+          width: 15px;
+          height: 15px;
+          color: #2563eb;
+          flex-shrink: 0;
+        }
+      }
+    }
   `]
 })
 export class GenerateInvoicesDialogComponent implements OnInit {
@@ -1784,8 +2037,11 @@ export class GenerateInvoicesDialogComponent implements OnInit {
 
   form: FormGroup;
   saving = false;
+  generatingProgressText = '';
   selectedCycle = 1;
   scopeMode: 'all' | 'school' | 'coaching' = 'all';
+  studentBilledMonthKeys = new Set<string>();
+  excludedRangeMonthKeys = new Set<string>();
 
   billingCycles: BillingCycleOption[] = [
     { value: 1,  label: 'Monthly',     icon: 'calendar_view_month', description: '1 month',   color: '#2563eb', bgColor: '#eff6ff', borderColor: '#93c5fd' },
@@ -1830,13 +2086,16 @@ export class GenerateInvoicesDialogComponent implements OnInit {
     }
 
     this.form = this.fb.group({
-      month:   [defaultMonth, [Validators.required]],
-      year:    [defaultYear,  [Validators.required]],
-      classId: [data?.defaultClassId || ''],
-      classIds: [data?.defaultClassId ? [data.defaultClassId] : (data?.classes || []).map(c => c.id)],
-      batchId: [data?.defaultBatchId || ''],
-      studentId: [data?.targetStudentId || ''],
-      dueDate: [defaultDueDate,            [Validators.required]]
+      month:            [defaultMonth, [Validators.required]],
+      year:             [defaultYear,  [Validators.required]],
+      enableMonthRange: [false],
+      toMonth:          [currentMonth],
+      toYear:           [today.getFullYear()],
+      classId:          [data?.defaultClassId || ''],
+      classIds:         [data?.defaultClassId ? [data.defaultClassId] : (data?.classes || []).map(c => c.id)],
+      batchId:          [data?.defaultBatchId || ''],
+      studentId:        [data?.targetStudentId || ''],
+      dueDate:          [defaultDueDate, [Validators.required]]
     });
   }
 
@@ -1972,6 +2231,13 @@ export class GenerateInvoicesDialogComponent implements OnInit {
   }
 
   getEffectivePeriodLabel(): string {
+    if (this.isMultiMonthRangeActive()) {
+      const sel = this.selectedRangeMonths;
+      if (sel.length === 0) return 'No unbilled months selected';
+      if (sel.length === 1) return `${sel[0].fullLabel} (1 Monthly Invoice)`;
+      return `${sel[0].shortLabel} – ${sel[sel.length - 1].shortLabel} (${sel.length} Monthly Invoices)`;
+    }
+
     const month = Number(this.form.get('month')?.value);
     const year  = Number(this.form.get('year')?.value);
     if (!month || !year) return '';
@@ -2017,7 +2283,12 @@ export class GenerateInvoicesDialogComponent implements OnInit {
     }
 
     this.form.get('studentId')?.valueChanges.subscribe((sid: string) => {
-      if (sid && sid !== this.lastAutoSelectedStudentId) {
+      if (!sid) {
+        this.studentBilledMonthKeys.clear();
+        this.lastAutoSelectedStudentId = '';
+        return;
+      }
+      if (sid !== this.lastAutoSelectedStudentId) {
         this.autoSelectNextUnbilledMonthForStudent(sid);
       }
     });
@@ -2117,6 +2388,7 @@ export class GenerateInvoicesDialogComponent implements OnInit {
             billedSet.add(key);
           }
         }
+        this.studentBilledMonthKeys = billedSet;
 
         let cursor = new Date(startYear, startMonth - 1, 1);
         for (let i = 0; i < 36; i++) {
@@ -2266,6 +2538,146 @@ export class GenerateInvoicesDialogComponent implements OnInit {
 
   selectCycle(value: number): void {
     this.selectedCycle = value;
+    if (value !== 1 && this.form?.get('enableMonthRange')?.value) {
+      this.form.patchValue({ enableMonthRange: false }, { emitEvent: false });
+      this.excludedRangeMonthKeys.clear();
+    }
+    const targetSid = this.form?.get('studentId')?.value || this.data?.targetStudentId;
+    if (targetSid) {
+      this.lastAutoSelectedStudentId = '';
+      this.autoSelectNextUnbilledMonthForStudent(targetSid);
+    } else if (this.getSelectedStudentJoiningDate()) {
+      const jd = this.getSelectedStudentJoiningDate()!;
+      const rollToNext = jd.getDate() > this.cutoffDay;
+      const base = new Date(jd.getFullYear(), jd.getMonth() + (rollToNext ? 1 : 0), 1);
+      this.applyAutoSelectedMonthYear(base.getFullYear(), base.getMonth() + 1);
+    } else {
+      this.onMonthYearChange();
+    }
+  }
+
+  isMultiMonthRangeActive(): boolean {
+    return this.selectedCycle === 1 && !!this.form?.get('enableMonthRange')?.value;
+  }
+
+  onEnableMonthRangeChange(): void {
+    this.excludedRangeMonthKeys.clear();
+    if (!this.isMultiMonthRangeActive()) return;
+
+    const fromMonth = Number(this.form.get('month')?.value);
+    const fromYear  = Number(this.form.get('year')?.value);
+    if (!fromMonth || !fromYear) return;
+
+    const today = new Date();
+    const curYear = today.getFullYear();
+    const curMonth = today.getMonth() + 1;
+
+    const fromTotal = fromYear * 12 + (fromMonth - 1);
+    const curTotal  = curYear * 12 + (curMonth - 1);
+
+    let defaultToYear = curYear;
+    let defaultToMonth = curMonth;
+
+    if (fromTotal > curTotal) {
+      defaultToYear = fromYear;
+      defaultToMonth = fromMonth;
+    } else if ((curTotal - fromTotal + 1) > 24) {
+      // Keep default within calendar year of start month so user sees a clean batch first
+      defaultToYear = fromYear;
+      defaultToMonth = 12;
+    }
+
+    if (!this.years.includes(defaultToYear)) {
+      this.years = [...this.years, defaultToYear].sort((a, b) => a - b);
+    }
+    this.form.patchValue({ toMonth: defaultToMonth, toYear: defaultToYear }, { emitEvent: false });
+  }
+
+  isRangeInvalid(): boolean {
+    if (!this.isMultiMonthRangeActive()) return false;
+    const fy = Number(this.form.get('year')?.value);
+    const fm = Number(this.form.get('month')?.value);
+    const ty = Number(this.form.get('toYear')?.value);
+    const tm = Number(this.form.get('toMonth')?.value);
+    if (!fy || !fm || !ty || !tm) return true;
+    return (ty * 12 + tm) < (fy * 12 + fm);
+  }
+
+  isRangeCapped(): boolean {
+    if (!this.isMultiMonthRangeActive() || this.isRangeInvalid()) return false;
+    const fy = Number(this.form.get('year')?.value);
+    const fm = Number(this.form.get('month')?.value);
+    const ty = Number(this.form.get('toYear')?.value);
+    const tm = Number(this.form.get('toMonth')?.value);
+    return ((ty * 12 + tm) - (fy * 12 + fm) + 1) > 24;
+  }
+
+  get rangeMonthsList(): Array<{ year: number; month: number; key: string; shortLabel: string; fullLabel: string; alreadyBilled: boolean; excluded: boolean }> {
+    if (!this.isMultiMonthRangeActive() || this.isRangeInvalid()) return [];
+    const fy = Number(this.form.get('year')?.value);
+    const fm = Number(this.form.get('month')?.value);
+    const ty = Number(this.form.get('toYear')?.value);
+    const tm = Number(this.form.get('toMonth')?.value);
+    if (!fy || !fm || !ty || !tm) return [];
+
+    const result: Array<{ year: number; month: number; key: string; shortLabel: string; fullLabel: string; alreadyBilled: boolean; excluded: boolean }> = [];
+    const shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    let cur = new Date(fy, fm - 1, 1);
+    const end = new Date(ty, tm - 1, 1);
+    let count = 0;
+
+    while (cur <= end && count < 24) {
+      const y = cur.getFullYear();
+      const m = cur.getMonth() + 1;
+      const key = `${y}-${String(m).padStart(2, '0')}`;
+      const shortYear = String(y).slice(-2);
+      result.push({
+        year: y,
+        month: m,
+        key,
+        shortLabel: `${shortMonths[m - 1]} '${shortYear}`,
+        fullLabel: `${this.getMonthName(m)} ${y}`,
+        alreadyBilled: this.isTargetStudent && this.studentBilledMonthKeys.has(key),
+        excluded: this.excludedRangeMonthKeys.has(key)
+      });
+      cur = new Date(y, m, 1);
+      count++;
+    }
+    return result;
+  }
+
+  get selectedRangeMonths() {
+    return this.rangeMonthsList.filter(m => !m.alreadyBilled && !m.excluded);
+  }
+
+  toggleRangeMonthChip(key: string, alreadyBilled: boolean): void {
+    if (alreadyBilled) return;
+    if (this.excludedRangeMonthKeys.has(key)) {
+      this.excludedRangeMonthKeys.delete(key);
+    } else {
+      this.excludedRangeMonthKeys.add(key);
+    }
+  }
+
+  getSubmitButtonLabel(): string {
+    if (this.saving) {
+      return this.generatingProgressText || 'Generating...';
+    }
+    if (this.isPreAdmissionMonthSelected()) {
+      return 'Cannot Bill Pre-Admission Period';
+    }
+    const studentName = this.getSelectedStudentName();
+    if (this.isMultiMonthRangeActive()) {
+      const count = this.selectedRangeMonths.length;
+      if (count === 0) return 'Select at least 1 Month';
+      return studentName
+        ? `Generate ${count} Monthly ${count === 1 ? 'Invoice' : 'Invoices'} for ${studentName}`
+        : `Generate ${count} Monthly ${count === 1 ? 'Invoice' : 'Invoices'}`;
+    }
+    const cycleLabel = this.getSelectedCycleOption()?.label || 'Monthly';
+    return studentName
+      ? `Generate ${cycleLabel} Invoice for ${studentName}`
+      : `Generate ${cycleLabel} Invoices`;
   }
 
   onMonthYearChange(): void {
@@ -2516,6 +2928,45 @@ export class GenerateInvoicesDialogComponent implements OnInit {
     }
 
     const val = this.form.getRawValue();
+
+    // Multi-Month Bulk Range Flow (Monthly Cycle + From -> To enabled)
+    if (this.isMultiMonthRangeActive()) {
+      if (this.isRangeInvalid()) {
+        this.confirmDialog.alert('Invalid Month Range', 'To Month/Year must be the same as or after From Month/Year.', 'warning');
+        return;
+      }
+      const monthsToGenerate = this.selectedRangeMonths;
+      if (monthsToGenerate.length === 0) {
+        this.confirmDialog.alert('No Months Selected', 'All months in the selected range are either already billed or excluded. Please select at least one unbilled month.', 'info');
+        return;
+      }
+
+      const targetName = this.data.targetStudentName || this.getSelectedStudentName();
+      const rangeStr = monthsToGenerate.length === 1
+        ? monthsToGenerate[0].fullLabel
+        : `${monthsToGenerate[0].shortLabel} – ${monthsToGenerate[monthsToGenerate.length - 1].shortLabel}`;
+
+      const rangeTitle = targetName
+        ? `Generate ${monthsToGenerate.length} Monthly Invoices for ${targetName}?`
+        : `Confirm Bulk ${monthsToGenerate.length}-Month Invoice Generation`;
+
+      const rangeMessage = targetName
+        ? `Are you sure you want to generate ${monthsToGenerate.length} separate monthly fee invoice(s) for ${targetName} (${rangeStr})?\n\nMonths: ${monthsToGenerate.map(m => m.shortLabel).join(', ')}\n(Duplicate invoices & pre-admission months will be safely skipped automatically.)`
+        : `Are you sure you want to generate ${monthsToGenerate.length} separate monthly fee invoice(s) for ${this.getSelectedScopeLabel()} (${rangeStr})?\n\nMonths: ${monthsToGenerate.map(m => m.shortLabel).join(', ')}\n(Duplicate invoices & pre-admission months will be safely skipped automatically.)`;
+
+      this.confirmDialog.confirm(
+        rangeTitle,
+        rangeMessage,
+        `Yes, Generate ${monthsToGenerate.length} Months`,
+        'Cancel',
+        'info'
+      ).subscribe(confirmed => {
+        if (!confirmed) return;
+        this.executeMultiMonthGeneration(val, monthsToGenerate);
+      });
+      return;
+    }
+
     const period = this.getPeriodLabel();
     const cycleLabel = this.getSelectedCycleOption()?.label || 'Monthly';
     const targetName = this.data.targetStudentName || this.getSelectedStudentName();
@@ -2600,6 +3051,79 @@ export class GenerateInvoicesDialogComponent implements OnInit {
         console.error('Failed to generate invoices', err);
         this.confirmDialog.alert('Generation Failed', err.error?.message || err.message || 'Failed to generate invoices', 'danger');
       }
+    });
+  }
+
+  private async executeMultiMonthGeneration(
+    val: any,
+    monthsToGenerate: Array<{ year: number; month: number; key: string; shortLabel: string; fullLabel: string }>
+  ): Promise<void> {
+    this.saving = true;
+    this.generatingProgressText = `Generating 1/${monthsToGenerate.length}...`;
+
+    const rawIds: string[] = Array.isArray(val.classIds) ? val.classIds : [];
+    const allSelected = this.isAllClassesSelected() || rawIds.length === 0;
+    const targetClassIds = (this.scopeMode === 'school' && !allSelected) ? rawIds : null;
+    const targetClassId = (this.scopeMode === 'school' && rawIds.length === 1) ? rawIds[0] : null;
+    const targetBatchId = (this.scopeMode === 'coaching' && val.batchId) ? val.batchId : null;
+    const targetStudentId = val.studentId || this.data?.targetStudentId || null;
+    const branchId = this.authService.selectedBranchId() || null;
+    const cutoffDay = String(this.settingsService.lateFineDueCutoffDay() || 10).padStart(2, '0');
+
+    let totalGenerated = 0;
+    let totalSkipped = 0;
+    const failedMonths: string[] = [];
+
+    for (let i = 0; i < monthsToGenerate.length; i++) {
+      const m = monthsToGenerate[i];
+      this.generatingProgressText = `Generating ${i + 1}/${monthsToGenerate.length} (${m.shortLabel})...`;
+      const dueDate = `${m.year}-${String(m.month).padStart(2, '0')}-${cutoffDay}`;
+
+      try {
+        const res = await firstValueFrom(this.feesService.generateMonthlyInvoices({
+          year:         m.year,
+          month:        m.month,
+          classId:      targetClassId,
+          classIds:     targetClassIds,
+          batchId:      targetBatchId,
+          studentId:    targetStudentId,
+          dueDate:      dueDate,
+          billingCycle: 1,
+          branchId:     branchId,
+          autoBillNewAdmissionsFromDoj: false
+        }));
+        totalGenerated += res?.generatedCount || 0;
+        totalSkipped += res?.skippedCount || 0;
+      } catch (err: any) {
+        console.error(`Failed to generate invoice for ${m.fullLabel}`, err);
+        failedMonths.push(m.shortLabel);
+      }
+    }
+
+    this.saving = false;
+    this.generatingProgressText = '';
+
+    if (totalGenerated === 0 && failedMonths.length === monthsToGenerate.length) {
+      this.confirmDialog.alert(
+        'Bulk Generation Failed',
+        `Could not generate invoices for the selected months (${failedMonths.join(', ')}). Please verify Fee Matrix and try again.`,
+        'danger'
+      );
+      return;
+    }
+
+    const rangeLabel = monthsToGenerate.length === 1
+      ? monthsToGenerate[0].fullLabel
+      : `${monthsToGenerate[0].shortLabel} – ${monthsToGenerate[monthsToGenerate.length - 1].shortLabel}`;
+
+    const summaryMsg =
+      `Bulk Range (${rangeLabel}): Generated ${totalGenerated} invoice(s), skipped ${totalSkipped} existing across ${monthsToGenerate.length} month(s).` +
+      (failedMonths.length > 0 ? ` Failed: ${failedMonths.join(', ')}.` : '');
+
+    this.dialogRef.close({
+      generatedCount: totalGenerated,
+      skippedCount: totalSkipped,
+      message: summaryMsg
     });
   }
 }
