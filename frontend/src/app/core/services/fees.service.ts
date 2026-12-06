@@ -312,6 +312,7 @@ export interface CollectFifoFeePayload {
   itemPayments?: FeeItemPayment[];
   siblingPayments?: SiblingFeeCollectionItem[];
   waiveRemainingBalance?: boolean;
+  waiverAmount?: number;
   waiverReason?: string;
 }
 

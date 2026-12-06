@@ -842,12 +842,27 @@ public class FeesController : ControllerBase
 
         if (student.IsTransportStudent)
         {
-            var transAlloc = await _dbContext.TransportAllocations
+            var transAlloc = student.TransportAllocationId.HasValue
+                ? await _dbContext.TransportAllocations
+                    .AsNoTracking()
+                    .Include(t => t.Stop)
+                    .FirstOrDefaultAsync(t => t.Id == student.TransportAllocationId.Value && t.Status == "Active")
+                : null;
+            transAlloc ??= await _dbContext.TransportAllocations
                 .AsNoTracking()
-                .FirstOrDefaultAsync(t => t.StudentId == student.Id && t.Status == "Active");
-            if (transAlloc != null && !transAlloc.IsFreeAllocation && transAlloc.MonthlyFare > 0)
+                .Include(t => t.Stop)
+                .Where(t => t.StudentId == student.Id && t.Status == "Active")
+                .OrderByDescending(t => t.CreatedAt)
+                .FirstOrDefaultAsync();
+            if (transAlloc != null && !transAlloc.IsFreeAllocation)
             {
-                transportMonthlyRate = transAlloc.MonthlyFare;
+                decimal effectiveFare = (transAlloc.Stop != null && transAlloc.Stop.MonthlyFare > 0)
+                    ? transAlloc.Stop.MonthlyFare
+                    : transAlloc.MonthlyFare;
+                if (effectiveFare > 0)
+                {
+                    transportMonthlyRate = effectiveFare;
+                }
             }
         }
 
@@ -1760,7 +1775,11 @@ public class FeesController : ControllerBase
             // Keeps FeePayments strictly equal to actual cash/UPI collected (Day Book & P&L 100% tally),
             // while recording the waived balance on FeeInvoice.ConcessionAmount & marking invoice Paid.
             decimal totalWaivedPrimary = 0m;
-            if (dto.WaiveRemainingBalance && unpaidInvoices.Count > 0)
+            decimal remainingWaiverBudget = (dto.WaiverAmount.HasValue && dto.WaiverAmount.Value > 0)
+                ? dto.WaiverAmount.Value
+                : (dto.WaiveRemainingBalance ? decimal.MaxValue : 0m);
+
+            if (remainingWaiverBudget > 0 && unpaidInvoices.Count > 0)
             {
                 var cleanWaiverReason = !string.IsNullOrWhiteSpace(dto.WaiverReason)
                     ? dto.WaiverReason.Trim()
@@ -1769,34 +1788,51 @@ public class FeesController : ControllerBase
 
                 foreach (var inv in unpaidInvoices)
                 {
+                    if (remainingWaiverBudget <= 0) break;
                     decimal remainingInvDue = inv.TotalAmount - inv.PaidAmount;
                     if (remainingInvDue <= 0) continue;
 
-                    inv.ConcessionAmount += remainingInvDue;
-                    var note = $"Settlement Waiver (₹{remainingInvDue:N0} by {waivedBy}): {cleanWaiverReason}";
+                    decimal waiveNow = Math.Min(remainingInvDue, remainingWaiverBudget);
+                    inv.ConcessionAmount += waiveNow;
+                    var note = $"Counter Adjustment/Waiver (₹{waiveNow:N0} by {waivedBy}): {cleanWaiverReason}";
                     inv.ConcessionReason = string.IsNullOrWhiteSpace(inv.ConcessionReason)
                         ? note
                         : $"{inv.ConcessionReason}; {note}";
 
                     if (inv.Items != null && inv.Items.Count > 0)
                     {
+                        decimal itemWaiveLeft = waiveNow;
                         foreach (var it in inv.Items)
                         {
-                            if (it.Amount > it.PaidAmount)
+                            if (itemWaiveLeft <= 0) break;
+                            decimal itemDue = it.Amount - it.PaidAmount;
+                            if (itemDue > 0)
                             {
-                                it.Amount = it.PaidAmount;
+                                decimal deduct = Math.Min(itemDue, itemWaiveLeft);
+                                it.Amount -= deduct;
+                                itemWaiveLeft -= deduct;
                             }
                         }
                     }
 
-                    inv.TotalAmount = inv.PaidAmount;
-                    inv.Status = InvoiceStatus.Paid;
-                    totalWaivedPrimary += remainingInvDue;
+                    inv.TotalAmount = Math.Max(inv.PaidAmount, inv.TotalAmount - waiveNow);
+                    if (inv.TotalAmount <= inv.PaidAmount)
+                    {
+                        inv.Status = InvoiceStatus.Paid;
+                    }
+                    else if (inv.PaidAmount > 0)
+                    {
+                        inv.Status = InvoiceStatus.Partial;
+                    }
+
+                    if (remainingWaiverBudget != decimal.MaxValue)
+                        remainingWaiverBudget -= waiveNow;
+                    totalWaivedPrimary += waiveNow;
                 }
 
                 if (totalWaivedPrimary > 0 && lastPayment != null)
                 {
-                    var waiverTag = $"Settlement Waiver: ₹{totalWaivedPrimary:N2} ({cleanWaiverReason})";
+                    var waiverTag = $"Counter Adjustment/Waiver: ₹{totalWaivedPrimary:N2} ({cleanWaiverReason})";
                     lastPayment.Remarks = string.IsNullOrWhiteSpace(lastPayment.Remarks)
                         ? waiverTag
                         : $"{lastPayment.Remarks} | {waiverTag}";
@@ -1922,7 +1958,7 @@ public class FeesController : ControllerBase
                     sibLastPayment.AdvanceDepositAmount = sibAdvNow;
                 }
 
-                if (dto.WaiveRemainingBalance && sibUnpaidInvoices.Count > 0)
+                if (remainingWaiverBudget > 0 && sibUnpaidInvoices.Count > 0)
                 {
                     var cleanWaiverReason = !string.IsNullOrWhiteSpace(dto.WaiverReason)
                         ? dto.WaiverReason.Trim()
@@ -1932,26 +1968,42 @@ public class FeesController : ControllerBase
 
                     foreach (var sibInv in sibUnpaidInvoices)
                     {
+                        if (remainingWaiverBudget <= 0) break;
                         decimal remSibDue = sibInv.TotalAmount - sibInv.PaidAmount;
                         if (remSibDue <= 0) continue;
 
-                        sibInv.ConcessionAmount += remSibDue;
-                        var note = $"Settlement Waiver (₹{remSibDue:N0} by {waivedBy}): {cleanWaiverReason}";
+                        decimal waiveNow = Math.Min(remSibDue, remainingWaiverBudget);
+                        sibInv.ConcessionAmount += waiveNow;
+                        var note = $"Counter Adjustment/Waiver (₹{waiveNow:N0} by {waivedBy}): {cleanWaiverReason}";
                         sibInv.ConcessionReason = string.IsNullOrWhiteSpace(sibInv.ConcessionReason)
                             ? note
                             : $"{sibInv.ConcessionReason}; {note}";
 
                         if (sibInv.Items != null && sibInv.Items.Count > 0)
                         {
+                            decimal itemWaiveLeft = waiveNow;
                             foreach (var it in sibInv.Items)
                             {
-                                if (it.Amount > it.PaidAmount) it.Amount = it.PaidAmount;
+                                if (itemWaiveLeft <= 0) break;
+                                decimal itemDue = it.Amount - it.PaidAmount;
+                                if (itemDue > 0)
+                                {
+                                    decimal deduct = Math.Min(itemDue, itemWaiveLeft);
+                                    it.Amount -= deduct;
+                                    itemWaiveLeft -= deduct;
+                                }
                             }
                         }
 
-                        sibInv.TotalAmount = sibInv.PaidAmount;
-                        sibInv.Status = InvoiceStatus.Paid;
-                        sibWaivedTotal += remSibDue;
+                        sibInv.TotalAmount = Math.Max(sibInv.PaidAmount, sibInv.TotalAmount - waiveNow);
+                        if (sibInv.TotalAmount <= sibInv.PaidAmount)
+                            sibInv.Status = InvoiceStatus.Paid;
+                        else if (sibInv.PaidAmount > 0)
+                            sibInv.Status = InvoiceStatus.Partial;
+
+                        if (remainingWaiverBudget != decimal.MaxValue)
+                            remainingWaiverBudget -= waiveNow;
+                        sibWaivedTotal += waiveNow;
                     }
 
                     if (sibWaivedTotal > 0 && sibLastPayment != null)
@@ -4680,7 +4732,9 @@ public class FeesController : ControllerBase
             .AsNoTracking()
             .Include(a => a.Stop)
             .Where(a => a.Status == "Active" && a.MemberType == "Student" && a.StudentId.HasValue && studentIds.Contains(a.StudentId!.Value))
+            .OrderByDescending(a => a.CreatedAt)
             .ToListAsync();
+        var transportByAllocId = activeTransportAllocations.ToDictionary(a => a.Id, a => a);
         var transportByStudent = activeTransportAllocations
             .Where(a => a.StudentId.HasValue)
             .GroupBy(a => a.StudentId!.Value)
@@ -5351,9 +5405,20 @@ public class FeesController : ControllerBase
             }
 
             // ── Inject Transport Fee (if student has active transport allocation) ──
-            if (s.IsTransportStudent && transportByStudent.TryGetValue(s.Id, out var transportAlloc) && transportAlloc.MonthlyFare > 0 && !transportAlloc.IsFreeAllocation)
+            TransportAllocation? transportAlloc = null;
+            if (s.IsTransportStudent)
             {
-                decimal transAmount = transportAlloc.MonthlyFare * studentCycleMonths;
+                if (s.TransportAllocationId.HasValue)
+                    transportByAllocId.TryGetValue(s.TransportAllocationId.Value, out transportAlloc);
+                if (transportAlloc == null)
+                    transportByStudent.TryGetValue(s.Id, out transportAlloc);
+            }
+            decimal effectiveTransportMonthlyFare = transportAlloc != null && !transportAlloc.IsFreeAllocation
+                ? ((transportAlloc.Stop != null && transportAlloc.Stop.MonthlyFare > 0) ? transportAlloc.Stop.MonthlyFare : transportAlloc.MonthlyFare)
+                : 0m;
+            if (transportAlloc != null && !transportAlloc.IsFreeAllocation && effectiveTransportMonthlyFare > 0)
+            {
+                decimal transAmount = effectiveTransportMonthlyFare * studentCycleMonths;
                 totalAmount += transAmount;
                 invoiceItems.Add(new FeeInvoiceItem
                 {

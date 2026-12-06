@@ -832,8 +832,10 @@ public class AutomationService : IAutomationService
             .AsNoTracking()
             .Include(a => a.Stop)
             .Where(a => a.TenantId == tenantId && a.Status == "Active" && a.MemberType == "Student" && a.StudentId.HasValue && studentIds.Contains(a.StudentId!.Value))
+            .OrderByDescending(a => a.CreatedAt)
             .ToListAsync();
 
+        var transportByAllocId = activeTransportAllocations.ToDictionary(a => a.Id, a => a);
         var transportByStudent = activeTransportAllocations
             .Where(a => a.StudentId.HasValue)
             .GroupBy(a => a.StudentId!.Value)
@@ -1128,9 +1130,20 @@ public class AutomationService : IAutomationService
             }
 
             // Transport charges
-            if (s.IsTransportStudent && transportByStudent.TryGetValue(s.Id, out var transportAlloc) && transportAlloc.MonthlyFare > 0 && !transportAlloc.IsFreeAllocation)
+            TransportAllocation? transportAlloc = null;
+            if (s.IsTransportStudent)
             {
-                decimal transAmount = transportAlloc.MonthlyFare;
+                if (s.TransportAllocationId.HasValue)
+                    transportByAllocId.TryGetValue(s.TransportAllocationId.Value, out transportAlloc);
+                if (transportAlloc == null)
+                    transportByStudent.TryGetValue(s.Id, out transportAlloc);
+            }
+            decimal effectiveTransportFare = transportAlloc != null && !transportAlloc.IsFreeAllocation
+                ? ((transportAlloc.Stop != null && transportAlloc.Stop.MonthlyFare > 0) ? transportAlloc.Stop.MonthlyFare : transportAlloc.MonthlyFare)
+                : 0m;
+            if (transportAlloc != null && !transportAlloc.IsFreeAllocation && effectiveTransportFare > 0)
+            {
+                decimal transAmount = effectiveTransportFare;
                 totalAmount += transAmount;
                 invoiceItems.Add(new FeeInvoiceItem
                 {

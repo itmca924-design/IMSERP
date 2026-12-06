@@ -5128,3 +5128,36 @@ button.utr-copy-btn {
   }
 }
 
+/* Express Parent Gate Check-In Dialog */
+.express-gate-dialog,
+.cdk-overlay-pane.express-gate-dialog {
+  width: min(700px, 95vw) !important;
+  min-width: min(700px, 95vw) !important;
+  max-width: 95vw !important;
+  height: min(680px, 90vh) !important;
+  max-height: 90vh !important;
+
+  .mat-mdc-dialog-container,
+  .mdc-dialog__container,
+  .mdc-dialog__surface {
+    width: 100% !important;
+    min-width: 100% !important;
+    max-width: 100% !important;
+    height: 100% !important;
+    max-height: 90vh !important;
+    padding: 0 !important;
+    border-radius: 16px !important;
+    overflow: hidden !important;
+    background: #ffffff !important;
+    box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.35) !important;
+  }
+
+  @media (max-width: 640px) {
+    width: 96vw !important;
+    min-width: 96vw !important;
+    max-width: 96vw !important;
+    height: 92vh !important;
+    max-height: 92vh !important;
+  }
+}
+

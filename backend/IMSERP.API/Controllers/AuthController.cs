@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
@@ -22,6 +23,8 @@ namespace IMSERP.API.Controllers;
 [Route("api/[controller]")]
 public class AuthController : ControllerBase
 {
+    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> _refreshLocks = new();
+    private static readonly ConcurrentDictionary<Guid, (string OldRefreshToken, LoginResponseDto Response, DateTime ExpiresAtUtc)> _recentRefreshCache = new();
     private readonly IIMSERPDbContext _dbContext;
     private readonly IPasswordHasherService _passwordHasher;
     private readonly IConfiguration _config;
@@ -250,12 +253,12 @@ public class AuthController : ControllerBase
         user.LastActiveAt = DateTime.UtcNow;
         _presenceTracker.SetActiveSession(user.Id, newSessionId);
 
-        // 3. Generate Access Token (30 min) + Refresh Token (7 days)
+        // 3. Generate Access Token (8 hours) + Refresh Token (30 days)
         var accessToken = GenerateJwtToken(user, tenant.Name, tenant.Code, effectiveRole);
         var refreshToken = GenerateRefreshToken();
 
         user.RefreshToken = refreshToken;
-        user.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(7);
+        user.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(30);
         await _dbContext.SaveChangesAsync();
 
         int? trialDaysLeft = null;
@@ -332,133 +335,154 @@ public class AuthController : ControllerBase
             return Unauthorized(new { message = "Invalid user identification in token." });
         }
 
-        var user = await _dbContext.Users
-            .IgnoreQueryFilters()
-            .Include(u => u.Branch)
-            .Include(u => u.AssignedRole)
-            .FirstOrDefaultAsync(u => u.Id == userId && u.IsActive);
-
-        if (user == null || user.RefreshToken != request.RefreshToken || user.RefreshTokenExpiryTime <= DateTime.UtcNow)
+        // Per-user lock + 60-second grace window prevents concurrent multi-request / multi-tab refresh races
+        var userLock = _refreshLocks.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+        await userLock.WaitAsync();
+        try
         {
-            return Unauthorized(new { message = "Refresh token has expired or is invalid. Please log in again." });
-        }
-
-        HttpContext.Items["TrustedTenantWrite"] = true;
-
-        var tenant = await _dbContext.Tenants.FirstOrDefaultAsync(t => t.Id == user.TenantId);
-
-        var effectiveRole = ResolveEffectiveRole(user);
-        if (user.Role == 0 &&
-            Enum.TryParse<UserRole>(effectiveRole, out var prRefresh) &&
-            (user.TenantId == Guid.Parse("00000000-0000-0000-0000-000000000001") || prRefresh != UserRole.SuperAdmin))
-        {
-            user.Role = prRefresh;
-        }
-
-        var isSuperAdminRefresh = string.Equals(effectiveRole, nameof(UserRole.SuperAdmin), StringComparison.OrdinalIgnoreCase) || user.Role == UserRole.SuperAdmin;
-
-        List<BranchDto> branches;
-        if (isSuperAdminRefresh)
-        {
-            var allBranches = await _dbContext.Branches
-                .IgnoreQueryFilters()
-                .Include(b => b.Tenant)
-                .AsNoTracking()
-                .Where(b => b.IsActive)
-                .OrderBy(b => b.Tenant != null ? b.Tenant.Name : "")
-                .ThenByDescending(b => b.IsMainBranch)
-                .ThenBy(b => b.Name)
-                .ToListAsync();
-
-            branches = allBranches.Select(b => new BranchDto(
-                b.Id,
-                b.TenantId,
-                b.Tenant != null && !string.IsNullOrWhiteSpace(b.Tenant.Name) ? $"{b.Name} [{b.Tenant.Name}]" : b.Name,
-                b.Code,
-                b.Address,
-                b.ContactPhone,
-                b.IsMainBranch,
-                b.IsActive,
-                b.CreatedAt,
-                0, 0, 0
-            )).ToList();
-        }
-        else
-        {
-            branches = await _dbContext.Branches
-                .IgnoreQueryFilters()
-                .AsNoTracking()
-                .Where(b => b.TenantId == user.TenantId && b.IsActive)
-                .OrderByDescending(b => b.IsMainBranch)
-                .ThenBy(b => b.Name)
-                .Select(b => new BranchDto(b.Id, b.TenantId, b.Name, b.Code, b.Address, b.ContactPhone, b.IsMainBranch, b.IsActive, b.CreatedAt, 0, 0, 0))
-                .ToListAsync();
-
-            if (user.Role != UserRole.InstituteAdmin && user.BranchId.HasValue)
+            if (_recentRefreshCache.TryGetValue(userId, out var cached) &&
+                cached.ExpiresAtUtc > DateTime.UtcNow &&
+                string.Equals(cached.OldRefreshToken, request.RefreshToken, StringComparison.Ordinal))
             {
-                branches = branches.Where(b => b.Id == user.BranchId.Value).ToList();
+                return Ok(cached.Response);
             }
-        }
 
-        // Token Rotation: issue brand new access token and refresh token
-        var newAccessToken = GenerateJwtToken(user, tenant?.Name ?? "Coaching Institute", tenant?.Code ?? "", effectiveRole);
-        var newRefreshToken = GenerateRefreshToken();
+            var user = await _dbContext.Users
+                .IgnoreQueryFilters()
+                .Include(u => u.Branch)
+                .Include(u => u.AssignedRole)
+                .FirstOrDefaultAsync(u => u.Id == userId && u.IsActive);
 
-        user.RefreshToken = newRefreshToken;
-        user.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(7);
-        await _dbContext.SaveChangesAsync();
+            if (user == null || user.RefreshToken != request.RefreshToken || user.RefreshTokenExpiryTime <= DateTime.UtcNow)
+            {
+                return Unauthorized(new { message = "Refresh token has expired or is invalid. Please log in again." });
+            }
 
-        int? trialDaysLeft = null;
-        if (tenant?.TrialEndDate.HasValue == true)
-        {
-            var diff = (tenant.TrialEndDate.Value.Date - DateTime.UtcNow.Date).Days;
-            trialDaysLeft = Math.Max(0, diff);
-        }
+            HttpContext.Items["TrustedTenantWrite"] = true;
 
-        bool isExpired = user.Role != UserRole.SuperAdmin && tenant != null &&
-                         (string.Equals(tenant.SubscriptionStatus, "Expired", StringComparison.OrdinalIgnoreCase) ||
-                          (string.Equals(tenant.SubscriptionPlan, "FreeTrial", StringComparison.OrdinalIgnoreCase) &&
-                           tenant.TrialEndDate.HasValue && tenant.TrialEndDate.Value.Date < DateTime.UtcNow.Date));
+            var tenant = await _dbContext.Tenants.FirstOrDefaultAsync(t => t.Id == user.TenantId);
 
-        if (isExpired && tenant != null && tenant.SubscriptionStatus != "Expired")
-        {
-            tenant.SubscriptionStatus = "Expired";
+            var effectiveRole = ResolveEffectiveRole(user);
+            if (user.Role == 0 &&
+                Enum.TryParse<UserRole>(effectiveRole, out var prRefresh) &&
+                (user.TenantId == Guid.Parse("00000000-0000-0000-0000-000000000001") || prRefresh != UserRole.SuperAdmin))
+            {
+                user.Role = prRefresh;
+            }
+
+            var isSuperAdminRefresh = string.Equals(effectiveRole, nameof(UserRole.SuperAdmin), StringComparison.OrdinalIgnoreCase) || user.Role == UserRole.SuperAdmin;
+
+            List<BranchDto> branches;
+            if (isSuperAdminRefresh)
+            {
+                var allBranches = await _dbContext.Branches
+                    .IgnoreQueryFilters()
+                    .Include(b => b.Tenant)
+                    .AsNoTracking()
+                    .Where(b => b.IsActive)
+                    .OrderBy(b => b.Tenant != null ? b.Tenant.Name : "")
+                    .ThenByDescending(b => b.IsMainBranch)
+                    .ThenBy(b => b.Name)
+                    .ToListAsync();
+
+                branches = allBranches.Select(b => new BranchDto(
+                    b.Id,
+                    b.TenantId,
+                    b.Tenant != null && !string.IsNullOrWhiteSpace(b.Tenant.Name) ? $"{b.Name} [{b.Tenant.Name}]" : b.Name,
+                    b.Code,
+                    b.Address,
+                    b.ContactPhone,
+                    b.IsMainBranch,
+                    b.IsActive,
+                    b.CreatedAt,
+                    0, 0, 0
+                )).ToList();
+            }
+            else
+            {
+                branches = await _dbContext.Branches
+                    .IgnoreQueryFilters()
+                    .AsNoTracking()
+                    .Where(b => b.TenantId == user.TenantId && b.IsActive)
+                    .OrderByDescending(b => b.IsMainBranch)
+                    .ThenBy(b => b.Name)
+                    .Select(b => new BranchDto(b.Id, b.TenantId, b.Name, b.Code, b.Address, b.ContactPhone, b.IsMainBranch, b.IsActive, b.CreatedAt, 0, 0, 0))
+                    .ToListAsync();
+
+                if (user.Role != UserRole.InstituteAdmin && user.BranchId.HasValue)
+                {
+                    branches = branches.Where(b => b.Id == user.BranchId.Value).ToList();
+                }
+            }
+
+            // Token Rotation: issue brand new access token (8h) and refresh token (30d)
+            var previousRefreshToken = request.RefreshToken;
+            var newAccessToken = GenerateJwtToken(user, tenant?.Name ?? "Coaching Institute", tenant?.Code ?? "", effectiveRole);
+            var newRefreshToken = GenerateRefreshToken();
+
+            user.RefreshToken = newRefreshToken;
+            user.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(30);
             await _dbContext.SaveChangesAsync();
-        }
 
-        return Ok(new LoginResponseDto(
-            Token: newAccessToken,
-            RefreshToken: newRefreshToken,
-            UserId: user.Id,
-            Username: user.Username,
-            FullName: user.FullName,
-            Role: effectiveRole,
-            TenantId: user.TenantId,
-            InstituteName: tenant?.Name ?? "Coaching Institute",
-            TenantCode: tenant?.Code ?? "",
-            ProfilePhoto: tenant?.ProfilePhoto,
-            BranchId: user.BranchId,
-            BranchName: user.Branch?.Name,
-            Branches: branches,
-            HasSchoolModule: tenant?.HasSchoolModule ?? true,
-            HasCoachingModule: tenant?.HasCoachingModule ?? true,
-            HasHostelModule: tenant?.HasHostelModule ?? true,
-            HasLibraryModule: tenant?.HasLibraryModule ?? true,
-            HasTransportModule: tenant?.HasTransportModule ?? true,
-            LicensedModules: tenant?.LicensedModules,
-            SubscriptionPlan: tenant?.SubscriptionPlan ?? "FreeTrial",
-            SubscriptionStatus: tenant?.SubscriptionStatus ?? "TrialActive",
-            TrialDaysLeft: trialDaysLeft,
-            MaxStudentsLimit: tenant?.MaxStudentsLimit ?? 50,
-            MaxBranchesLimit: tenant?.MaxBranchesLimit ?? 2,
-            IsSubscriptionExpired: isExpired,
-            UserProfilePhoto: user.ProfilePhoto,
-            SessionId: user.ActiveSessionId,
-            OfficialSeal: tenant?.OfficialSeal,
-            DigitalSignature: tenant?.DigitalSignature,
-            OfficialSealsJson: tenant?.OfficialSealsJson,
-            DigitalSignaturesJson: tenant?.DigitalSignaturesJson
-        ));
+            int? trialDaysLeft = null;
+            if (tenant?.TrialEndDate.HasValue == true)
+            {
+                var diff = (tenant.TrialEndDate.Value.Date - DateTime.UtcNow.Date).Days;
+                trialDaysLeft = Math.Max(0, diff);
+            }
+
+            bool isExpired = user.Role != UserRole.SuperAdmin && tenant != null &&
+                             (string.Equals(tenant.SubscriptionStatus, "Expired", StringComparison.OrdinalIgnoreCase) ||
+                              (string.Equals(tenant.SubscriptionPlan, "FreeTrial", StringComparison.OrdinalIgnoreCase) &&
+                               tenant.TrialEndDate.HasValue && tenant.TrialEndDate.Value.Date < DateTime.UtcNow.Date));
+
+            if (isExpired && tenant != null && tenant.SubscriptionStatus != "Expired")
+            {
+                tenant.SubscriptionStatus = "Expired";
+                await _dbContext.SaveChangesAsync();
+            }
+
+            var responseDto = new LoginResponseDto(
+                Token: newAccessToken,
+                RefreshToken: newRefreshToken,
+                UserId: user.Id,
+                Username: user.Username,
+                FullName: user.FullName,
+                Role: effectiveRole,
+                TenantId: user.TenantId,
+                InstituteName: tenant?.Name ?? "Coaching Institute",
+                TenantCode: tenant?.Code ?? "",
+                ProfilePhoto: tenant?.ProfilePhoto,
+                BranchId: user.BranchId,
+                BranchName: user.Branch?.Name,
+                Branches: branches,
+                HasSchoolModule: tenant?.HasSchoolModule ?? true,
+                HasCoachingModule: tenant?.HasCoachingModule ?? true,
+                HasHostelModule: tenant?.HasHostelModule ?? true,
+                HasLibraryModule: tenant?.HasLibraryModule ?? true,
+                HasTransportModule: tenant?.HasTransportModule ?? true,
+                LicensedModules: tenant?.LicensedModules,
+                SubscriptionPlan: tenant?.SubscriptionPlan ?? "FreeTrial",
+                SubscriptionStatus: tenant?.SubscriptionStatus ?? "TrialActive",
+                TrialDaysLeft: trialDaysLeft,
+                MaxStudentsLimit: tenant?.MaxStudentsLimit ?? 50,
+                MaxBranchesLimit: tenant?.MaxBranchesLimit ?? 2,
+                IsSubscriptionExpired: isExpired,
+                UserProfilePhoto: user.ProfilePhoto,
+                SessionId: user.ActiveSessionId,
+                OfficialSeal: tenant?.OfficialSeal,
+                DigitalSignature: tenant?.DigitalSignature,
+                OfficialSealsJson: tenant?.OfficialSealsJson,
+                DigitalSignaturesJson: tenant?.DigitalSignaturesJson
+            );
+
+            _recentRefreshCache[userId] = (previousRefreshToken, responseDto, DateTime.UtcNow.AddSeconds(60));
+            return Ok(responseDto);
+        }
+        finally
+        {
+            userLock.Release();
+        }
     }
 
     [HttpPost("revoke-token")]
@@ -1099,7 +1123,7 @@ public class AuthController : ControllerBase
             issuer: _config["Jwt:Issuer"] ?? throw new InvalidOperationException("JWT issuer is not configured."),
             audience: _config["Jwt:Audience"] ?? throw new InvalidOperationException("JWT audience is not configured."),
             claims: claims,
-            expires: DateTime.UtcNow.AddMinutes(30),
+            expires: DateTime.UtcNow.AddHours(8),
             signingCredentials: creds
         );
 

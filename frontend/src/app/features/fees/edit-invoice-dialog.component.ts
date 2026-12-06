@@ -216,6 +216,13 @@ interface MonthlyBreakdownRow {
                 </tr>
               }
             </tbody>
+            <tfoot>
+              <tr class="items-total-row">
+                <td colspan="2" class="items-total-label">Total</td>
+                <td class="items-total-value">₹{{ totalComputedAmount | number:'1.2-2' }}</td>
+                <td></td>
+              </tr>
+            </tfoot>
           </table>
         }
     
@@ -1014,6 +1021,32 @@ interface MonthlyBreakdownRow {
                 box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.15) !important;
                 mat-icon { color: #dc2626 !important; }
               }
+            }
+          }
+        }
+
+        tfoot {
+          border-top: 2px solid #ef4444;
+
+          .items-total-row {
+            background: #ffffff;
+
+            td {
+              padding: 10px 12px;
+              font-size: 0.88rem;
+            }
+
+            .items-total-label {
+              text-align: right;
+              color: #1e293b;
+              font-weight: 700;
+            }
+
+            .items-total-value {
+              text-align: right;
+              color: #15803d;
+              font-weight: 800;
+              white-space: nowrap;
             }
           }
         }

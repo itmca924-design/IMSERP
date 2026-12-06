@@ -1967,7 +1967,8 @@ public record CollectFifoFeeDto(
     List<FeeItemPaymentDto>? ItemPayments = null,
     List<SiblingFeeCollectionItemDto>? SiblingPayments = null,
     bool WaiveRemainingBalance = false,
-    string? WaiverReason = null
+    string? WaiverReason = null,
+    decimal? WaiverAmount = null
 );
 
 public record UpiIntentResponseDto(

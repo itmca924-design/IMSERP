@@ -1,7 +1,7 @@
 import { Injectable, signal, computed, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Router } from '@angular/router';
-import { Observable, tap } from 'rxjs';
+import { Observable, tap, shareReplay, finalize } from 'rxjs';
 import { MatDialog } from '@angular/material/dialog';
 import { environment } from '../../../environments/environment';
 import { MenuService } from './menu.service';
@@ -395,15 +395,58 @@ export class AuthService {
     );
   }
 
+  private inFlightRefresh$: Observable<LoginResponse> | null = null;
+  private lastProactiveRefreshCheckMs = 0;
+
   refreshToken(): Observable<LoginResponse> {
+    if (this.inFlightRefresh$) {
+      return this.inFlightRefresh$;
+    }
+
     const token = this.getToken();
     const refreshToken = this.getRefreshToken();
     const rememberMe = this.isRememberMe();
-    return this.http.post<LoginResponse>(`${this.API_URL}/refresh-token`, { token, refreshToken }).pipe(
+    this.inFlightRefresh$ = this.http.post<LoginResponse>(`${this.API_URL}/refresh-token`, { token, refreshToken }).pipe(
       tap(res => {
         this.saveAuthData(res, rememberMe);
+        this.updateLastActivity();
+      }),
+      shareReplay(1),
+      finalize(() => {
+        this.inFlightRefresh$ = null;
       })
     );
+    return this.inFlightRefresh$;
+  }
+
+  /**
+   * Proactively refreshes the access token silently in the background when it is
+   * within 15 minutes of expiry so active users NEVER encounter a 401 interruption.
+   */
+  ensureFreshTokenIfNeeded(): void {
+    const now = Date.now();
+    if (now - this.lastProactiveRefreshCheckMs < 60_000) return; // Check at most once per minute
+    this.lastProactiveRefreshCheckMs = now;
+
+    const token = this.getToken();
+    const refreshTok = this.getRefreshToken();
+    if (!token || !refreshTok || this.inFlightRefresh$) return;
+
+    try {
+      const parts = token.split('.');
+      if (parts.length !== 3) return;
+      const payload = JSON.parse(atob(parts[1]));
+      if (!payload?.exp) return;
+      const msUntilExpiry = payload.exp * 1000 - now;
+      if (msUntilExpiry <= 15 * 60 * 1000) {
+        this.refreshToken().subscribe({
+          next: () => {},
+          error: () => {} // Let interceptor handle on next API call if offline
+        });
+      }
+    } catch {
+      // Ignore malformed token payload
+    }
   }
 
   checkTenantCodeAvailability(code: string): Observable<{ available: boolean; message: string }> {
@@ -523,36 +566,39 @@ export class AuthService {
       const lastActive = parseInt(lastActiveStr, 10);
       const elapsed = Date.now() - lastActive;
 
-      // If Remember Me is OFF: 15 minutes of inactivity means session is expired
+      // If Remember Me is OFF: 60 minutes of inactivity means session is expired
       if (!this.isRememberMe()) {
-        if (elapsed > 15 * 60 * 1000) {
+        if (elapsed > 60 * 60 * 1000) {
           return true;
         }
       } else {
-        // If Remember Me is ON: 7 days of inactivity (matching refresh token)
-        if (elapsed > 7 * 24 * 60 * 60 * 1000) {
+        // If Remember Me is ON: 30 days of inactivity (matching refresh token)
+        if (elapsed > 30 * 24 * 60 * 60 * 1000) {
           return true;
         }
       }
     } else if (!this.isRememberMe()) {
-      // Legacy session without activity timestamp
-      return true;
+      // Initialize activity timestamp instead of force-expiring valid refreshable sessions
+      this.updateLastActivity();
     }
 
-    // Inspect JWT token expiration claim
+    // Inspect JWT token expiration claim — if expired, ONLY consider session expired when NO refresh token is available!
     try {
       const parts = token.split('.');
       if (parts.length === 3) {
         const payload = JSON.parse(atob(parts[1]));
         if (payload.exp) {
           const isExpired = Date.now() >= payload.exp * 1000;
-          if (isExpired && !this.isRememberMe()) {
+          if (isExpired && !this.getRefreshToken()) {
             return true;
+          }
+          if (isExpired && this.getRefreshToken()) {
+            this.ensureFreshTokenIfNeeded();
           }
         }
       }
     } catch {
-      return true;
+      return !this.getRefreshToken();
     }
 
     return false;
@@ -762,11 +808,11 @@ export class AuthService {
   }
 
   getToken(): string | null {
-    return sessionStorage.getItem('auth_token') || localStorage.getItem('auth_token');
+    return localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
   }
 
   getRefreshToken(): string | null {
-    return sessionStorage.getItem('refresh_token') || localStorage.getItem('refresh_token');
+    return localStorage.getItem('refresh_token') || sessionStorage.getItem('refresh_token');
   }
 
   getLastTenantCode(): string {

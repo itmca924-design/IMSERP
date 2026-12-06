@@ -8,8 +8,8 @@ import { fromEvent, merge, Subscription, debounceTime } from 'rxjs';
   providedIn: 'root'
 })
 export class IdleTimeoutService implements OnDestroy {
-  // Inactivity threshold: 14 minutes before warning popup
-  private readonly IDLE_TIMEOUT_MS = 14 * 60 * 1000;
+  // Inactivity threshold: 59 minutes before 60-second warning popup (total 60 minutes)
+  private readonly IDLE_TIMEOUT_MS = 59 * 60 * 1000;
   // Warning countdown duration: 60 seconds
   private readonly WARNING_SECONDS = 60;
 
@@ -73,8 +73,9 @@ export class IdleTimeoutService implements OnDestroy {
         }
       });
 
-      // Background heartbeat check every 15 seconds (detects laptop wake even without focus)
+      // Background heartbeat check every 15 seconds (detects laptop wake & silently refreshes JWT before expiry)
       this.heartbeatTimer = setInterval(() => {
+        this.authService.ensureFreshTokenIfNeeded();
         this.checkInactivityOnWake();
       }, 15000);
     });

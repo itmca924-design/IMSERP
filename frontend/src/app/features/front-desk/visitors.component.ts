@@ -16,6 +16,7 @@ import { MatTabsModule } from '@angular/material/tabs';
 import { ActivatedRoute } from '@angular/router';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { AuthService } from '../../core/services/auth.service';
+import { ExpressGateCheckInDialogComponent } from './express-gate-checkin-dialog.component';
 import { environment } from '../../../environments/environment';
 
 const API_BASE = environment.apiUrl;
@@ -994,6 +995,10 @@ export class ApproveGatePassDialogComponent {
             <span>Refresh</span>
           </button>
           @if (!isStudentOrParent) {
+            <button class="btn-visitor" style="background: #2563eb; color: #fff;" (click)="openExpressGateDialog()" matButton="filled">
+              <mat-icon>bolt</mat-icon>
+              <span>Express Parent Check-In</span>
+            </button>
             <button class="btn-visitor" (click)="openVisitorDialog()" matButton="filled">
               <mat-icon>how_to_reg</mat-icon>
               <span>Check In Visitor</span>
@@ -1150,15 +1155,15 @@ export class ApproveGatePassDialogComponent {
                           }
                         </td>
                         <td>
-                          <div class="time-primary">{{v.checkInTime | date:'hh:mm a':'Asia/Kolkata'}}</div>
-                          <div class="time-date">{{v.checkInTime | date:'dd MMM':'Asia/Kolkata'}}</div>
+                          <div class="time-primary">{{toUtcIso(v.checkInTime) | date:'hh:mm a':'Asia/Kolkata'}}</div>
+                          <div class="time-date">{{toUtcIso(v.checkInTime) | date:'dd MMM':'Asia/Kolkata'}}</div>
                         </td>
                         <td>
                           @if (v.checkOutTime) {
-                            <div class="time-primary">{{v.checkOutTime | date:'hh:mm a':'Asia/Kolkata'}}</div>
+                            <div class="time-primary">{{toUtcIso(v.checkOutTime) | date:'hh:mm a':'Asia/Kolkata'}}</div>
                           }
                           @if (v.checkOutTime) {
-                            <div class="time-date">{{v.checkOutTime | date:'dd MMM':'Asia/Kolkata'}}</div>
+                            <div class="time-date">{{toUtcIso(v.checkOutTime) | date:'dd MMM':'Asia/Kolkata'}}</div>
                           }
                           @if (!v.checkOutTime) {
                             <span class="na-text">—</span>
@@ -1810,6 +1815,22 @@ export class VisitorsComponent implements OnInit {
   }
 
   // ── Visitor Actions ────────────────────────────────────────────
+  openExpressGateDialog() {
+    const ref = this.dialog.open(ExpressGateCheckInDialogComponent, {
+      width: 'min(700px, 95vw)',
+      maxWidth: '95vw',
+      height: 'min(680px, 90vh)',
+      maxHeight: '90vh',
+      panelClass: 'express-gate-dialog',
+      autoFocus: false
+    });
+    ref.afterClosed().subscribe(changed => {
+      if (changed) {
+        this.loadAll();
+      }
+    });
+  }
+
   openVisitorDialog() {
     const ref = this.dialog.open(VisitorCheckInDialogComponent, {
       disableClose: true,
@@ -1913,9 +1934,16 @@ export class VisitorsComponent implements OnInit {
   }
 
   // ── Helpers ───────────────────────────────────────────────────
+  toUtcIso(iso?: string): string {
+    if (!iso) return '';
+    const trimmed = iso.trim();
+    if (/[zZ]$|[+\-]\d{2}:?\d{2}$/.test(trimmed)) return trimmed;
+    return `${trimmed}Z`;
+  }
+
   getDuration(checkIn: string, checkOut?: string): string {
-    const end = checkOut ? new Date(checkOut) : new Date();
-    const diff = Math.max(0, end.getTime() - new Date(checkIn).getTime());
+    const end = checkOut ? new Date(this.toUtcIso(checkOut)) : new Date();
+    const diff = Math.max(0, end.getTime() - new Date(this.toUtcIso(checkIn)).getTime());
     const mins = Math.floor(diff / 60000);
     if (mins < 60) return `${mins}m`;
     return `${Math.floor(mins / 60)}h ${mins % 60}m`;

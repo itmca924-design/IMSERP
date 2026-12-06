@@ -44,9 +44,20 @@ export const jwtInterceptor: HttpInterceptorFn = (req, next) => {
       }
 
       if (error.status === 401 && !isAuthApi && authService.getRefreshToken()) {
+        // If another concurrent request or tab already rotated the token, retry immediately with the fresh token
+        const latestToken = authService.getToken();
+        if (latestToken && latestToken !== token) {
+          const retriedWithLatest = authReq.clone({
+            setHeaders: {
+              Authorization: `Bearer ${latestToken}`
+            }
+          });
+          return next(retriedWithLatest);
+        }
+
         return authService.refreshToken().pipe(
           switchMap(newRes => {
-            const retriedReq = req.clone({
+            const retriedReq = authReq.clone({
               setHeaders: {
                 Authorization: `Bearer ${newRes.token}`
               }
@@ -54,7 +65,10 @@ export const jwtInterceptor: HttpInterceptorFn = (req, next) => {
             return next(retriedReq);
           }),
           catchError(refreshErr => {
-            authService.logout('session_expired');
+            // Only force logout if the server explicitly rejected the refresh token (401/400)
+            if (refreshErr instanceof HttpErrorResponse && (refreshErr.status === 401 || refreshErr.status === 400)) {
+              authService.logout('session_expired');
+            }
             return throwError(() => refreshErr);
           })
         );

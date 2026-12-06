@@ -558,44 +558,77 @@ export interface SiblingCollectionEntry {
             <span class="bbs-lbl">Paying Now:</span>
             <strong class="bbs-val text-primary">₹{{ (feeForm.get('amountPaid')?.value || 0) | number:'1.2-2' }}</strong>
           </div>
+          @if (effectiveWaiverAmount > 0) {
+            <div class="bbs-item">
+              <span class="bbs-lbl">Adjusted / Discount:</span>
+              <strong class="bbs-val text-green">-₹{{ effectiveWaiverAmount | number:'1.2-2' }}</strong>
+            </div>
+          }
           <div class="bbs-item">
-            <span class="bbs-lbl">Balance Left:</span>
+            <span class="bbs-lbl">{{ effectiveWaiverAmount > 0 ? 'Final Balance Due:' : 'Balance Left:' }}</span>
             @if (totalAdvanceInPayment > 0) {
               <strong class="bbs-val text-green">₹0.00 (+₹{{ totalAdvanceInPayment | number:'1.2-2' }} Adv)</strong>
-            } @else if (isSettlementWaiverActive) {
-              <strong class="bbs-val text-green">₹0.00 (₹{{ remainingDueAfterPay | number:'1.2-2' }} Waived)</strong>
-            } @else if (remainingDueAfterPay === 0 && ((studentTotalOutstanding || 0) + selectedSiblingsMaxDue) > 0) {
+            } @else if (finalBalanceDueAfterWaiver === 0 && effectiveWaiverAmount > 0) {
+              <strong class="bbs-val text-green">₹0.00 (No Dues)</strong>
+            } @else if (finalBalanceDueAfterWaiver === 0 && ((studentTotalOutstanding || 0) + selectedSiblingsMaxDue) > 0) {
               <strong class="bbs-val text-green">₹0.00 (Settled)</strong>
             } @else {
-              <strong class="bbs-val text-red">₹{{ remainingDueAfterPay | number:'1.2-2' }}</strong>
+              <strong class="bbs-val text-red">₹{{ finalBalanceDueAfterWaiver | number:'1.2-2' }}</strong>
             }
           </div>
         </div>
 
-        <!-- Optional Counter Settlement Waiver / Discount (Only when Balance Left > 0) -->
+        <!-- Optional Counter Discount / Partial Waiver Adjustment (Only when Balance Left > 0) -->
         @if (remainingDueAfterPay > 0) {
           <div class="full-width settlement-waiver-box" [class.active]="isSettlementWaiverActive">
-            <mat-checkbox formControlName="waiveRemainingBalance" color="primary">
+            <mat-checkbox formControlName="waiveRemainingBalance" color="primary" (change)="onToggleSettlementWaiver($event.checked)">
               <span class="waiver-cb-title">
-                Waive remaining <strong>₹{{ remainingDueAfterPay | number:'1.2-2' }}</strong> as Full &amp; Final Settlement Discount (No Dues)
+                Apply Counter Discount / Adjustment (up to <strong>₹{{ remainingDueAfterPay | number:'1.2-2' }}</strong>)
               </span>
             </mat-checkbox>
             <div class="waiver-cb-sub">
               @if (isSettlementWaiverActive) {
-                <span>Day Book / Cash Counter will record strictly <strong>₹{{ (feeForm.get('amountPaid')?.value || 0) | number:'1.2-2' }}</strong>; ₹{{ remainingDueAfterPay | number:'1.2-2' }} will be logged as Settlement Concession &amp; bill marked Paid.</span>
+                <span>
+                  Cash/UPI Counter records strictly <strong>₹{{ (feeForm.get('amountPaid')?.value || 0) | number:'1.2-2' }}</strong> •
+                  Adjusted/Discount: <strong>₹{{ effectiveWaiverAmount | number:'1.2-2' }}</strong> •
+                  Final Pending Due: <strong>₹{{ finalBalanceDueAfterWaiver | number:'1.2-2' }}</strong>
+                </span>
               } @else {
-                <span>Leave unchecked for normal Partial Payment (₹{{ remainingDueAfterPay | number:'1.2-2' }} stays Pending Due).</span>
+                <span>Leave unchecked for normal Partial Payment (full ₹{{ remainingDueAfterPay | number:'1.2-2' }} stays Pending Due).</span>
               }
             </div>
             @if (isSettlementWaiverActive) {
-              <mat-form-field appearance="outline" class="full-width waiver-reason-field">
-                <mat-label>Waiver / Discount Approval Reason*</mat-label>
-                <input
-                  matInput
-                  formControlName="waiverReason"
-                  placeholder="e.g. Director / Principal approved ₹{{ remainingDueAfterPay | number:'1.0-0' }} settlement discount" />
-                <mat-icon matPrefix>verified_user</mat-icon>
-              </mat-form-field>
+              <div class="waiver-inputs-grid" style="display:grid; grid-template-columns: minmax(170px, 0.9fr) 1.5fr; gap: 10px; margin-top: 10px;">
+                <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                  <mat-label>Adjustment / Discount (₹)*</mat-label>
+                  <input
+                    matInput
+                    type="number"
+                    min="0"
+                    [max]="remainingDueAfterPay"
+                    formControlName="waiverAmount"
+                    placeholder="e.g. 750" />
+                  <button
+                    type="button"
+                    mat-button
+                    matSuffix
+                    color="primary"
+                    style="font-size: 11px; min-width: auto; padding: 0 8px;"
+                    (click)="setFullWaiverAmount()"
+                    matTooltip="Adjust full remaining balance (No Dues)">
+                    Full
+                  </button>
+                </mat-form-field>
+
+                <mat-form-field appearance="outline" class="waiver-reason-field" subscriptSizing="dynamic">
+                  <mat-label>Adjustment / Approval Reason*</mat-label>
+                  <input
+                    matInput
+                    formControlName="waiverReason"
+                    placeholder="e.g. Principal approved ₹{{ effectiveWaiverAmount | number:'1.0-0' }} adjustment" />
+                  <mat-icon matPrefix>verified_user</mat-icon>
+                </mat-form-field>
+              </div>
             }
           </div>
         }
@@ -3161,6 +3194,7 @@ export class FeeCollectionDialogComponent implements OnInit {
       sendWhatsAppReceipt: [this.quickSettings.whatsappFeeAlerts()],
       includeLibraryFine: [true],
       waiveRemainingBalance: [false],
+      waiverAmount: [0],
       waiverReason: ['']
     });
 
@@ -3188,7 +3222,12 @@ export class FeeCollectionDialogComponent implements OnInit {
 
     this.feeForm.get('amountPaid')?.valueChanges.subscribe(() => {
       if (this.remainingDueAfterPay <= 0 && this.feeForm.get('waiveRemainingBalance')?.value) {
-        this.feeForm.patchValue({ waiveRemainingBalance: false, waiverReason: '' }, { emitEvent: false });
+        this.feeForm.patchValue({ waiveRemainingBalance: false, waiverAmount: 0, waiverReason: '' }, { emitEvent: false });
+      } else if (this.feeForm.get('waiveRemainingBalance')?.value) {
+        const curWaiver = Number(this.feeForm.get('waiverAmount')?.value) || 0;
+        if (curWaiver > this.remainingDueAfterPay) {
+          this.feeForm.patchValue({ waiverAmount: this.remainingDueAfterPay }, { emitEvent: false });
+        }
       }
       if (this.feeForm.get('mode')?.value === 1) {
         setTimeout(() => this.generateCounterQr(), 100);
@@ -3218,6 +3257,28 @@ export class FeeCollectionDialogComponent implements OnInit {
 
   get isSettlementWaiverActive(): boolean {
     return this.remainingDueAfterPay > 0 && !!this.feeForm?.get('waiveRemainingBalance')?.value;
+  }
+
+  get effectiveWaiverAmount(): number {
+    if (!this.isSettlementWaiverActive) return 0;
+    const raw = Number(this.feeForm?.get('waiverAmount')?.value) || 0;
+    return Math.round(Math.min(this.remainingDueAfterPay, Math.max(0, raw)) * 100) / 100;
+  }
+
+  get finalBalanceDueAfterWaiver(): number {
+    return Math.max(0, Math.round((this.remainingDueAfterPay - this.effectiveWaiverAmount) * 100) / 100);
+  }
+
+  onToggleSettlementWaiver(checked: boolean): void {
+    if (checked) {
+      this.feeForm.patchValue({ waiverAmount: this.remainingDueAfterPay }, { emitEvent: false });
+    } else {
+      this.feeForm.patchValue({ waiverAmount: 0, waiverReason: '' }, { emitEvent: false });
+    }
+  }
+
+  setFullWaiverAmount(): void {
+    this.feeForm.patchValue({ waiverAmount: this.remainingDueAfterPay }, { emitEvent: false });
   }
 
   get selectedSiblingsTotal(): number {
@@ -3921,14 +3982,25 @@ export class FeeCollectionDialogComponent implements OnInit {
       : undefined;
 
     const primaryAmountPaid = Math.max(0, Math.round((Number(formVal.amountPaid) - this.selectedSiblingsTotal) * 100) / 100);
-    const shouldWaiveRemaining = this.isSettlementWaiverActive;
+    const shouldWaive = this.isSettlementWaiverActive;
+    const waiverAmountToApply = this.effectiveWaiverAmount;
     const cleanWaiverReason = (formVal.waiverReason || '').trim();
 
-    if (shouldWaiveRemaining && !cleanWaiverReason) {
+    if (shouldWaive && waiverAmountToApply <= 0) {
+      this.saving = false;
+      this.confirmDialog.alert(
+        'Invalid Adjustment Amount',
+        `Please enter an adjustment / discount amount between ₹1 and ₹${this.remainingDueAfterPay.toFixed(2)}.`,
+        'warning'
+      );
+      return;
+    }
+
+    if (shouldWaive && !cleanWaiverReason) {
       this.saving = false;
       this.confirmDialog.alert(
         'Approval Reason Required',
-        'Please enter a brief approval / waiver reason before settling with a counter discount.',
+        'Please enter a brief approval / adjustment reason before applying a counter discount.',
         'warning'
       );
       return;
@@ -3947,8 +4019,9 @@ export class FeeCollectionDialogComponent implements OnInit {
       libraryCirculationIds: includeLibFine && this.libraryDues ? this.libraryDues.pendingFines.map(f => f.circulationId) : [],
       itemPayments: itemPayments,
       siblingPayments: siblingPayments,
-      waiveRemainingBalance: shouldWaiveRemaining,
-      waiverReason: shouldWaiveRemaining ? cleanWaiverReason : undefined
+      waiveRemainingBalance: shouldWaive && waiverAmountToApply >= this.remainingDueAfterPay,
+      waiverAmount: shouldWaive && waiverAmountToApply > 0 ? waiverAmountToApply : undefined,
+      waiverReason: shouldWaive && waiverAmountToApply > 0 ? cleanWaiverReason : undefined
     };
 
     this.feesService.collectFeeFifo(payload).subscribe({

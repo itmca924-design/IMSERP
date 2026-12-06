@@ -33,6 +33,7 @@ import { ConfirmDialogService } from '../core/services/confirm-dialog.service';
 import { StudentDuesAssistantComponent } from '../shared/components/student-dues-assistant.component';
 import { AiErpCopilotService } from '../core/services/ai-erp-copilot.service';
 import { SmartBellService } from '../core/services/smart-bell.service';
+import { ExpressGateCheckInDialogComponent } from '../features/front-desk/express-gate-checkin-dialog.component';
 import { environment } from '../../environments/environment';
 
 export interface BreadcrumbItem {
@@ -538,6 +539,12 @@ export interface BreadcrumbItem {
             @if (isRoutePermitted('/fees') || isRoutePermitted('/finance/fee-recovery-agent')) {
               <button type="button" class="header-tool-button" (click)="openDuesAssistant()" matTooltip="Ask about student dues" aria-label="Ask about student dues" mat-icon-button>
                 <mat-icon>psychology</mat-icon>
+              </button>
+            }
+
+            @if (isRoutePermitted('/front-desk/visitors') || isRoutePermitted('/students')) {
+              <button type="button" class="header-tool-button" (click)="openExpressGateCheckIn()" matTooltip="10-Sec Express Parent Gate Check-In & Check-Out" aria-label="Express Gate Check-In" mat-icon-button>
+                <mat-icon>how_to_reg</mat-icon>
               </button>
             }
 
@@ -3511,6 +3518,17 @@ export class LayoutComponent implements OnInit {
 
   openDuesAssistant(): void {
     this.assistantDrawer.open();
+  }
+
+  openExpressGateCheckIn(): void {
+    this.dialog.open(ExpressGateCheckInDialogComponent, {
+      width: 'min(700px, 95vw)',
+      maxWidth: '95vw',
+      height: 'min(680px, 90vh)',
+      maxHeight: '90vh',
+      panelClass: 'express-gate-dialog',
+      autoFocus: false
+    });
   }
 
   onToggleSidebar(drawer: MatSidenav): void {

@@ -187,6 +187,19 @@ public class TransportController : ControllerBase
     {
         var stop = await _db.TransportRouteStops.FindAsync(stopId); if (stop == null) return NotFound();
         stop.StopName = dto.StopName.Trim(); stop.StopOrder = dto.StopOrder; stop.PickupTime = dto.PickupTime; stop.DropTime = dto.DropTime; stop.MonthlyFare = dto.MonthlyFare; stop.QuarterlyFare = dto.QuarterlyFare; stop.HalfYearlyFare = dto.HalfYearlyFare; stop.AnnualFare = dto.AnnualFare; stop.Landmark = dto.Landmark; stop.DistanceKm = dto.DistanceKm;
+
+        // Keep all active non-free student/staff allocations on this stop permanently synced with the updated Stop Master fare
+        if (dto.MonthlyFare > 0)
+        {
+            var activeAllocs = await _db.TransportAllocations
+                .Where(a => a.RouteStopId == stopId && a.Status == "Active" && !a.IsFreeAllocation)
+                .ToListAsync();
+            foreach (var alloc in activeAllocs)
+            {
+                alloc.MonthlyFare = dto.MonthlyFare;
+            }
+        }
+
         await _db.SaveChangesAsync(); return NoContent();
     }
 
