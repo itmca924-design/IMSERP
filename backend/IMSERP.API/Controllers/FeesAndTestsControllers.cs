@@ -45,7 +45,8 @@ public class FeesController : ControllerBase
         [FromQuery] string? rollNumber = null,
         [FromQuery] string? billingCycle = null,
         [FromQuery] int? month = null,
-        [FromQuery] int? year = null)
+        [FromQuery] int? year = null,
+        [FromQuery] Guid? studentId = null)
     {
         if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View))
             return Forbid();
@@ -73,6 +74,11 @@ public class FeesController : ControllerBase
 
 
         // Filtering
+        if (studentId.HasValue && studentId != Guid.Empty)
+        {
+            query = query.Where(i => i.StudentId == studentId.Value);
+        }
+
         if (batchId.HasValue && batchId != Guid.Empty)
         {
             query = query.Where(i => i.Student != null && i.Student.BatchId == batchId.Value);
@@ -290,7 +296,8 @@ public class FeesController : ControllerBase
                     ClassName = s.Class != null ? s.Class.Name : "",
                     SectionName = s.Section != null ? s.Section.Name : "",
                     BatchName = s.Batch != null ? s.Batch.Name : "",
-                    s.ParentWhatsAppPhone
+                    s.ParentWhatsAppPhone,
+                    s.AdvanceBalance
                 })
                 .ToListAsync();
 
@@ -390,7 +397,8 @@ public class FeesController : ControllerBase
                     SiblingDiscountPercent = ownDiscountPct,
                     HasSiblings = siblingsInfoList.Count > 0,
                     SiblingsInfo = siblingsInfoList,
-                    FamilyTotalDue = familyTotalDue
+                    FamilyTotalDue = familyTotalDue,
+                    StudentAdvanceBalance = activeStudentById.TryGetValue(it.StudentId, out var stAdvObj) ? stAdvObj.AdvanceBalance : 0m
                 };
             }
         }
@@ -1748,6 +1756,53 @@ public class FeesController : ControllerBase
                 }
             }
 
+            // ── Optional Counter Settlement Waiver / One-Time Discount (Full & Final — No Dues) ──
+            // Keeps FeePayments strictly equal to actual cash/UPI collected (Day Book & P&L 100% tally),
+            // while recording the waived balance on FeeInvoice.ConcessionAmount & marking invoice Paid.
+            decimal totalWaivedPrimary = 0m;
+            if (dto.WaiveRemainingBalance && unpaidInvoices.Count > 0)
+            {
+                var cleanWaiverReason = !string.IsNullOrWhiteSpace(dto.WaiverReason)
+                    ? dto.WaiverReason.Trim()
+                    : "Counter Settlement Discount";
+                var waivedBy = _currentUser.Username ?? "Staff";
+
+                foreach (var inv in unpaidInvoices)
+                {
+                    decimal remainingInvDue = inv.TotalAmount - inv.PaidAmount;
+                    if (remainingInvDue <= 0) continue;
+
+                    inv.ConcessionAmount += remainingInvDue;
+                    var note = $"Settlement Waiver (₹{remainingInvDue:N0} by {waivedBy}): {cleanWaiverReason}";
+                    inv.ConcessionReason = string.IsNullOrWhiteSpace(inv.ConcessionReason)
+                        ? note
+                        : $"{inv.ConcessionReason}; {note}";
+
+                    if (inv.Items != null && inv.Items.Count > 0)
+                    {
+                        foreach (var it in inv.Items)
+                        {
+                            if (it.Amount > it.PaidAmount)
+                            {
+                                it.Amount = it.PaidAmount;
+                            }
+                        }
+                    }
+
+                    inv.TotalAmount = inv.PaidAmount;
+                    inv.Status = InvoiceStatus.Paid;
+                    totalWaivedPrimary += remainingInvDue;
+                }
+
+                if (totalWaivedPrimary > 0 && lastPayment != null)
+                {
+                    var waiverTag = $"Settlement Waiver: ₹{totalWaivedPrimary:N2} ({cleanWaiverReason})";
+                    lastPayment.Remarks = string.IsNullOrWhiteSpace(lastPayment.Remarks)
+                        ? waiverTag
+                        : $"{lastPayment.Remarks} | {waiverTag}";
+                }
+            }
+
             if (finePaidNow > 0)
             {
                 foreach (var circ in selectedCirculations)
@@ -1865,6 +1920,47 @@ public class FeesController : ControllerBase
                     sibStudent.AdvanceBalance += sibAdvNow;
                     sibLastPayment.AmountPaid += sibAdvNow;
                     sibLastPayment.AdvanceDepositAmount = sibAdvNow;
+                }
+
+                if (dto.WaiveRemainingBalance && sibUnpaidInvoices.Count > 0)
+                {
+                    var cleanWaiverReason = !string.IsNullOrWhiteSpace(dto.WaiverReason)
+                        ? dto.WaiverReason.Trim()
+                        : "Counter Settlement Discount";
+                    var waivedBy = _currentUser.Username ?? "Staff";
+                    decimal sibWaivedTotal = 0m;
+
+                    foreach (var sibInv in sibUnpaidInvoices)
+                    {
+                        decimal remSibDue = sibInv.TotalAmount - sibInv.PaidAmount;
+                        if (remSibDue <= 0) continue;
+
+                        sibInv.ConcessionAmount += remSibDue;
+                        var note = $"Settlement Waiver (₹{remSibDue:N0} by {waivedBy}): {cleanWaiverReason}";
+                        sibInv.ConcessionReason = string.IsNullOrWhiteSpace(sibInv.ConcessionReason)
+                            ? note
+                            : $"{sibInv.ConcessionReason}; {note}";
+
+                        if (sibInv.Items != null && sibInv.Items.Count > 0)
+                        {
+                            foreach (var it in sibInv.Items)
+                            {
+                                if (it.Amount > it.PaidAmount) it.Amount = it.PaidAmount;
+                            }
+                        }
+
+                        sibInv.TotalAmount = sibInv.PaidAmount;
+                        sibInv.Status = InvoiceStatus.Paid;
+                        sibWaivedTotal += remSibDue;
+                    }
+
+                    if (sibWaivedTotal > 0 && sibLastPayment != null)
+                    {
+                        var waiverTag = $"Settlement Waiver: ₹{sibWaivedTotal:N2} ({cleanWaiverReason})";
+                        sibLastPayment.Remarks = string.IsNullOrWhiteSpace(sibLastPayment.Remarks)
+                            ? waiverTag
+                            : $"{sibLastPayment.Remarks} | {waiverTag}";
+                    }
                 }
 
                 siblingAllocatedRecords.Add((sibStudent, sibReq.AmountPaid, sibAllocInvs, sibItemDict, sibAdvNow));

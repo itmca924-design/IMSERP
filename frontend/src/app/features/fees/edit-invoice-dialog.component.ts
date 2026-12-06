@@ -10,7 +10,9 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatExpansionModule } from '@angular/material/expansion';
-import { FeesService, FeeInvoicePagedItem, FeeHead } from '../../core/services/fees.service';
+import { forkJoin, Observable } from 'rxjs';
+import { FeesService, FeeInvoicePagedItem, FeeHead, ClassFeeStructureItem } from '../../core/services/fees.service';
+import { CoachingService } from '../../core/services/coaching.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 
@@ -34,6 +36,14 @@ interface InvoiceMonthSlot {
   month: number;
   label: string;
   key: string;
+}
+
+interface InvoiceStudentScope {
+  id: string;
+  classId?: string | null;
+  batchId?: string | null;
+  isSchoolStudent?: boolean;
+  isCoachingStudent?: boolean;
 }
 
 interface MonthlyBreakdownRow {
@@ -305,6 +315,12 @@ interface MonthlyBreakdownRow {
           </div>
 
           @if (showMonthBreakdown) {
+            @if (matrixHeadsLoading) {
+              <div class="matrix-sync-note">
+                <mat-spinner diameter="18"></mat-spinner>
+                <span>Checking the fee matrix for scheduled heads...</span>
+              </div>
+            }
             <mat-accordion class="invoice-month-accordion" multi>
               @for (row of monthlyBreakdownRows; track row.monthKey; let first = $first) {
                 <mat-expansion-panel [expanded]="first">
@@ -324,12 +340,51 @@ interface MonthlyBreakdownRow {
                       @for (head of row.heads; track head.itemIndex) {
                         <div class="invoice-month-head">
                           <div class="invoice-month-head-name">{{ head.name }}</div>
-                          <strong class="invoice-month-head-amount">₹{{ head.amount | number:'1.2-2' }}</strong>
+                          <div class="invoice-month-head-controls">
+                            @if (isEditingMonthItem(row.monthKey, head.itemIndex)) {
+                              <mat-form-field appearance="outline" class="month-edit-amount">
+                                <span matPrefix>₹&nbsp;</span>
+                                <input matInput type="number" min="0.01" step="0.01" [formControl]="monthEditAmountControl" (keydown.enter)="saveMonthItemEdit(row.monthKey, head.itemIndex)" />
+                              </mat-form-field>
+                              <button
+                                type="button"
+                                mat-icon-button
+                                class="invoice-month-save-edit"
+                                [disabled]="monthEditAmountControl.invalid || saving"
+                                aria-label="Save fee head amount"
+                                matTooltip="Save amount"
+                                (click)="saveMonthItemEdit(row.monthKey, head.itemIndex)">
+                                <mat-icon>check</mat-icon>
+                              </button>
+                              <button
+                                type="button"
+                                mat-icon-button
+                                class="invoice-month-cancel-edit"
+                                [disabled]="saving"
+                                aria-label="Cancel fee head edit"
+                                matTooltip="Cancel edit"
+                                (click)="cancelMonthItemEdit()">
+                                <mat-icon>close</mat-icon>
+                              </button>
+                            } @else {
+                              <strong class="invoice-month-head-amount">₹{{ head.amount | number:'1.2-2' }}</strong>
+                              <button
+                                type="button"
+                                mat-icon-button
+                                class="invoice-month-edit"
+                                [disabled]="head.paidAmount > 0 || saving || hasActiveMonthItemEdit"
+                                [matTooltip]="head.paidAmount > 0 ? 'Cannot edit an item with recorded payment' : 'Edit amount'"
+                                [attr.aria-label]="'Edit ' + head.name + ' amount for ' + row.monthLabel"
+                                (click)="startMonthItemEdit(row.monthKey, head.itemIndex, head.amount, head.paidAmount)">
+                                <mat-icon>edit</mat-icon>
+                              </button>
+                            }
+                          </div>
                           <button
                             type="button"
                             mat-icon-button
                             class="invoice-month-remove"
-                            [disabled]="head.paidAmount > 0 || saving"
+                            [disabled]="head.paidAmount > 0 || saving || hasActiveMonthItemEdit"
                             [matTooltip]="head.paidAmount > 0 ? 'Cannot remove an item with recorded payment' : 'Remove this fee head from ' + row.monthLabel"
                             [attr.aria-label]="'Remove ' + head.name + ' from ' + row.monthLabel"
                             (click)="removeItemFromMonth(row.monthKey, head.itemIndex)">
@@ -611,7 +666,7 @@ interface MonthlyBreakdownRow {
         color="primary"
         type="button"
         (click)="onSaveChanges()"
-        [disabled]="items.length === 0 || saving"
+        [disabled]="items.length === 0 || saving || matrixHeadsLoading || hasActiveMonthItemEdit"
         class="save-btn" matButton="filled" [class.app-button-update]="!(saving)">
         @if (saving) {
           <mat-spinner diameter="18" class="btn-spinner"></mat-spinner>
@@ -1451,8 +1506,31 @@ interface MonthlyBreakdownRow {
         white-space: nowrap;
       }
 
+      .invoice-month-head-controls {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
       .invoice-month-remove {
         color: #dc2626;
+      }
+
+      .invoice-month-edit {
+        color: #2563eb;
+      }
+
+      .invoice-month-save-edit {
+        color: #059669;
+      }
+
+      .invoice-month-cancel-edit {
+        color: #64748b;
+      }
+
+      .month-edit-amount {
+        width: 120px;
+        margin: 0;
       }
 
       .invoice-month-empty {
@@ -1470,6 +1548,15 @@ interface MonthlyBreakdownRow {
 
       .invoice-month-add {
         margin: 0 0 4px;
+      }
+
+      .matrix-sync-note {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 12px;
+        color: #1e40af;
+        font-size: 0.85rem;
       }
 
       .mb-grand-total {
@@ -1727,12 +1814,18 @@ export class EditInvoiceDialogComponent implements OnInit {
   showQuickCreateHead = false;
   creatingHead = false;
   saving = false;
+  matrixHeadsLoading = false;
   invoicePeriodLabel = '';
   invoiceMonthsCount = 1;
   invoiceMonthsList: InvoiceMonthSlot[] = [];
   showMonthBreakdown = true;
   showCalculator = false;
   calcTargetIndex: number | null = null;
+  monthEditAmountControl = new FormControl<number | null>(null, [
+    Validators.required,
+    Validators.min(0.01)
+  ]);
+  private editingMonthItem: { monthKey: string; itemIndex: number } | null = null;
   calcDisplayControl = new FormControl<string>('', { nonNullable: true });
   readonly calcKeys = [
     '7', '8', '9', '÷',
@@ -1745,6 +1838,10 @@ export class EditInvoiceDialogComponent implements OnInit {
 
   get calcLiveResult(): number | null {
     return this.safeEvaluateArithmetic(this.calcDisplayControl.value);
+  }
+
+  get hasActiveMonthItemEdit(): boolean {
+    return this.editingMonthItem !== null;
   }
 
   toggleCalculator(rowIndex: number | null = null): void {
@@ -1983,7 +2080,7 @@ export class EditInvoiceDialogComponent implements OnInit {
 
   removeItemFromMonth(monthKey: string, itemIndex: number): void {
     const item = this.items[itemIndex];
-    if (!item || item.paidAmount > 0 || this.saving) return;
+    if (!item || item.paidAmount > 0 || this.saving || this.hasActiveMonthItemEdit) return;
 
     const allocations = this.monthlyBreakdownRows
       .flatMap(row => row.heads
@@ -2007,9 +2104,64 @@ export class EditInvoiceDialogComponent implements OnInit {
     })));
   }
 
+  isEditingMonthItem(monthKey: string, itemIndex: number): boolean {
+    return this.editingMonthItem?.monthKey === monthKey &&
+      this.editingMonthItem.itemIndex === itemIndex;
+  }
+
+  startMonthItemEdit(monthKey: string, itemIndex: number, amount: number, paidAmount: number): void {
+    if (paidAmount > 0 || this.saving || this.hasActiveMonthItemEdit) return;
+    this.editingMonthItem = { monthKey, itemIndex };
+    this.monthEditAmountControl.setValue(amount);
+    this.monthEditAmountControl.markAsPristine();
+    this.monthEditAmountControl.markAsUntouched();
+  }
+
+  saveMonthItemEdit(monthKey: string, itemIndex: number): void {
+    const item = this.items[itemIndex];
+    const editedAmount = Number(this.monthEditAmountControl.value);
+    if (!item || item.paidAmount > 0 || this.saving ||
+        !this.isEditingMonthItem(monthKey, itemIndex) ||
+        this.monthEditAmountControl.invalid || !Number.isFinite(editedAmount)) {
+      return;
+    }
+
+    const amount = Math.round(editedAmount * 100) / 100;
+    if (item.targetMonthKey) {
+      item.amount = amount;
+      this.cancelMonthItemEdit();
+      return;
+    }
+
+    const allocations = this.monthlyBreakdownRows
+      .flatMap(row => row.heads
+        .filter(head => head.itemIndex === itemIndex)
+        .map(head => ({
+          monthKey: row.monthKey,
+          amount: row.monthKey === monthKey ? amount : head.amount
+        })));
+    if (!allocations.some(allocation => allocation.monthKey === monthKey)) return;
+
+    this.items.splice(itemIndex, 1, ...allocations.map(allocation => ({
+      ...item,
+      id: undefined,
+      amount: allocation.amount,
+      paidAmount: 0,
+      isNew: true,
+      targetMonthKey: allocation.monthKey
+    })));
+    this.cancelMonthItemEdit();
+  }
+
+  cancelMonthItemEdit(): void {
+    this.editingMonthItem = null;
+    this.monthEditAmountControl.reset(null);
+  }
+
   constructor(
     private fb: FormBuilder,
     private feesService: FeesService,
+    private coachingService: CoachingService,
     private authService: AuthService,
     private confirmDialog: ConfirmDialogService,
     private dialogRef: MatDialogRef<EditInvoiceDialogComponent, boolean>,
@@ -2073,9 +2225,114 @@ export class EditInvoiceDialogComponent implements OnInit {
           return true;
         });
         this.filteredFeeHeads = [...this.availableFeeHeads];
+        this.loadScheduledMatrixFeeHeads();
       },
       error: (err) => console.error('Failed to load fee heads', err)
     });
+  }
+
+  private loadScheduledMatrixFeeHeads(): void {
+    if (this.invoiceMonthsCount <= 1 || this.invoiceMonthsList.length === 0) return;
+
+    this.matrixHeadsLoading = true;
+    this.coachingService.getStudentAdmissionRecord(
+      this.data.invoice.studentId,
+      this.authService.selectedBranchId() || undefined
+    ).subscribe({
+      next: (students) => {
+        const student = (students || []).find(
+          (record: InvoiceStudentScope) => record.id === this.data.invoice.studentId
+        );
+        if (!student) {
+          this.matrixHeadsLoading = false;
+          this.confirmDialog.alert(
+            'Fee Matrix Not Loaded',
+            'Could not find this student to check the class or batch fee matrix.',
+            'danger'
+          );
+          return;
+        }
+
+        const requests: Observable<ClassFeeStructureItem[]>[] = [];
+        if (student.isSchoolStudent && student.classId) {
+          requests.push(this.feesService.getClassFeeStructures(student.classId));
+        }
+        if (student.isCoachingStudent) {
+          if (student.batchId) {
+            requests.push(this.feesService.getClassFeeStructures(undefined, student.batchId));
+          } else if (!student.isSchoolStudent && student.classId) {
+            requests.push(this.feesService.getClassFeeStructures(student.classId));
+          }
+        }
+
+        if (requests.length === 0) {
+          this.matrixHeadsLoading = false;
+          return;
+        }
+
+        forkJoin(requests).subscribe({
+          next: (structureGroups) => {
+            this.addScheduledMatrixHeads(structureGroups.flat());
+            this.matrixHeadsLoading = false;
+          },
+          error: (err) => {
+            this.matrixHeadsLoading = false;
+            console.error('Failed to load scheduled fee matrix entries', err);
+            this.confirmDialog.alert(
+              'Fee Matrix Not Loaded',
+              err.error?.message || err.message || 'Could not load scheduled fee heads from the fee matrix.',
+              'danger'
+            );
+          }
+        });
+      },
+      error: (err) => {
+        this.matrixHeadsLoading = false;
+        console.error('Failed to load student scope for scheduled fee heads', err);
+        this.confirmDialog.alert(
+          'Fee Matrix Not Loaded',
+          err.error?.message || err.message || 'Could not load the student class or batch for fee matrix lookup.',
+          'danger'
+        );
+      }
+    });
+  }
+
+  private addScheduledMatrixHeads(structures: ClassFeeStructureItem[]): void {
+    const scheduledStructures = structures.filter(structure => {
+      const frequency = (structure.frequency || '').toLowerCase();
+      return structure.isActive &&
+        structure.amount > 0 &&
+        structure.applicableMonth != null &&
+        this.availableFeeHeads.some(head => head.id === structure.feeHeadId) &&
+        (frequency === 'annual' || frequency === 'termwise');
+    });
+
+    for (const structure of scheduledStructures) {
+      const slot = this.invoiceMonthsList.find(month => month.month === structure.applicableMonth);
+      if (!slot || this.hasFeeHeadInMonth(structure.feeHeadId, structure.feeHeadName, slot.key)) continue;
+
+      this.items.push({
+        feeHeadId: structure.feeHeadId,
+        headName: structure.feeHeadName,
+        amount: structure.amount,
+        paidAmount: 0,
+        isNew: true,
+        targetMonthKey: slot.key
+      });
+    }
+  }
+
+  private hasFeeHeadInMonth(feeHeadId: string, headName: string, monthKey: string): boolean {
+    const normalizedName = headName.trim().toLowerCase();
+    return this.monthlyBreakdownRows.some(row =>
+      row.monthKey === monthKey &&
+      row.heads.some(head => {
+        const item = this.items[head.itemIndex];
+        return item?.feeHeadId === feeHeadId ||
+          item?.headName.trim().toLowerCase() === normalizedName;
+      })
+    );
   }
 
   onFeeHeadDropdownOpened(isOpen: boolean): void {

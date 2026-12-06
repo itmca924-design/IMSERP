@@ -1117,10 +1117,10 @@ import { environment } from '../../../environments/environment';
                                           </div>
                                           <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
                                             <mat-form-field appearance="outline">
-                                              <mat-label>Fee Due Reminder Template</mat-label>
-                                              <input matInput formControlName="whatsAppFeeReminderTemplateName" placeholder="e.g. school_fee_due_msg">
+                                              <mat-label>Fee Due Reminder Template (7 Vars)</mat-label>
+                                              <input matInput formControlName="whatsAppFeeReminderTemplateName" placeholder="e.g. edu_desk_due_reminder_utility">
                                               <mat-icon matPrefix>notifications_active</mat-icon>
-                                              <mat-hint>Vars: (due_amount, student, class, month, due_date, school_name)</mat-hint>
+                                              <mat-hint>Vars: (due_amount, student, class, month, due_date, school_name, contact_phone)</mat-hint>
                                             </mat-form-field>
                                             <mat-form-field appearance="outline">
                                               <mat-label>Fee Due Template Language</mat-label>
@@ -1143,10 +1143,10 @@ import { environment } from '../../../environments/environment';
                                           </div>
                                           <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
                                             <mat-form-field appearance="outline">
-                                              <mat-label>Student Absent Alert Template</mat-label>
-                                              <input matInput formControlName="whatsAppAbsentAlertTemplateName" placeholder="e.g. school_absent_alert_msg">
+                                              <mat-label>Student Absent Alert Template (5 Vars)</mat-label>
+                                              <input matInput formControlName="whatsAppAbsentAlertTemplateName" placeholder="e.g. edu_dek_student_absent_alert_utility">
                                               <mat-icon matPrefix>person_off</mat-icon>
-                                              <mat-hint>Vars: (student_name, class_section, date, school_name)</mat-hint>
+                                              <mat-hint>Vars: (student_name, class_section, date, school_name, contact_phone)</mat-hint>
                                             </mat-form-field>
                                             <mat-form-field appearance="outline">
                                               <mat-label>Absent Template Language</mat-label>
@@ -1169,10 +1169,10 @@ import { environment } from '../../../environments/environment';
                                           </div>
                                           <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
                                             <mat-form-field appearance="outline">
-                                              <mat-label>Fee Receipt Confirmation Template</mat-label>
-                                              <input matInput formControlName="whatsAppFeeReceiptTemplateName" placeholder="e.g. school_fee_receipt_msg">
+                                              <mat-label>Fee Receipt Confirmation Template (6 Vars)</mat-label>
+                                              <input matInput formControlName="whatsAppFeeReceiptTemplateName" placeholder="e.g. edu_desk_fee_receipt_confirmation_utility">
                                               <mat-icon matPrefix>receipt_long</mat-icon>
-                                              <mat-hint>Vars: (paid_amount, student, receipt_no, payment_date, school_name)</mat-hint>
+                                              <mat-hint>Vars: (paid_amount, student, receipt_no, payment_date, school_name, contact_phone)</mat-hint>
                                             </mat-form-field>
                                             <mat-form-field appearance="outline">
                                               <mat-label>Receipt Template Language</mat-label>
@@ -1187,7 +1187,7 @@ import { environment } from '../../../environments/environment';
                                         <div class="span-2" style="padding:12px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; display:flex; flex-direction:column; gap:10px;">
                                           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                                             <mat-slide-toggle formControlName="whatsAppFeeReceiptLinkEnabled" color="primary">
-                                              <strong>4. Fee Receipt Link Template (6 Vars)</strong>
+                                              <strong>4. Fee Receipt Link Template (7 Vars)</strong>
                                             </mat-slide-toggle>
                                             <span [style.background]="tenantForm.get('whatsAppFeeReceiptLinkEnabled')?.value ? '#dcfce7' : '#fee2e2'" [style.color]="tenantForm.get('whatsAppFeeReceiptLinkEnabled')?.value ? '#166534' : '#991b1b'" style="font-size:11px; font-weight:700; padding:2px 10px; border-radius:999px;">
                                               {{ tenantForm.get('whatsAppFeeReceiptLinkEnabled')?.value ? 'ACTIVE' : 'STOPPED' }}
@@ -1195,10 +1195,10 @@ import { environment } from '../../../environments/environment';
                                           </div>
                                           <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
                                             <mat-form-field appearance="outline">
-                                              <mat-label>Fee Receipt Link Template (6 Vars)</mat-label>
-                                              <input matInput formControlName="whatsAppFeeReceiptLinkTemplateName" placeholder="e.g. school_fee_receipt_link">
+                                              <mat-label>Fee Receipt Link Template (7 Vars)</mat-label>
+                                              <input matInput formControlName="whatsAppFeeReceiptLinkTemplateName" placeholder="e.g. edu_desk_fee_receipt_link_utility">
                                               <mat-icon matPrefix>link</mat-icon>
-                                              <mat-hint>Vars: (paid_amount, student, receipt_no, payment_date, school_name, receipt_link)</mat-hint>
+                                              <mat-hint>Vars: (paid_amount, student, receipt_no, payment_date, school_name, receipt_link, contact_phone)</mat-hint>
                                             </mat-form-field>
                                             <mat-form-field appearance="outline">
                                               <mat-label>Receipt Link Language</mat-label>
@@ -1222,7 +1222,7 @@ import { environment } from '../../../environments/environment';
                                           <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
                                             <mat-form-field appearance="outline">
                                               <mat-label>Fee Due Voice Link Template (8 Vars)</mat-label>
-                                              <input matInput formControlName="whatsAppFeeDueVoiceTemplateName" placeholder="e.g. school_fee_due_voice_v2">
+                                              <input matInput formControlName="whatsAppFeeDueVoiceTemplateName" placeholder="e.g. edu_desk_fee_due_voice_link_utility">
                                               <mat-icon matPrefix>record_voice_over</mat-icon>
                                               <mat-hint>Vars: (due_amount, student, class, month, due_date, school_name, voice_link, contact_phone)</mat-hint>
                                             </mat-form-field>
@@ -1239,7 +1239,7 @@ import { environment } from '../../../environments/environment';
                                         <div class="span-2" style="padding:12px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; display:flex; flex-direction:column; gap:10px;">
                                           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                                             <mat-slide-toggle formControlName="whatsAppAutoPilotInvoiceAlertEnabled" color="primary">
-                                              <strong>6. Auto-Pilot Invoice Alert Template (5 Vars)</strong>
+                                              <strong>6. Auto-Pilot Invoice Alert Template (6 Vars)</strong>
                                             </mat-slide-toggle>
                                             <span [style.background]="tenantForm.get('whatsAppAutoPilotInvoiceAlertEnabled')?.value ? '#dcfce7' : '#fee2e2'" [style.color]="tenantForm.get('whatsAppAutoPilotInvoiceAlertEnabled')?.value ? '#166534' : '#991b1b'" style="font-size:11px; font-weight:700; padding:2px 10px; border-radius:999px;">
                                               {{ tenantForm.get('whatsAppAutoPilotInvoiceAlertEnabled')?.value ? 'ACTIVE' : 'STOPPED' }}
@@ -1247,10 +1247,10 @@ import { environment } from '../../../environments/environment';
                                           </div>
                                           <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
                                             <mat-form-field appearance="outline">
-                                              <mat-label>Auto-Pilot Invoice Alert Template (5 Vars)</mat-label>
-                                              <input matInput formControlName="whatsAppAutoPilotInvoiceTemplateName" placeholder="e.g. monthly_autopilot_invoice_alert">
+                                              <mat-label>Auto-Pilot Invoice Alert Template (6 Vars)</mat-label>
+                                              <input matInput formControlName="whatsAppAutoPilotInvoiceTemplateName" placeholder="e.g. edu_desk_autopilot_utility">
                                               <mat-icon matPrefix>auto_awesome</mat-icon>
-                                              <mat-hint>Vars: (school_name, billing_month, invoice_count, total_amount, due_date)</mat-hint>
+                                              <mat-hint>Vars: (school_name, billing_month, invoice_count, total_amount, due_date, contact_phone)</mat-hint>
                                             </mat-form-field>
                                             <mat-form-field appearance="outline">
                                               <mat-label>Auto-Pilot Alert Language</mat-label>
@@ -1274,7 +1274,7 @@ import { environment } from '../../../environments/environment';
                                           <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
                                             <mat-form-field appearance="outline">
                                               <mat-label>Demand Bill Template (7 Vars)</mat-label>
-                                              <input matInput formControlName="whatsAppDemandBillTemplateName" placeholder="e.g. school_demand_bill_link_v1">
+                                              <input matInput formControlName="whatsAppDemandBillTemplateName" placeholder="e.g. edu_desk_send_demand_bill_utility">
                                               <mat-icon matPrefix>request_quote</mat-icon>
                                               <mat-hint>Vars: (total_due, student_names, class_names, period_label, school_name, bill_link, contact_phone)</mat-hint>
                                             </mat-form-field>

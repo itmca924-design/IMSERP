@@ -125,6 +125,7 @@ export interface FeeInvoicePagedItem {
   hasSiblings?: boolean;
   siblingsInfo?: BulkSiblingDueInfo[];
   familyTotalDue?: number;
+  studentAdvanceBalance?: number;
 }
 
 export interface LedgerInvoiceDetail {
@@ -310,6 +311,8 @@ export interface CollectFifoFeePayload {
   libraryCirculationIds?: string[];
   itemPayments?: FeeItemPayment[];
   siblingPayments?: SiblingFeeCollectionItem[];
+  waiveRemainingBalance?: boolean;
+  waiverReason?: string;
 }
 
 export interface StudentCycleOverridePayload {
@@ -493,7 +496,8 @@ export class FeesService {
     rollNumber: string = '',
     billingCycle: string = '',
     month: number | null = null,
-    year: number | null = null
+    year: number | null = null,
+    studentId: string = ''
   ): Observable<PagedResult<FeeInvoicePagedItem>> {
     let params = new HttpParams()
       .set('pageNumber', pageNumber.toString())
@@ -510,6 +514,7 @@ export class FeesService {
     if (billingCycle) params = params.set('billingCycle', billingCycle);
     if (month) params = params.set('month', month.toString());
     if (year) params = params.set('year', year.toString());
+    if (studentId) params = params.set('studentId', studentId);
 
     return this.http.get<PagedResult<FeeInvoicePagedItem>>(`${this.apiUrl}/invoices/paged`, { params });
   }

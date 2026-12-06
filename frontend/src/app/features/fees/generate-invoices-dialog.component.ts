@@ -2011,6 +2011,129 @@ export class GenerateInvoicesDialogComponent implements OnInit {
     } else if (this.form.get('classId')?.value) {
       this.onClassSelectionChange(this.form.get('classId')?.value);
     }
+
+    if (this.data?.targetStudentId) {
+      this.autoSelectNextUnbilledMonthForStudent(this.data.targetStudentId);
+    }
+
+    this.form.get('studentId')?.valueChanges.subscribe((sid: string) => {
+      if (sid && sid !== this.lastAutoSelectedStudentId) {
+        this.autoSelectNextUnbilledMonthForStudent(sid);
+      }
+    });
+  }
+
+  private lastAutoSelectedStudentId: string = '';
+
+  private applyAutoSelectedMonthYear(year: number, month: number): void {
+    if (!this.years.includes(year)) {
+      this.years = [...this.years, year].sort((a, b) => a - b);
+    }
+    this.form.patchValue({ month, year }, { emitEvent: false });
+    this.onMonthYearChange();
+  }
+
+  private extractBilledMonthKeys(inv: any): string[] {
+    const keys: string[] = [];
+    if (!inv || inv.status === 'Cancelled') return keys;
+    const invNo = String(inv.invoiceNumber || '');
+    if (invNo.toUpperCase().startsWith('STK-')) return keys;
+
+    const monthMap: Record<string, number> = {
+      january: 1, february: 2, march: 3, april: 4, may: 5, june: 6,
+      july: 7, august: 8, september: 9, october: 10, november: 11, december: 12
+    };
+
+    // 1. Check multi-month range in title e.g. "April 2026 – June 2026"
+    const title = String(inv.title || '');
+    const rangeMatch = title.match(/([A-Za-z]+)\s+(\d{4})\s*[–\-]\s*([A-Za-z]+)\s+(\d{4})/);
+    if (rangeMatch) {
+      const sm = monthMap[rangeMatch[1].toLowerCase()];
+      const sy = Number(rangeMatch[2]);
+      const em = monthMap[rangeMatch[3].toLowerCase()];
+      const ey = Number(rangeMatch[4]);
+      if (sm && sy && em && ey) {
+        let cur = new Date(sy, sm - 1, 1);
+        const end = new Date(ey, em - 1, 1);
+        let guard = 0;
+        while (cur <= end && guard++ < 24) {
+          keys.push(`${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}`);
+          cur = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
+        }
+        return keys;
+      }
+    }
+
+    // 2. Check INV-YYYYMM- pattern
+    const invNoMatch = invNo.match(/INV-(\d{4})(\d{2})-/i);
+    if (invNoMatch) {
+      keys.push(`${invNoMatch[1]}-${invNoMatch[2]}`);
+      return keys;
+    }
+
+    // 3. Fallback to single month in title or dueDate
+    const singleMatch = title.match(/([A-Za-z]+)\s+(\d{4})/);
+    if (singleMatch) {
+      const m = monthMap[singleMatch[1].toLowerCase()];
+      const y = Number(singleMatch[2]);
+      if (m && y) {
+        keys.push(`${y}-${String(m).padStart(2, '0')}`);
+        return keys;
+      }
+    }
+
+    if (inv.dueDate) {
+      const d = new Date(inv.dueDate);
+      if (!isNaN(d.getTime())) {
+        keys.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+      }
+    }
+    return keys;
+  }
+
+  private autoSelectNextUnbilledMonthForStudent(studentId: string): void {
+    if (!studentId) return;
+    this.lastAutoSelectedStudentId = studentId;
+
+    const jd = this.getSelectedStudentJoiningDate();
+    const today = new Date();
+    let startYear = today.getFullYear();
+    let startMonth = today.getMonth() + 1;
+
+    if (jd) {
+      const rollToNext = jd.getDate() > this.cutoffDay;
+      const base = new Date(jd.getFullYear(), jd.getMonth() + (rollToNext ? 1 : 0), 1);
+      startYear = base.getFullYear();
+      startMonth = base.getMonth() + 1;
+      // Immediately reflect DOJ-based start month before ledger response arrives
+      this.applyAutoSelectedMonthYear(startYear, startMonth);
+    }
+
+    this.feesService.getStudentLedger(studentId).subscribe({
+      next: (ledger) => {
+        const billedSet = new Set<string>();
+        for (const inv of (ledger?.invoices || [])) {
+          for (const key of this.extractBilledMonthKeys(inv)) {
+            billedSet.add(key);
+          }
+        }
+
+        let cursor = new Date(startYear, startMonth - 1, 1);
+        for (let i = 0; i < 36; i++) {
+          const y = cursor.getFullYear();
+          const m = cursor.getMonth() + 1;
+          const key = `${y}-${String(m).padStart(2, '0')}`;
+          if (!billedSet.has(key)) {
+            this.applyAutoSelectedMonthYear(y, m);
+            return;
+          }
+          cursor = new Date(y, m, 1);
+        }
+      },
+      error: () => {
+        // Keep DOJ-based start month already applied
+      }
+    });
   }
 
   onCoachingClassFilterChange(classId: string): void {

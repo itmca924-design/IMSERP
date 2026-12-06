@@ -13,10 +13,19 @@ import { AuthService } from '../../../core/services/auth.service';
 import { HindiTypingDirective } from '../../../shared/directives/hindi-typing.directive';
 import { HindiTransliterationService } from '../../../core/services/hindi-transliteration.service';
 
+export interface FeeReminderSiblingBreakdown {
+  studentId?: string;
+  studentName: string;
+  className?: string;
+  rollNumber?: string;
+  dueAmount: number;
+}
+
 export interface FeeReminderDispatchItem {
   id?: string;
   studentId?: string;
   studentName: string;
+  parentName?: string;
   rollNumber?: string;
   className?: string;
   profilePhoto?: string;
@@ -43,6 +52,8 @@ export interface FeeReminderDispatchItem {
   upcomingHi?: string;
   upcomingEn?: string;
   billingPeriodLabel?: string;
+  isCombinedFamily?: boolean;
+  familyMembers?: FeeReminderSiblingBreakdown[];
 }
 
 export interface FeeReminderDispatchDialogData {
@@ -144,19 +155,35 @@ export interface FeeReminderDispatchDialogData {
                 <div class="stu-details">
                   <div class="stu-name-row">
                     <h4 class="name">{{ targetSingle.studentName }}</h4>
-                    <span class="admission-scope-badge" [ngClass]="getScopeBadgeClass(targetSingle)">
-                      {{ getScopeBadgeLabel(targetSingle) }}
-                    </span>
-                  </div>
-                  <div class="stu-tags-row">
-                    <span class="meta-tag"><mat-icon>school</mat-icon> {{ targetSingle.className || 'General' }}</span>
-                    @if (targetSingle.rollNumber) {
-                      <span class="meta-tag"><mat-icon>badge</mat-icon> Roll: {{ targetSingle.rollNumber }}</span>
-                    }
-                    @if (targetSingle.invoiceNumber) {
-                      <span class="meta-tag"><mat-icon>receipt</mat-icon> #{{ targetSingle.invoiceNumber }}</span>
+                    @if (hasFamilySiblings(targetSingle)) {
+                      <span class="admission-scope-badge badge-hybrid">
+                        👨‍👩‍👧‍👦 {{ targetSingle.familyMembers!.length }} Siblings Combined
+                      </span>
+                    } @else {
+                      <span class="admission-scope-badge" [ngClass]="getScopeBadgeClass(targetSingle)">
+                        {{ getScopeBadgeLabel(targetSingle) }}
+                      </span>
                     }
                   </div>
+                  @if (hasFamilySiblings(targetSingle)) {
+                    <div class="stu-tags-row" style="margin-top: 4px; flex-wrap: wrap;">
+                      @for (m of targetSingle.familyMembers!; track m.studentName) {
+                        <span class="meta-tag" style="background:#eff6ff; color:#1e40af; border:1px solid #bfdbfe;">
+                          {{ m.studentName }}{{ m.className ? ' (' + m.className + ')' : '' }}: <strong>₹{{ m.dueAmount | number:'1.0-0' }}</strong>
+                        </span>
+                      }
+                    </div>
+                  } @else {
+                    <div class="stu-tags-row">
+                      <span class="meta-tag"><mat-icon>school</mat-icon> {{ targetSingle.className || 'General' }}</span>
+                      @if (targetSingle.rollNumber) {
+                        <span class="meta-tag"><mat-icon>badge</mat-icon> Roll: {{ targetSingle.rollNumber }}</span>
+                      }
+                      @if (targetSingle.invoiceNumber) {
+                        <span class="meta-tag"><mat-icon>receipt</mat-icon> #{{ targetSingle.invoiceNumber }}</span>
+                      }
+                    </div>
+                  }
                 </div>
               </div>
 
@@ -164,7 +191,7 @@ export interface FeeReminderDispatchDialogData {
               <div class="due-card-pod" [class.is-paid]="isPaidSingle">
                 <div class="due-pod-top">
                   <mat-icon class="due-pod-icon">{{ isPaidSingle ? 'verified' : 'pending_actions' }}</mat-icon>
-                  <span class="due-label">{{ isPaidSingle ? 'Payment Status' : 'Pending Dues' }}</span>
+                  <span class="due-label">{{ isPaidSingle ? 'Payment Status' : (hasFamilySiblings(targetSingle) ? 'Family Total Due' : 'Pending Dues') }}</span>
                 </div>
                 <div class="due-amount-display">
                   {{ isPaidSingle ? 'PAID / ₹0' : ('₹' + (targetSingle.dueAmount | number:'1.0-0')) }}
@@ -2111,6 +2138,40 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
     return !this.isBulkMode && !!this.targetSingle && (this.targetSingle.dueAmount === 0 || this.targetSingle.status === 'Paid');
   }
 
+  hasFamilySiblings(inv?: FeeReminderDispatchItem | null): boolean {
+    return !!(inv && inv.isCombinedFamily && inv.familyMembers && inv.familyMembers.length > 1);
+  }
+
+  private formatFamilyListEn(members: FeeReminderSiblingBreakdown[]): string {
+    return members
+      .map((m, idx) => `${idx + 1}. *${m.studentName}*${m.className ? ` (Class: *${m.className}*${m.rollNumber ? ` | Roll: *${m.rollNumber}*` : ''})` : ''} — Due: *₹${Math.round(m.dueAmount).toLocaleString('en-IN')}*`)
+      .join('\n');
+  }
+
+  private formatFamilyListHi(members: FeeReminderSiblingBreakdown[]): string {
+    return members
+      .map((m, idx) => `${idx + 1}. *${m.studentName}*${m.className ? ` (कक्षा: *${m.className}*${m.rollNumber ? ` | Roll: *${m.rollNumber}*` : ''})` : ''} — बकाया: *₹${Math.round(m.dueAmount).toLocaleString('en-IN')}*`)
+      .join('\n');
+  }
+
+  private formatFamilySpokenHi(members: FeeReminderSiblingBreakdown[]): string {
+    const parts = members.map(m => {
+      const cls = m.className ? `, कक्षा ${m.className},` : '';
+      return `${m.studentName}${cls} बकाया ${Math.round(m.dueAmount)} रुपए`;
+    });
+    if (parts.length <= 1) return parts[0] || '';
+    return `${parts.slice(0, -1).join(', ')} और ${parts[parts.length - 1]}`;
+  }
+
+  private formatFamilySpokenEn(members: FeeReminderSiblingBreakdown[]): string {
+    const parts = members.map(m => {
+      const cls = m.className ? ` of ${m.className}` : '';
+      return `${m.studentName}${cls} (${Math.round(m.dueAmount)} rupees)`;
+    });
+    if (parts.length <= 1) return parts[0] || '';
+    return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+  }
+
   buildInvoiceMessage(inv: FeeReminderDispatchItem): string {
     const inst = this.activeInstituteName;
     const sName = inv.studentName || 'Student';
@@ -2121,6 +2182,17 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
     const amt = inv.dueAmount != null ? inv.dueAmount : 0;
     const paid = inv.paidAmount || 0;
     const total = inv.totalAmount || (paid + amt);
+
+    if (this.hasFamilySiblings(inv) && amt > 0) {
+      const members = inv.familyMembers!;
+      const pGreet = inv.parentName ? `Dear ${inv.parentName},` : 'Dear Parent,';
+      const listBlock = this.formatFamilyListEn(members);
+      const rawDueDate = inv.dueDate ? new Date(inv.dueDate) : null;
+      const dDate = rawDueDate
+        ? rawDueDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+        : 'Due Soon';
+      return `*COMBINED FAMILY FEE DEMAND REMINDER*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\n${pGreet}\nThis is an official combined fee payment intimation for your children (*${members.length} Siblings*):\n\n👨‍👩‍👧‍👦 *Sibling-Wise Fee Breakdown:*\n${listBlock}\n\n📋 *Combined Family Summary:*\n• Total Combined Payable: *₹${Math.round(amt).toLocaleString('en-IN')}*\n• Reference Due Date: ${dDate}\n\n💳 *Payment Clearance:*\nKindly clear the combined family fee dues at your earliest convenience via Online UPI or at the Campus Accounts Desk.${this.buildSlipSection(inv)}\n\nThank you for your cooperation!\n*Accounts Department, ${inst}*`;
+    }
 
     if (amt === 0 || inv.status === 'Paid') {
       return `*FEE PAYMENT RECEIPT & ACKNOWLEDGEMENT*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\nDear Parent,\nThis is an official fee payment acknowledgement for your ward *${sName}* (Class: *${cls}* | Roll: *${roll}* | Division: *${scope}*).\n\n📋 *Payment Receipt Summary:*\n• Invoice No: #${invNo}\n• Total Amount Paid: *₹${paid || total}*\n• Status: *Fully Paid / Cleared (₹0 Due)*\n\nThank you for your timely payment and continued cooperation!${this.buildSlipSection(inv)}\n\n*Accounts Department*\n*${inst}*`;
@@ -2156,6 +2228,13 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
     const paid = inv.paidAmount || 0;
     const total = inv.totalAmount || (paid + amt);
     const invNo = inv.invoiceNumber || 'INV';
+
+    if (this.hasFamilySiblings(inv) && amt > 0) {
+      const members = inv.familyMembers!;
+      const pGreet = inv.parentName ? `नमस्ते ${inv.parentName} जी!` : 'नमस्ते अभिभावक जी!';
+      const listBlock = this.formatFamilyListHi(members);
+      return `🎙️ *COMBINED FAMILY FEE VOICE REMINDER*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\n${pGreet}\n${inst} से सादर अनुरोध है।\n\nसंस्थान रिकॉर्ड अनुसार आपके बच्चों (*${members.length} भाई-बहन*) की संयुक्त बकाया फीस का विवरण इस प्रकार है:\n\n👨‍👩‍👧‍👦 *भाई-बहन शुल्क विवरण:*\n${listBlock}\n\n💰 *कुल संयुक्त पारिवारिक बकाया: ₹${Math.round(amt).toLocaleString('en-IN')}*\n\nबच्चों की नियमित पढ़ाई एवं परीक्षा की निरंतरता हेतु कृपया कुल बकाया फीस समय पर ऑनलाइन UPI या संस्थान काउंटर पर जमा कराएं।${this.buildVoiceSection(inv)}${this.buildSlipSection(inv)}\n\nसधन्यवाद,\n*Accounts Office, ${inst}*`;
+    }
 
     if (amt === 0 || inv.status === 'Paid') {
       return `🎙️ *FEE PAYMENT VOICE ACKNOWLEDGEMENT*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\nनमस्ते अभिभावक जी!\n${inst} से सादर प्रणाम।\n\nसंस्थान रिकॉर्ड अनुसार आपके बच्चे *${sName}* (कक्षा: *${cls}* | Roll: *${roll}* | विभाग: *${scope}*) की फीस *₹${paid || total}* (इनवॉइस: #${invNo}) प्राप्त हो चुकी है। वर्तमान में कोई बकाया शेष नहीं है। समय पर भुगतान हेतु हार्दिक धन्यवाद!${this.buildVoiceSection(inv)}${this.buildSlipSection(inv)}\n\nसधन्यवाद,\n*Accounts Office, ${inst}*`;
@@ -2244,6 +2323,13 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
     const total = inv.totalAmount || (paid + amt);
     const invNo = inv.invoiceNumber || 'INV';
 
+    if (this.hasFamilySiblings(inv) && amt > 0) {
+      const members = inv.familyMembers!;
+      const pGreet = inv.parentName ? `आदरणीय ${inv.parentName} जी,` : 'आदरणीय अभिभावक जी,';
+      const listBlock = this.formatFamilyListHi(members);
+      return `*COMBINED FAMILY FEE REMINDER*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\n${pGreet}\nसादर प्रणाम।\n\nसंस्थान के रिकॉर्ड अनुसार आपके बच्चों (*${members.length} भाई-बहन*) की संयुक्त फीस बकाया है:\n\n${listBlock}\n\n💰 *कुल पारिवारिक बकाया राशि: ₹${Math.round(amt).toLocaleString('en-IN')}*\n\nबच्चों की नियमित पढ़ाई और आगामी परीक्षाओं की सुचारू निरंतरता हेतु कृपया शेष फीस समय पर संस्थान कार्यालय में जमा कराएं अथवा ऑनलाइन माध्यम से भुगतान करें।${this.buildSlipSection(inv)}\n\nसधन्यवाद,\n*${inst} (Accounts Office)*`;
+    }
+
     if (amt === 0 || inv.status === 'Paid') {
       return `*FEE PAYMENT ACKNOWLEDGEMENT*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\nआदरणीय अभिभावक जी,\n सादर प्रणाम।\n\nसंस्थान के रिकॉर्ड अनुसार आपके बच्चे *${sName}* (कक्षा/बैच: *${cls}* | Roll: *${roll}* | विभाग: *${scope}*) की फीस *₹${paid || total}* (इनवॉइस: #${invNo}) सफलतापूर्वक प्राप्त हो चुकी है। वर्तमान में कोई बकाया शेष नहीं है।\n\nसमय पर भुगतान हेतु आपका हार्दिक धन्यवाद।${this.buildSlipSection(inv)}\n\nसधन्यवाद,\n*${inst} (Accounts Office)*`;
     }
@@ -2314,6 +2400,19 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
 
     const sName = s.studentName || (isHindi ? 'विद्यार्थी' : 'Student');
     const amt = s.dueAmount != null ? s.dueAmount : 0;
+
+    if (this.hasFamilySiblings(s) && amt > 0) {
+      const members = s.familyMembers!;
+      const parentHi = s.parentName ? `${s.parentName} जी` : 'अभिभावक जी';
+      const parentEn = s.parentName || 'respected parent';
+      if (isHindi) {
+        const spokenList = this.formatFamilySpokenHi(members);
+        return `नमस्ते ${parentHi}! ${inst} से सादर अनुरोध है। संस्थान रिकॉर्ड के अनुसार, आपके बच्चों — ${spokenList} — की कुल संयुक्त पारिवारिक फीस ${Math.round(amt)} रुपए देय है। कृपया बच्चों की नियमित पढ़ाई और परीक्षा की निरंतरता के लिए बकाया फीस समय पर संस्थान काउंटर पर या ऑनलाइन यू पी आई के माध्यम से जमा कराने का कष्ट करें। धन्यवाद!`;
+      } else {
+        const spokenList = this.formatFamilySpokenEn(members);
+        return `Hello ${parentEn}! This is an important fee reminder from ${inst}. As per our records, the combined family fee due for your children — ${spokenList} — totals ${Math.round(amt)} rupees. Kindly clear the pending dues at your earliest convenience via online UPI or at the campus accounts desk. Thank you!`;
+      }
+    }
 
     if (amt === 0 || s.status === 'Paid') {
       if (isHindi) {
@@ -2411,15 +2510,16 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
         ? rawDueDate.toLocaleString('en-IN', { month: 'long', year: 'numeric' })
         : new Date().toLocaleString('en-IN', { month: 'long', year: 'numeric' });
 
-      const req = {
-        parentName: 'अभिभावक',
+      const req: any = {
+        parentName: s.parentName || 'अभिभावक',
         studentName: s.studentName,
         className: s.className || 'General',
         dueAmount: s.dueAmount != null ? s.dueAmount : 0,
         dueDay: dueDay,
         monthName: monthName,
         instituteName: this.activeInstituteName,
-        voiceGender: this.selectedVoiceGender // 'Male' -> hi-IN-MadhurNeural (100% Gents), 'Female' -> hi-IN-SwaraNeural
+        voiceGender: this.selectedVoiceGender, // 'Male' -> hi-IN-MadhurNeural (100% Gents), 'Female' -> hi-IN-SwaraNeural
+        customScript: this.hasFamilySiblings(s) ? this.buildNaturalSpokenScript() : undefined
       };
 
       this.isLoadingVoice = true;

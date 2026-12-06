@@ -679,12 +679,42 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                 </mat-form-field>
                 <mat-form-field appearance="outline">
                   <mat-label>Pickup / Drop Stop</mat-label>
-                  <mat-select formControlName="transportRouteStopId" (selectionChange)="onTransportStopChange($event.value)" panelClass="batch-filter-panel">
+                  <mat-select
+                    formControlName="transportRouteStopId"
+                    (selectionChange)="onTransportStopChange($event.value)"
+                    (openedChange)="onTransportStopDropdownToggle($event, stopSearchInput)"
+                    panelClass="batch-filter-panel transport-stop-select-panel">
+                    <div class="select-search-box" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()">
+                      <div class="select-search-field">
+                        <mat-icon class="select-search-icon">search</mat-icon>
+                        <input
+                          #stopSearchInput
+                          type="text"
+                          class="select-search-input"
+                          [formControl]="transportStopSearchControl"
+                          placeholder="Search stop name, fare (₹), pickup time..."
+                          autocomplete="off"
+                          (keydown)="$event.stopPropagation()" />
+                        @if (transportStopSearchControl.value) {
+                          <button
+                            type="button"
+                            class="select-search-clear"
+                            (click)="transportStopSearchControl.setValue(''); stopSearchInput.focus(); $event.stopPropagation()"
+                            aria-label="Clear stop search">
+                            <mat-icon>close</mat-icon>
+                          </button>
+                        }
+                      </div>
+                      <span class="select-search-count">{{ matchingTransportStopsCount }}/{{ transportStops.length }}</span>
+                    </div>
                     <mat-option [value]="''">-- Select Stop --</mat-option>
-                    @for (s of transportStops; track s) {
-                      <mat-option [value]="s.id">
+                    @for (s of transportStops; track s.id) {
+                      <mat-option [value]="s.id" [style.display]="isTransportStopMatch(s) ? '' : 'none'">
                         {{ s.stopName }} (₹{{ s.monthlyFare | number }}/mo{{ s.pickupTime ? ' • Pickup: ' + s.pickupTime : '' }}{{ s.dropTime ? ' • Drop: ' + s.dropTime : '' }})
                       </mat-option>
+                    }
+                    @if (transportStops.length > 0 && matchingTransportStopsCount === 0) {
+                      <div class="select-search-empty">No matching stops found</div>
                     }
                   </mat-select>
                   <button
@@ -1406,7 +1436,20 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                           <td mat-cell *matCellDef="let s">
                             <div class="name-cell-wrap">
                               <div class="name-row-header">
-                                <span class="student-name-text">{{ s.studentName }}</span>
+                                <span
+                                  class="student-name-text student-name-clickable"
+                                  (click)="openEditStudentPopup(s)"
+                                  matTooltip="Click to edit student admission details">
+                                  {{ s.studentName }}
+                                </span>
+                                <button
+                                  type="button"
+                                  class="student-fees-jump-btn"
+                                  (click)="openInFeeCollection(s); $event.stopPropagation()"
+                                  matTooltip="Open {{ s.studentName }}'s invoices in Fee Collection">
+                                  <mat-icon>receipt_long</mat-icon>
+                                  <span>Fees</span>
+                                </button>
                                 @if (s.isActive === false && isStudentPassedOut(s)) {
                                   <span class="slc-badge-pill" matTooltip="Terminal Pass-Out Alumnus - SLC: {{ s.tcNumber || 'Issued' }}">
                                     <mat-icon class="tc-icon-mini">school</mat-icon>
@@ -1531,6 +1574,9 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                                   <span class="live-pulse-dot"></span>
                                   <mat-icon class="icon-bus">directions_bus</mat-icon>
                                   <span class="stop-name">{{ s.transportStopName || s.transportRouteName || 'Bus Transit' }}</span>
+                                  @if (s.monthlyTransportFare && s.monthlyTransportFare > 0) {
+                                    <span class="transit-fare-tag">₹{{ s.monthlyTransportFare | number:'1.0-0' }}</span>
+                                  }
                                 </button>
                               }
                               @if (s.isHostelStudent) {
@@ -1592,6 +1638,13 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                                   (click)="editStudent(s)">
                                   <mat-icon style="color: #2563eb;">edit</mat-icon>
                                   <span>Edit Student Details</span>
+                                </button>
+                                <!-- Open in Fee Collection (Pre-filtered for this exact student) -->
+                                <button
+                                  mat-menu-item
+                                  (click)="openInFeeCollection(s)">
+                                  <mat-icon style="color: #0f766e;">receipt_long</mat-icon>
+                                  <span>Open in Fee Collection</span>
                                 </button>
                                 <!-- Collect Fee (Only visible when student has pending dues) -->
                                 @if ((s.pendingFeeDues ?? 0) > 0 && s.isActive !== false) {
@@ -3615,6 +3668,104 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
       flex-direction: column;
       gap: 2px;
       .student-name-text { font-weight: 600; color: #0f172a; font-size: 0.92rem; }
+      .student-name-clickable {
+        cursor: pointer;
+        transition: color 0.15s ease;
+        &:hover { color: #2563eb; text-decoration: underline; }
+      }
+      .student-fees-jump-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        margin-left: 6px;
+        padding: 1px 7px;
+        border-radius: 999px;
+        border: 1px solid #99f6e4;
+        background: #f0fdfa;
+        color: #0f766e;
+        font-size: 0.7rem;
+        font-weight: 700;
+        cursor: pointer;
+        line-height: 1.4;
+        transition: all 0.15s ease;
+        mat-icon {
+          font-size: 13px;
+          width: 13px;
+          height: 13px;
+        }
+        &:hover {
+          background: #0f766e;
+          color: #ffffff;
+          border-color: #0f766e;
+        }
+      }
+      .transit-fare-tag {
+        margin-left: 4px;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: #ffedd5;
+        color: #9a3412;
+        border: 1px solid #fdba74;
+        font-size: 0.7rem;
+        font-weight: 700;
+        flex-shrink: 0;
+        line-height: 1.3;
+      }
+      ::ng-deep .transport-stop-select-panel {
+        padding-top: 0 !important;
+        .select-search-box {
+          position: sticky;
+          top: 0;
+          z-index: 10;
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          padding: 8px 10px;
+          background: #f8fafc;
+          border-bottom: 1px solid #e2e8f0;
+        }
+        .select-search-icon {
+          font-size: 18px;
+          width: 18px;
+          height: 18px;
+          color: #64748b;
+          flex-shrink: 0;
+        }
+        .select-search-input {
+          flex: 1;
+          min-width: 0;
+          border: 1px solid #cbd5e1;
+          border-radius: 6px;
+          padding: 6px 10px;
+          font-size: 0.85rem;
+          color: #0f172a;
+          background: #ffffff;
+          outline: none;
+          &:focus {
+            border-color: #2563eb;
+            box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+          }
+        }
+        .select-search-clear {
+          border: none;
+          background: transparent;
+          color: #64748b;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          padding: 2px;
+          border-radius: 50%;
+          &:hover { color: #0f172a; background: #e2e8f0; }
+          mat-icon { font-size: 16px; width: 16px; height: 16px; }
+        }
+        .select-search-empty {
+          padding: 12px 16px;
+          font-size: 0.82rem;
+          color: #64748b;
+          text-align: center;
+        }
+      }
       .student-meta-sub {
         display: flex;
         align-items: center;
@@ -4506,7 +4657,47 @@ export class StudentsComponent implements OnInit, OnDestroy {
   /** Transport Module Support */
   transportRoutes: TransportRouteDto[] = [];
   transportStops: TransportRouteStopDto[] = [];
+  transportStopSearchControl = new FormControl('');
   selectedTransportFare: number | null = null;
+
+  onTransportStopDropdownToggle(opened: boolean, inputEl?: HTMLInputElement): void {
+    if (opened) {
+      setTimeout(() => inputEl?.focus(), 60);
+    } else {
+      this.transportStopSearchControl.setValue('', { emitEvent: false });
+    }
+  }
+
+  private normalizeStopSearchText(val: string): string {
+    return (val || '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/ph/g, 'f')
+      .replace(/ee/g, 'i')
+      .replace(/oo/g, 'u')
+      .replace(/aa/g, 'a')
+      .replace(/sh/g, 's')
+      .replace(/w/g, 'v')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  isTransportStopMatch(stop: TransportRouteStopDto): boolean {
+    const rawQuery = (this.transportStopSearchControl.value || '').trim().toLowerCase();
+    if (!rawQuery) return true;
+    const rawHaystack = `${stop.stopName || ''} ${stop.monthlyFare ?? ''} ${stop.pickupTime || ''} ${stop.dropTime || ''}`.toLowerCase();
+    const normHaystack = this.normalizeStopSearchText(rawHaystack);
+    const tokens = rawQuery.split(/\s+/).filter(Boolean);
+    return tokens.every(tok => {
+      if (rawHaystack.includes(tok)) return true;
+      const normTok = this.normalizeStopSearchText(tok);
+      return !!normTok && normHaystack.includes(normTok);
+    });
+  }
+
+  get matchingTransportStopsCount(): number {
+    return this.transportStops.filter(s => this.isTransportStopMatch(s)).length;
+  }
 
   /** Inventory Admission Kit Support */
   availableInventoryItems: InventoryItem[] = [];
@@ -6086,6 +6277,32 @@ export class StudentsComponent implements OnInit, OnDestroy {
   }
 
   // ── Load Students ────────────────────────────────────────
+
+  openInFeeCollection(s: { id: string; studentName?: string }): void {
+    this.router.navigate(['/fees'], {
+      queryParams: {
+        studentId: s.id,
+        studentName: s.studentName || ''
+      }
+    });
+  }
+
+  openEditStudentPopup(s: { id: string }): void {
+    const dialogRef = this.dialog.open(StudentsComponent, {
+      width: '1200px',
+      maxWidth: '98vw',
+      height: '90vh',
+      minHeight: '90vh',
+      maxHeight: '95vh',
+      panelClass: 'student-admission-edit-dialog',
+      data: { studentId: s.id }
+    });
+    dialogRef.afterClosed().subscribe((updated) => {
+      if (updated) {
+        this.loadStudents();
+      }
+    });
+  }
 
   loadStudents(): void {
     this.loading = true;

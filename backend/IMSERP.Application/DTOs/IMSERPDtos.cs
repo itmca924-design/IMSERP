@@ -1741,7 +1741,8 @@ public record FeeInvoicePagedItemDto(
     decimal SiblingDiscountPercent = 0m,
     bool HasSiblings = false,
     List<SiblingFeeSummaryDto>? SiblingsInfo = null,
-    decimal FamilyTotalDue = 0m
+    decimal FamilyTotalDue = 0m,
+    decimal StudentAdvanceBalance = 0m
 );
 
 public record LedgerInvoiceDetailDto(
@@ -1964,7 +1965,9 @@ public record CollectFifoFeeDto(
     bool IncludeLibraryFine = false,
     List<Guid>? LibraryCirculationIds = null,
     List<FeeItemPaymentDto>? ItemPayments = null,
-    List<SiblingFeeCollectionItemDto>? SiblingPayments = null
+    List<SiblingFeeCollectionItemDto>? SiblingPayments = null,
+    bool WaiveRemainingBalance = false,
+    string? WaiverReason = null
 );
 
 public record UpiIntentResponseDto(
@@ -7380,7 +7383,8 @@ public record PreviewDuesVoiceRequestDto(
     string? MonthName,
     int DueDay,
     string? InstituteName,
-    string? VoiceGender
+    string? VoiceGender,
+    string? CustomScript = null
 );
 
 public record PreviewDuesVoiceResultDto(

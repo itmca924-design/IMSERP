@@ -1,5 +1,6 @@
 import { Component, OnInit, OnDestroy, ViewChild, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { ActivatedRoute, Router } from '@angular/router';
 import { FormsModule, ReactiveFormsModule, FormGroup, FormControl } from '@angular/forms';
 import { Subscription } from 'rxjs';
 import { MatCardModule } from '@angular/material/card';
@@ -474,8 +475,20 @@ export interface UpcomingBillingCycleInfo {
               </button>
             }
           </form>
-          @if (selectedRollNumberFilter || selectedBillingCycleFilter || selectedMonthFilter || selectedYearFilter) {
+          @if (selectedStudentIdFilter || selectedRollNumberFilter || selectedBillingCycleFilter || selectedMonthFilter || selectedYearFilter) {
             <div class="adv-active-chips-bar" style="display:flex;flex-wrap:wrap;gap:8px;padding:0 16px 12px;align-items:center;">
+              @if (selectedStudentIdFilter) {
+                <span style="display:inline-flex;align-items:center;gap:6px;background:#f0fdfa;color:#0f766e;border:1px solid #99f6e4;border-radius:16px;padding:4px 10px;font-size:0.8rem;font-weight:700;">
+                  <span>👤 Student: {{ selectedStudentNameFilter || 'Selected Student' }}</span>
+                  <button
+                    type="button"
+                    (click)="clearStudentIdFilter()"
+                    style="border:none;background:#ccfbf1;color:#0f766e;border-radius:50%;width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-size:12px;line-height:1;padding:0;"
+                    matTooltip="Show all students">
+                    ×
+                  </button>
+                </span>
+              }
               @if (selectedRollNumberFilter) {
                 <span style="background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe;border-radius:16px;padding:3px 10px;font-size:0.78rem;font-weight:600;">
                   Roll: {{ selectedRollNumberFilter }}
@@ -543,7 +556,13 @@ export interface UpcomingBillingCycleInfo {
                 <td mat-cell *matCellDef="let inv">
                   <div class="st-cell">
                     <span class="st-name-text">
-                      {{ inv.studentName }} <small class="st-roll-text" *ngIf="inv.rollNumber">({{ inv.rollNumber }})</small>
+                      <span
+                        class="st-name-clickable"
+                        (click)="openEditStudentDialog(inv)"
+                        matTooltip="Click to edit student details">
+                        {{ inv.studentName }}
+                      </span>
+                      <small class="st-roll-text" *ngIf="inv.rollNumber">({{ inv.rollNumber }})</small>
                       @if (inv.siblingDiscountPercent && inv.siblingDiscountPercent > 0) {
                         <span class="inv-sib-disc-pill" matTooltip="Sibling Fee Concession Applied">🎁 {{ inv.siblingDiscountPercent }}% Sibling</span>
                       }
@@ -569,6 +588,11 @@ export interface UpcomingBillingCycleInfo {
                             <span class="fam-tot-pill">• Family Total: ₹{{ inv.familyTotalDue | number:'1.0-0' }}</span>
                           }
                         </span>
+                      </div>
+                    }
+                    @if (inv.studentAdvanceBalance && inv.studentAdvanceBalance > 0) {
+                      <div class="inv-adv-credit-pill" (click)="openStudentLedger(inv.studentId); $event.stopPropagation()" matTooltip="Student Advance Credit (auto-adjusts in upcoming invoices via FIFO)">
+                        💰 Advance Credit: <strong>₹{{ inv.studentAdvanceBalance | number:'1.0-0' }}</strong>
                       </div>
                     }
                   </div>
@@ -2650,6 +2674,30 @@ export interface UpcomingBillingCycleInfo {
       display: flex;
       flex-direction: column;
       .st-name-text { font-weight: 600; color: #1e293b; }
+      .st-name-clickable {
+        cursor: pointer;
+        transition: color 0.15s ease;
+        &:hover { color: #2563eb; text-decoration: underline; }
+      }
+      .inv-adv-credit-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        margin-top: 4px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #ecfdf5;
+        color: #047857;
+        border: 1px solid #a7f3d0;
+        font-size: 0.72rem;
+        font-weight: 600;
+        cursor: pointer;
+        width: fit-content;
+        &:hover {
+          background: #d1fae5;
+          border-color: #6ee7b7;
+        }
+      }
       .st-roll-text { color: #64748b; font-size: 0.78rem; }
     }
     .amount-paid { color: #16a34a; font-weight: 600; }
@@ -3850,6 +3898,7 @@ export class FeesComponent implements OnInit, OnDestroy {
         sectionName: first.sectionName,
         batchName: first.batchName,
         parentWhatsAppPhone: first.parentWhatsAppPhone,
+        studentAdvanceBalance: first.studentAdvanceBalance || 0,
         totalOutstandingDue: totalAmount,
         initialAmount: totalAmount,
         selectedInvoicesCount: invCount,
@@ -3888,6 +3937,9 @@ export class FeesComponent implements OnInit, OnDestroy {
   aiFeePromptText = '';
   aiFeeSpeechLang = 'hi-IN';
   private aiFeeSub?: Subscription;
+  private routeSub?: Subscription;
+  selectedStudentIdFilter = '';
+  selectedStudentNameFilter = '';
 
   constructor(
     private feesService: FeesService,
@@ -3899,7 +3951,9 @@ export class FeesComponent implements OnInit, OnDestroy {
     public settingsService: QuickSettingsService,
     private aiCopilotService: AiErpCopilotService,
     private dialog: MatDialog,
-    private cdr: ChangeDetectorRef
+    private cdr: ChangeDetectorRef,
+    private route: ActivatedRoute,
+    private router: Router
   ) {}
 
   get hasSchoolModule(): boolean { return this.authService.hasSchoolModule(); }
@@ -3911,7 +3965,21 @@ export class FeesComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     if (this.hasCoachingModule) this.loadBatches();
     if (this.hasSchoolModule) this.loadSchoolClasses();
-    this.loadInvoices();
+
+    this.routeSub = this.route.queryParams.subscribe(params => {
+      const sid = (params['studentId'] || '').trim();
+      const sname = (params['studentName'] || '').trim();
+      if (sid) {
+        this.selectedStudentIdFilter = sid;
+        this.selectedStudentNameFilter = sname;
+        this.pageIndex = 0;
+      } else {
+        this.selectedStudentIdFilter = '';
+        this.selectedStudentNameFilter = '';
+      }
+      this.loadInvoices();
+    });
+
     this.loadPendingStudents();
     this.loadUpcomingBillingCycle();
 
@@ -4163,7 +4231,8 @@ export class FeesComponent implements OnInit, OnDestroy {
         this.selectedRollNumberFilter,
         this.selectedBillingCycleFilter,
         this.selectedMonthFilter,
-        this.selectedYearFilter
+        this.selectedYearFilter,
+        this.selectedStudentIdFilter
       )
       .subscribe({
         next: (result) => {
@@ -4218,6 +4287,7 @@ export class FeesComponent implements OnInit, OnDestroy {
 
   get hasActiveInvoiceFilters(): boolean {
     return !!(
+      this.selectedStudentIdFilter ||
       this.searchTerm.trim() ||
       this.selectedStatusFilter ||
       this.selectedClassFilter ||
@@ -4302,7 +4372,26 @@ export class FeesComponent implements OnInit, OnDestroy {
     this.onFilterChange();
   }
 
+  clearStudentIdFilter(): void {
+    this.selectedStudentIdFilter = '';
+    this.selectedStudentNameFilter = '';
+    this.pageIndex = 0;
+    this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { studentId: null, studentName: null },
+      queryParamsHandling: 'merge'
+    });
+    this.loadInvoices();
+  }
+
   resetInvoiceFilters(): void {
+    this.selectedStudentIdFilter = '';
+    this.selectedStudentNameFilter = '';
+    this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { studentId: null, studentName: null },
+      queryParamsHandling: 'merge'
+    });
     this.availableSectionsForClass = [];
     this.selectedRollNumberFilter = '';
     this.selectedBillingCycleFilter = '';
@@ -4668,6 +4757,7 @@ export class FeesComponent implements OnInit, OnDestroy {
             sectionName: inv.sectionName,
             batchName: inv.batchName,
             parentWhatsAppPhone: inv.parentWhatsAppPhone,
+            studentAdvanceBalance: inv.studentAdvanceBalance || 0,
             totalOutstandingDue: inv.dueAmount,
             initialAmount: initialAmount,
             initialPaymentMode: initialPaymentMode,
@@ -4712,6 +4802,7 @@ export class FeesComponent implements OnInit, OnDestroy {
             sectionName: inv.sectionName,
             batchName: inv.batchName,
             parentWhatsAppPhone: inv.parentWhatsAppPhone,
+            studentAdvanceBalance: inv.studentAdvanceBalance || 0,
             totalOutstandingDue: inv.dueAmount,
             initialAmount: initialAmount,
             initialPaymentMode: initialPaymentMode,
@@ -5040,6 +5131,30 @@ export class FeesComponent implements OnInit, OnDestroy {
     const isCoaching = inv.isCoachingStudent ?? (!!inv.batchName);
     const scopeTag = (isSchool && isCoaching) ? 'Hybrid' : (isCoaching ? 'Coaching' : 'School');
 
+    const activeSiblings = (inv.siblingsInfo || []).filter(s => (s.balanceDue || 0) > 0);
+    const useCombinedFamily = activeSiblings.length > 0 && (inv.dueAmount || 0) > 0;
+    const siblingsSum = activeSiblings.reduce((acc, s) => acc + (s.balanceDue || 0), 0);
+    const totalFamilyDue = (inv.familyTotalDue && inv.familyTotalDue > 0) ? inv.familyTotalDue : ((inv.dueAmount || 0) + siblingsSum);
+    const primaryDue = Math.max(inv.dueAmount || 0, totalFamilyDue - siblingsSum);
+
+    const familyMembers = useCombinedFamily
+      ? [
+          {
+            studentId: inv.studentId,
+            studentName: inv.studentName,
+            className: inv.className || inv.batchName || 'General',
+            rollNumber: inv.rollNumber,
+            dueAmount: primaryDue
+          },
+          ...activeSiblings.map(sib => ({
+            studentId: sib.studentId,
+            studentName: sib.studentName,
+            className: sib.className || sib.batchName || 'General',
+            dueAmount: sib.balanceDue || 0
+          }))
+        ]
+      : undefined;
+
     this.dialog.open(FeeReminderDispatchDialogComponent, {
       width: '780px',
       maxWidth: '96vw',
@@ -5049,19 +5164,22 @@ export class FeesComponent implements OnInit, OnDestroy {
         invoice: {
           id: inv.id,
           studentId: inv.studentId,
-          studentName: inv.studentName,
+          studentName: useCombinedFamily && familyMembers ? familyMembers.map(m => m.studentName).join(' + ') : inv.studentName,
+          parentName: inv.parentName,
           rollNumber: inv.rollNumber,
           className: inv.className || inv.batchName || 'General',
           invoiceNumber: inv.invoiceNumber,
-          totalAmount: inv.totalAmount,
-          paidAmount: inv.paidAmount,
-          dueAmount: inv.dueAmount,
+          totalAmount: useCombinedFamily ? totalFamilyDue : inv.totalAmount,
+          paidAmount: useCombinedFamily ? 0 : inv.paidAmount,
+          dueAmount: useCombinedFamily ? totalFamilyDue : inv.dueAmount,
           status: inv.status,
           dueDate: inv.dueDate,
           parentWhatsAppPhone: inv.parentWhatsAppPhone,
           isSchoolStudent: isSchool,
           isCoachingStudent: isCoaching,
-          scopeTag: scopeTag
+          scopeTag: scopeTag,
+          isCombinedFamily: useCombinedFamily,
+          familyMembers
         },
         instituteName: this.authService.getInstituteName()
       }

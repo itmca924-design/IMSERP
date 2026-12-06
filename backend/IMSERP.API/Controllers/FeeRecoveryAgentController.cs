@@ -142,26 +142,40 @@ public class FeeRecoveryAgentController : ControllerBase
         var month = !string.IsNullOrWhiteSpace(request.MonthName) ? request.MonthName : DateTime.UtcNow.ToString("MMMM yyyy");
         var instName = !string.IsNullOrWhiteSpace(request.InstituteName) ? request.InstituteName : "विद्यालय प्रशासन";
 
-        var script = _voiceService.BuildHindiScript(
-            request.ParentName ?? "",
-            request.StudentName ?? "",
-            request.ClassName ?? "",
-            request.DueAmount,
-            month,
-            dueDay,
-            instName
-        );
+        var hasCustomScript = !string.IsNullOrWhiteSpace(request.CustomScript);
+        var script = hasCustomScript
+            ? request.CustomScript!.Trim()
+            : _voiceService.BuildHindiScript(
+                request.ParentName ?? "",
+                request.StudentName ?? "",
+                request.ClassName ?? "",
+                request.DueAmount,
+                month,
+                dueDay,
+                instName
+            );
 
-        var audioBytes = await _voiceService.GenerateDuesReminderVoiceAsync(
-            request.ParentName ?? "",
-            request.StudentName ?? "",
-            request.ClassName ?? "",
-            request.DueAmount,
-            month,
-            dueDay,
-            instName,
-            request.VoiceGender ?? "Female"
-        );
+        byte[] audioBytes;
+        if (hasCustomScript)
+        {
+            var voiceName = string.Equals(request.VoiceGender, "Male", StringComparison.OrdinalIgnoreCase)
+                ? "hi-IN-MadhurNeural"
+                : "hi-IN-SwaraNeural";
+            audioBytes = await _voiceService.SynthesizeSpeechAsync(script, voiceName);
+        }
+        else
+        {
+            audioBytes = await _voiceService.GenerateDuesReminderVoiceAsync(
+                request.ParentName ?? "",
+                request.StudentName ?? "",
+                request.ClassName ?? "",
+                request.DueAmount,
+                month,
+                dueDay,
+                instName,
+                request.VoiceGender ?? "Female"
+            );
+        }
 
         var base64 = Convert.ToBase64String(audioBytes);
         return Ok(new PreviewDuesVoiceResultDto(

@@ -173,6 +173,17 @@ export interface SiblingCollectionEntry {
         </div>
       </div>
     
+      <!-- Existing Student Advance Balance Strip (Read-Only Visibility) -->
+      @if (existingStudentAdvanceBalance > 0) {
+        <div class="existing-adv-credit-strip">
+          <mat-icon>account_balance_wallet</mat-icon>
+          <span>
+            Available Advance Credit: <strong>₹{{ existingStudentAdvanceBalance | number:'1.2-2' }}</strong>
+            <small> (Auto-adjusts in upcoming invoices via FIFO)</small>
+          </span>
+        </div>
+      }
+
       <!-- Fee Heads Itemized Checklist Table -->
       @if (hasUnpaidItemRows) {
         <div class="heads-breakdown-card">
@@ -538,7 +549,7 @@ export interface SiblingCollectionEntry {
         </mat-form-field>
 
         <!-- Compact Live Balance Strip (Visible without scrolling back to top) -->
-        <div class="full-width bottom-balance-strip" [class.settled]="remainingDueAfterPay === 0">
+        <div class="full-width bottom-balance-strip" [class.settled]="remainingDueAfterPay === 0 || isSettlementWaiverActive">
           <div class="bbs-item">
             <span class="bbs-lbl">Total Bill Due:</span>
             <strong class="bbs-val">₹{{ ((studentTotalOutstanding || 0) + selectedSiblingsMaxDue) | number:'1.2-2' }}</strong>
@@ -551,6 +562,8 @@ export interface SiblingCollectionEntry {
             <span class="bbs-lbl">Balance Left:</span>
             @if (totalAdvanceInPayment > 0) {
               <strong class="bbs-val text-green">₹0.00 (+₹{{ totalAdvanceInPayment | number:'1.2-2' }} Adv)</strong>
+            } @else if (isSettlementWaiverActive) {
+              <strong class="bbs-val text-green">₹0.00 (₹{{ remainingDueAfterPay | number:'1.2-2' }} Waived)</strong>
             } @else if (remainingDueAfterPay === 0 && ((studentTotalOutstanding || 0) + selectedSiblingsMaxDue) > 0) {
               <strong class="bbs-val text-green">₹0.00 (Settled)</strong>
             } @else {
@@ -558,6 +571,34 @@ export interface SiblingCollectionEntry {
             }
           </div>
         </div>
+
+        <!-- Optional Counter Settlement Waiver / Discount (Only when Balance Left > 0) -->
+        @if (remainingDueAfterPay > 0) {
+          <div class="full-width settlement-waiver-box" [class.active]="isSettlementWaiverActive">
+            <mat-checkbox formControlName="waiveRemainingBalance" color="primary">
+              <span class="waiver-cb-title">
+                Waive remaining <strong>₹{{ remainingDueAfterPay | number:'1.2-2' }}</strong> as Full &amp; Final Settlement Discount (No Dues)
+              </span>
+            </mat-checkbox>
+            <div class="waiver-cb-sub">
+              @if (isSettlementWaiverActive) {
+                <span>Day Book / Cash Counter will record strictly <strong>₹{{ (feeForm.get('amountPaid')?.value || 0) | number:'1.2-2' }}</strong>; ₹{{ remainingDueAfterPay | number:'1.2-2' }} will be logged as Settlement Concession &amp; bill marked Paid.</span>
+              } @else {
+                <span>Leave unchecked for normal Partial Payment (₹{{ remainingDueAfterPay | number:'1.2-2' }} stays Pending Due).</span>
+              }
+            </div>
+            @if (isSettlementWaiverActive) {
+              <mat-form-field appearance="outline" class="full-width waiver-reason-field">
+                <mat-label>Waiver / Discount Approval Reason*</mat-label>
+                <input
+                  matInput
+                  formControlName="waiverReason"
+                  placeholder="e.g. Director / Principal approved ₹{{ remainingDueAfterPay | number:'1.0-0' }} settlement discount" />
+                <mat-icon matPrefix>verified_user</mat-icon>
+              </mat-form-field>
+            }
+          </div>
+        }
 
         @if (customAdvanceCreditAmount > 0) {
           <div class="full-width advance-credit-banner">
@@ -2463,6 +2504,50 @@ export interface SiblingCollectionEntry {
       .text-red { color: #dc2626 !important; }
     }
 
+    .existing-adv-credit-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      margin: 0 0 12px;
+      border-radius: 8px;
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #065f46;
+      font-size: 0.82rem;
+      mat-icon { font-size: 18px; width: 18px; height: 18px; color: #059669; flex-shrink: 0; }
+      small { color: #047857; font-weight: 500; }
+    }
+
+    .settlement-waiver-box {
+      padding: 10px 14px;
+      margin-bottom: 12px;
+      border-radius: 10px;
+      border: 1px dashed #cbd5e1;
+      background: #f8fafc;
+      transition: all 0.2s ease;
+      &.active {
+        border-style: solid;
+        border-color: #93c5fd;
+        background: linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%);
+      }
+      .waiver-cb-title {
+        font-size: 0.85rem;
+        color: #1e293b;
+        font-weight: 600;
+      }
+      .waiver-cb-sub {
+        font-size: 0.76rem;
+        color: #475569;
+        margin: 2px 0 0 28px;
+        line-height: 1.4;
+      }
+      .waiver-reason-field {
+        margin-top: 10px;
+        margin-bottom: -12px;
+      }
+    }
+
     .advance-credit-banner {
       display: flex;
       justify-content: space-between;
@@ -3067,13 +3152,16 @@ export class FeeCollectionDialogComponent implements OnInit {
       : (this.baseTuitionAmount + this.customAdvanceCreditAmount);
     const initialMode = this.data.initialPaymentMode || 1;
 
+    this.existingStudentAdvanceBalance = Number((this.data as any)?.studentAdvanceBalance) || 0;
     this.feeForm = this.fb.group({
       amountPaid: [initialAmt, [Validators.required, Validators.min(1)]],
       mode: [initialMode, [Validators.required]],
       transactionRef: [''],
       remarks: [defaultRemarks],
       sendWhatsAppReceipt: [this.quickSettings.whatsappFeeAlerts()],
-      includeLibraryFine: [true]
+      includeLibraryFine: [true],
+      waiveRemainingBalance: [false],
+      waiverReason: ['']
     });
 
     // Fetch student's pending library fines in background
@@ -3099,6 +3187,9 @@ export class FeeCollectionDialogComponent implements OnInit {
     });
 
     this.feeForm.get('amountPaid')?.valueChanges.subscribe(() => {
+      if (this.remainingDueAfterPay <= 0 && this.feeForm.get('waiveRemainingBalance')?.value) {
+        this.feeForm.patchValue({ waiveRemainingBalance: false, waiverReason: '' }, { emitEvent: false });
+      }
       if (this.feeForm.get('mode')?.value === 1) {
         setTimeout(() => this.generateCounterQr(), 100);
       }
@@ -3117,10 +3208,16 @@ export class FeeCollectionDialogComponent implements OnInit {
     return this.itemRows.reduce((sum, r) => sum + (r.selected ? r.payingAmount : 0), 0);
   }
 
+  existingStudentAdvanceBalance = 0;
+
   get remainingDueAfterPay(): number {
     const billDue = Math.max(0, (this.studentTotalOutstanding || 0) + this.selectedSiblingsMaxDue);
     const entered = Number(this.feeForm?.get('amountPaid')?.value) || 0;
     return Math.max(0, Math.round((billDue - entered) * 100) / 100);
+  }
+
+  get isSettlementWaiverActive(): boolean {
+    return this.remainingDueAfterPay > 0 && !!this.feeForm?.get('waiveRemainingBalance')?.value;
   }
 
   get selectedSiblingsTotal(): number {
@@ -3673,6 +3770,9 @@ export class FeeCollectionDialogComponent implements OnInit {
 
         this.studentTotalOutstanding = dueSlip.totalOutstandingDue;
         this.totalInvoicesCount = dueSlip.dueItems.length;
+        if ((dueSlip as any)?.studentAdvanceBalance > 0) {
+          this.existingStudentAdvanceBalance = Number((dueSlip as any).studentAdvanceBalance) || 0;
+        }
 
         const unifiedRows: FeeCollectionItemRow[] = [];
         for (const inv of dueSlip.dueItems) {
@@ -3821,6 +3921,18 @@ export class FeeCollectionDialogComponent implements OnInit {
       : undefined;
 
     const primaryAmountPaid = Math.max(0, Math.round((Number(formVal.amountPaid) - this.selectedSiblingsTotal) * 100) / 100);
+    const shouldWaiveRemaining = this.isSettlementWaiverActive;
+    const cleanWaiverReason = (formVal.waiverReason || '').trim();
+
+    if (shouldWaiveRemaining && !cleanWaiverReason) {
+      this.saving = false;
+      this.confirmDialog.alert(
+        'Approval Reason Required',
+        'Please enter a brief approval / waiver reason before settling with a counter discount.',
+        'warning'
+      );
+      return;
+    }
 
     const payload = {
       studentId: this.data.studentId,
@@ -3834,7 +3946,9 @@ export class FeeCollectionDialogComponent implements OnInit {
       includeLibraryFine: !!includeLibFine,
       libraryCirculationIds: includeLibFine && this.libraryDues ? this.libraryDues.pendingFines.map(f => f.circulationId) : [],
       itemPayments: itemPayments,
-      siblingPayments: siblingPayments
+      siblingPayments: siblingPayments,
+      waiveRemainingBalance: shouldWaiveRemaining,
+      waiverReason: shouldWaiveRemaining ? cleanWaiverReason : undefined
     };
 
     this.feesService.collectFeeFifo(payload).subscribe({

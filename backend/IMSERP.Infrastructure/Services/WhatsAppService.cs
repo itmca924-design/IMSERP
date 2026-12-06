@@ -29,6 +29,12 @@ public class WhatsAppService : IWhatsAppService
         _httpClient = httpClient;
     }
 
+    private static bool IncludesSupportPhoneVariable(string? templateName) =>
+        !string.IsNullOrWhiteSpace(templateName) &&
+        (templateName.StartsWith("edu_desk_", StringComparison.OrdinalIgnoreCase) ||
+         templateName.StartsWith("edu_dek_", StringComparison.OrdinalIgnoreCase) ||
+         templateName.Contains("_v2", StringComparison.OrdinalIgnoreCase));
+
     public async Task<bool> SendFeeReceiptAsync(Guid tenantId, string recipientPhone, string studentName, string receiptNo, decimal amount, decimal balanceDue, string? receiptUrl = null)
     {
         if (string.IsNullOrWhiteSpace(recipientPhone)) return false;
@@ -58,14 +64,13 @@ public class WhatsAppService : IWhatsAppService
             ? (settings!.WhatsAppFeeReceiptLinkTemplateLanguage ?? settings.WhatsAppFeeReceiptTemplateLanguage)
             : settings?.WhatsAppFeeReceiptTemplateLanguage;
 
-        var isV2Template = !string.IsNullOrWhiteSpace(templateName) &&
-                           templateName.Contains("_v2", StringComparison.OrdinalIgnoreCase);
+        var hasSupportPhoneVar = IncludesSupportPhoneVariable(templateName);
 
-        // school_fee_receipt_link_v2 (7 vars): [paid_amount, student_name, receipt_no, payment_date, school_name, receipt_link, contact_phone]
-        // school_fee_receipt_utility_v2 (6 vars): [paid_amount, student_name, receipt_no, payment_date, school_name, contact_phone]
-        // v1 templates keep their original 6 / 5 var counts for zero-downtime backward compatibility.
+        // edu_desk_fee_receipt_link_utility / _v2 (7 vars): [paid_amount, student_name, receipt_no, payment_date, school_name, receipt_link, contact_phone]
+        // edu_desk_fee_receipt_confirmation_utility / _v2 (6 vars): [paid_amount, student_name, receipt_no, payment_date, school_name, contact_phone]
+        // Legacy v1 templates keep their original 6 / 5 var counts for zero-downtime backward compatibility.
         var templateParams = useLinkTemplate
-            ? (isV2Template
+            ? (hasSupportPhoneVar
                 ? new[]
                 {
                     $"₹{amount:N0}",
@@ -85,7 +90,7 @@ public class WhatsAppService : IWhatsAppService
                     instName,
                     receiptUrl!
                 })
-            : (isV2Template
+            : (hasSupportPhoneVar
                 ? new[]
                 {
                     $"₹{amount:N0}",
@@ -131,16 +136,28 @@ public class WhatsAppService : IWhatsAppService
 
         if (settings != null && !settings.FeeDueRemindersEnabled) return false;
 
-        // Template school_fee_due_msg variables: [due_amount, student_name, class_section, fee_month, due_date, school_name]
-        var templateParams = new[]
-        {
-            $"₹{amountDue:N0}",
-            studentName,
-            "School",
-            dueDate.ToString("MMMM yyyy"),
-            dueDate.ToString("dd-MMM-yyyy"),
-            instName
-        };
+        // edu_desk_due_reminder_utility (7 vars): [due_amount, student_name, class_section, fee_month, due_date, school_name, contact_phone]
+        // Legacy school_fee_due_utility (6 vars): [due_amount, student_name, class_section, fee_month, due_date, school_name]
+        var templateParams = IncludesSupportPhoneVariable(settings?.WhatsAppFeeReminderTemplateName)
+            ? new[]
+            {
+                $"₹{amountDue:N0}",
+                studentName,
+                "School",
+                dueDate.ToString("MMMM yyyy"),
+                dueDate.ToString("dd-MMM-yyyy"),
+                instName,
+                tenantMeta.ContactPhone
+            }
+            : new[]
+            {
+                $"₹{amountDue:N0}",
+                studentName,
+                "School",
+                dueDate.ToString("MMMM yyyy"),
+                dueDate.ToString("dd-MMM-yyyy"),
+                instName
+            };
 
         return await SendMetaOrLogAsync(
             tenantId,
@@ -187,8 +204,12 @@ public class WhatsAppService : IWhatsAppService
             ? settings.WhatsAppAutoPilotInvoiceTemplateLanguage.Trim()
             : "en";
 
-        // Template (5 vars): [institute_name, period_label, invoice_count, total_billed_amount, due_date]
-        var templateParams = new[] { instName, periodLabel, countStr, totalStr, dueStr };
+        var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+        // edu_desk_autopilot_utility (6 vars): [institute_name, period_label, invoice_count, total_billed_amount, due_date, contact_phone]
+        // Legacy monthly_autopilot_invoice_alert (5 vars): [institute_name, period_label, invoice_count, total_billed_amount, due_date]
+        var templateParams = IncludesSupportPhoneVariable(templateName)
+            ? new[] { instName, periodLabel, countStr, totalStr, dueStr, tenantMeta.ContactPhone }
+            : new[] { instName, periodLabel, countStr, totalStr, dueStr };
 
         return await SendMetaOrLogAsync(
             tenantId,
@@ -250,15 +271,26 @@ public class WhatsAppService : IWhatsAppService
                 demandBillUrl ?? "-",
                 tenantMeta.ContactPhone
             }
-            : new[]
-            {
-                amountStr,
-                studentNames,
-                classNames,
-                periodLabel,
-                "Immediate / Due Now",
-                instName
-            };
+            : (IncludesSupportPhoneVariable(templateName)
+                ? new[]
+                {
+                    amountStr,
+                    studentNames,
+                    classNames,
+                    periodLabel,
+                    "Immediate / Due Now",
+                    instName,
+                    tenantMeta.ContactPhone
+                }
+                : new[]
+                {
+                    amountStr,
+                    studentNames,
+                    classNames,
+                    periodLabel,
+                    "Immediate / Due Now",
+                    instName
+                });
 
         return await SendMetaOrLogAsync(
             tenantId,
@@ -356,8 +388,8 @@ public class WhatsAppService : IWhatsAppService
                 var voiceLangCode = !string.IsNullOrWhiteSpace(settings.WhatsAppFeeDueVoiceTemplateLanguage)
                     ? settings.WhatsAppFeeDueVoiceTemplateLanguage.Trim()
                     : "en";
-                var voiceUrl = $"{tenantMeta.Website}/api/fee-recovery-agent/listen/{targetId!.Value}?gender={Uri.EscapeDataString(voiceGender)}";
-                // Template school_fee_due_voice_v2 (8 vars): [due_amount, student, class, month, due_date, school_name, voice_link, contact_phone]
+                var voiceUrl = $"{tenantMeta.Website}/api/finance/fee-recovery-agent/listen/{targetId!.Value}?gender={Uri.EscapeDataString(voiceGender)}";
+                // edu_desk_fee_due_voice_link_utility (8 vars): [due_amount, student, class, month, due_date, school_name, voice_link, contact_phone]
                 var voiceTemplateParams = new[]
                 {
                     $"₹{amountDue:N0}",
@@ -384,16 +416,27 @@ public class WhatsAppService : IWhatsAppService
                 var langCode = !string.IsNullOrWhiteSpace(settings.WhatsAppFeeReminderTemplateLanguage)
                     ? settings.WhatsAppFeeReminderTemplateLanguage.Trim()
                     : "en";
-                // Template school_fee_due_msg variables: [due_amount, student_name, class_section, fee_month, due_date, school_name]
-                var templateParams = new[]
-                {
-                    $"₹{amountDue:N0}",
-                    studentName,
-                    cName,
-                    monthName,
-                    dueDate.ToString("dd-MMM-yyyy"),
-                    instName
-                };
+                // edu_desk_due_reminder_utility (7 vars) vs legacy school_fee_due_utility (6 vars)
+                var templateParams = IncludesSupportPhoneVariable(settings.WhatsAppFeeReminderTemplateName)
+                    ? new[]
+                    {
+                        $"₹{amountDue:N0}",
+                        studentName,
+                        cName,
+                        monthName,
+                        dueDate.ToString("dd-MMM-yyyy"),
+                        instName,
+                        tenantMeta.ContactPhone
+                    }
+                    : new[]
+                    {
+                        $"₹{amountDue:N0}",
+                        studentName,
+                        cName,
+                        monthName,
+                        dueDate.ToString("dd-MMM-yyyy"),
+                        instName
+                    };
                 metaSent = await DispatchMetaCloudTemplateAsync(
                     settings.WhatsAppPhoneNumberId,
                     settings.WhatsAppCloudApiToken,
@@ -645,14 +688,24 @@ public class WhatsAppService : IWhatsAppService
 
         if (settings != null && !settings.DailyAbsenteeAlertEnabled) return false;
 
-        // Template school_absent_alert_msg variables: [student_name, class_section, date, school_name]
-        var templateParams = new[]
-        {
-            studentName,
-            classOrRoll,
-            dateStr,
-            instName
-        };
+        // edu_dek_student_absent_alert_utility (5 vars): [student_name, class_section, date, school_name, contact_phone]
+        // Legacy school_absent_utility (4 vars): [student_name, class_section, date, school_name]
+        var templateParams = IncludesSupportPhoneVariable(settings?.WhatsAppAbsentAlertTemplateName)
+            ? new[]
+            {
+                studentName,
+                classOrRoll,
+                dateStr,
+                instName,
+                tenantMeta.ContactPhone
+            }
+            : new[]
+            {
+                studentName,
+                classOrRoll,
+                dateStr,
+                instName
+            };
 
         return await SendMetaOrLogAsync(
             tenantId,

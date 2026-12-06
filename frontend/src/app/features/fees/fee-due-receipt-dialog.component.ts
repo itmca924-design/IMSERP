@@ -2134,17 +2134,45 @@ export class FeeDueReceiptDialogComponent implements OnInit {
     const totalFee = dueItems.reduce((acc, curr) => acc + (curr.totalAmount || 0), 0) || (inv?.totalAmount || this.dueSlip?.totalOutstandingDue || 0);
     const totalPaid = dueItems.reduce((acc, curr) => acc + (curr.paidAmount || 0), 0) || (inv?.paidAmount || 0);
 
+    const primaryName = this.dueSlip?.studentName || this.data.studentName || inv?.studentName || 'Student';
+    const primaryClass = this.effectiveClassName || this.dueSlip?.batchName || this.data.batchName || inv?.className || 'General';
+    const primaryRoll = this.dueSlip?.rollNumber || this.data.rollNumber || inv?.rollNumber;
+    const primaryDue = this.dueSlip?.totalOutstandingDue ?? (inv?.dueAmount || 0);
+    const useCombinedFamily = this.isCombinedFamilyDueMode && this.siblingDuesList.length > 0;
+
+    const familyMembers = useCombinedFamily
+      ? [
+          {
+            studentId: this.data.studentId || inv?.studentId,
+            studentName: primaryName,
+            className: primaryClass,
+            rollNumber: primaryRoll,
+            dueAmount: primaryDue
+          },
+          ...this.siblingDuesList.map(sib => ({
+            studentId: sib.studentId,
+            studentName: sib.studentName,
+            className: sib.className ? (sib.sectionName ? `${sib.className}-${sib.sectionName}` : sib.className) : (sib.batchName || ''),
+            rollNumber: sib.rollNumber,
+            dueAmount: sib.totalOutstandingDue
+          }))
+        ]
+      : undefined;
+
+    const effectiveDue = useCombinedFamily ? this.combinedFamilyTotalDue : primaryDue;
+
     const reminderItem: FeeReminderDispatchItem = {
       id: inv?.id || this.data.invoiceId,
       studentId: this.data.studentId || inv?.studentId,
-      studentName: this.dueSlip?.studentName || this.data.studentName || inv?.studentName || 'Student',
-      rollNumber: this.dueSlip?.rollNumber || this.data.rollNumber || inv?.rollNumber,
-      className: this.effectiveClassName || this.dueSlip?.batchName || this.data.batchName || inv?.className || 'General',
+      studentName: useCombinedFamily && familyMembers ? familyMembers.map(m => m.studentName).join(' + ') : primaryName,
+      parentName: this.dueSlip?.parentName,
+      rollNumber: primaryRoll,
+      className: primaryClass,
       invoiceNumber: this.invoiceNumbersDisplay || inv?.invoiceNumber || this.noticeNumber,
-      totalAmount: totalFee,
-      paidAmount: totalPaid,
-      dueAmount: this.dueSlip?.totalOutstandingDue ?? (inv?.dueAmount || 0),
-      status: (this.dueSlip?.totalOutstandingDue ?? inv?.dueAmount ?? 0) > 0 ? 'Overdue' : 'Paid',
+      totalAmount: useCombinedFamily ? effectiveDue : totalFee,
+      paidAmount: useCombinedFamily ? 0 : totalPaid,
+      dueAmount: effectiveDue,
+      status: effectiveDue > 0 ? 'Overdue' : 'Paid',
       dueDate: resolvedDueDate,
       parentWhatsAppPhone: this.dueSlip?.parentPhone || this.data.parentWhatsAppPhone || inv?.parentWhatsAppPhone,
       isSchoolStudent: isSchool,
@@ -2157,7 +2185,9 @@ export class FeeDueReceiptDialogComponent implements OnInit {
       overdueToEn,
       upcomingHi,
       upcomingEn,
-      billingPeriodLabel
+      billingPeriodLabel,
+      isCombinedFamily: useCombinedFamily,
+      familyMembers
     };
 
     this.dialog.open(FeeReminderDispatchDialogComponent, {
