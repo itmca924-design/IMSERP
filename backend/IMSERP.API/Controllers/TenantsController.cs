@@ -633,8 +633,23 @@ public class TenantsController : ControllerBase
         if (dto.DigitalSignature != null) tenant.DigitalSignature = ImageStorageHelper.SaveBase64Image(dto.DigitalSignature, "signatures", tenant.Id.ToString(), _env.ContentRootPath);
         if (dto.OfficialSealsJson != null) tenant.OfficialSealsJson = dto.OfficialSealsJson;
         if (dto.DigitalSignaturesJson != null) tenant.DigitalSignaturesJson = dto.DigitalSignaturesJson;
-        if (!string.IsNullOrWhiteSpace(dto.WhatsAppPhoneId)) tenant.WhatsAppPhoneId = dto.WhatsAppPhoneId;
-        if (!string.IsNullOrWhiteSpace(dto.WhatsAppAccessToken)) tenant.WhatsAppAccessToken = dto.WhatsAppAccessToken;
+        if (!string.IsNullOrWhiteSpace(dto.WhatsAppPhoneId)) tenant.WhatsAppPhoneId = dto.WhatsAppPhoneId.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.WhatsAppAccessToken)) tenant.WhatsAppAccessToken = dto.WhatsAppAccessToken.Trim();
+
+        // Keep AutomationSettings in 100% sync with Company / Tenant WhatsApp Cloud API credentials
+        if (!string.IsNullOrWhiteSpace(dto.WhatsAppPhoneId) || !string.IsNullOrWhiteSpace(dto.WhatsAppAccessToken))
+        {
+            var autoSettings = await _dbContext.AutomationSettings
+                .IgnoreQueryFilters()
+                .Where(s => s.TenantId == tenant.Id)
+                .ToListAsync();
+            foreach (var s in autoSettings)
+            {
+                if (!string.IsNullOrWhiteSpace(dto.WhatsAppPhoneId)) s.WhatsAppPhoneNumberId = dto.WhatsAppPhoneId.Trim();
+                if (!string.IsNullOrWhiteSpace(dto.WhatsAppAccessToken)) s.WhatsAppCloudApiToken = dto.WhatsAppAccessToken.Trim();
+                s.UpdatedAt = DateTime.UtcNow;
+            }
+        }
 
         // Dynamic UPI Configuration
         if (dto.UpiId != null) tenant.UpiId = string.IsNullOrWhiteSpace(dto.UpiId) ? null : dto.UpiId.Trim();

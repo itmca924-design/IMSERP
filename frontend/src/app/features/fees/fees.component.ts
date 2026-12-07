@@ -1,5 +1,5 @@
-import { Component, OnInit, OnDestroy, ViewChild, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, OnInit, OnDestroy, ViewChild, ChangeDetectionStrategy, ChangeDetectorRef, inject } from '@angular/core';
+import { CommonModule, Location } from '@angular/common';
 import { ActivatedRoute, Router } from '@angular/router';
 import { FormsModule, ReactiveFormsModule, FormGroup, FormControl } from '@angular/forms';
 import { Subscription } from 'rxjs';
@@ -478,6 +478,14 @@ export interface UpcomingBillingCycleInfo {
           @if (selectedStudentIdFilter || selectedRollNumberFilter || selectedBillingCycleFilter || selectedMonthFilter || selectedYearFilter) {
             <div class="adv-active-chips-bar" style="display:flex;flex-wrap:wrap;gap:8px;padding:0 16px 12px;align-items:center;">
               @if (selectedStudentIdFilter) {
+                <button
+                  type="button"
+                  (click)="goBackToSource()"
+                  style="display:inline-flex;align-items:center;gap:5px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:16px;padding:4px 12px;font-size:0.8rem;font-weight:700;cursor:pointer;transition:all 0.15s ease;"
+                  [matTooltip]="'Return to ' + returnSourceLabel">
+                  <mat-icon style="font-size:16px;width:16px;height:16px;line-height:16px;">arrow_back</mat-icon>
+                  <span>Back to {{ returnSourceLabel }}</span>
+                </button>
                 <span style="display:inline-flex;align-items:center;gap:6px;background:#f0fdfa;color:#0f766e;border:1px solid #99f6e4;border-radius:16px;padding:4px 10px;font-size:0.8rem;font-weight:700;">
                   <span>👤 Student: {{ selectedStudentNameFilter || 'Selected Student' }}</span>
                   <button
@@ -648,7 +656,7 @@ export interface UpcomingBillingCycleInfo {
                     @if (inv.items && inv.items.length > 0) {
                       <div class="mini-heads-row">
                         @if (getSortedInvoiceItems(inv.items); as sortedItems) {
-                          @for (it of sortedItems.slice(0, 2); track it) {
+                          @for (it of sortedItems.slice(0, 3); track it) {
                             <span
                               class="mini-head-chip clickable-head-chip"
                               [ngClass]="getHeadChipClass(it.headName)"
@@ -657,16 +665,16 @@ export interface UpcomingBillingCycleInfo {
                               <strong class="chip-amt-part">₹{{ it.amount | number:'1.0-0' }}</strong>
                             </span>
                           }
-                          @if (sortedItems.length > 2) {
+                          @if (sortedItems.length > 3) {
                             <button
                               type="button"
                               class="mini-head-breakdown-btn more-heads-pill"
                               (click)="openInvoiceBreakdown(inv); $event.stopPropagation()">
                               <mat-icon class="more-ic">receipt_long</mat-icon>
-                              <span>+{{ sortedItems.length - 2 }} More &bull; Breakdown</span>
+                              <span>+{{ sortedItems.length - 3 }} More &bull; Breakdown</span>
                             </button>
                           }
-                          @if (sortedItems.length <= 2 && sortedItems.length > 0) {
+                          @if (sortedItems.length <= 3 && sortedItems.length > 0) {
                             <button
                               type="button"
                               class="mini-head-breakdown-btn view-breakdown-pill"
@@ -3929,6 +3937,24 @@ export class FeesComponent implements OnInit, OnDestroy {
   private routeSub?: Subscription;
   selectedStudentIdFilter = '';
   selectedStudentNameFilter = '';
+  returnSource = '';
+  private location = inject(Location);
+
+  get returnSourceLabel(): string {
+    if (this.returnSource === 'students') return 'Students';
+    if (this.returnSource === 'dashboard') return 'Dashboard';
+    return 'Previous Page';
+  }
+
+  goBackToSource(): void {
+    if (this.returnSource === 'students') {
+      this.router.navigate(['/students']);
+    } else if (this.returnSource === 'dashboard') {
+      this.router.navigate(['/dashboard']);
+    } else {
+      this.location.back();
+    }
+  }
 
   constructor(
     private feesService: FeesService,
@@ -3958,6 +3984,7 @@ export class FeesComponent implements OnInit, OnDestroy {
     this.routeSub = this.route.queryParams.subscribe(params => {
       const sid = (params['studentId'] || '').trim();
       const sname = (params['studentName'] || '').trim();
+      this.returnSource = (params['from'] || '').trim().toLowerCase();
       if (sid) {
         this.selectedStudentIdFilter = sid;
         this.selectedStudentNameFilter = sname;
@@ -4027,8 +4054,8 @@ export class FeesComponent implements OnInit, OnDestroy {
       const getPriority = (name: string): number => {
         const n = (name || '').toLowerCase();
         if (n.includes('tuition')) return 1;
-        if (n.includes('computer') || n.includes('exam') || n.includes('annual') || n.includes('library') || n.includes('activity') || n.includes('development')) return 2;
-        if (n.includes('hostel') || n.includes('transport') || n.includes('bus') || n.includes('mess')) return 3;
+        if (n.includes('transport') || n.includes('bus') || n.includes('hostel') || n.includes('mess')) return 2;
+        if (n.includes('computer') || n.includes('exam') || n.includes('annual') || n.includes('library') || n.includes('activity') || n.includes('development')) return 3;
         if (n.includes('kit') || n.includes('pen') || n.includes('uniform') || n.includes('dress') || n.includes('tie') || n.includes('belt') || n.includes('bag') || n.includes('book') || n.includes('station')) return 5;
         return 4;
       };
@@ -4367,7 +4394,7 @@ export class FeesComponent implements OnInit, OnDestroy {
     this.pageIndex = 0;
     this.router.navigate([], {
       relativeTo: this.route,
-      queryParams: { studentId: null, studentName: null },
+      queryParams: { studentId: null, studentName: null, from: null },
       queryParamsHandling: 'merge'
     });
     this.loadInvoices();
@@ -4378,7 +4405,7 @@ export class FeesComponent implements OnInit, OnDestroy {
     this.selectedStudentNameFilter = '';
     this.router.navigate([], {
       relativeTo: this.route,
-      queryParams: { studentId: null, studentName: null },
+      queryParams: { studentId: null, studentName: null, from: null },
       queryParamsHandling: 'merge'
     });
     this.availableSectionsForClass = [];
@@ -5133,6 +5160,8 @@ export class FeesComponent implements OnInit, OnDestroy {
             studentName: inv.studentName,
             className: inv.className || inv.batchName || 'General',
             rollNumber: inv.rollNumber,
+            paidAmount: inv.paidAmount || 0,
+            totalAmount: (inv.paidAmount || 0) + primaryDue,
             dueAmount: primaryDue
           },
           ...activeSiblings.map(sib => ({
@@ -5158,8 +5187,8 @@ export class FeesComponent implements OnInit, OnDestroy {
           rollNumber: inv.rollNumber,
           className: inv.className || inv.batchName || 'General',
           invoiceNumber: inv.invoiceNumber,
-          totalAmount: useCombinedFamily ? totalFamilyDue : inv.totalAmount,
-          paidAmount: useCombinedFamily ? 0 : inv.paidAmount,
+          totalAmount: useCombinedFamily ? (totalFamilyDue + (inv.paidAmount || 0)) : inv.totalAmount,
+          paidAmount: inv.paidAmount || 0,
           dueAmount: useCombinedFamily ? totalFamilyDue : inv.dueAmount,
           status: inv.status,
           dueDate: inv.dueDate,

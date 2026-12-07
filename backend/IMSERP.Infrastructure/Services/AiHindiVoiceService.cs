@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Security;
 using System.Security.Cryptography;
@@ -22,6 +23,23 @@ public class AiHindiVoiceService : IAiVoiceService
 
     private static readonly uint[] MixFirstWord = [0xCF98B111, 0x87085B9F, 0x12CEB96D, 0x257E1D83];
     private static readonly uint[] MixSecondWord = [0xA27416F5, 0xD38396FF, 0x7C932B89, 0xBFA49F69];
+
+    // Fast in-memory MP3 cache (20 min TTL) + in-flight deduplication for instant playback
+    private static readonly ConcurrentDictionary<string, (byte[] Audio, DateTime ExpiresAt)> AudioCache = new();
+    private static readonly ConcurrentDictionary<string, Task<byte[]>> InFlightSynthesis = new();
+
+    private static string ResolveEdgeSsmlVoiceName(string voiceName)
+    {
+        if (string.IsNullOrWhiteSpace(voiceName))
+            return "hi-IN-SwaraNeural";
+        if (voiceName.Contains("Madhur", StringComparison.OrdinalIgnoreCase) ||
+            voiceName.Equals("Male", StringComparison.OrdinalIgnoreCase))
+            return "hi-IN-MadhurNeural";
+        if (voiceName.Contains("Swara", StringComparison.OrdinalIgnoreCase) ||
+            voiceName.Equals("Female", StringComparison.OrdinalIgnoreCase))
+            return "hi-IN-SwaraNeural";
+        return voiceName.Trim();
+    }
 
     public AiHindiVoiceService(
         HttpClient httpClient,
@@ -151,36 +169,77 @@ public class AiHindiVoiceService : IAiVoiceService
             throw new ArgumentException("Text cannot be empty for voice synthesis.", nameof(text));
         }
 
+        var ssmlVoice = ResolveEdgeSsmlVoiceName(voiceName);
+        var cacheKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{ssmlVoice}|{outputFormat}|{text.Trim()}")));
+
+        if (AudioCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresAt > DateTime.UtcNow)
+        {
+            return cached.Audio;
+        }
+
+        var synthesisTask = InFlightSynthesis.GetOrAdd(cacheKey, _ => SynthesizeCoreAsync(text.Trim(), ssmlVoice, outputFormat, CancellationToken.None));
         try
         {
-            _logger.LogInformation("🎙️ [AI Voice Engine] Synthesizing speech via Edge Neural TTS v2 for voice: {Voice}", voiceName);
-            var audioBytes = await SynthesizeViaEdgeWebSocketAsync(text, voiceName, outputFormat, useV2Token: true, cancellationToken);
-            if (audioBytes != null && audioBytes.Length > 0)
+            var result = await synthesisTask.WaitAsync(cancellationToken);
+            if (result != null && result.Length > 0)
             {
-                _logger.LogInformation("✅ [AI Voice Engine] Speech synthesis completed (v2). Generated {Size} bytes for {Voice}.", audioBytes.Length, voiceName);
-                return audioBytes;
+                // Trim cache if it grows beyond 100 entries
+                if (AudioCache.Count > 100)
+                {
+                    var now = DateTime.UtcNow;
+                    foreach (var kv in AudioCache)
+                    {
+                        if (kv.Value.ExpiresAt <= now) AudioCache.TryRemove(kv.Key, out _);
+                    }
+                }
+                AudioCache[cacheKey] = (result, DateTime.UtcNow.AddMinutes(20));
+            }
+            return result ?? Array.Empty<byte>();
+        }
+        finally
+        {
+            InFlightSynthesis.TryRemove(cacheKey, out _);
+        }
+    }
+
+    private async Task<byte[]> SynthesizeCoreAsync(
+        string text,
+        string ssmlVoice,
+        string outputFormat,
+        CancellationToken cancellationToken)
+    {
+        // Primary: Edge Neural TTS v2 (current Microsoft Edge Read Aloud protocol — genuine hi-IN-MadhurNeural Male & hi-IN-SwaraNeural Female)
+        try
+        {
+            _logger.LogInformation("🎙️ [AI Voice Engine] Synthesizing speech via Edge Neural TTS v2 for voice: {Voice}", ssmlVoice);
+            var audioBytesV2 = await SynthesizeViaEdgeWebSocketAsync(text, ssmlVoice, outputFormat, useV2Token: true, cancellationToken);
+            if (audioBytesV2 != null && audioBytesV2.Length > 0)
+            {
+                _logger.LogInformation("✅ [AI Voice Engine] Speech synthesis completed (v2). Generated {Size} bytes for {Voice}.", audioBytesV2.Length, ssmlVoice);
+                return audioBytesV2;
             }
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "⚠️ [AI Voice Engine] Edge Neural TTS v2 error for {Voice}. Retrying with v1 token...", voiceName);
+            _logger.LogWarning(ex, "⚠️ [AI Voice Engine] Edge Neural TTS v2 error for {Voice}. Retrying with v1 token...", ssmlVoice);
         }
 
+        // Secondary: Edge Neural TTS v1 token
         try
         {
-            var audioBytesV1 = await SynthesizeViaEdgeWebSocketAsync(text, voiceName, outputFormat, useV2Token: false, cancellationToken);
+            var audioBytesV1 = await SynthesizeViaEdgeWebSocketAsync(text, ssmlVoice, outputFormat, useV2Token: false, cancellationToken);
             if (audioBytesV1 != null && audioBytesV1.Length > 0)
             {
-                _logger.LogInformation("✅ [AI Voice Engine] Speech synthesis completed (v1). Generated {Size} bytes for {Voice}.", audioBytesV1.Length, voiceName);
+                _logger.LogInformation("✅ [AI Voice Engine] Speech synthesis completed (v1). Generated {Size} bytes for {Voice}.", audioBytesV1.Length, ssmlVoice);
                 return audioBytesV1;
             }
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "⚠️ [AI Voice Engine] Edge Neural TTS v1 error for {Voice}. Switching to fallback speech synthesizer...", voiceName);
+            _logger.LogWarning(ex, "⚠️ [AI Voice Engine] Edge Neural TTS v1 error for {Voice}. Switching to fallback speech synthesizer...", ssmlVoice);
         }
 
-        // Secondary resilient fallback
+        // Tertiary resilient fallback (chunked so full script is spoken)
         return await SynthesizeViaFallbackRestAsync(text, cancellationToken);
     }
 
@@ -278,6 +337,8 @@ public class AiHindiVoiceService : IAiVoiceService
         ws.Options.SetRequestHeader("User-Agent", EdgeUserAgent);
         ws.Options.SetRequestHeader("Pragma", "no-cache");
         ws.Options.SetRequestHeader("Cache-Control", "no-cache");
+        var muid = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        ws.Options.SetRequestHeader("Cookie", $"muid={muid};");
 
         var connId = Guid.NewGuid().ToString("N");
         var secMsGec = useV2Token ? GenerateSecMsGecV2() : GenerateSecMsGecV1();
@@ -285,9 +346,11 @@ public class AiHindiVoiceService : IAiVoiceService
         var uri = new Uri($"{EdgeWssBase}&ConnectionId={connId}&Sec-MS-GEC={secMsGec}&Sec-MS-GEC-Version={gecVersion}");
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        cts.CancelAfter(TimeSpan.FromSeconds(15)); // 15 sec safety timeout
+        cts.CancelAfter(TimeSpan.FromSeconds(10)); // 10 sec timeout per attempt
 
         await ws.ConnectAsync(uri, cts.Token);
+
+        var timestamp = DateTime.UtcNow.ToString("ddd MMM dd yyyy HH:mm:ss 'GMT+0000 (Coordinated Universal Time)'", System.Globalization.CultureInfo.InvariantCulture);
 
         // 1. Send speech.config
         var configPayload = new
@@ -310,7 +373,7 @@ public class AiHindiVoiceService : IAiVoiceService
         };
 
         var configJson = JsonSerializer.Serialize(configPayload);
-        var configMsg = $"Content-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n{configJson}";
+        var configMsg = $"X-Timestamp:{timestamp}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n{configJson}";
         var configBytes = Encoding.UTF8.GetBytes(configMsg);
         await ws.SendAsync(new ArraySegment<byte>(configBytes), WebSocketMessageType.Text, true, cts.Token);
 
@@ -319,7 +382,7 @@ public class AiHindiVoiceService : IAiVoiceService
         var escapedText = SecurityElement.Escape(text);
         var ssml = $"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='hi-IN'>" +
                    $"<voice name='{voiceName}'><prosody rate='+0%' pitch='+0%'>{escapedText}</prosody></voice></speak>";
-        var ssmlMsg = $"X-RequestId:{reqId}\r\nContent-Type:application/ssml+xml\r\nPath:ssml\r\n\r\n{ssml}";
+        var ssmlMsg = $"X-RequestId:{reqId}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:{timestamp}Z\r\nPath:ssml\r\n\r\n{ssml}";
         var ssmlBytes = Encoding.UTF8.GetBytes(ssmlMsg);
         await ws.SendAsync(new ArraySegment<byte>(ssmlBytes), WebSocketMessageType.Text, true, cts.Token);
 

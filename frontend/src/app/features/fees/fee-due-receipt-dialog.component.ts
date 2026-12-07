@@ -191,7 +191,7 @@ export interface FeeDueReceiptDialogData {
                     <span class="meta-val branch-val">{{ effectiveBranchName }}</span>
                   </div>
                 }
-                @if (invoiceNumbersDisplay) {
+                @if (!isCombinedFamilyDueMode && invoiceNumbersDisplay) {
                   <div class="meta-item invoice-meta-item">
                     <span class="meta-label">Invoice No:</span>
                     <span class="meta-val highlight">{{ invoiceNumbersDisplay }}</span>
@@ -199,7 +199,7 @@ export interface FeeDueReceiptDialogData {
                 }
                 <div class="meta-item">
                   <span class="meta-label">Total Invoices:</span>
-                  <span class="meta-val">{{ dueSlip.dueItems.length }} Unpaid</span>
+                  <span class="meta-val">{{ activeUnpaidInvoiceCount }} Unpaid</span>
                 </div>
                 <div class="meta-item">
                   <span class="meta-label">Account Status:</span>
@@ -229,11 +229,11 @@ export interface FeeDueReceiptDialogData {
                       <span class="k">Siblings Included ({{ siblingDuesList.length + 1 }}):</span>
                       <span class="v">
                         <div class="family-due-sibs-list">
-                          <div><strong>1. {{ dueSlip.studentName }}</strong> ({{ effectiveClassName || effectiveBatchName || 'General' }} • Roll: {{ dueSlip.rollNumber }}) — Due: <strong>₹{{ dueSlip.totalOutstandingDue | number:'1.2-2' }}</strong></div>
+                          <div><strong>1. {{ dueSlip.studentName }}</strong> ({{ formatClassLabel(effectiveClassName, effectiveSectionName, effectiveBatchName) }} • Roll: {{ dueSlip.rollNumber }}) — Due: <strong>₹{{ primaryFamilyDue | number:'1.2-2' }}</strong></div>
                           @for (sib of siblingDuesList; track sib.studentId; let sIdx = $index) {
                             <div>
                               <strong>{{ sIdx + 2 }}. {{ sib.studentName }}</strong>
-                              ({{ sib.className ? sib.className + (sib.sectionName ? '-' + sib.sectionName : '') : (sib.batchName || 'General') }} • Roll: {{ sib.rollNumber }})
+                              ({{ formatClassLabel(sib.className, sib.sectionName, sib.batchName) }} • Roll: {{ sib.rollNumber }})
                               @if (sib.discountPercent > 0) {
                                 <span class="fam-due-disc-pill">🎁 {{ sib.discountPercent }}% Concession</span>
                               }
@@ -245,6 +245,42 @@ export interface FeeDueReceiptDialogData {
                     </div>
                   </div>
                 </div>
+
+                <!-- Complete Family Fee Account Summary (Total Charged vs Total Paid vs Net Due for Zero Parent Confusion) -->
+                @if (familyAccountSummaryRows.length > 0) {
+                  <div class="family-ledger-summary-box">
+                    <div class="fls-title">Complete Family Fee Account Summary (सभी भाई-बहनों का कुल शुल्क एवं भुगतान विवरण)</div>
+                    <table class="fls-table">
+                      <thead>
+                        <tr>
+                          <th>Student (छात्र)</th>
+                          <th class="text-right">Total Billed (कुल शुल्क)</th>
+                          <th class="text-right">Total Paid (कुल जमा)</th>
+                          <th class="text-right">Net Pending Due (शेष बकाया)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (row of familyAccountSummaryRows; track row.studentId; let idx = $index) {
+                          <tr>
+                            <td>
+                              <strong>{{ idx + 1 }}. {{ row.studentName }}</strong>
+                              <span class="fls-cls"> ({{ row.classOrBatch }} • Roll: {{ row.rollNumber }})</span>
+                            </td>
+                            <td class="text-right">₹{{ row.totalCharged | number:'1.2-2' }}</td>
+                            <td class="text-right amount-paid">₹{{ row.totalPaid | number:'1.2-2' }}</td>
+                            <td class="text-right amount-due"><strong>₹{{ row.netDue | number:'1.2-2' }}</strong></td>
+                          </tr>
+                        }
+                        <tr class="fls-total-row">
+                          <td><strong>COMBINED FAMILY TOTAL ({{ familyAccountSummaryRows.length }} Siblings)</strong></td>
+                          <td class="text-right"><strong>₹{{ familyLifetimeTotalCharged | number:'1.2-2' }}</strong></td>
+                          <td class="text-right amount-paid"><strong>₹{{ familyLifetimeTotalPaid | number:'1.2-2' }}</strong></td>
+                          <td class="text-right amount-due"><strong>₹{{ combinedFamilyTotalDue | number:'1.2-2' }}</strong></td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                }
               } @else {
                 <div class="student-profile-card">
                   <div class="prof-col">
@@ -344,7 +380,12 @@ export interface FeeDueReceiptDialogData {
                           <tr class="due-item-row">
                             <td class="text-center row-num">{{ gIdx + 1 }}.{{ rIdx + 1 }}</td>
                             <td>
-                              <div class="due-item-title">{{ row.headName }}</div>
+                              <div class="due-item-title">
+                                {{ row.headName }}
+                                @if (row.totalAmount === 0 && row.dueAmount === 0) {
+                                  <span style="margin-left:4px;font-size:0.55rem;font-weight:700;background:#dcfce7;color:#15803d;border:1px solid #86efac;padding:0 4px;border-radius:3px;">Waived / Adjusted</span>
+                                }
+                              </div>
                               <div class="due-period-sub">
                                 <span>{{ row.periodTitle }}</span>
                                 @if (row.invoiceNumber) {
@@ -363,13 +404,24 @@ export interface FeeDueReceiptDialogData {
                             <td class="text-right amount-due"><strong>₹{{ row.dueAmount | number:'1.2-2' }}</strong></td>
                           </tr>
                         }
+                        <tr class="family-group-subtotal-row">
+                          <td colspan="3" class="text-right"><strong>Subtotal — {{ group.studentName }} ({{ group.unpaidInvoicesCount }} Unpaid):</strong></td>
+                          <td class="text-right"><strong>₹{{ group.groupBilled | number:'1.2-2' }}</strong></td>
+                          <td class="text-right amount-paid"><strong>₹{{ group.groupPaid | number:'1.2-2' }}</strong></td>
+                          <td class="text-right amount-due"><strong>₹{{ group.totalDue | number:'1.2-2' }}</strong></td>
+                        </tr>
                       }
                     } @else {
                       @for (row of flattenedDueRows; track row.rowNum) {
                         <tr class="due-item-row">
                           <td class="text-center row-num">{{ row.rowNum }}</td>
                           <td>
-                            <div class="due-item-title">{{ row.headName }}</div>
+                            <div class="due-item-title">
+                              {{ row.headName }}
+                              @if (row.totalAmount === 0 && row.dueAmount === 0) {
+                                <span style="margin-left:4px;font-size:0.55rem;font-weight:700;background:#dcfce7;color:#15803d;border:1px solid #86efac;padding:0 4px;border-radius:3px;">Waived / Adjusted</span>
+                              }
+                            </div>
                             <div class="due-period-sub">
                               <span>{{ row.periodTitle }}</span>
                               @if (row.invoiceNumber) {
@@ -388,6 +440,16 @@ export interface FeeDueReceiptDialogData {
                           <td class="text-right amount-due"><strong>₹{{ row.dueAmount | number:'1.2-2' }}</strong></td>
                         </tr>
                       }
+                    }
+                    @if (activeTotalConcessionAmount > 0) {
+                      <tr class="advance-adj-row">
+                        <td colspan="5" class="text-right adv-label-cell">
+                          <span class="adv-adjusted-pill">✓ Fee Concession / Adjustment Already Applied (शुल्क समायोजन / छूट):</span>
+                        </td>
+                        <td class="text-right adv-amount-cell">
+                          ₹{{ activeTotalConcessionAmount | number:'1.2-2' }}
+                        </td>
+                      </tr>
                     }
                     @if (hasAdvanceAdjusted && !isCombinedFamilyDueMode) {
                       <tr class="advance-adj-row">
@@ -1470,6 +1532,64 @@ export interface FeeDueReceiptDialogData {
       }
     }
 
+    .family-group-subtotal-row {
+      background: #f8fafc !important;
+      td {
+        font-size: 0.72rem;
+        padding: 4px 6px !important;
+        border-top: 1px dashed #cbd5e1 !important;
+        border-bottom: 1.5px solid #cbd5e1 !important;
+      }
+    }
+
+    .family-ledger-summary-box {
+      margin: 8px 0 10px;
+      border: 1px solid #bfdbfe;
+      border-radius: 6px;
+      overflow: hidden;
+      background: #ffffff;
+
+      .fls-title {
+        background: #eff6ff;
+        color: #1e3a8a;
+        font-size: 0.72rem;
+        font-weight: 700;
+        padding: 4px 8px;
+        border-bottom: 1px solid #bfdbfe;
+      }
+
+      .fls-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.72rem;
+
+        th {
+          background: #f8fafc;
+          color: #475569;
+          font-weight: 700;
+          padding: 4px 7px;
+          text-align: left;
+          border-bottom: 1px solid #e2e8f0;
+          &.text-right { text-align: right; }
+        }
+
+        td {
+          padding: 4px 7px;
+          border-bottom: 1px solid #f1f5f9;
+          color: #0f172a;
+          &.text-right { text-align: right; }
+          .fls-cls { color: #64748b; font-size: 0.68rem; }
+        }
+
+        .fls-total-row td {
+          background: #fef2f2;
+          border-top: 1.5px solid #fecaca;
+          border-bottom: none;
+          padding: 5px 7px;
+        }
+      }
+    }
+
     .family-summary-strip {
       background: #eff6ff !important;
       border-color: #93c5fd !important;
@@ -1529,7 +1649,9 @@ export class FeeDueReceiptDialogComponent implements OnInit {
   payeeMerchantName = '';
   bankAccountDisplay = '';
   qrDataUrl: string | null = null;
+  primaryFullDueSlip: ExtendedFeeDueSlip | null = null;
   siblingDuesList: SiblingPendingDue[] = [];
+  familyLedgerStats: Record<string, { totalCharged: number; totalPaid: number; netDue: number }> = {};
   isCombinedFamilyDueMode = false;
 
   toggleFamilyDueMode(combined: boolean): void {
@@ -1538,10 +1660,115 @@ export class FeeDueReceiptDialogComponent implements OnInit {
     this.cdr.markForCheck();
   }
 
+  formatClassLabel(className?: string | null, sectionName?: string | null, batchName?: string | null): string {
+    const cls = (className || '').trim();
+    if (cls) {
+      const hasClassPrefix = /^class\s+/i.test(cls);
+      const base = hasClassPrefix ? cls : `Class ${cls}`;
+      return sectionName ? `${base}-${sectionName}` : base;
+    }
+    return (batchName || '').trim() || 'General';
+  }
+
+  get effectivePrimaryFamilySlip(): ExtendedFeeDueSlip | null {
+    return this.primaryFullDueSlip || this.dueSlip;
+  }
+
+  get primaryFamilyDue(): number {
+    return this.effectivePrimaryFamilySlip?.totalOutstandingDue || 0;
+  }
+
   get combinedFamilyTotalDue(): number {
-    const primaryDue = this.dueSlip?.totalOutstandingDue || 0;
+    const primaryDue = this.primaryFamilyDue;
     const sibsDue = this.siblingDuesList.reduce((s, x) => s + (x.totalOutstandingDue || 0), 0);
     return Math.round((primaryDue + sibsDue) * 100) / 100;
+  }
+
+  get activeUnpaidInvoiceCount(): number {
+    if (!this.isCombinedFamilyDueMode) {
+      return this.dueSlip?.dueItems?.length || 0;
+    }
+    const primaryCount = this.effectivePrimaryFamilySlip?.dueItems?.length || 0;
+    const sibCount = this.siblingDuesList.reduce((sum, s) => sum + (s.dueItems?.length || 0), 0);
+    return primaryCount + sibCount;
+  }
+
+  get familyAccountSummaryRows(): Array<{
+    studentId: string;
+    studentName: string;
+    classOrBatch: string;
+    rollNumber: string;
+    totalCharged: number;
+    totalPaid: number;
+    netDue: number;
+  }> {
+    const pSlip = this.effectivePrimaryFamilySlip;
+    if (!pSlip) return [];
+    const rows: Array<{
+      studentId: string;
+      studentName: string;
+      classOrBatch: string;
+      rollNumber: string;
+      totalCharged: number;
+      totalPaid: number;
+      netDue: number;
+    }> = [];
+
+    const pStat = this.familyLedgerStats[pSlip.studentId];
+    const pUnpaidBilled = (pSlip.dueItems || []).reduce((s, d) => s + (Number(d.totalAmount) || 0), 0);
+    const pUnpaidPaid = (pSlip.dueItems || []).reduce((s, d) => s + (Number(d.paidAmount) || 0), 0);
+    rows.push({
+      studentId: pSlip.studentId,
+      studentName: pSlip.studentName,
+      classOrBatch: this.formatClassLabel(this.effectiveClassName, this.effectiveSectionName, this.effectiveBatchName),
+      rollNumber: pSlip.rollNumber || 'N/A',
+      totalCharged: pStat ? pStat.totalCharged : pUnpaidBilled,
+      totalPaid: pStat ? pStat.totalPaid : pUnpaidPaid,
+      netDue: pSlip.totalOutstandingDue || 0
+    });
+
+    for (const sib of this.siblingDuesList) {
+      const sStat = this.familyLedgerStats[sib.studentId];
+      const sUnpaidBilled = (sib.dueItems || []).reduce((s, d) => s + (Number(d.totalAmount) || 0), 0);
+      const sUnpaidPaid = (sib.dueItems || []).reduce((s, d) => s + (Number(d.paidAmount) || 0), 0);
+      rows.push({
+        studentId: sib.studentId,
+        studentName: sib.studentName,
+        classOrBatch: this.formatClassLabel(sib.className, sib.sectionName, sib.batchName),
+        rollNumber: sib.rollNumber || 'N/A',
+        totalCharged: sStat ? sStat.totalCharged : sUnpaidBilled,
+        totalPaid: sStat ? sStat.totalPaid : sUnpaidPaid,
+        netDue: sib.totalOutstandingDue || 0
+      });
+    }
+    return rows;
+  }
+
+  get familyLifetimeTotalCharged(): number {
+    return Math.round(this.familyAccountSummaryRows.reduce((s, r) => s + r.totalCharged, 0) * 100) / 100;
+  }
+
+  get familyLifetimeTotalPaid(): number {
+    return Math.round(this.familyAccountSummaryRows.reduce((s, r) => s + r.totalPaid, 0) * 100) / 100;
+  }
+
+  private loadStudentLedgerStat(studentId: string): void {
+    if (!studentId || this.familyLedgerStats[studentId]) return;
+    this.feesService.getStudentLedger(studentId).subscribe({
+      next: (ledger) => {
+        if (!ledger) return;
+        this.familyLedgerStats = {
+          ...this.familyLedgerStats,
+          [studentId]: {
+            totalCharged: Number(ledger.totalFeesCharged) || 0,
+            totalPaid: Number(ledger.totalFeesPaid) || 0,
+            netDue: Number(ledger.totalOutstandingDue) || 0
+          }
+        };
+        this.cdr.markForCheck();
+      },
+      error: () => {}
+    });
   }
 
   get activeTotalOutstandingDue(): number {
@@ -1564,10 +1791,14 @@ export class FeeDueReceiptDialogComponent implements OnInit {
     rollNumber: string;
     classOrBatch: string;
     discountPercent: number;
+    unpaidInvoicesCount: number;
+    groupBilled: number;
+    groupPaid: number;
     totalDue: number;
     rows: any[];
   }> {
-    if (!this.dueSlip) return [];
+    const primarySlip = this.effectivePrimaryFamilySlip;
+    if (!primarySlip) return [];
     const buildRowsForItems = (dueItems: FeeDueSlipItem[]) => {
       const rows: any[] = [];
       let counter = 1;
@@ -1606,34 +1837,42 @@ export class FeeDueReceiptDialogComponent implements OnInit {
       return rows;
     };
 
-    const primaryCls = this.effectiveClassName
-      ? `Class ${this.effectiveClassName}${this.effectiveSectionName ? '-' + this.effectiveSectionName : ''}`
-      : (this.effectiveBatchName || 'General');
+    const primaryRows = buildRowsForItems(primarySlip.dueItems);
+    const primaryBilled = Math.round(primaryRows.reduce((s, r) => s + (r.totalAmount || 0), 0) * 100) / 100;
+    const primaryPaid = Math.round(primaryRows.reduce((s, r) => s + (r.paidAmount || 0), 0) * 100) / 100;
+    const primaryCls = this.formatClassLabel(this.effectiveClassName, this.effectiveSectionName, this.effectiveBatchName);
 
     const groups = [
       {
-        studentId: this.dueSlip.studentId,
-        studentName: this.dueSlip.studentName,
-        rollNumber: this.dueSlip.rollNumber || 'N/A',
+        studentId: primarySlip.studentId,
+        studentName: primarySlip.studentName,
+        rollNumber: primarySlip.rollNumber || 'N/A',
         classOrBatch: primaryCls,
         discountPercent: 0,
-        totalDue: this.dueSlip.totalOutstandingDue,
-        rows: this.flattenedDueRows
+        unpaidInvoicesCount: primarySlip.dueItems?.length || 0,
+        groupBilled: primaryBilled,
+        groupPaid: primaryPaid,
+        totalDue: primarySlip.totalOutstandingDue,
+        rows: primaryRows
       }
     ];
 
     for (const sib of this.siblingDuesList) {
-      const sibCls = sib.className
-        ? `Class ${sib.className}${sib.sectionName ? '-' + sib.sectionName : ''}`
-        : (sib.batchName || 'General');
+      const sibRows = buildRowsForItems(sib.dueItems);
+      const sibBilled = Math.round(sibRows.reduce((s, r) => s + (r.totalAmount || 0), 0) * 100) / 100;
+      const sibPaid = Math.round(sibRows.reduce((s, r) => s + (r.paidAmount || 0), 0) * 100) / 100;
+      const sibCls = this.formatClassLabel(sib.className, sib.sectionName, sib.batchName);
       groups.push({
         studentId: sib.studentId,
         studentName: sib.studentName,
         rollNumber: sib.rollNumber || 'N/A',
         classOrBatch: sibCls,
         discountPercent: sib.discountPercent || 0,
+        unpaidInvoicesCount: sib.dueItems?.length || 0,
+        groupBilled: sibBilled,
+        groupPaid: sibPaid,
         totalDue: sib.totalOutstandingDue,
-        rows: buildRowsForItems(sib.dueItems)
+        rows: sibRows
       });
     }
     return groups;
@@ -1801,6 +2040,19 @@ export class FeeDueReceiptDialogComponent implements OnInit {
     return this.totalAdvanceAdjusted > 0;
   }
 
+  get activeTotalConcessionAmount(): number {
+    if (this.isCombinedFamilyDueMode) {
+      const primaryConc = this.effectivePrimaryFamilySlip?.dueItems?.reduce((acc, i) => acc + (Number(i.concessionAmount) || 0), 0) || 0;
+      const sibConc = this.siblingDuesList.reduce(
+        (sum, s) => sum + (s.dueItems?.reduce((a, i) => a + (Number(i.concessionAmount) || 0), 0) || 0),
+        0
+      );
+      return Math.round((primaryConc + sibConc) * 100) / 100;
+    }
+    const singleConc = this.dueSlip?.dueItems?.reduce((acc, i) => acc + (Number(i.concessionAmount) || 0), 0) || 0;
+    return Math.round(singleConc * 100) / 100;
+  }
+
   constructor(
     public dialogRef: MatDialogRef<FeeDueReceiptDialogComponent>,
     @Inject(MAT_DIALOG_DATA) public data: FeeDueReceiptDialogData,
@@ -1841,9 +2093,27 @@ export class FeeDueReceiptDialogComponent implements OnInit {
     }
 
     if (this.data?.studentId) {
+      this.loadStudentLedgerStat(this.data.studentId);
+
+      // Always fetch primary student's COMPLETE unpaid due slip (without invoiceId) so Combined Family Mode
+      // includes ALL unpaid invoices of the primary student, never just the single clicked invoice!
+      if (this.data.invoiceId) {
+        this.feesService.getStudentDueSlip(this.data.studentId).subscribe({
+          next: (fullSlip) => {
+            this.primaryFullDueSlip = fullSlip;
+            this.generateQrCode();
+            this.cdr.markForCheck();
+          },
+          error: () => {}
+        });
+      }
+
       this.feesService.getStudentSiblingDues(this.data.studentId).subscribe({
         next: (sibs) => {
           this.siblingDuesList = (sibs || []).filter(s => s.totalOutstandingDue > 0);
+          for (const sib of this.siblingDuesList) {
+            this.loadStudentLedgerStat(sib.studentId);
+          }
           if (this.siblingDuesList.length === 0) {
             this.isCombinedFamilyDueMode = false;
           }
@@ -2030,6 +2300,15 @@ export class FeeDueReceiptDialogComponent implements OnInit {
       '.fam-due-disc-pill { display: inline-block; margin-left: 3px; background: #dcfce7; color: #15803d; border: 1px solid #86efac; padding: 0 3px; border-radius: 2px; font-size: 0.56rem; font-weight: 700; }' +
       '.family-due-group-header { background: #eff6ff !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }' +
       '.family-due-group-header td { border-top: 1px solid #bfdbfe !important; border-bottom: 1px solid #bfdbfe !important; padding: 2px 4px !important; color: #1e3a8a !important; font-size: 0.64rem !important; }' +
+      '.family-group-subtotal-row { background: #f8fafc !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }' +
+      '.family-group-subtotal-row td { font-size: 0.60rem !important; padding: 2px 4px !important; border-top: 1px dashed #cbd5e1 !important; border-bottom: 1px solid #cbd5e1 !important; }' +
+      '.family-ledger-summary-box { margin: 4px 0 6px; border: 1px solid #bfdbfe; border-radius: 4px; overflow: hidden; }' +
+      '.family-ledger-summary-box .fls-title { background: #eff6ff !important; color: #1e3a8a; font-size: 0.60rem; font-weight: 700; padding: 2px 5px; border-bottom: 1px solid #bfdbfe; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }' +
+      '.family-ledger-summary-box .fls-table { width: 100%; border-collapse: collapse; font-size: 0.58rem; }' +
+      '.family-ledger-summary-box .fls-table th { background: #f8fafc !important; color: #475569; font-weight: 700; padding: 2px 5px; text-align: left; border-bottom: 1px solid #e2e8f0; }' +
+      '.family-ledger-summary-box .fls-table td { padding: 2px 5px; border-bottom: 1px solid #f1f5f9; }' +
+      '.family-ledger-summary-box .fls-table .text-right { text-align: right; }' +
+      '.family-ledger-summary-box .fls-table .fls-total-row td { background: #fef2f2 !important; border-top: 1px solid #fecaca; font-weight: 700; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }' +
       '.fam-grp-meta { font-size: 0.58rem; color: #1d4ed8; margin-left: 3px; }' +
       '.fam-grp-sub { font-size: 0.64rem; color: #b91c1c !important; white-space: nowrap; }' +
       '.family-summary-strip { background: #eff6ff !important; border-color: #93c5fd !important; color: #1e3a8a !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }' +
@@ -2091,20 +2370,35 @@ export class FeeDueReceiptDialogComponent implements OnInit {
     const isCoaching = inv?.isCoachingStudent ?? this.dueSlip?.isCoachingStudent ?? (!!this.dueSlip?.batchName);
     const scopeTag = (isSchool && isCoaching) ? 'Hybrid' : (isCoaching ? 'Coaching' : 'School');
 
-    let resolvedDueDate: string | Date = new Date();
-    const dueItems = this.dueSlip?.dueItems || [];
-    const now = new Date();
-    const sortedItems = [...dueItems].sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
-    const overdueItems = sortedItems.filter(it => it.dueDate && new Date(it.dueDate) < now);
-    const upcomingItems = sortedItems.filter(it => it.dueDate && new Date(it.dueDate) >= now);
+    const useCombinedFamily = this.isCombinedFamilyDueMode && this.siblingDuesList.length > 0;
+    const primarySlipForCalc = useCombinedFamily ? this.effectivePrimaryFamilySlip : this.dueSlip;
 
-    if (inv?.dueDate) {
+    // Collect all relevant unpaid items (combined family across all siblings, or single student)
+    const dueItems: FeeDueSlipItem[] = useCombinedFamily
+      ? [
+          ...(primarySlipForCalc?.dueItems || []),
+          ...this.siblingDuesList.flatMap(s => s.dueItems || [])
+        ]
+      : (this.dueSlip?.dueItems || []);
+
+    const now = new Date();
+    now.setHours(0, 0, 0, 0);
+    const sortedItems = [...dueItems]
+      .filter(it => !!it.dueDate)
+      .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
+    const overdueItems = sortedItems.filter(it => new Date(it.dueDate) < now);
+    const upcomingItems = sortedItems.filter(it => new Date(it.dueDate) >= now);
+
+    // Always use the OLDEST overdue due date so "Payment Pending Since <date>" is 100% accurate
+    let resolvedDueDate: string | Date = new Date();
+    if (!useCombinedFamily && this.data.invoiceId && inv?.dueDate && sortedItems.length <= 1) {
       resolvedDueDate = inv.dueDate;
     } else if (overdueItems.length > 0) {
-      // Use latest overdue dueDate (e.g. 10-Nov-2026) instead of oldest (10-Feb-2026)
-      resolvedDueDate = overdueItems[overdueItems.length - 1].dueDate;
+      resolvedDueDate = overdueItems[0].dueDate;
     } else if (sortedItems.length > 0) {
-      resolvedDueDate = sortedItems[0].dueDate || new Date();
+      resolvedDueDate = sortedItems[0].dueDate;
+    } else if (inv?.dueDate) {
+      resolvedDueDate = inv.dueDate;
     }
 
     const fmtEnMo = (dt: string | Date) => new Date(dt).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
@@ -2115,6 +2409,7 @@ export class FeeDueReceiptDialogComponent implements OnInit {
       return `${hiMonths[d.getMonth()]} ${d.getFullYear()}`;
     };
 
+    const uniqueOverdueMonths = Array.from(new Set(overdueItems.map(it => fmtShortMo(it.dueDate))));
     const overdueFromHi = overdueItems.length > 0 ? fmtHiMo(overdueItems[0].dueDate) : undefined;
     const overdueToHi = overdueItems.length > 0 ? fmtHiMo(overdueItems[overdueItems.length - 1].dueDate) : undefined;
     const overdueFromEn = overdueItems.length > 0 ? fmtEnMo(overdueItems[0].dueDate) : undefined;
@@ -2131,46 +2426,57 @@ export class FeeDueReceiptDialogComponent implements OnInit {
       billingPeriodLabel = fmtShortMo(sortedItems[0].dueDate);
     }
 
-    const totalFee = dueItems.reduce((acc, curr) => acc + (curr.totalAmount || 0), 0) || (inv?.totalAmount || this.dueSlip?.totalOutstandingDue || 0);
-    const totalPaid = dueItems.reduce((acc, curr) => acc + (curr.paidAmount || 0), 0) || (inv?.paidAmount || 0);
+    const unpaidBilledSum = dueItems.reduce((acc, curr) => acc + (Number(curr.totalAmount) || 0), 0) || (inv?.totalAmount || this.dueSlip?.totalOutstandingDue || 0);
+    const unpaidPaidSum = dueItems.reduce((acc, curr) => acc + (Number(curr.paidAmount) || 0), 0) || (inv?.paidAmount || 0);
 
+    const primaryStudentId = this.data.studentId || inv?.studentId || this.dueSlip?.studentId || '';
     const primaryName = this.dueSlip?.studentName || this.data.studentName || inv?.studentName || 'Student';
-    const primaryClass = this.effectiveClassName || this.dueSlip?.batchName || this.data.batchName || inv?.className || 'General';
+    const primaryClass = this.formatClassLabel(this.effectiveClassName, this.effectiveSectionName, this.effectiveBatchName);
     const primaryRoll = this.dueSlip?.rollNumber || this.data.rollNumber || inv?.rollNumber;
     const primaryDue = this.dueSlip?.totalOutstandingDue ?? (inv?.dueAmount || 0);
-    const useCombinedFamily = this.isCombinedFamilyDueMode && this.siblingDuesList.length > 0;
 
+    // Use complete student ledger totals (Total Charged & Total Paid across full session) when viewing full due slip
+    // or combined family mode so parents see their full payment history and never get confused about earlier paid months.
+    const primaryLedgerStat = primaryStudentId ? this.familyLedgerStats[primaryStudentId] : undefined;
+    const usePrimaryLedgerTotals = !this.data.invoiceId && !!primaryLedgerStat && Math.abs((primaryLedgerStat.totalCharged - primaryLedgerStat.totalPaid) - primaryDue) <= 1;
+    const singleTotalAmount = usePrimaryLedgerTotals ? primaryLedgerStat!.totalCharged : unpaidBilledSum;
+    const singlePaidAmount = usePrimaryLedgerTotals ? primaryLedgerStat!.totalPaid : unpaidPaidSum;
+
+    const familyRows = useCombinedFamily ? this.familyAccountSummaryRows : [];
     const familyMembers = useCombinedFamily
-      ? [
-          {
-            studentId: this.data.studentId || inv?.studentId,
-            studentName: primaryName,
-            className: primaryClass,
-            rollNumber: primaryRoll,
-            dueAmount: primaryDue
-          },
-          ...this.siblingDuesList.map(sib => ({
-            studentId: sib.studentId,
-            studentName: sib.studentName,
-            className: sib.className ? (sib.sectionName ? `${sib.className}-${sib.sectionName}` : sib.className) : (sib.batchName || ''),
-            rollNumber: sib.rollNumber,
-            dueAmount: sib.totalOutstandingDue
-          }))
-        ]
+      ? familyRows.map(row => {
+          const isPrimary = row.studentId === primaryStudentId;
+          const sibObj = this.siblingDuesList.find(s => s.studentId === row.studentId);
+          const unpaidCount = isPrimary
+            ? (primarySlipForCalc?.dueItems?.length || 0)
+            : (sibObj?.dueItems?.length || 0);
+          return {
+            studentId: row.studentId,
+            studentName: row.studentName,
+            className: row.classOrBatch,
+            rollNumber: row.rollNumber,
+            totalAmount: row.totalCharged,
+            paidAmount: row.totalPaid,
+            dueAmount: row.netDue,
+            unpaidCount
+          };
+        })
       : undefined;
 
     const effectiveDue = useCombinedFamily ? this.combinedFamilyTotalDue : primaryDue;
+    const effectiveTotalAmount = useCombinedFamily ? this.familyLifetimeTotalCharged : singleTotalAmount;
+    const effectivePaidAmount = useCombinedFamily ? this.familyLifetimeTotalPaid : singlePaidAmount;
 
     const reminderItem: FeeReminderDispatchItem = {
       id: inv?.id || this.data.invoiceId,
-      studentId: this.data.studentId || inv?.studentId,
+      studentId: primaryStudentId || undefined,
       studentName: useCombinedFamily && familyMembers ? familyMembers.map(m => m.studentName).join(' + ') : primaryName,
       parentName: this.dueSlip?.parentName,
       rollNumber: primaryRoll,
       className: primaryClass,
       invoiceNumber: this.invoiceNumbersDisplay || inv?.invoiceNumber || this.noticeNumber,
-      totalAmount: useCombinedFamily ? effectiveDue : totalFee,
-      paidAmount: useCombinedFamily ? 0 : totalPaid,
+      totalAmount: effectiveTotalAmount,
+      paidAmount: effectivePaidAmount,
       dueAmount: effectiveDue,
       status: effectiveDue > 0 ? 'Overdue' : 'Paid',
       dueDate: resolvedDueDate,
@@ -2178,7 +2484,8 @@ export class FeeDueReceiptDialogComponent implements OnInit {
       isSchoolStudent: isSchool,
       isCoachingStudent: isCoaching,
       scopeTag: scopeTag,
-      overdueMonthsCount: overdueItems.length,
+      overdueMonthsCount: uniqueOverdueMonths.length,
+      unpaidInvoicesCount: sortedItems.length,
       overdueFromHi,
       overdueToHi,
       overdueFromEn,

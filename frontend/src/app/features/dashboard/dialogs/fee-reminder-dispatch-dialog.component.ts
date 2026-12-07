@@ -10,6 +10,7 @@ import { CoachingService } from '../../../core/services/coaching.service';
 import { ConfirmDialogService } from '../../../core/services/confirm-dialog.service';
 import { FeeRecoveryAgentService } from '../../../core/services/fee-recovery-agent.service';
 import { AuthService } from '../../../core/services/auth.service';
+import { TenantService } from '../../../core/services/tenant.service';
 import { HindiTypingDirective } from '../../../shared/directives/hindi-typing.directive';
 import { HindiTransliterationService } from '../../../core/services/hindi-transliteration.service';
 
@@ -18,7 +19,10 @@ export interface FeeReminderSiblingBreakdown {
   studentName: string;
   className?: string;
   rollNumber?: string;
+  totalAmount?: number;
+  paidAmount?: number;
   dueAmount: number;
+  unpaidCount?: number;
 }
 
 export interface FeeReminderDispatchItem {
@@ -45,6 +49,7 @@ export interface FeeReminderDispatchItem {
   isCoachingStudent?: boolean;
   scopeTag?: string;
   overdueMonthsCount?: number;
+  unpaidInvoicesCount?: number;
   overdueFromHi?: string;
   overdueToHi?: string;
   overdueFromEn?: string;
@@ -169,13 +174,17 @@ export interface FeeReminderDispatchDialogData {
                     <div class="stu-tags-row" style="margin-top: 4px; flex-wrap: wrap;">
                       @for (m of targetSingle.familyMembers!; track m.studentName) {
                         <span class="meta-tag" style="background:#eff6ff; color:#1e40af; border:1px solid #bfdbfe;">
-                          {{ m.studentName }}{{ m.className ? ' (' + m.className + ')' : '' }}: <strong>₹{{ m.dueAmount | number:'1.0-0' }}</strong>
+                          {{ m.studentName }}{{ m.className ? ' (' + cleanClassLabel(m.className) + ')' : '' }}:
+                          @if ((m.paidAmount || 0) > 0) {
+                            <span style="color:#15803d; margin-right:3px;">Paid ₹{{ m.paidAmount | number:'1.0-0' }}</span> |
+                          }
+                          <strong style="color:#b91c1c;">Due ₹{{ m.dueAmount | number:'1.0-0' }}</strong>
                         </span>
                       }
                     </div>
                   } @else {
                     <div class="stu-tags-row">
-                      <span class="meta-tag"><mat-icon>school</mat-icon> {{ targetSingle.className || 'General' }}</span>
+                      <span class="meta-tag"><mat-icon>school</mat-icon> {{ cleanClassLabel(targetSingle.className) || 'General' }}</span>
                       @if (targetSingle.rollNumber) {
                         <span class="meta-tag"><mat-icon>badge</mat-icon> Roll: {{ targetSingle.rollNumber }}</span>
                       }
@@ -197,7 +206,7 @@ export interface FeeReminderDispatchDialogData {
                   {{ isPaidSingle ? 'PAID / ₹0' : ('₹' + (targetSingle.dueAmount | number:'1.0-0')) }}
                 </div>
                 @if (!isPaidSingle && (targetSingle.paidAmount || 0) > 0) {
-                  <span class="partial-tag">Partial Paid: ₹{{ targetSingle.paidAmount | number:'1.0-0' }}</span>
+                  <span class="partial-tag">{{ hasFamilySiblings(targetSingle) ? 'Family Paid' : 'Total Paid' }}: ₹{{ targetSingle.paidAmount | number:'1.0-0' }}</span>
                 }
               </div>
             </div>
@@ -1974,8 +1983,21 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
   availableVoices: SpeechSynthesisVoice[] = [];
   private activeUtterance: SpeechSynthesisUtterance | null = null;
   private activeAudio: HTMLAudioElement | null = null;
+  private voiceAudioCache = new Map<string, string>();
+  private prewarmingKey: string | null = null;
   private authService = inject(AuthService);
+  private tenantService = inject(TenantService);
   private hindiTrans = inject(HindiTransliterationService);
+
+  instituteContactPhone = '';
+
+  get contactFooterEn(): string {
+    return this.instituteContactPhone ? `\n📞 Contact: ${this.instituteContactPhone}` : '';
+  }
+
+  get contactFooterHi(): string {
+    return this.instituteContactPhone ? `\n📞 संपर्क: ${this.instituteContactPhone}` : '';
+  }
 
   isHindiMessageMode = false;
   isTranslating = false;
@@ -2012,7 +2034,27 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.isHindiMessageMode = this.messageType !== 'invoice';
     this.speechLang = this.isHindiMessageMode ? 'hi-IN' : 'en-IN';
+    // Resolve active branch phone immediately if available, then load live Tenant contactPhone
+    const user: any = this.authService.currentUser();
+    const selBranchId = this.authService.selectedBranchId();
+    const activeBranch = Array.isArray(user?.branches)
+      ? user.branches.find((b: any) => b.id === selBranchId || b.isMainBranch)
+      : null;
+    if (activeBranch?.contactPhone) {
+      this.instituteContactPhone = String(activeBranch.contactPhone).trim();
+    }
     this.updateActiveMessage();
+    this.tenantService.getCurrentTenant().subscribe({
+      next: (tenant) => {
+        const phone = tenant?.contactPhone?.trim();
+        if (phone && phone !== this.instituteContactPhone) {
+          this.instituteContactPhone = phone;
+          this.updateActiveMessage();
+          this.cdr.markForCheck();
+        }
+      },
+      error: () => {}
+    });
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       this.loadVoices();
       if (window.speechSynthesis.onvoiceschanged !== undefined) {
@@ -2039,6 +2081,9 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
       this.speechLang = this.isHindiMessageMode ? 'hi-IN' : 'en-IN';
     }
     this.updateActiveMessage();
+    if (type === 'voice') {
+      this.prewarmVoiceAudio();
+    }
     this.cdr.markForCheck();
   }
 
@@ -2094,11 +2139,97 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
   setVoiceGender(gender: 'Female' | 'Male'): void {
     if (this.selectedVoiceGender === gender) return;
     this.selectedVoiceGender = gender;
+
+    // Immediately sync the WhatsApp voice link (?gender=Female / ?gender=Male) in the message preview
+    if (this.activeMessageText && /[?&]gender=(Male|Female)/i.test(this.activeMessageText)) {
+      this.activeMessageText = this.activeMessageText.replace(
+        /([?&]gender=)(Male|Female)/gi,
+        `$1${gender}`
+      );
+    } else if (this.messageType === 'voice') {
+      this.updateActiveMessage();
+    }
+
     if (this.isPlayingAudio) {
       this.stopAudio();
       this.playCurrentMessageSpeech();
+    } else {
+      this.prewarmVoiceAudio();
     }
     this.cdr.markForCheck();
+  }
+
+  private buildVoicePreviewPayload(s: FeeReminderDispatchItem): { key: string; req: any } {
+    const rawDueDate = s.dueDate ? new Date(s.dueDate) : null;
+    const dueDay = rawDueDate ? rawDueDate.getDate() : 10;
+    const monthName = rawDueDate
+      ? rawDueDate.toLocaleString('en-IN', { month: 'long', year: 'numeric' })
+      : new Date().toLocaleString('en-IN', { month: 'long', year: 'numeric' });
+    const script = this.buildNaturalSpokenScript();
+    const key = `${this.selectedVoiceGender}|${this.speechLang}|${script}`;
+    const req = {
+      parentName: s.parentName || 'अभिभावक',
+      studentName: s.studentName,
+      className: this.cleanClassLabel(s.className) || 'General',
+      dueAmount: s.dueAmount != null ? s.dueAmount : 0,
+      dueDay,
+      monthName,
+      instituteName: this.activeInstituteName,
+      voiceGender: this.selectedVoiceGender,
+      customScript: script
+    };
+    return { key, req };
+  }
+
+  private prewarmVoiceAudio(): void {
+    if (!this.targetSingle || !this.feeRecoveryService) return;
+    const { key, req } = this.buildVoicePreviewPayload(this.targetSingle);
+    if (this.voiceAudioCache.has(key) || this.prewarmingKey === key) return;
+    this.prewarmingKey = key;
+    this.feeRecoveryService.previewVoice(req).subscribe({
+      next: (res) => {
+        if (this.prewarmingKey === key) this.prewarmingKey = null;
+        if (res?.audioBase64) {
+          this.voiceAudioCache.set(key, res.audioBase64);
+        }
+      },
+      error: () => {
+        if (this.prewarmingKey === key) this.prewarmingKey = null;
+      }
+    });
+  }
+
+  private playAudioBase64(base64: string): void {
+    try {
+      const audio = new Audio('data:audio/mp3;base64,' + base64);
+      audio.playbackRate = this.speechRate ?? 1.0;
+      this.activeAudio = audio;
+
+      audio.onplay = () => {
+        this.isPlayingAudio = true;
+        this.isLoadingVoice = false;
+        this.cdr.markForCheck();
+      };
+      audio.onended = () => {
+        this.isPlayingAudio = false;
+        this.activeAudio = null;
+        this.cdr.markForCheck();
+      };
+      audio.onerror = (e) => {
+        console.warn('Audio element error, falling back to local TTS', e);
+        this.activeAudio = null;
+        this.playLocalWebSpeech();
+      };
+
+      audio.play().catch(err => {
+        console.warn('Audio play promise rejected, falling back to local TTS', err);
+        this.activeAudio = null;
+        this.playLocalWebSpeech();
+      });
+    } catch (err) {
+      console.warn('Failed to construct Audio, falling back to local TTS', err);
+      this.playLocalWebSpeech();
+    }
   }
 
   setSpeechRate(rate: number): void {
@@ -2142,22 +2273,56 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
     return !!(inv && inv.isCombinedFamily && inv.familyMembers && inv.familyMembers.length > 1);
   }
 
+  cleanClassLabel(cls?: string): string {
+    if (!cls) return '';
+    return cls.replace(/^Class\s+/i, '').trim();
+  }
+
+  private fmtInr(n?: number): string {
+    return Math.round(Number(n) || 0).toLocaleString('en-IN');
+  }
+
   private formatFamilyListEn(members: FeeReminderSiblingBreakdown[]): string {
     return members
-      .map((m, idx) => `${idx + 1}. *${m.studentName}*${m.className ? ` (Class: *${m.className}*${m.rollNumber ? ` | Roll: *${m.rollNumber}*` : ''})` : ''} — Due: *₹${Math.round(m.dueAmount).toLocaleString('en-IN')}*`)
+      .map((m, idx) => {
+        const cls = this.cleanClassLabel(m.className);
+        const meta = cls ? ` (Class: *${cls}*${m.rollNumber ? ` | Roll: *${m.rollNumber}*` : ''})` : '';
+        const paid = Number(m.paidAmount) || 0;
+        const total = Number(m.totalAmount) || (paid + (Number(m.dueAmount) || 0));
+        if (paid > 0) {
+          return `${idx + 1}. *${m.studentName}*${meta}\n   Total: ₹${this.fmtInr(total)} | Paid: ₹${this.fmtInr(paid)} | Pending Due: *₹${this.fmtInr(m.dueAmount)}*`;
+        }
+        return `${idx + 1}. *${m.studentName}*${meta} — Pending Due: *₹${this.fmtInr(m.dueAmount)}*`;
+      })
       .join('\n');
   }
 
   private formatFamilyListHi(members: FeeReminderSiblingBreakdown[]): string {
     return members
-      .map((m, idx) => `${idx + 1}. *${m.studentName}*${m.className ? ` (कक्षा: *${m.className}*${m.rollNumber ? ` | Roll: *${m.rollNumber}*` : ''})` : ''} — बकाया: *₹${Math.round(m.dueAmount).toLocaleString('en-IN')}*`)
+      .map((m, idx) => {
+        const cls = this.cleanClassLabel(m.className);
+        const meta = cls ? ` (कक्षा: *${cls}*${m.rollNumber ? ` | Roll: *${m.rollNumber}*` : ''})` : '';
+        const paid = Number(m.paidAmount) || 0;
+        const total = Number(m.totalAmount) || (paid + (Number(m.dueAmount) || 0));
+        if (paid > 0) {
+          return `${idx + 1}. *${m.studentName}*${meta}\n   कुल शुल्क: ₹${this.fmtInr(total)} | जमा: ₹${this.fmtInr(paid)} | बकाया: *₹${this.fmtInr(m.dueAmount)}*`;
+        }
+        return `${idx + 1}. *${m.studentName}*${meta} — बकाया: *₹${this.fmtInr(m.dueAmount)}*`;
+      })
       .join('\n');
   }
 
   private formatFamilySpokenHi(members: FeeReminderSiblingBreakdown[]): string {
     const parts = members.map(m => {
-      const cls = m.className ? `, कक्षा ${m.className},` : '';
-      return `${m.studentName}${cls} बकाया ${Math.round(m.dueAmount)} रुपए`;
+      const cls = this.cleanClassLabel(m.className);
+      const clsPhrase = cls ? `, कक्षा ${cls},` : '';
+      const paid = Math.round(Number(m.paidAmount) || 0);
+      const total = Math.round(Number(m.totalAmount) || (paid + Math.round(m.dueAmount)));
+      const due = Math.round(m.dueAmount);
+      if (paid > 0) {
+        return `${m.studentName}${clsPhrase} जिनका कुल शुल्क ${total} रुपए में से ${paid} रुपए जमा और ${due} रुपए बकाया है`;
+      }
+      return `${m.studentName}${clsPhrase} जिनका बकाया ${due} रुपए है`;
     });
     if (parts.length <= 1) return parts[0] || '';
     return `${parts.slice(0, -1).join(', ')} और ${parts[parts.length - 1]}`;
@@ -2165,8 +2330,14 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
 
   private formatFamilySpokenEn(members: FeeReminderSiblingBreakdown[]): string {
     const parts = members.map(m => {
-      const cls = m.className ? ` of ${m.className}` : '';
-      return `${m.studentName}${cls} (${Math.round(m.dueAmount)} rupees)`;
+      const cls = this.cleanClassLabel(m.className);
+      const clsPhrase = cls ? ` of Class ${cls}` : '';
+      const paid = Math.round(Number(m.paidAmount) || 0);
+      const due = Math.round(m.dueAmount);
+      if (paid > 0) {
+        return `${m.studentName}${clsPhrase} with ${paid} rupees paid and ${due} rupees due`;
+      }
+      return `${m.studentName}${clsPhrase} with ${due} rupees due`;
     });
     if (parts.length <= 1) return parts[0] || '';
     return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
@@ -2176,91 +2347,108 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
     const inst = this.activeInstituteName;
     const sName = inv.studentName || 'Student';
     const roll = inv.rollNumber || 'N/A';
-    const cls = inv.className || 'General';
+    const cls = this.cleanClassLabel(inv.className) || 'General';
     const scope = this.getScopeBadgeLabel(inv);
     const invNo = inv.invoiceNumber || 'INV';
     const amt = inv.dueAmount != null ? inv.dueAmount : 0;
     const paid = inv.paidAmount || 0;
     const total = inv.totalAmount || (paid + amt);
 
+    const rawDueDate = inv.dueDate ? new Date(inv.dueDate) : null;
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const isOverdue = rawDueDate ? rawDueDate < todayStart : false;
+    const dDate = rawDueDate
+      ? rawDueDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+      : 'Due Soon';
+
+    const hasMultiMonthOverdue = !!(inv.overdueMonthsCount && inv.overdueMonthsCount > 1 && inv.overdueFromEn && inv.overdueToEn);
+    const pendingPeriodLine = inv.billingPeriodLabel
+      ? `• Pending Period: *${inv.billingPeriodLabel}*${inv.unpaidInvoicesCount && inv.unpaidInvoicesCount > 1 ? ` (${inv.unpaidInvoicesCount} Unpaid Bills)` : ''}\n`
+      : '';
+
+    const dueDateLine = hasMultiMonthOverdue
+      ? `• Overdue Since: ~~${dDate}~~ ⚠️ *OVERDUE (${inv.overdueFromEn} – ${inv.overdueToEn}${inv.upcomingEn ? ' + ' + inv.upcomingEn : ''})*`
+      : isOverdue
+        ? `• Due Date: ~~${dDate}~~ ⚠️ *OVERDUE — Payment Pending Since ${dDate}*`
+        : `• Due Date: ${dDate}`;
+
     if (this.hasFamilySiblings(inv) && amt > 0) {
       const members = inv.familyMembers!;
       const pGreet = inv.parentName ? `Dear ${inv.parentName},` : 'Dear Parent,';
       const listBlock = this.formatFamilyListEn(members);
-      const rawDueDate = inv.dueDate ? new Date(inv.dueDate) : null;
-      const dDate = rawDueDate
-        ? rawDueDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
-        : 'Due Soon';
-      return `*COMBINED FAMILY FEE DEMAND REMINDER*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\n${pGreet}\nThis is an official combined fee payment intimation for your children (*${members.length} Siblings*):\n\n👨‍👩‍👧‍👦 *Sibling-Wise Fee Breakdown:*\n${listBlock}\n\n📋 *Combined Family Summary:*\n• Total Combined Payable: *₹${Math.round(amt).toLocaleString('en-IN')}*\n• Reference Due Date: ${dDate}\n\n💳 *Payment Clearance:*\nKindly clear the combined family fee dues at your earliest convenience via Online UPI or at the Campus Accounts Desk.${this.buildSlipSection(inv)}\n\nThank you for your cooperation!\n*Accounts Department, ${inst}*`;
+      const familySummaryLines = paid > 0
+        ? `• Total Family Billed: ₹${this.fmtInr(total)}\n• Total Family Paid: ₹${this.fmtInr(paid)}\n• Net Combined Payable Due: *₹${this.fmtInr(amt)}*`
+        : `• Total Combined Payable Due: *₹${this.fmtInr(amt)}*`;
+      const famUrgency = isOverdue
+        ? `\n\n🚨 *URGENT:* Payment is overdue since *${dDate}*. Kindly clear the combined family dues at the earliest.`
+        : '';
+      return `*COMBINED FAMILY FEE DEMAND REMINDER*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\n${pGreet}\nThis is an official combined fee payment intimation for your children (*${members.length} Siblings*):\n\n👨‍👩‍👧‍👦 *Sibling-Wise Fee Account:*\n${listBlock}\n\n📋 *Combined Family Summary:*\n${pendingPeriodLine}${familySummaryLines}\n${dueDateLine}${famUrgency}\n\n💳 *Payment Clearance:*\nKindly clear the combined family fee dues at your earliest convenience via Online UPI or at the Campus Accounts Desk.${this.buildSlipSection(inv)}\n\nThank you for your cooperation!\n*Accounts Department, ${inst}*${this.contactFooterEn}`;
     }
 
     if (amt === 0 || inv.status === 'Paid') {
-      return `*FEE PAYMENT RECEIPT & ACKNOWLEDGEMENT*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\nDear Parent,\nThis is an official fee payment acknowledgement for your ward *${sName}* (Class: *${cls}* | Roll: *${roll}* | Division: *${scope}*).\n\n📋 *Payment Receipt Summary:*\n• Invoice No: #${invNo}\n• Total Amount Paid: *₹${paid || total}*\n• Status: *Fully Paid / Cleared (₹0 Due)*\n\nThank you for your timely payment and continued cooperation!${this.buildSlipSection(inv)}\n\n*Accounts Department*\n*${inst}*`;
+      return `*FEE PAYMENT RECEIPT & ACKNOWLEDGEMENT*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\nDear Parent,\nThis is an official fee payment acknowledgement for your ward *${sName}* (Class: *${cls}* | Roll: *${roll}* | Division: *${scope}*).\n\n📋 *Payment Receipt Summary:*\n• Invoice No: #${invNo}\n• Total Amount Paid: *₹${this.fmtInr(paid || total)}*\n• Status: *Fully Paid / Cleared (₹0 Due)*\n\nThank you for your timely payment and continued cooperation!${this.buildSlipSection(inv)}\n\n*Accounts Department*\n*${inst}*${this.contactFooterEn}`;
     }
 
-    const rawDueDate = inv.dueDate ? new Date(inv.dueDate) : null;
-    const isOverdue = rawDueDate ? rawDueDate < new Date() : false;
-    const dDate = rawDueDate
-      ? rawDueDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
-      : 'Due Soon';
-    const dueDateLine = isOverdue
-      ? `• Due Date: ~~${dDate}~~ ⚠️ *OVERDUE — Payment Pending Since ${dDate}*`
-      : `• Due Date: ${dDate}`;
-
     const amountBreakdown = paid > 0
-      ? `• Total Fee Amount: ₹${total}\n• Amount Paid (Partial): ₹${paid}\n• Remaining Balance Due: *₹${amt}*`
-      : `• Pending Dues: *₹${amt}*`;
+      ? `• Total Fee Billed: ₹${this.fmtInr(total)}\n• Total Amount Paid: ₹${this.fmtInr(paid)}\n• Net Remaining Balance Due: *₹${this.fmtInr(amt)}*`
+      : `• Pending Dues: *₹${this.fmtInr(amt)}*`;
 
     const urgencyLine = isOverdue
       ? `\n\n🚨 *URGENT:* The fee due date has already passed. Immediate clearance is required to avoid any disruption to your ward's academic continuity.`
       : '';
 
-    return `*FEE DUE INVOICE REMINDER*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\nDear Parent,\nThis is an official fee payment intimation for your ward *${sName}* (Class: *${cls}* | Roll: *${roll}* | Division: *${scope}*).\n\n📋 *Invoice Summary:*\n• Invoice No: #${invNo}\n${amountBreakdown}\n${dueDateLine}${urgencyLine}\n\n💳 *Payment Clearance:*\nKindly clear the pending fee dues at your earliest convenience via Online UPI or at the Campus Accounts Desk.${this.buildSlipSection(inv)}\n\nThank you for your cooperation!`;
+    return `*FEE DUE INVOICE REMINDER*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\nDear Parent,\nThis is an official fee payment intimation for your ward *${sName}* (Class: *${cls}* | Roll: *${roll}* | Division: *${scope}*).\n\n📋 *Invoice Summary:*\n• Invoice No: #${invNo}\n${pendingPeriodLine}${amountBreakdown}\n${dueDateLine}${urgencyLine}\n\n💳 *Payment Clearance:*\nKindly clear the pending fee dues at your earliest convenience via Online UPI or at the Campus Accounts Desk.${this.buildSlipSection(inv)}\n\nThank you for your cooperation!\n*Accounts Department, ${inst}*${this.contactFooterEn}`;
   }
 
   buildVoiceMessage(inv: FeeReminderDispatchItem): string {
     const inst = this.activeInstituteName;
     const sName = inv.studentName || 'Student';
     const roll = inv.rollNumber || 'N/A';
-    const cls = inv.className || 'General';
+    const cls = this.cleanClassLabel(inv.className) || 'General';
     const scope = this.getScopeBadgeLabel(inv);
     const amt = inv.dueAmount != null ? inv.dueAmount : 0;
     const paid = inv.paidAmount || 0;
     const total = inv.totalAmount || (paid + amt);
     const invNo = inv.invoiceNumber || 'INV';
 
-    if (this.hasFamilySiblings(inv) && amt > 0) {
-      const members = inv.familyMembers!;
-      const pGreet = inv.parentName ? `नमस्ते ${inv.parentName} जी!` : 'नमस्ते अभिभावक जी!';
-      const listBlock = this.formatFamilyListHi(members);
-      return `🎙️ *COMBINED FAMILY FEE VOICE REMINDER*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\n${pGreet}\n${inst} से सादर अनुरोध है।\n\nसंस्थान रिकॉर्ड अनुसार आपके बच्चों (*${members.length} भाई-बहन*) की संयुक्त बकाया फीस का विवरण इस प्रकार है:\n\n👨‍👩‍👧‍👦 *भाई-बहन शुल्क विवरण:*\n${listBlock}\n\n💰 *कुल संयुक्त पारिवारिक बकाया: ₹${Math.round(amt).toLocaleString('en-IN')}*\n\nबच्चों की नियमित पढ़ाई एवं परीक्षा की निरंतरता हेतु कृपया कुल बकाया फीस समय पर ऑनलाइन UPI या संस्थान काउंटर पर जमा कराएं।${this.buildVoiceSection(inv)}${this.buildSlipSection(inv)}\n\nसधन्यवाद,\n*Accounts Office, ${inst}*`;
-    }
-
-    if (amt === 0 || inv.status === 'Paid') {
-      return `🎙️ *FEE PAYMENT VOICE ACKNOWLEDGEMENT*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\nनमस्ते अभिभावक जी!\n${inst} से सादर प्रणाम।\n\nसंस्थान रिकॉर्ड अनुसार आपके बच्चे *${sName}* (कक्षा: *${cls}* | Roll: *${roll}* | विभाग: *${scope}*) की फीस *₹${paid || total}* (इनवॉइस: #${invNo}) प्राप्त हो चुकी है। वर्तमान में कोई बकाया शेष नहीं है। समय पर भुगतान हेतु हार्दिक धन्यवाद!${this.buildVoiceSection(inv)}${this.buildSlipSection(inv)}\n\nसधन्यवाद,\n*Accounts Office, ${inst}*`;
-    }
-
     const rawDueDate2 = inv.dueDate ? new Date(inv.dueDate) : null;
-    const isOverdue2 = rawDueDate2 ? rawDueDate2 < new Date() : false;
+    const todayStart2 = new Date();
+    todayStart2.setHours(0, 0, 0, 0);
+    const isOverdue2 = rawDueDate2 ? rawDueDate2 < todayStart2 : false;
     const dDate = rawDueDate2
       ? rawDueDate2.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
       : 'शीघ्र';
 
-    const feeLine = paid > 0
-      ? `कुल फीस *₹${total}* में से जमा राशि *₹${paid}* के उपरांत शेष बकाया राशि *₹${amt}* है।`
-      : `बकाया फीस राशि *₹${amt}* देय है।`;
-
     const dueDateHindi = (inv.overdueMonthsCount && inv.overdueMonthsCount > 1 && inv.overdueFromHi && inv.overdueToHi)
-      ? `⚠️ *बकाया अवधि: ${inv.overdueFromHi} से ${inv.overdueToHi} तक (OVERDUE)${inv.upcomingHi ? ' + ' + inv.upcomingHi : ''} — अंतिम देय तिथि ${dDate} बीत चुकी है।*`
+      ? `⚠️ *बकाया अवधि: ${inv.overdueFromHi} से ${inv.overdueToHi} तक (OVERDUE)${inv.upcomingHi ? ' + ' + inv.upcomingHi : ''} — ${dDate} से भुगतान लंबित है।*`
       : isOverdue2
         ? `⚠️ *देय तिथि ${dDate} बीत चुकी है — फीस अभी भी बकाया है (OVERDUE)।*`
         : `📅 नियत देय तिथि (Due Date): *${dDate}*`;
+
+    if (this.hasFamilySiblings(inv) && amt > 0) {
+      const members = inv.familyMembers!;
+      const pGreet = inv.parentName ? `नमस्ते ${inv.parentName} जी!` : 'नमस्ते अभिभावक जी!';
+      const listBlock = this.formatFamilyListHi(members);
+      const famTotalsHi = paid > 0
+        ? `📊 *संयुक्त पारिवारिक खाता सारांश:*\n• कुल शुल्क (Total Billed): ₹${this.fmtInr(total)}\n• कुल जमा (Total Paid): ₹${this.fmtInr(paid)}\n• कुल संयुक्त बकाया (Net Due): *₹${this.fmtInr(amt)}*`
+        : `💰 *कुल संयुक्त पारिवारिक बकाया: ₹${this.fmtInr(amt)}*`;
+      return `🎙️ *COMBINED FAMILY FEE VOICE REMINDER*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\n${pGreet}\n${inst} से सादर अनुरोध है।\n\nसंस्थान रिकॉर्ड अनुसार आपके बच्चों (*${members.length} भाई-बहन*) के शुल्क खाते का विवरण इस प्रकार है:\n\n👨‍👩‍👧‍👦 *भाई-बहन शुल्क विवरण:*\n${listBlock}\n\n${famTotalsHi}\n${dueDateHindi}\n\nबच्चों की नियमित पढ़ाई एवं परीक्षा की निरंतरता हेतु कृपया कुल बकाया फीस समय पर ऑनलाइन UPI या संस्थान काउंटर पर जमा कराएं।${this.buildVoiceSection(inv)}${this.buildSlipSection(inv)}\n\nसधन्यवाद,\n*Accounts Office, ${inst}*${this.contactFooterHi}`;
+    }
+
+    if (amt === 0 || inv.status === 'Paid') {
+      return `🎙️ *FEE PAYMENT VOICE ACKNOWLEDGEMENT*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\nनमस्ते अभिभावक जी!\n${inst} से सादर प्रणाम।\n\nसंस्थान रिकॉर्ड अनुसार आपके बच्चे *${sName}* (कक्षा: *${cls}* | Roll: *${roll}* | विभाग: *${scope}*) की फीस *₹${this.fmtInr(paid || total)}* (इनवॉइस: #${invNo}) प्राप्त हो चुकी है। वर्तमान में कोई बकाया शेष नहीं है। समय पर भुगतान हेतु हार्दिक धन्यवाद!${this.buildVoiceSection(inv)}${this.buildSlipSection(inv)}\n\nसधन्यवाद,\n*Accounts Office, ${inst}*${this.contactFooterHi}`;
+    }
+
+    const feeLine = paid > 0
+      ? `कुल शुल्क *₹${this.fmtInr(total)}* में से कुल जमा राशि *₹${this.fmtInr(paid)}* के उपरांत शेष बकाया राशि *₹${this.fmtInr(amt)}* देय है।`
+      : `बकाया फीस राशि *₹${this.fmtInr(amt)}* देय है।`;
 
     const urgencyHindi = isOverdue2
       ? `\n\n🚨 *अत्यावश्यक सूचना:* फीस जमा करने की अंतिम तिथि निकल चुकी है। कृपया अविलंब (तुरंत) फीस जमा कराएं अन्यथा बच्चे की पढ़ाई एवं परीक्षा में बाधा उत्पन्न हो सकती है।`
       : '';
 
-    return `🎙️ *OFFICIAL FEE DUE VOICE REMINDER*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\nनमस्ते अभिभावक जी!\n${inst} से सादर अनुरोध है।\n\nसंस्थान रिकॉर्ड अनुसार आपके बच्चे *${sName}* (कक्षा: *${cls}* | Roll: *${roll}* | विभाग: *${scope}*) की ${feeLine}\n\n${dueDateHindi}${urgencyHindi}\n\nबच्चे की नियमित पढ़ाई एवं परीक्षा की निरंतरता हेतु कृपया शेष फीस समय पर ऑनलाइन UPI या संस्थान काउंटर पर जमा कराएं।${this.buildVoiceSection(inv)}${this.buildSlipSection(inv)}\n\nसधन्यवाद,\n*Accounts Office, ${inst}*`;
+    return `🎙️ *OFFICIAL FEE DUE VOICE REMINDER*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\nनमस्ते अभिभावक जी!\n${inst} से सादर अनुरोध है।\n\nसंस्थान रिकॉर्ड अनुसार आपके बच्चे *${sName}* (कक्षा: *${cls}* | Roll: *${roll}* | विभाग: *${scope}*) की ${feeLine}\n\n${dueDateHindi}${urgencyHindi}\n\nबच्चे की नियमित पढ़ाई एवं परीक्षा की निरंतरता हेतु कृपया शेष फीस समय पर ऑनलाइन UPI या संस्थान काउंटर पर जमा कराएं।${this.buildVoiceSection(inv)}${this.buildSlipSection(inv)}\n\nसधन्यवाद,\n*Accounts Office, ${inst}*${this.contactFooterHi}`;
   }
 
   private buildVoiceSection(inv: FeeReminderDispatchItem): string {
@@ -2268,15 +2456,18 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
     if (!targetId) return '';
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     const apiBase = origin.includes(':4200') ? 'http://localhost:5000' : origin;
-    const listenUrl = `${apiBase}/api/finance/fee-recovery-agent/listen/${targetId}?gender=${this.selectedVoiceGender}`;
+    const familyParam = this.hasFamilySiblings(inv) ? '&family=true' : '';
+    const listenUrl = `${apiBase}/api/finance/fee-recovery-agent/listen/${targetId}?gender=${this.selectedVoiceGender}${familyParam}`;
     return `\n\n━━━━━━━━━━━━━━━━━━━━━━\n🎙️ *संस्थान का वॉयस संदेश (AI Voice Note) सुनें:*\n🎧 ${listenUrl}\n_(उपरोक्त लिंक पर क्लिक करके आप अपने मोबाइल पर सीधे संस्थान का आधिकारिक ऑडियो संदेश सुन सकते हैं।)_`;
   }
 
   /** Public fee-slip / payment page link for WhatsApp */
   private buildSlipLink(inv: FeeReminderDispatchItem): string {
-    if (!inv?.id) return '';
+    const linkTargetId = inv?.id || inv?.studentId;
+    if (!linkTargetId) return '';
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    return `${origin}/pay/${inv.id}`;
+    const familyQuery = this.hasFamilySiblings(inv) ? '?family=true' : '';
+    return `${origin}/pay/${linkTargetId}${familyQuery}`;
   }
 
   /** Standard WhatsApp slip-link block appended to all message types */
@@ -2316,44 +2507,52 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
     const inst = this.activeInstituteName;
     const sName = inv.studentName || 'Student';
     const roll = inv.rollNumber || 'N/A';
-    const cls = inv.className || 'General';
+    const cls = this.cleanClassLabel(inv.className) || 'General';
     const scope = this.getScopeBadgeLabel(inv);
     const amt = inv.dueAmount != null ? inv.dueAmount : 0;
     const paid = inv.paidAmount || 0;
     const total = inv.totalAmount || (paid + amt);
     const invNo = inv.invoiceNumber || 'INV';
 
-    if (this.hasFamilySiblings(inv) && amt > 0) {
-      const members = inv.familyMembers!;
-      const pGreet = inv.parentName ? `आदरणीय ${inv.parentName} जी,` : 'आदरणीय अभिभावक जी,';
-      const listBlock = this.formatFamilyListHi(members);
-      return `*COMBINED FAMILY FEE REMINDER*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\n${pGreet}\nसादर प्रणाम।\n\nसंस्थान के रिकॉर्ड अनुसार आपके बच्चों (*${members.length} भाई-बहन*) की संयुक्त फीस बकाया है:\n\n${listBlock}\n\n💰 *कुल पारिवारिक बकाया राशि: ₹${Math.round(amt).toLocaleString('en-IN')}*\n\nबच्चों की नियमित पढ़ाई और आगामी परीक्षाओं की सुचारू निरंतरता हेतु कृपया शेष फीस समय पर संस्थान कार्यालय में जमा कराएं अथवा ऑनलाइन माध्यम से भुगतान करें।${this.buildSlipSection(inv)}\n\nसधन्यवाद,\n*${inst} (Accounts Office)*`;
-    }
-
-    if (amt === 0 || inv.status === 'Paid') {
-      return `*FEE PAYMENT ACKNOWLEDGEMENT*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\nआदरणीय अभिभावक जी,\n सादर प्रणाम।\n\nसंस्थान के रिकॉर्ड अनुसार आपके बच्चे *${sName}* (कक्षा/बैच: *${cls}* | Roll: *${roll}* | विभाग: *${scope}*) की फीस *₹${paid || total}* (इनवॉइस: #${invNo}) सफलतापूर्वक प्राप्त हो चुकी है। वर्तमान में कोई बकाया शेष नहीं है।\n\nसमय पर भुगतान हेतु आपका हार्दिक धन्यवाद।${this.buildSlipSection(inv)}\n\nसधन्यवाद,\n*${inst} (Accounts Office)*`;
-    }
-
     const rawDueDate3 = inv.dueDate ? new Date(inv.dueDate) : null;
-    const isOverdue3 = rawDueDate3 ? rawDueDate3 < new Date() : false;
+    const todayStart3 = new Date();
+    todayStart3.setHours(0, 0, 0, 0);
+    const isOverdue3 = rawDueDate3 ? rawDueDate3 < todayStart3 : false;
     const dDate = rawDueDate3
       ? rawDueDate3.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
       : '';
-    const dateNotice = dDate
-      ? isOverdue3
-        ? `\n⚠️ *देय तिथि ${dDate} बीत चुकी है — फीस अभी भी बकाया है (OVERDUE)।*\n`
-        : `\n📅 नियत देय तिथि (Due Date): *${dDate}*\n`
-      : '';
+    const hasMultiMonthOverdue3 = !!(inv.overdueMonthsCount && inv.overdueMonthsCount > 1 && inv.overdueFromHi && inv.overdueToHi);
+    const dateNotice = hasMultiMonthOverdue3
+      ? `\n⚠️ *बकाया अवधि: ${inv.overdueFromHi} से ${inv.overdueToHi} तक (OVERDUE)${inv.upcomingHi ? ' + ' + inv.upcomingHi : ''} — ${dDate} से भुगतान लंबित है।*\n`
+      : dDate
+        ? isOverdue3
+          ? `\n⚠️ *देय तिथि ${dDate} बीत चुकी है — फीस अभी भी बकाया है (OVERDUE)।*\n`
+          : `\n📅 नियत देय तिथि (Due Date): *${dDate}*\n`
+        : '';
 
     const urgencyNotice = isOverdue3
       ? `\n🚨 *अत्यावश्यक:* फीस जमा करने की अंतिम तिथि निकल चुकी है। कृपया अविलंब फीस जमा कराएं।\n`
       : '';
 
-    const feeSentence = paid > 0
-      ? `संस्थान के रिकॉर्ड अनुसार आपके बच्चे *${sName}* (कक्षा/बैच: *${cls}* | Roll: *${roll}* | विभाग: *${scope}*) की कुल फीस *₹${total}* में से *₹${paid}* (आंशिक भुगतान) जमा हो चुकी है तथा शेष बकाया राशि *₹${amt}* देय है।`
-      : `संस्थान के रिकॉर्ड अनुसार आपके बच्चे *${sName}* (कक्षा/बैच: *${cls}* | Roll: *${roll}* | विभाग: *${scope}*) की फीस *₹${amt}* देय है।`;
+    if (this.hasFamilySiblings(inv) && amt > 0) {
+      const members = inv.familyMembers!;
+      const pGreet = inv.parentName ? `आदरणीय ${inv.parentName} जी,` : 'आदरणीय अभिभावक जी,';
+      const listBlock = this.formatFamilyListHi(members);
+      const famTotalsHi = paid > 0
+        ? `📊 *संयुक्त पारिवारिक खाता सारांश:*\n• कुल शुल्क (Total Billed): ₹${this.fmtInr(total)}\n• कुल जमा (Total Paid): ₹${this.fmtInr(paid)}\n• कुल शेष बकाया (Net Due): *₹${this.fmtInr(amt)}*`
+        : `💰 *कुल पारिवारिक बकाया राशि: ₹${this.fmtInr(amt)}*`;
+      return `*COMBINED FAMILY FEE REMINDER*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\n${pGreet}\nसादर प्रणाम।\n\nसंस्थान के रिकॉर्ड अनुसार आपके बच्चों (*${members.length} भाई-बहन*) के शुल्क खाते का विवरण इस प्रकार है:\n\n${listBlock}\n\n${famTotalsHi}${dateNotice}${urgencyNotice}\nबच्चों की नियमित पढ़ाई और आगामी परीक्षाओं की सुचारू निरंतरता हेतु कृपया शेष फीस समय पर संस्थान कार्यालय में जमा कराएं अथवा ऑनलाइन माध्यम से भुगतान करें।${this.buildSlipSection(inv)}\n\nसधन्यवाद,\n*${inst} (Accounts Office)*${this.contactFooterHi}`;
+    }
 
-    return `*FEE REMINDER NOTICE*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\nआदरणीय अभिभावक जी,\nसादर प्रणाम।\n\n${feeSentence}${dateNotice}${urgencyNotice}\nबच्चे की नियमित पढ़ाई, उपस्थिति और आगामी परीक्षाओं की सुचारू निरंतरता हेतु कृपया शेष फीस समय पर संस्थान कार्यालय में जमा कराएं अथवा ऑनलाइन माध्यम से भुगतान करें।${this.buildSlipSection(inv)}\n\nसधन्यवाद,\n*${inst} (Accounts Office)*`;
+    if (amt === 0 || inv.status === 'Paid') {
+      return `*FEE PAYMENT ACKNOWLEDGEMENT*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\nआदरणीय अभिभावक जी,\n सादर प्रणाम।\n\nसंस्थान के रिकॉर्ड अनुसार आपके बच्चे *${sName}* (कक्षा/बैच: *${cls}* | Roll: *${roll}* | विभाग: *${scope}*) की फीस *₹${this.fmtInr(paid || total)}* (इनवॉइस: #${invNo}) सफलतापूर्वक प्राप्त हो चुकी है। वर्तमान में कोई बकाया शेष नहीं है।\n\nसमय पर भुगतान हेतु आपका हार्दिक धन्यवाद।${this.buildSlipSection(inv)}\n\nसधन्यवाद,\n*${inst} (Accounts Office)*${this.contactFooterHi}`;
+    }
+
+    const feeSentence = paid > 0
+      ? `संस्थान के रिकॉर्ड अनुसार आपके बच्चे *${sName}* (कक्षा/बैच: *${cls}* | Roll: *${roll}* | विभाग: *${scope}*) की कुल फीस *₹${this.fmtInr(total)}* में से कुल *₹${this.fmtInr(paid)}* जमा हो चुकी है तथा शेष बकाया राशि *₹${this.fmtInr(amt)}* देय है।`
+      : `संस्थान के रिकॉर्ड अनुसार आपके बच्चे *${sName}* (कक्षा/बैच: *${cls}* | Roll: *${roll}* | विभाग: *${scope}*) की फीस *₹${this.fmtInr(amt)}* देय है।`;
+
+    return `*FEE REMINDER NOTICE*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\nआदरणीय अभिभावक जी,\nसादर प्रणाम।\n\n${feeSentence}${dateNotice}${urgencyNotice}\nबच्चे की नियमित पढ़ाई, उपस्थिति और आगामी परीक्षाओं की सुचारू निरंतरता हेतु कृपया शेष फीस समय पर संस्थान कार्यालय में जमा कराएं अथवा ऑनलाइन माध्यम से भुगतान करें।${this.buildSlipSection(inv)}\n\nसधन्यवाद,\n*${inst} (Accounts Office)*${this.contactFooterHi}`;
   }
 
   togglePlaySpeech(): void {
@@ -2399,7 +2598,9 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
     }
 
     const sName = s.studentName || (isHindi ? 'विद्यार्थी' : 'Student');
-    const amt = s.dueAmount != null ? s.dueAmount : 0;
+    const amt = Math.round(s.dueAmount != null ? s.dueAmount : 0);
+    const paid = Math.round(Number(s.paidAmount) || 0);
+    const total = Math.round(Number(s.totalAmount) || (paid + amt));
 
     if (this.hasFamilySiblings(s) && amt > 0) {
       const members = s.familyMembers!;
@@ -2407,10 +2608,16 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
       const parentEn = s.parentName || 'respected parent';
       if (isHindi) {
         const spokenList = this.formatFamilySpokenHi(members);
-        return `नमस्ते ${parentHi}! ${inst} से सादर अनुरोध है। संस्थान रिकॉर्ड के अनुसार, आपके बच्चों — ${spokenList} — की कुल संयुक्त पारिवारिक फीस ${Math.round(amt)} रुपए देय है। कृपया बच्चों की नियमित पढ़ाई और परीक्षा की निरंतरता के लिए बकाया फीस समय पर संस्थान काउंटर पर या ऑनलाइन यू पी आई के माध्यम से जमा कराने का कष्ट करें। धन्यवाद!`;
+        const totalSummaryHi = paid > 0
+          ? `इस प्रकार कुल पारिवारिक शुल्क ${total} रुपए में से ${paid} रुपए जमा हो चुके हैं तथा कुल संयुक्त बकाया राशि ${amt} रुपए देय है।`
+          : `इस प्रकार कुल संयुक्त पारिवारिक बकाया राशि ${amt} रुपए देय है।`;
+        return `नमस्ते ${parentHi}! ${inst} से सादर अनुरोध है। संस्थान रिकॉर्ड के अनुसार, आपके बच्चों — ${spokenList} — ${totalSummaryHi} कृपया बच्चों की नियमित पढ़ाई और परीक्षा की निरंतरता के लिए बकाया फीस समय पर संस्थान काउंटर पर या ऑनलाइन यू पी आई के माध्यम से जमा कराने का कष्ट करें। धन्यवाद!`;
       } else {
         const spokenList = this.formatFamilySpokenEn(members);
-        return `Hello ${parentEn}! This is an important fee reminder from ${inst}. As per our records, the combined family fee due for your children — ${spokenList} — totals ${Math.round(amt)} rupees. Kindly clear the pending dues at your earliest convenience via online UPI or at the campus accounts desk. Thank you!`;
+        const totalSummaryEn = paid > 0
+          ? `out of a combined total of ${total} rupees, ${paid} rupees have been paid, leaving a net combined balance due of ${amt} rupees.`
+          : `the combined family total due is ${amt} rupees.`;
+        return `Hello ${parentEn}! This is an important fee reminder from ${inst}. As per our records, for your children — ${spokenList} — ${totalSummaryEn} Kindly clear the pending dues at your earliest convenience via online UPI or at the campus accounts desk. Thank you!`;
       }
     }
 
@@ -2423,7 +2630,9 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
     }
 
     const rawDueDate = s.dueDate ? new Date(s.dueDate) : null;
-    const isOverdue = rawDueDate ? rawDueDate < new Date() : false;
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const isOverdue = rawDueDate ? rawDueDate < todayStart : false;
     const isMultiMonthOverdue = !!(s.overdueMonthsCount && s.overdueMonthsCount > 1 && s.overdueFromHi && s.overdueToHi);
 
     if (isHindi) {
@@ -2436,24 +2645,32 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
         datePhrase = `${day} ${month} ${yr}`;
       }
 
+      const paidDuePhraseHi = paid > 0
+        ? `कुल शुल्क ${total} रुपए में से ${paid} रुपए जमा हो चुके हैं तथा शेष बकाया राशि ${amt} रुपए देय है`
+        : `कुल बकाया फीस राशि ${amt} रुपए देय है`;
+
       if (isMultiMonthOverdue) {
         const upcomingClause = s.upcomingHi ? ` और ${s.upcomingHi}` : '';
-        return `नमस्ते अभिभावक जी! ${inst} से सादर अनुरोध है। संस्थान रिकॉर्ड के अनुसार, आपके बच्चे ${sName} की ${s.overdueFromHi} से ${s.overdueToHi} तक की बकाया${upcomingClause} सहित कुल ${amt} रुपए की फीस देय है। यह एक अत्यावश्यक सूचना है। कृपया अविलंब बकाया फीस का भुगतान करें, ताकि बच्चे की नियमित पढ़ाई और परीक्षा में कोई रुकावट न आए। आप संस्थान काउंटर पर आकर या ऑनलाइन यू पी आई के माध्यम से तुरंत भुगतान कर सकते हैं। धन्यवाद!`;
+        return `नमस्ते अभिभावक जी! ${inst} से सादर अनुरोध है। संस्थान रिकॉर्ड के अनुसार, आपके बच्चे ${sName} की ${s.overdueFromHi} से ${s.overdueToHi} तक की बकाया${upcomingClause} सहित, ${paidDuePhraseHi}। यह एक अत्यावश्यक सूचना है। कृपया अविलंब बकाया फीस का भुगतान करें, ताकि बच्चे की नियमित पढ़ाई और परीक्षा में कोई रुकावट न आए। आप संस्थान काउंटर पर आकर या ऑनलाइन यू पी आई के माध्यम से तुरंत भुगतान कर सकते हैं। धन्यवाद!`;
       }
 
       const overduePhrase = isOverdue && datePhrase
-        ? `जिसकी अंतिम देय तिथि ${datePhrase} बीत चुकी है, और फीस अभी तक बकाया है।`
+        ? `जिसका भुगतान ${datePhrase} से लंबित है, और फीस अभी तक बकाया है।`
         : (datePhrase ? `जिसकी अंतिम तिथि ${datePhrase} है।` : '');
 
       const urgencyPhrase = isOverdue
         ? `यह एक अत्यावश्यक सूचना है। कृपया अविलंब बकाया फीस का भुगतान करें, ताकि बच्चे की नियमित पढ़ाई और परीक्षा में कोई रुकावट न आए।`
         : `कृपया नियत समय पर फीस जमा कराने का कष्ट करें।`;
 
-      return `नमस्ते अभिभावक जी! ${inst} से सादर अनुरोध है। संस्थान रिकॉर्ड के अनुसार, आपके बच्चे ${sName} की कुल बकाया फीस राशि ${amt} रुपए देय है। ${overduePhrase} ${urgencyPhrase} आप संस्थान काउंटर पर आकर या ऑनलाइन यू पी आई के माध्यम से तुरंत भुगतान कर सकते हैं। धन्यवाद!`;
+      return `नमस्ते अभिभावक जी! ${inst} से सादर अनुरोध है। संस्थान रिकॉर्ड के अनुसार, आपके बच्चे ${sName} की ${paidDuePhraseHi}। ${overduePhrase} ${urgencyPhrase} आप संस्थान काउंटर पर आकर या ऑनलाइन यू पी आई के माध्यम से तुरंत भुगतान कर सकते हैं। धन्यवाद!`;
     } else {
+      const paidDuePhraseEn = paid > 0
+        ? `out of total fees of ${total} rupees, ${paid} rupees have been paid and the remaining balance due is ${amt} rupees`
+        : `an outstanding fee amount of ${amt} rupees is due`;
+
       if (s.overdueMonthsCount && s.overdueMonthsCount > 1 && s.overdueFromEn && s.overdueToEn) {
         const upcomingClauseEn = s.upcomingEn ? ` including ${s.upcomingEn}` : '';
-        return `Hello respected parent! This is an important notification from ${inst}. As per our records, your ward ${sName} has overdue fees from ${s.overdueFromEn} to ${s.overdueToEn}${upcomingClauseEn}, totaling ${amt} rupees. This is an urgent reminder. Please clear the pending fee immediately to ensure your child's classes and examinations continue smoothly. You can make the payment conveniently via online UPI or at the campus accounts desk. Thank you!`;
+        return `Hello respected parent! This is an important notification from ${inst}. As per our records, for your ward ${sName}, for overdue fees from ${s.overdueFromEn} to ${s.overdueToEn}${upcomingClauseEn}, ${paidDuePhraseEn}. This is an urgent reminder. Please clear the pending fee immediately to ensure your child's classes and examinations continue smoothly. You can make the payment conveniently via online UPI or at the campus accounts desk. Thank you!`;
       }
 
       const dDate = rawDueDate
@@ -2461,14 +2678,14 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
         : '';
 
       const overduePhrase = isOverdue && dDate
-        ? `The due date was ${dDate}, and the payment is now overdue.`
+        ? `Payment has been overdue since ${dDate}.`
         : (dDate ? `The due date is ${dDate}.` : '');
 
       const urgencyPhrase = isOverdue
         ? `This is an urgent reminder. Please clear the pending fee immediately to ensure your child's classes and examinations continue smoothly.`
         : `Kindly ensure timely fee clearance.`;
 
-      return `Hello respected parent! This is an important notification from ${inst}. As per our records, your ward ${sName} has an outstanding fee amount of ${amt} rupees. ${overduePhrase} ${urgencyPhrase} You can make the payment conveniently via online UPI or at the campus accounts desk. Thank you!`;
+      return `Hello respected parent! This is an important notification from ${inst}. As per our records, for your ward ${sName}, ${paidDuePhraseEn}. ${overduePhrase} ${urgencyPhrase} You can make the payment conveniently via online UPI or at the campus accounts desk. Thank you!`;
     }
   }
 
@@ -2503,24 +2720,17 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
 
     // Priority 1: High-fidelity AI Neural Voice from backend (Madhur Neural = genuine Gents/Male, Swara Neural = Ladies)
     if (this.targetSingle && this.feeRecoveryService) {
-      const s = this.targetSingle;
-      const rawDueDate = s.dueDate ? new Date(s.dueDate) : null;
-      const dueDay = rawDueDate ? rawDueDate.getDate() : 10;
-      const monthName = rawDueDate
-        ? rawDueDate.toLocaleString('en-IN', { month: 'long', year: 'numeric' })
-        : new Date().toLocaleString('en-IN', { month: 'long', year: 'numeric' });
+      const { key, req } = this.buildVoicePreviewPayload(this.targetSingle);
 
-      const req: any = {
-        parentName: s.parentName || 'अभिभावक',
-        studentName: s.studentName,
-        className: s.className || 'General',
-        dueAmount: s.dueAmount != null ? s.dueAmount : 0,
-        dueDay: dueDay,
-        monthName: monthName,
-        instituteName: this.activeInstituteName,
-        voiceGender: this.selectedVoiceGender, // 'Male' -> hi-IN-MadhurNeural (100% Gents), 'Female' -> hi-IN-SwaraNeural
-        customScript: this.hasFamilySiblings(s) ? this.buildNaturalSpokenScript() : undefined
-      };
+      // Instant 0ms playback if already pre-warmed / cached!
+      const cachedBase64 = this.voiceAudioCache.get(key);
+      if (cachedBase64) {
+        this.isLoadingVoice = false;
+        this.isPlayingAudio = true;
+        this.cdr.markForCheck();
+        this.playAudioBase64(cachedBase64);
+        return;
+      }
 
       this.isLoadingVoice = true;
       this.isPlayingAudio = true;
@@ -2530,36 +2740,8 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
         next: (res) => {
           this.isLoadingVoice = false;
           if (res?.audioBase64) {
-            try {
-              const audio = new Audio('data:audio/mp3;base64,' + res.audioBase64);
-              audio.playbackRate = this.speechRate ?? 1.0;
-              this.activeAudio = audio;
-
-              audio.onplay = () => {
-                this.isPlayingAudio = true;
-                this.isLoadingVoice = false;
-                this.cdr.markForCheck();
-              };
-              audio.onended = () => {
-                this.isPlayingAudio = false;
-                this.activeAudio = null;
-                this.cdr.markForCheck();
-              };
-              audio.onerror = (e) => {
-                console.warn('Audio element error, falling back to local TTS', e);
-                this.activeAudio = null;
-                this.playLocalWebSpeech();
-              };
-
-              audio.play().catch(err => {
-                console.warn('Audio play promise rejected, falling back to local TTS', err);
-                this.activeAudio = null;
-                this.playLocalWebSpeech();
-              });
-            } catch (err) {
-              console.warn('Failed to construct Audio, falling back to local TTS', err);
-              this.playLocalWebSpeech();
-            }
+            this.voiceAudioCache.set(key, res.audioBase64);
+            this.playAudioBase64(res.audioBase64);
           } else {
             this.playLocalWebSpeech();
           }
@@ -2698,25 +2880,23 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
 
   downloadVoiceAudio(): void {
     if (this.isDownloadingAudio || !this.targetSingle) return;
+    const { key, req } = this.buildVoicePreviewPayload(this.targetSingle);
+    const cachedBase64 = this.voiceAudioCache.get(key);
+    if (cachedBase64) {
+      this.triggerAudioDownload(cachedBase64, `Voice_Reminder_${this.targetSingle.studentName.replace(/\s+/g, '_')}.mp3`);
+      this.confirmDialog.alert('Audio Downloaded', 'MP3 voice note downloaded successfully. You can attach it directly into WhatsApp chat.', 'success');
+      return;
+    }
+
     this.isDownloadingAudio = true;
     this.cdr.markForCheck();
-
-    const req = {
-      parentName: 'अभिभावक',
-      studentName: this.targetSingle.studentName,
-      className: this.targetSingle.className || 'General',
-      dueAmount: this.targetSingle.dueAmount,
-      dueDay: 10,
-      monthName: new Date().toLocaleString('en-IN', { month: 'long', year: 'numeric' }),
-      instituteName: this.activeInstituteName,
-      voiceGender: this.selectedVoiceGender
-    };
 
     if (this.feeRecoveryService) {
       this.feeRecoveryService.previewVoice(req).subscribe({
         next: (res) => {
           this.isDownloadingAudio = false;
           if (res?.audioBase64) {
+            this.voiceAudioCache.set(key, res.audioBase64);
             this.triggerAudioDownload(res.audioBase64, `Voice_Reminder_${this.targetSingle?.studentName.replace(/\s+/g, '_')}.mp3`);
             this.confirmDialog.alert('Audio Downloaded', 'MP3 voice note downloaded successfully. You can attach it directly into WhatsApp chat.', 'success');
           } else {

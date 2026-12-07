@@ -283,6 +283,10 @@ export interface SiblingPendingDue {
   discountPercent: number;
   totalOutstandingDue: number;
   dueItems: FeeDueSlipItem[];
+  parentName?: string | null;
+  parentPhone?: string | null;
+  totalFeesCharged?: number;
+  totalFeesPaid?: number;
 }
 
 export interface SiblingReceiptSummary {
@@ -451,6 +455,8 @@ export interface FeeDueSlipItem {
   breakdown?: FeeInvoiceItem[];
   advanceAdjustedAmount?: number;
   advanceAdjustedFromReceipt?: string | null;
+  concessionAmount?: number;
+  concessionReason?: string | null;
 }
 
 export interface FeeDueSlip {
@@ -803,12 +809,14 @@ export class FeesService {
 
   // ─── Dynamic Bharat UPI QR & Online Fee Collection Methods ───────────
 
-  getInvoiceUpiIntent(invoiceId: string): Observable<UpiIntentResponse> {
-    return this.http.get<UpiIntentResponse>(`${this.apiUrl}/invoices/${invoiceId}/upi-intent`);
+  getInvoiceUpiIntent(invoiceId: string, family = false): Observable<UpiIntentResponse> {
+    const query = family ? '?family=true' : '';
+    return this.http.get<UpiIntentResponse>(`${this.apiUrl}/invoices/${invoiceId}/upi-intent${query}`);
   }
 
-  getInvoicePublicDueSlip(invoiceId: string): Observable<PublicInvoiceDueSlip> {
-    return this.http.get<PublicInvoiceDueSlip>(`${this.apiUrl}/invoices/${invoiceId}/public-due-slip`);
+  getInvoicePublicDueSlip(invoiceId: string, family = false): Observable<PublicInvoiceDueSlip> {
+    const query = family ? '?family=true' : '';
+    return this.http.get<PublicInvoiceDueSlip>(`${this.apiUrl}/invoices/${invoiceId}/public-due-slip${query}`);
   }
 
   collectInvoiceUpiPayment(invoiceId: string, payload: CollectUpiPaymentPayload): Observable<FeePaymentReceipt> {
@@ -1241,6 +1249,18 @@ export interface BulkPrintDataResponse {
   registerRows: BulkRegisterRow[];
 }
 
+export interface PublicFamilyMemberDue {
+  studentId: string;
+  studentName: string;
+  className?: string;
+  rollNumber?: string;
+  totalCharged: number;
+  totalPaid: number;
+  netDue: number;
+  unpaidCount: number;
+  items: FeeInvoiceItem[];
+}
+
 export interface PublicInvoiceDueSlip {
   invoiceId: string;
   invoiceNumber: string;
@@ -1276,6 +1296,8 @@ export interface PublicInvoiceDueSlip {
   admissionNumber?: string;
   isSchoolStudent?: boolean;
   isCoachingStudent?: boolean;
+  isCombinedFamily?: boolean;
+  familyMembers?: PublicFamilyMemberDue[];
 }
 
 

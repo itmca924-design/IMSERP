@@ -1642,7 +1642,7 @@ export class ActiveStudentsSnapshotDialogComponent implements OnInit, OnDestroy 
   openStudentInFees(s: SnapshotRosterStudent): void {
     this.dialogRef.close();
     this.router.navigate(['/fees'], {
-      queryParams: { studentId: s.id, studentName: s.studentName }
+      queryParams: { studentId: s.id, studentName: s.studentName, from: 'dashboard' }
     });
   }
 

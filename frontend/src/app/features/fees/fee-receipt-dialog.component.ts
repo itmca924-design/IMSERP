@@ -419,9 +419,22 @@ export interface FeeReceiptDialogData {
                     </tr>
                   }
 
-                  @if (activeDisplayRemainingDue > 0) {
+                  @if (waiverAdjustmentAmount > 0) {
                     <tr class="summary-subtotal">
-                      <td colspan="2" class="text-right" style="color: #475569; font-weight: 600;">{{ isCombinedFamilyView ? 'Total Family Bill / Payable (' + familySiblingsList.length + ' Siblings):' : 'Total Bill / Payable:' }}</td>
+                      <td colspan="2" class="text-right" style="color: #475569; font-weight: 600;">{{ isCombinedFamilyView ? 'Total Family Bill (Before Adjustment):' : 'Total Bill (Before Adjustment):' }}</td>
+                      <td class="text-right" style="color: #0f172a; font-weight: 700;">₹{{ (activeDisplayAmountPaid + activeDisplayRemainingDue + waiverAdjustmentAmount) | number:'1.2-2' }}</td>
+                    </tr>
+                    <tr class="summary-subtotal" style="background: #f0fdf4;">
+                      <td colspan="2" class="text-right" style="color: #15803d; font-weight: 600;">
+                        Less: Fee Concession / Adjustment{{ waiverAdjustmentReason ? ' (' + waiverAdjustmentReason + ')' : '' }}:
+                      </td>
+                      <td class="text-right" style="color: #15803d; font-weight: 700;">-₹{{ waiverAdjustmentAmount | number:'1.2-2' }}</td>
+                    </tr>
+                  }
+
+                  @if (activeDisplayRemainingDue > 0 || waiverAdjustmentAmount > 0) {
+                    <tr class="summary-subtotal">
+                      <td colspan="2" class="text-right" style="color: #475569; font-weight: 600;">{{ waiverAdjustmentAmount > 0 ? (isCombinedFamilyView ? 'Net Family Payable (After Adjustment):' : 'Net Payable (After Adjustment):') : (isCombinedFamilyView ? 'Total Family Bill / Payable (' + familySiblingsList.length + ' Siblings):' : 'Total Bill / Payable:') }}</td>
                       <td class="text-right" style="color: #0f172a; font-weight: 700;">₹{{ (activeDisplayAmountPaid + activeDisplayRemainingDue) | number:'1.2-2' }}</td>
                     </tr>
                   }
@@ -1647,6 +1660,26 @@ export class FeeReceiptDialogComponent implements OnInit {
   get activeDisplayAmountPaid(): number {
     if (this.activeSingleSibling) return this.activeSingleSibling.amountPaid;
     return this.data?.receipt?.amountPaid || 0;
+  }
+
+  get waiverAdjustmentAmount(): number {
+    const remarks = this.data?.receipt?.remarks || '';
+    if (!remarks) return 0;
+    const regex = /(?:Counter\s+Adjustment\/Waiver|Settlement\s+Waiver)\s*:\s*₹\s*([0-9,]+(?:\.[0-9]+)?)/gi;
+    let total = 0;
+    let m: RegExpExecArray | null;
+    while ((m = regex.exec(remarks)) !== null) {
+      const val = parseFloat(m[1].replace(/,/g, ''));
+      if (!isNaN(val) && val > 0) total += val;
+    }
+    return Math.round(total * 100) / 100;
+  }
+
+  get waiverAdjustmentReason(): string {
+    const remarks = this.data?.receipt?.remarks || '';
+    if (!remarks) return '';
+    const match = /(?:Counter\s+Adjustment\/Waiver|Settlement\s+Waiver)\s*:\s*₹\s*[0-9,]+(?:\.[0-9]+)?\s*\(([^)]+)\)/i.exec(remarks);
+    return match ? match[1].trim() : '';
   }
 
   get activeDisplayRemainingDue(): number {

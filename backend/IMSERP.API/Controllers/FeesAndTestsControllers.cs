@@ -1472,6 +1472,18 @@ public class FeesController : ControllerBase
             .Where(l => l.TenantId == _currentUser.TenantId && (sibIds.Contains(l.StudentId) || sibIds.Contains(l.SiblingStudentId)))
             .ToListAsync();
 
+        // Fetch full session ledger totals (TotalCharged & TotalPaid across all non-cancelled invoices) for all siblings
+        var ledgerTotalsByStudent = await _dbContext.FeeInvoices.AsNoTracking()
+            .Where(i => sibIds.Contains(i.StudentId) && i.Status != InvoiceStatus.Cancelled)
+            .GroupBy(i => i.StudentId)
+            .Select(g => new
+            {
+                StudentId = g.Key,
+                TotalCharged = g.Sum(x => x.TotalAmount),
+                TotalPaid = g.Sum(x => x.PaidAmount)
+            })
+            .ToDictionaryAsync(x => x.StudentId);
+
         // Fetch unpaid/partial invoices for all siblings in a single query
         var unpaidInvoices = await _dbContext.FeeInvoices.AsNoTracking()
             .Include(i => i.Items)
@@ -1505,11 +1517,17 @@ public class FeesController : ControllerBase
                 i.TotalAmount - i.PaidAmount,
                 i.Items.Select(it => new FeeInvoiceItemDto(it.Id, it.InvoiceId, it.FeeHeadId, it.HeadName, it.Amount, it.PaidAmount, it.Description, it.TargetMonthKey)).ToList(),
                 i.AdvanceAdjustedAmount,
-                i.AdvanceAdjustedFromReceipt
+                i.AdvanceAdjustedFromReceipt,
+                i.ConcessionAmount,
+                i.ConcessionReason
             )).ToList();
 
             var totalDue = dueItems.Sum(d => d.DueAmount);
             if (totalDue <= 0) continue;
+
+            ledgerTotalsByStudent.TryGetValue(sib.Id, out var sibLedger);
+            var totalCharged = sibLedger?.TotalCharged ?? dueItems.Sum(d => d.TotalAmount);
+            var totalPaid = sibLedger?.TotalPaid ?? dueItems.Sum(d => d.PaidAmount);
 
             result.Add(new SiblingPendingDueDto(
                 sib.Id,
@@ -1522,7 +1540,11 @@ public class FeesController : ControllerBase
                 anyLink?.Relationship ?? (sib.Gender?.StartsWith("F", StringComparison.OrdinalIgnoreCase) == true ? "Sister" : "Brother"),
                 ownDiscountLink?.DiscountPercent ?? 0m,
                 totalDue,
-                dueItems
+                dueItems,
+                sib.ParentName,
+                sib.ParentWhatsAppPhone,
+                totalCharged,
+                totalPaid
             ));
         }
 
@@ -2375,7 +2397,7 @@ public class FeesController : ControllerBase
                 DateTime.UtcNow,
                 dto.Mode,
                 dto.TransactionRef,
-                dto.Remarks,
+                lastPayment?.Remarks ?? dto.Remarks,
                 tuitionAllocatedTotal,
                 finePaidNow,
                 libraryFineParticulars,
@@ -2789,7 +2811,9 @@ public class FeesController : ControllerBase
             firstPayment != null ? DateTime.SpecifyKind(firstPayment.PaymentDate, DateTimeKind.Utc) : (circulations.FirstOrDefault()?.FinePaidAt ?? DateTime.UtcNow),
             firstPayment?.Mode ?? PaymentMode.Cash,
             firstPayment?.TransactionRef,
-            firstPayment?.Remarks,
+            payments.Any(p => !string.IsNullOrWhiteSpace(p.Remarks))
+                ? string.Join(" | ", payments.Where(p => !string.IsNullOrWhiteSpace(p.Remarks)).Select(p => p.Remarks!.Trim()).Distinct())
+                : firstPayment?.Remarks,
             totalTuitionPaid,
             totalFinePaid,
             totalFinePaid > 0 ? string.Join(", ", circulations.Select(c => $"{c.BookCopy?.Book?.Title} ({c.BookCopy?.AccessionNumber})")) : null,
@@ -2899,7 +2923,9 @@ public class FeesController : ControllerBase
             i.TotalAmount - i.PaidAmount,
             i.Items.Select(it => new FeeInvoiceItemDto(it.Id, it.InvoiceId, it.FeeHeadId, it.HeadName, it.Amount, it.PaidAmount, it.Description, it.TargetMonthKey)).ToList(),
             i.AdvanceAdjustedAmount,
-            i.AdvanceAdjustedFromReceipt
+            i.AdvanceAdjustedFromReceipt,
+            i.ConcessionAmount,
+            i.ConcessionReason
         )).ToList();
 
         var totalDue = items.Sum(i => i.DueAmount);
@@ -6682,9 +6708,41 @@ public class FeesController : ControllerBase
         return null;
     }
 
+    private static string NormalizeLast10PhoneDigits(string? phone)
+    {
+        if (string.IsNullOrWhiteSpace(phone)) return string.Empty;
+        var digits = new string(phone.Where(char.IsDigit).ToArray());
+        return digits.Length >= 10 ? digits[^10..] : digits;
+    }
+
+    private async Task<List<Student>> ResolvePublicFamilyStudentsAsync(Student primaryStudent, Guid tenantId)
+    {
+        var list = new List<Student> { primaryStudent };
+        var normPhone = NormalizeLast10PhoneDigits(primaryStudent.ParentWhatsAppPhone);
+        if (normPhone.Length != 10) return list;
+
+        var candidates = await _dbContext.Students
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Include(s => s.Class)
+            .Include(s => s.Section)
+            .Include(s => s.Batch)
+            .Where(s => s.TenantId == tenantId && s.Id != primaryStudent.Id && s.IsActive)
+            .ToListAsync();
+
+        foreach (var cand in candidates)
+        {
+            if (NormalizeLast10PhoneDigits(cand.ParentWhatsAppPhone) == normPhone)
+            {
+                list.Add(cand);
+            }
+        }
+        return list;
+    }
+
     [AllowAnonymous]
     [HttpGet("invoices/{invoiceId}/upi-intent")]
-    public async Task<ActionResult<UpiIntentResponseDto>> GetInvoiceUpiIntent(Guid invoiceId)
+    public async Task<ActionResult<UpiIntentResponseDto>> GetInvoiceUpiIntent(Guid invoiceId, [FromQuery] bool family = false)
     {
         var invoice = await ResolveAnchorInvoiceAsync(invoiceId);
 
@@ -6706,28 +6764,49 @@ public class FeesController : ControllerBase
 
         string? merchantCode = tenant?.UpiMerchantCode ?? "8211";
 
-        // --- Consolidated: sum ALL unpaid invoices for this student (same tenant) ---
+        // --- Consolidated: sum ALL unpaid invoices for this student (or all siblings when family=true) ---
         var studentId = invoice.StudentId;
         var tenantId = invoice.TenantId;
+        var targetStudentIds = new List<Guid> { studentId };
+        var familyStudents = new List<Student>();
+        if (family && invoice.Student != null)
+        {
+            familyStudents = await ResolvePublicFamilyStudentsAsync(invoice.Student, tenantId);
+            targetStudentIds = familyStudents.Select(s => s.Id).Distinct().ToList();
+        }
+
         var allUnpaid = await _dbContext.FeeInvoices
             .IgnoreQueryFilters()
             .AsNoTracking()
-            .Where(i => i.StudentId == studentId
+            .Where(i => targetStudentIds.Contains(i.StudentId)
                      && i.TenantId == tenantId
                      && i.Status != InvoiceStatus.Cancelled
                      && i.TotalAmount > i.PaidAmount)
+            .OrderBy(i => i.DueDate)
             .ToListAsync();
+
+        var activeDueStudentIds = allUnpaid.Select(i => i.StudentId).Distinct().ToHashSet();
+        var activeFamilyStudents = familyStudents.Where(s => activeDueStudentIds.Contains(s.Id)).ToList();
+        bool isCombinedFamily = family && activeFamilyStudents.Count > 1;
 
         decimal consolidatedTotal   = allUnpaid.Sum(i => i.TotalAmount);
         decimal consolidatedPaid    = allUnpaid.Sum(i => i.PaidAmount);
         decimal dueAmount           = consolidatedTotal - consolidatedPaid;
         if (dueAmount < 0) dueAmount = 0;
 
-        string studentName = invoice.Student?.StudentName ?? "Student";
+        string studentName = isCombinedFamily
+            ? string.Join(" + ", activeFamilyStudents.Select(s => s.StudentName))
+            : (invoice.Student?.StudentName ?? "Student");
+        string? classNameDisplay = isCombinedFamily
+            ? $"{activeFamilyStudents.Count} Siblings Combined"
+            : (invoice.Student?.Class?.Name ?? invoice.ClassName);
+
         string formattedAmount = dueAmount.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
         string encodedPayee = Uri.EscapeDataString(payeeName);
-        string invoiceRef = allUnpaid.Count == 1 ? invoice.InvoiceNumber : $"CONSOLIDATED-{studentId.ToString()[..8].ToUpper()}";
-        string transactionNote = Uri.EscapeDataString($"Fees Due {studentName}");
+        string invoiceRef = isCombinedFamily
+            ? $"FAMILY-{studentId.ToString()[..8].ToUpper()}"
+            : (allUnpaid.Count == 1 ? invoice.InvoiceNumber : $"CONSOLIDATED-{studentId.ToString()[..8].ToUpper()}");
+        string transactionNote = Uri.EscapeDataString(isCombinedFamily ? $"Family Fees {studentName}" : $"Fees Due {studentName}");
 
         // NPCI Standard Bharat UPI Intent URI
         string upiIntentUri = $"upi://pay?pa={payeeUpiId}&pn={encodedPayee}&am={formattedAmount}&cu=INR&tn={transactionNote}&tr={invoiceRef}&mc={merchantCode}";
@@ -6744,9 +6823,9 @@ public class FeesController : ControllerBase
             invoice.StudentId,
             studentName,
             invoice.Student?.SchoolRollNumber ?? invoice.Student?.RollNumber,
-            invoice.Student?.Class?.Name ?? invoice.ClassName,
-            invoice.Student?.Section?.Name ?? invoice.SectionName,
-            invoice.Student?.Batch?.Name,
+            classNameDisplay,
+            isCombinedFamily ? null : (invoice.Student?.Section?.Name ?? invoice.SectionName),
+            isCombinedFamily ? null : invoice.Student?.Batch?.Name,
             consolidatedTotal,
             consolidatedPaid,
             dueAmount,
@@ -6768,7 +6847,7 @@ public class FeesController : ControllerBase
 
     [AllowAnonymous]
     [HttpGet("invoices/{invoiceId}/public-due-slip")]
-    public async Task<ActionResult<PublicInvoiceDueSlipDto>> GetInvoicePublicDueSlip(Guid invoiceId)
+    public async Task<ActionResult<PublicInvoiceDueSlipDto>> GetInvoicePublicDueSlip(Guid invoiceId, [FromQuery] bool family = false)
     {
         // Load the anchor invoice (used to identify student + tenant)
         var invoice = await ResolveAnchorInvoiceAsync(invoiceId);
@@ -6781,30 +6860,92 @@ public class FeesController : ControllerBase
         var tenant = await _dbContext.Tenants.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(t => t.Id == invoice.TenantId);
         var branch = invoice.Branch ?? invoice.Student?.Branch;
 
-        // --- Consolidated: ALL unpaid invoices for this student (same tenant) ---
+        // --- Consolidated: ALL unpaid invoices for this student (or all active siblings when family=true) ---
         var studentId = invoice.StudentId;
         var tenantId  = invoice.TenantId;
 
-        var allUnpaid = await _dbContext.FeeInvoices
+        var familyStudents = new List<Student>();
+        var targetStudentIds = new List<Guid> { studentId };
+        if (family && invoice.Student != null)
+        {
+            familyStudents = await ResolvePublicFamilyStudentsAsync(invoice.Student, tenantId);
+            targetStudentIds = familyStudents.Select(s => s.Id).Distinct().ToList();
+        }
+
+        // Load ALL non-cancelled invoices for target students (needed both for unpaid items & full session Total Billed / Total Paid)
+        var allNonCancelled = await _dbContext.FeeInvoices
             .IgnoreQueryFilters()
             .AsNoTracking()
             .Include(i => i.Items)
-            .Where(i => i.StudentId == studentId
+            .Where(i => targetStudentIds.Contains(i.StudentId)
                      && i.TenantId == tenantId
-                     && i.Status != InvoiceStatus.Cancelled
-                     && i.TotalAmount > i.PaidAmount)
+                     && i.Status != InvoiceStatus.Cancelled)
             .OrderBy(i => i.DueDate)
             .ToListAsync();
+
+        var allUnpaid = allNonCancelled
+            .Where(i => i.TotalAmount > i.PaidAmount)
+            .ToList();
 
         // If no unpaid invoices found fall back to the anchor invoice alone
         if (allUnpaid.Count == 0) allUnpaid = new List<FeeInvoice> { invoice };
 
-        decimal consolidatedTotal = allUnpaid.Sum(i => i.TotalAmount);
-        decimal consolidatedPaid  = allUnpaid.Sum(i => i.PaidAmount);
-        decimal dueAmount         = consolidatedTotal - consolidatedPaid;
-        if (dueAmount < 0) dueAmount = 0;
+        var familyMemberDtos = new List<PublicFamilyMemberDueDto>();
+        if (family && familyStudents.Count > 1)
+        {
+            foreach (var stu in familyStudents)
+            {
+                var stuAll = allNonCancelled.Where(i => i.StudentId == stu.Id).ToList();
+                var stuUnpaid = allUnpaid.Where(i => i.StudentId == stu.Id).ToList();
+                var stuDue = Math.Max(0m, stuUnpaid.Sum(i => i.TotalAmount - i.PaidAmount));
+                if (stuDue <= 0) continue;
 
-        // Flatten all fee items from all unpaid invoices
+                var stuCharged = stuAll.Sum(i => i.TotalAmount);
+                var stuPaid = stuAll.Sum(i => i.PaidAmount);
+                var stuClass = stu.Class != null
+                    ? (stu.Section != null ? $"{stu.Class.Name}-{stu.Section.Name}" : stu.Class.Name)
+                    : (stu.Batch?.Name ?? "General");
+                var stuRoll = stu.SchoolRollNumber ?? stu.RollNumber ?? "N/A";
+                var stuItems = stuUnpaid
+                    .SelectMany(inv => inv.Items.Select(it => new FeeInvoiceItemDto(
+                        it.Id,
+                        it.InvoiceId,
+                        it.FeeHeadId,
+                        $"[{inv.Title}] {it.HeadName}",
+                        it.Amount,
+                        it.PaidAmount,
+                        it.Description,
+                        inv.DueDate.ToString("dd-MMM-yyyy")
+                    )))
+                    .ToList();
+
+                familyMemberDtos.Add(new PublicFamilyMemberDueDto(
+                    stu.Id,
+                    stu.StudentName,
+                    stuClass,
+                    stuRoll,
+                    stuCharged,
+                    stuPaid,
+                    stuDue,
+                    stuUnpaid.Count,
+                    stuItems
+                ));
+            }
+        }
+
+        bool isCombinedFamily = familyMemberDtos.Count > 1;
+
+        decimal consolidatedTotal = isCombinedFamily
+            ? familyMemberDtos.Sum(m => m.TotalCharged)
+            : allUnpaid.Sum(i => i.TotalAmount);
+        decimal consolidatedPaid  = isCombinedFamily
+            ? familyMemberDtos.Sum(m => m.TotalPaid)
+            : allUnpaid.Sum(i => i.PaidAmount);
+        decimal dueAmount         = isCombinedFamily
+            ? familyMemberDtos.Sum(m => m.NetDue)
+            : Math.Max(0m, allUnpaid.Sum(i => i.TotalAmount - i.PaidAmount));
+
+        // Flatten all fee items from all unpaid invoices (preserving each invoice's exact DueDate in TargetMonthKey)
         var items = allUnpaid
             .SelectMany(inv => inv.Items.Select(it => new FeeInvoiceItemDto(
                 it.Id,
@@ -6815,7 +6956,7 @@ public class FeesController : ControllerBase
                 it.Amount,
                 it.PaidAmount,
                 it.Description,
-                it.TargetMonthKey
+                inv.DueDate.ToString("dd-MMM-yyyy")
             )))
             .ToList();
 
@@ -6829,13 +6970,17 @@ public class FeesController : ControllerBase
 
         string? merchantCode = tenant?.UpiMerchantCode ?? "8211";
 
-        string studentName = invoice.Student?.StudentName ?? "Student";
+        string studentName = isCombinedFamily
+            ? string.Join(" + ", familyMemberDtos.Select(m => m.StudentName))
+            : (invoice.Student?.StudentName ?? "Student");
         string formattedAmount = dueAmount.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
         string encodedPayee = Uri.EscapeDataString(payeeName);
-        string invoiceRef = allUnpaid.Count == 1
-            ? allUnpaid[0].InvoiceNumber
-            : $"CONS-{studentId.ToString()[..8].ToUpper()}";
-        string transactionNote = Uri.EscapeDataString($"Fees Due {studentName}");
+        string invoiceRef = isCombinedFamily
+            ? $"FAM-{studentId.ToString()[..8].ToUpper()}"
+            : (allUnpaid.Count == 1
+                ? allUnpaid[0].InvoiceNumber
+                : $"CONS-{studentId.ToString()[..8].ToUpper()}");
+        string transactionNote = Uri.EscapeDataString(isCombinedFamily ? $"Family Fees {studentName}" : $"Fees Due {studentName}");
 
         string upiIntentUri = $"upi://pay?pa={payeeUpiId}&pn={encodedPayee}&am={formattedAmount}&cu=INR&tn={transactionNote}&tr={invoiceRef}&mc={merchantCode}";
 
@@ -6850,9 +6995,11 @@ public class FeesController : ControllerBase
             : string.Join(", ", allUnpaid.Select(i => i.InvoiceNumber));
 
         // Title: use consolidated label if multiple invoices
-        string title = allUnpaid.Count == 1
-            ? oldest.Title
-            : $"Consolidated Fee Due ({allUnpaid.Count} Unpaid Invoices)";
+        string title = isCombinedFamily
+            ? $"Combined Family Fee Demand ({familyMemberDtos.Count} Siblings • {allUnpaid.Count} Unpaid Invoices)"
+            : (allUnpaid.Count == 1
+                ? oldest.Title
+                : $"Consolidated Fee Due ({allUnpaid.Count} Unpaid Invoices)");
 
         string cashierName = !string.IsNullOrWhiteSpace(tenant?.Name) ? tenant.Name : "Accounts Department";
 
@@ -6872,9 +7019,9 @@ public class FeesController : ControllerBase
             invoice.StudentId,
             studentName,
             invoice.Student?.SchoolRollNumber ?? invoice.Student?.RollNumber,
-            invoice.Student?.Class?.Name ?? invoice.ClassName,
-            invoice.Student?.Section?.Name ?? invoice.SectionName,
-            invoice.Student?.Batch?.Name,
+            isCombinedFamily ? $"{familyMemberDtos.Count} Siblings Combined" : (invoice.Student?.Class?.Name ?? invoice.ClassName),
+            isCombinedFamily ? null : (invoice.Student?.Section?.Name ?? invoice.SectionName),
+            isCombinedFamily ? null : invoice.Student?.Batch?.Name,
             invoice.Student?.ParentName,
             invoice.Student?.ParentWhatsAppPhone,
             branch?.Name,
@@ -6898,7 +7045,9 @@ public class FeesController : ControllerBase
             invoice.Student != null && invoice.Student.IsCoachingStudent && !invoice.Student.IsSchoolStudent && invoice.Student.CoachingJoiningDate.HasValue
                 ? invoice.Student.CoachingJoiningDate.Value
                 : invoice.Student?.JoiningDate,
-            invoice.Student?.AdmissionNumber
+            invoice.Student?.AdmissionNumber,
+            isCombinedFamily,
+            isCombinedFamily ? familyMemberDtos : null
         );
 
         return Ok(dto);

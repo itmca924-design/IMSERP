@@ -41,14 +41,26 @@ public class FeeRecoveryAgentController : ControllerBase
             .AsNoTracking()
             .FirstOrDefaultAsync(s => s.TenantId == _currentUser.TenantId);
 
+        var tenantCreds = await _dbContext.Tenants
+            .AsNoTracking()
+            .Where(t => t.Id == _currentUser.TenantId)
+            .Select(t => new { t.WhatsAppPhoneId, t.WhatsAppAccessToken })
+            .FirstOrDefaultAsync();
+        var effectivePhoneId = !string.IsNullOrWhiteSpace(tenantCreds?.WhatsAppPhoneId)
+            ? tenantCreds.WhatsAppPhoneId.Trim()
+            : settings?.WhatsAppPhoneNumberId?.Trim();
+        var effectiveToken = !string.IsNullOrWhiteSpace(tenantCreds?.WhatsAppAccessToken)
+            ? tenantCreds.WhatsAppAccessToken.Trim()
+            : settings?.WhatsAppCloudApiToken?.Trim();
+
         return Ok(new FeeDueAutomationStatusDto(
             FeeDueRemindersEnabled: settings?.FeeDueRemindersEnabled ?? true,
             FeeDueVoiceNoteEnabled: settings?.FeeDueVoiceNoteEnabled ?? true,
             FeeDueVoiceGender: settings?.FeeDueVoiceGender ?? "Female",
             FeeDueReminderDayOfMonth: settings?.FeeDueReminderDayOfMonth ?? 10,
             FeeDueDaysPrior: settings?.FeeDueDaysPrior ?? 7,
-            HasMetaCloudApiConfigured: !string.IsNullOrWhiteSpace(settings?.WhatsAppCloudApiToken) && !string.IsNullOrWhiteSpace(settings?.WhatsAppPhoneNumberId),
-            WhatsAppPhoneNumberId: settings?.WhatsAppPhoneNumberId,
+            HasMetaCloudApiConfigured: !string.IsNullOrWhiteSpace(effectiveToken) && !string.IsNullOrWhiteSpace(effectivePhoneId),
+            WhatsAppPhoneNumberId: effectivePhoneId,
             LastFeeReminderDate: settings?.LastFeeReminderDate
         ));
     }
@@ -74,10 +86,21 @@ public class FeeRecoveryAgentController : ControllerBase
         settings.FeeDueVoiceGender = dto.FeeDueVoiceGender ?? "Female";
         settings.FeeDueReminderDayOfMonth = dto.FeeDueReminderDayOfMonth > 0 ? dto.FeeDueReminderDayOfMonth : 10;
         if (dto.FeeDueDaysPrior.HasValue) settings.FeeDueDaysPrior = dto.FeeDueDaysPrior.Value;
-        if (dto.WhatsAppCloudApiToken != null) settings.WhatsAppCloudApiToken = dto.WhatsAppCloudApiToken;
-        if (dto.WhatsAppPhoneNumberId != null) settings.WhatsAppPhoneNumberId = dto.WhatsAppPhoneNumberId;
-        if (dto.WhatsAppBusinessAccountId != null) settings.WhatsAppBusinessAccountId = dto.WhatsAppBusinessAccountId;
+        if (dto.WhatsAppCloudApiToken != null) settings.WhatsAppCloudApiToken = dto.WhatsAppCloudApiToken.Trim();
+        if (dto.WhatsAppPhoneNumberId != null) settings.WhatsAppPhoneNumberId = dto.WhatsAppPhoneNumberId.Trim();
+        if (dto.WhatsAppBusinessAccountId != null) settings.WhatsAppBusinessAccountId = dto.WhatsAppBusinessAccountId.Trim();
         settings.UpdatedAt = DateTime.UtcNow;
+
+        // Sync back to Tenant profile so Company / Tenant page and AutomationSettings always stay identical
+        if (!string.IsNullOrWhiteSpace(dto.WhatsAppPhoneNumberId) || !string.IsNullOrWhiteSpace(dto.WhatsAppCloudApiToken))
+        {
+            var tenantEntity = await _dbContext.Tenants.FirstOrDefaultAsync(t => t.Id == _currentUser.TenantId);
+            if (tenantEntity != null)
+            {
+                if (!string.IsNullOrWhiteSpace(dto.WhatsAppPhoneNumberId)) tenantEntity.WhatsAppPhoneId = dto.WhatsAppPhoneNumberId.Trim();
+                if (!string.IsNullOrWhiteSpace(dto.WhatsAppCloudApiToken)) tenantEntity.WhatsAppAccessToken = dto.WhatsAppCloudApiToken.Trim();
+            }
+        }
 
         await _dbContext.SaveChangesAsync();
 
@@ -186,145 +209,273 @@ public class FeeRecoveryAgentController : ControllerBase
         ));
     }
 
+    private record FeeVoiceSiblingInfo(
+        string StudentName,
+        string ClassName,
+        decimal TotalBilled,
+        decimal TotalPaid,
+        decimal DueAmount
+    );
+
     private record FeeVoiceTargetDetails(
         Guid TenantId,
+        Guid StudentId,
         string InstName,
         string StudentName,
         string ParentName,
         string ClassName,
+        decimal TotalBilled,
+        decimal TotalPaid,
         decimal DueAmount,
         DateTime DueDate,
-        string? ContactPhone
+        string? ContactPhone,
+        List<FeeVoiceSiblingInfo>? FamilySiblings = null,
+        string? CustomHindiScript = null
     );
 
-    private async Task<decimal> GetStudentConsolidatedDueAsync(Guid studentId, decimal fallbackDue)
+    private async Task<(decimal TotalBilled, decimal TotalPaid, decimal DueAmount, DateTime? OldestDueDate)> GetStudentFeeSummaryAsync(Guid studentId, decimal fallbackDue)
     {
-        if (studentId == Guid.Empty) return fallbackDue;
+        if (studentId == Guid.Empty) return (fallbackDue, 0m, fallbackDue, null);
 
-        var totalDue = await _dbContext.FeeInvoices
+        var invoices = await _dbContext.FeeInvoices
             .IgnoreQueryFilters()
             .AsNoTracking()
-            .Where(i => i.StudentId == studentId &&
-                        i.Status != Domain.Enums.InvoiceStatus.Paid &&
-                        i.Status != Domain.Enums.InvoiceStatus.Cancelled &&
-                        (i.TotalAmount - i.PaidAmount) > 0)
-            .SumAsync(i => (decimal?)(i.TotalAmount - i.PaidAmount)) ?? 0m;
+            .Where(i => i.StudentId == studentId && i.Status != Domain.Enums.InvoiceStatus.Cancelled)
+            .Select(i => new { i.TotalAmount, i.PaidAmount, i.DueDate, i.Status })
+            .ToListAsync();
 
-        return totalDue > 0 ? totalDue : fallbackDue;
+        if (invoices.Count == 0) return (fallbackDue, 0m, fallbackDue, null);
+
+        var totalBilled = invoices.Sum(i => i.TotalAmount);
+        var totalPaid = invoices.Sum(i => i.PaidAmount);
+        var unpaid = invoices
+            .Where(i => i.Status != Domain.Enums.InvoiceStatus.Paid && (i.TotalAmount - i.PaidAmount) > 0)
+            .OrderBy(i => i.DueDate)
+            .ToList();
+        var totalDue = unpaid.Sum(i => i.TotalAmount - i.PaidAmount);
+        var oldestDueDate = unpaid.FirstOrDefault()?.DueDate;
+
+        return (totalBilled, totalPaid, totalDue > 0 ? totalDue : fallbackDue, oldestDueDate);
     }
 
-    private async Task<FeeVoiceTargetDetails?> ResolveVoiceTargetAsync(Guid targetId)
+    private static string NormalizeLast10Digits(string? phone)
     {
+        if (string.IsNullOrWhiteSpace(phone)) return string.Empty;
+        var digits = new string(phone.Where(char.IsDigit).ToArray());
+        return digits.Length >= 10 ? digits[^10..] : digits;
+    }
+
+    private static string CleanClassLabelForVoice(string? cls)
+    {
+        if (string.IsNullOrWhiteSpace(cls)) return string.Empty;
+        var trimmed = cls.Trim();
+        if (trimmed.StartsWith("Class ", StringComparison.OrdinalIgnoreCase))
+            trimmed = trimmed.Substring(6).Trim();
+        return trimmed;
+    }
+
+    private async Task<FeeVoiceTargetDetails?> ResolveVoiceTargetAsync(Guid targetId, bool includeFamily = false)
+    {
+        Guid studentId = Guid.Empty;
+        Guid tenantId = Guid.Empty;
+        decimal fallbackDue = 0m;
+        DateTime fallbackDueDate = DateTime.UtcNow.Date.AddDays(7);
+        string? classOverride = null;
+
         // 1. Check FeeRecoveryPlans by Id, InvoiceId, or StudentId
         var plan = await _dbContext.FeeRecoveryPlans
             .IgnoreQueryFilters()
-            .Include(p => p.Student).ThenInclude(s => s!.Class)
+            .AsNoTracking()
             .Include(p => p.Invoice)
             .FirstOrDefaultAsync(p => p.Id == targetId || p.InvoiceId == targetId || p.StudentId == targetId);
 
         if (plan != null)
         {
-            if (plan.Student == null)
-            {
-                plan.Student = await _dbContext.Students.IgnoreQueryFilters().Include(s => s.Class).FirstOrDefaultAsync(s => s.Id == plan.StudentId);
-            }
-            if (plan.Invoice == null && plan.InvoiceId.HasValue)
-            {
-                plan.Invoice = await _dbContext.FeeInvoices.IgnoreQueryFilters().FirstOrDefaultAsync(i => i.Id == plan.InvoiceId.Value);
-            }
-
-            var tenantObj = await _dbContext.Tenants.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(t => t.Id == plan.TenantId);
-            var consolidatedDue = await GetStudentConsolidatedDueAsync(plan.StudentId, plan.TotalOverdueAmount);
-
-            return new FeeVoiceTargetDetails(
-                TenantId: plan.TenantId,
-                InstName: !string.IsNullOrWhiteSpace(tenantObj?.Name) ? tenantObj.Name : "विद्यालय प्रशासन",
-                StudentName: plan.Student?.StudentName ?? "प्रिय छात्र",
-                ParentName: !string.IsNullOrWhiteSpace(plan.Student?.ParentName) ? plan.Student.ParentName : "अभिभावक",
-                ClassName: !string.IsNullOrWhiteSpace(plan.Invoice?.ClassName) ? plan.Invoice.ClassName : (plan.Student?.Class?.Name ?? "Class"),
-                DueAmount: consolidatedDue,
-                DueDate: plan.Invoice?.DueDate ?? DateTime.UtcNow.Date.AddDays(7),
-                ContactPhone: tenantObj?.ContactPhone
-            );
+            studentId = plan.StudentId;
+            tenantId = plan.TenantId;
+            fallbackDue = plan.TotalOverdueAmount;
+            fallbackDueDate = plan.Invoice?.DueDate ?? fallbackDueDate;
+            classOverride = plan.Invoice?.ClassName;
         }
-
-        // 2. Fallback to FeeInvoices directly by Id
-        var invoice = await _dbContext.FeeInvoices
-            .IgnoreQueryFilters()
-            .Include(i => i.Student).ThenInclude(s => s!.Class)
-            .FirstOrDefaultAsync(i => i.Id == targetId);
-
-        if (invoice != null)
+        else
         {
-            var tenantObj = await _dbContext.Tenants.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(t => t.Id == invoice.TenantId);
-            var consolidatedDue = await GetStudentConsolidatedDueAsync(invoice.StudentId, invoice.DueAmount);
+            // 2. Check FeeInvoices directly by Id
+            var invoice = await _dbContext.FeeInvoices
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .FirstOrDefaultAsync(i => i.Id == targetId);
 
-            return new FeeVoiceTargetDetails(
-                TenantId: invoice.TenantId,
-                InstName: !string.IsNullOrWhiteSpace(tenantObj?.Name) ? tenantObj.Name : "विद्यालय प्रशासन",
-                StudentName: invoice.Student?.StudentName ?? "प्रिय छात्र",
-                ParentName: !string.IsNullOrWhiteSpace(invoice.Student?.ParentName) ? invoice.Student.ParentName : "अभिभावक",
-                ClassName: !string.IsNullOrWhiteSpace(invoice.ClassName) ? invoice.ClassName : (invoice.Student?.Class?.Name ?? "Class"),
-                DueAmount: consolidatedDue,
-                DueDate: invoice.DueDate,
-                ContactPhone: tenantObj?.ContactPhone
-            );
+            if (invoice != null)
+            {
+                studentId = invoice.StudentId;
+                tenantId = invoice.TenantId;
+                fallbackDue = invoice.DueAmount;
+                fallbackDueDate = invoice.DueDate;
+                classOverride = invoice.ClassName;
+            }
+            else
+            {
+                // 3. Fallback to Students directly by Id
+                studentId = targetId;
+            }
         }
 
-        // 3. Fallback to Students directly by Id
         var student = await _dbContext.Students
             .IgnoreQueryFilters()
+            .AsNoTracking()
             .Include(s => s.Class)
-            .FirstOrDefaultAsync(s => s.Id == targetId);
+            .Include(s => s.Section)
+            .FirstOrDefaultAsync(s => s.Id == studentId);
 
-        if (student != null)
+        if (student == null) return null;
+        if (tenantId == Guid.Empty) tenantId = student.TenantId;
+
+        var tenantObj = await _dbContext.Tenants
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Id == tenantId);
+        var instName = !string.IsNullOrWhiteSpace(tenantObj?.Name) ? tenantObj.Name : "विद्यालय प्रशासन";
+        var parentName = !string.IsNullOrWhiteSpace(student.ParentName) ? student.ParentName : "अभिभावक";
+        var primaryClsRaw = !string.IsNullOrWhiteSpace(classOverride)
+            ? classOverride
+            : (student.Class != null
+                ? (student.Section != null ? $"{student.Class.Name}-{student.Section.Name}" : student.Class.Name)
+                : "General");
+        var primaryCls = CleanClassLabelForVoice(primaryClsRaw);
+
+        var primarySummary = await GetStudentFeeSummaryAsync(student.Id, fallbackDue);
+        var primaryDueDate = primarySummary.OldestDueDate ?? fallbackDueDate;
+
+        if (includeFamily)
         {
-            var tenantObj = await _dbContext.Tenants.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(t => t.Id == student.TenantId);
+            var normPhone = NormalizeLast10Digits(student.ParentWhatsAppPhone);
+            if (normPhone.Length == 10)
+            {
+                var candidateSiblings = await _dbContext.Students
+                    .IgnoreQueryFilters()
+                    .AsNoTracking()
+                    .Include(s => s.Class)
+                    .Include(s => s.Section)
+                    .Where(s => s.TenantId == tenantId && s.Id != student.Id && s.IsActive)
+                    .ToListAsync();
 
-            var latestDueInvoice = await _dbContext.FeeInvoices
-                .IgnoreQueryFilters()
-                .Where(i => i.StudentId == student.Id && i.DueAmount > 0)
-                .OrderByDescending(i => i.DueDate)
-                .FirstOrDefaultAsync();
+                var matchedSiblings = candidateSiblings
+                    .Where(s => NormalizeLast10Digits(s.ParentWhatsAppPhone) == normPhone)
+                    .ToList();
 
-            var consolidatedDue = await GetStudentConsolidatedDueAsync(student.Id, latestDueInvoice?.DueAmount ?? 0m);
+                var familyList = new List<FeeVoiceSiblingInfo>
+                {
+                    new(student.StudentName ?? "छात्र", primaryCls, primarySummary.TotalBilled, primarySummary.TotalPaid, primarySummary.DueAmount)
+                };
 
-            return new FeeVoiceTargetDetails(
-                TenantId: student.TenantId,
-                InstName: !string.IsNullOrWhiteSpace(tenantObj?.Name) ? tenantObj.Name : "विद्यालय प्रशासन",
-                StudentName: student.StudentName ?? "प्रिय छात्र",
-                ParentName: !string.IsNullOrWhiteSpace(student.ParentName) ? student.ParentName : "अभिभावक",
-                ClassName: !string.IsNullOrWhiteSpace(latestDueInvoice?.ClassName) ? latestDueInvoice.ClassName : (student.Class?.Name ?? "Class"),
-                DueAmount: consolidatedDue,
-                DueDate: latestDueInvoice?.DueDate ?? DateTime.UtcNow.Date.AddDays(7),
-                ContactPhone: tenantObj?.ContactPhone
-            );
+                DateTime earliestFamilyDue = primaryDueDate;
+                foreach (var sib in matchedSiblings)
+                {
+                    var sibSummary = await GetStudentFeeSummaryAsync(sib.Id, 0m);
+                    if (sibSummary.DueAmount <= 0) continue;
+                    var sibCls = CleanClassLabelForVoice(sib.Class != null
+                        ? (sib.Section != null ? $"{sib.Class.Name}-{sib.Section.Name}" : sib.Class.Name)
+                        : "General");
+                    familyList.Add(new FeeVoiceSiblingInfo(sib.StudentName ?? "छात्र", sibCls, sibSummary.TotalBilled, sibSummary.TotalPaid, sibSummary.DueAmount));
+                    if (sibSummary.OldestDueDate.HasValue && sibSummary.OldestDueDate.Value < earliestFamilyDue)
+                    {
+                        earliestFamilyDue = sibSummary.OldestDueDate.Value;
+                    }
+                }
+
+                if (familyList.Count > 1)
+                {
+                    var famTotalBilled = familyList.Sum(x => x.TotalBilled);
+                    var famTotalPaid = familyList.Sum(x => x.TotalPaid);
+                    var famTotalDue = familyList.Sum(x => x.DueAmount);
+                    var parts = familyList.Select(m =>
+                    {
+                        var cStr = !string.IsNullOrWhiteSpace(m.ClassName) ? $", कक्षा {m.ClassName}," : "";
+                        return m.TotalPaid > 0
+                            ? $"{m.StudentName}{cStr} जिनका कुल शुल्क {Math.Round(m.TotalBilled)} रुपए में से {Math.Round(m.TotalPaid)} रुपए जमा और {Math.Round(m.DueAmount)} रुपए बकाया है"
+                            : $"{m.StudentName}{cStr} जिनका बकाया {Math.Round(m.DueAmount)} रुपए है";
+                    }).ToList();
+                    var spokenMembers = parts.Count > 1
+                        ? $"{string.Join(", ", parts.Take(parts.Count - 1))} और {parts[^1]}"
+                        : parts[0];
+                    var totalClause = famTotalPaid > 0
+                        ? $"इस प्रकार कुल पारिवारिक शुल्क {Math.Round(famTotalBilled)} रुपए में से {Math.Round(famTotalPaid)} रुपए जमा हो चुके हैं तथा कुल संयुक्त बकाया राशि {Math.Round(famTotalDue)} रुपए देय है।"
+                        : $"इस प्रकार कुल संयुक्त पारिवारिक बकाया राशि {Math.Round(famTotalDue)} रुपए देय है।";
+                    var familyScript = $"नमस्ते {parentName} जी! {instName} से सादर अनुरोध है। संस्थान रिकॉर्ड के अनुसार, आपके बच्चों — {spokenMembers} — {totalClause} कृपया बच्चों की नियमित पढ़ाई और परीक्षा की निरंतरता के लिए बकाया फीस समय पर संस्थान काउंटर पर या ऑनलाइन यू पी आई के माध्यम से जमा कराने का कष्ट करें। धन्यवाद!";
+
+                    return new FeeVoiceTargetDetails(
+                        TenantId: tenantId,
+                        StudentId: student.Id,
+                        InstName: instName,
+                        StudentName: string.Join(" + ", familyList.Select(x => x.StudentName)),
+                        ParentName: parentName,
+                        ClassName: $"{familyList.Count} Siblings Combined",
+                        TotalBilled: famTotalBilled,
+                        TotalPaid: famTotalPaid,
+                        DueAmount: famTotalDue,
+                        DueDate: earliestFamilyDue,
+                        ContactPhone: tenantObj?.ContactPhone,
+                        FamilySiblings: familyList,
+                        CustomHindiScript: familyScript
+                    );
+                }
+            }
         }
 
-        return null;
+        string? singleCustomScript = null;
+        if (primarySummary.TotalPaid > 0 && primarySummary.DueAmount > 0)
+        {
+            var clsPhrase = !string.IsNullOrWhiteSpace(primaryCls) ? $", कक्षा {primaryCls}," : "";
+            singleCustomScript = $"नमस्ते {parentName} जी! {instName} से सादर अनुरोध है। संस्थान रिकॉर्ड के अनुसार, आपके बच्चे {student.StudentName ?? "प्रिय छात्र"}{clsPhrase} की कुल फीस {Math.Round(primarySummary.TotalBilled)} रुपए में से {Math.Round(primarySummary.TotalPaid)} रुपए जमा हो चुके हैं तथा शेष बकाया राशि {Math.Round(primarySummary.DueAmount)} रुपए देय है। कृपया बच्चे की नियमित पढ़ाई और परीक्षा की निरंतरता के लिए शेष बकाया फीस समय पर संस्थान काउंटर पर या ऑनलाइन यू पी आई के माध्यम से जमा कराने का कष्ट करें। धन्यवाद!";
+        }
+
+        return new FeeVoiceTargetDetails(
+            TenantId: tenantId,
+            StudentId: student.Id,
+            InstName: instName,
+            StudentName: student.StudentName ?? "प्रिय छात्र",
+            ParentName: parentName,
+            ClassName: string.IsNullOrWhiteSpace(primaryCls) ? "General" : primaryCls,
+            TotalBilled: primarySummary.TotalBilled,
+            TotalPaid: primarySummary.TotalPaid,
+            DueAmount: primarySummary.DueAmount,
+            DueDate: primaryDueDate,
+            ContactPhone: tenantObj?.ContactPhone,
+            FamilySiblings: null,
+            CustomHindiScript: singleCustomScript
+        );
     }
 
     [AllowAnonymous]
     [HttpGet("student-voice/{planId}")]
-    public async Task<IActionResult> GetStudentVoiceAudio(Guid planId, [FromQuery] string? gender = "Female")
+    public async Task<IActionResult> GetStudentVoiceAudio(Guid planId, [FromQuery] string? gender = "Female", [FromQuery] bool family = false)
     {
-        var target = await ResolveVoiceTargetAsync(planId);
+        var target = await ResolveVoiceTargetAsync(planId, family);
         if (target == null)
             return NotFound(new { message = "Recovery plan, invoice, or student not found." });
 
         var monthName = target.DueDate.ToString("MMMM yyyy");
         var voiceGender = string.Equals(gender, "Male", StringComparison.OrdinalIgnoreCase) ? "Male" : "Female";
 
-        var audioBytes = await _voiceService.GenerateDuesReminderVoiceAsync(
-            target.ParentName,
-            target.StudentName,
-            target.ClassName,
-            target.DueAmount,
-            monthName,
-            target.DueDate.Day,
-            target.InstName,
-            voiceGender
-        );
+        byte[] audioBytes;
+        if (!string.IsNullOrWhiteSpace(target.CustomHindiScript))
+        {
+            var voiceName = voiceGender == "Male" ? "hi-IN-MadhurNeural" : "hi-IN-SwaraNeural";
+            audioBytes = await _voiceService.SynthesizeSpeechAsync(target.CustomHindiScript, voiceName);
+        }
+        else
+        {
+            audioBytes = await _voiceService.GenerateDuesReminderVoiceAsync(
+                target.ParentName,
+                target.StudentName,
+                target.ClassName,
+                target.DueAmount,
+                monthName,
+                target.DueDate.Day,
+                target.InstName,
+                voiceGender
+            );
+        }
 
         return File(audioBytes, "audio/mpeg", $"{target.StudentName}_fee_reminder.mp3", enableRangeProcessing: true);
     }
@@ -334,10 +485,11 @@ public class FeeRecoveryAgentController : ControllerBase
     public async Task<IActionResult> ListenStudentVoice(
         Guid planId, 
         [FromQuery] string? gender = "Female", 
-        [FromQuery] string? format = null)
+        [FromQuery] string? format = null,
+        [FromQuery] bool family = false)
     {
         // Publicly accessed from WhatsApp / external link: must bypass tenant query filters
-        var target = await ResolveVoiceTargetAsync(planId);
+        var target = await ResolveVoiceTargetAsync(planId, family);
         if (target == null)
             return NotFound("Fee reminder audio note not found.");
 
@@ -351,43 +503,73 @@ public class FeeRecoveryAgentController : ControllerBase
 
         if (isAudioStream)
         {
-            var audioBytes = await _voiceService.GenerateDuesReminderVoiceAsync(
-                target.ParentName,
-                target.StudentName,
-                target.ClassName,
-                target.DueAmount,
-                monthName,
-                target.DueDate.Day,
-                target.InstName,
-                voiceGender
-            );
+            byte[] audioBytes;
+            if (!string.IsNullOrWhiteSpace(target.CustomHindiScript))
+            {
+                var voiceName = voiceGender == "Male" ? "hi-IN-MadhurNeural" : "hi-IN-SwaraNeural";
+                audioBytes = await _voiceService.SynthesizeSpeechAsync(target.CustomHindiScript, voiceName);
+            }
+            else
+            {
+                audioBytes = await _voiceService.GenerateDuesReminderVoiceAsync(
+                    target.ParentName,
+                    target.StudentName,
+                    target.ClassName,
+                    target.DueAmount,
+                    monthName,
+                    target.DueDate.Day,
+                    target.InstName,
+                    voiceGender
+                );
+            }
 
             return File(audioBytes, "audio/mpeg", $"{target.StudentName}_fee_reminder.mp3", enableRangeProcessing: true);
         }
 
+        // Pre-warm audio cache in the background so <audio> starts playing immediately on click
+        var prewarmScript = !string.IsNullOrWhiteSpace(target.CustomHindiScript)
+            ? target.CustomHindiScript
+            : _voiceService.BuildHindiScript(target.ParentName, target.StudentName, target.ClassName, target.DueAmount, monthName, target.DueDate.Day, target.InstName);
+        var prewarmVoice = voiceGender == "Male" ? "hi-IN-MadhurNeural" : "hi-IN-SwaraNeural";
+        _ = Task.Run(async () =>
+        {
+            try { await _voiceService.SynthesizeSpeechAsync(prewarmScript, prewarmVoice); }
+            catch { /* ignore background prewarm failure */ }
+        });
+
         // Return a modern, mobile-friendly HTML audio player page
-        var html = GetBrandedAudioPlayerHtml(target.InstName, target.StudentName, target.ParentName, target.ClassName, target.DueAmount, target.DueDate, planId, voiceGender, target.ContactPhone);
+        var html = GetBrandedAudioPlayerHtml(target, planId, voiceGender, family);
         return Content(html, "text/html; charset=utf-8");
     }
 
     private static string GetBrandedAudioPlayerHtml(
-        string instName, 
-        string studentName, 
-        string parentName, 
-        string className, 
-        decimal dueAmount, 
-        DateTime dueDate, 
-        Guid planId, 
-        string gender, 
-        string? contactPhone)
+        FeeVoiceTargetDetails target,
+        Guid planId,
+        string gender,
+        bool family)
     {
-        var dueDay = dueDate.Day;
-        var dueFormatted = dueDate.ToString("dd-MMM-yyyy");
+        var instName = target.InstName;
+        var studentName = target.StudentName;
+        var className = target.ClassName;
+        var dueAmount = target.DueAmount;
+        var totalPaid = target.TotalPaid;
+        var totalBilled = target.TotalBilled;
+        var dueFormatted = target.DueDate.ToString("dd-MMM-yyyy");
         var femaleActive = gender == "Female" ? "active" : "";
         var maleActive = gender == "Male" ? "active" : "";
-        var phoneHtml = !string.IsNullOrWhiteSpace(contactPhone)
-            ? $"<a href=\"tel:{contactPhone}\" class=\"btn phone-btn\">📞 संस्थान से संपर्क करें ({contactPhone})</a>"
+        var familyQuery = family ? "&family=true" : "";
+        var phoneHtml = !string.IsNullOrWhiteSpace(target.ContactPhone)
+            ? $"<a href=\"tel:{target.ContactPhone}\" class=\"btn phone-btn\">📞 संस्थान से संपर्क करें ({target.ContactPhone})</a>"
             : "";
+        var paidItemHtml = totalPaid > 0
+            ? $@"<div class=""detail-item"">
+          <span class=""detail-label"">कुल जमा (Paid)</span>
+          <span class=""detail-val"" style=""color:#16a34a;"">₹{totalPaid:N0} <small style=""color:#64748b;font-weight:500;"">/ ₹{totalBilled:N0}</small></span>
+        </div>"
+            : $@"<div class=""detail-item"">
+          <span class=""detail-label"">देय तिथि (Since)</span>
+          <span class=""detail-val"">{dueFormatted}</span>
+        </div>";
 
         return $@"<!DOCTYPE html>
 <html lang=""hi"">
@@ -593,30 +775,27 @@ public class FeeRecoveryAgentController : ControllerBase
           <span class=""detail-val"">{className}</span>
         </div>
         <div class=""detail-item"">
-          <span class=""detail-label"">बकाया फीस</span>
+          <span class=""detail-label"">बकाया फीस (Net Due)</span>
           <span class=""detail-val due-amount"">₹{dueAmount:N0}</span>
         </div>
-        <div class=""detail-item"">
-          <span class=""detail-label"">नियत देय तिथि</span>
-          <span class=""detail-val"">{dueFormatted}</span>
-        </div>
+        {paidItemHtml}
       </div>
 
       <div class=""audio-wrapper"">
         <div class=""audio-label"">
           <span>🔊</span> AI वॉयस संदेश सुनें
         </div>
-        <audio controls autoplay preload=""auto"" src=""/api/finance/fee-recovery-agent/listen/{planId}?gender={gender}&format=audio"">
+        <audio controls autoplay preload=""auto"" src=""/api/finance/fee-recovery-agent/listen/{planId}?gender={gender}{familyQuery}&format=audio"">
           Your browser does not support the audio element.
         </audio>
         <div class=""voice-toggles"">
-          <a href=""/api/finance/fee-recovery-agent/listen/{planId}?gender=Female"" class=""voice-pill {femaleActive}"">♀️ Swara (महिला)</a>
-          <a href=""/api/finance/fee-recovery-agent/listen/{planId}?gender=Male"" class=""voice-pill {maleActive}"">♂️ Madhur (पुरुष)</a>
+          <a href=""/api/finance/fee-recovery-agent/listen/{planId}?gender=Female{familyQuery}"" class=""voice-pill {femaleActive}"">♀️ Swara (महिला)</a>
+          <a href=""/api/finance/fee-recovery-agent/listen/{planId}?gender=Male{familyQuery}"" class=""voice-pill {maleActive}"">♂️ Madhur (पुरुष)</a>
         </div>
       </div>
 
       <div class=""actions-list"">
-        <a href=""/api/finance/fee-recovery-agent/listen/{planId}?gender={gender}&format=audio"" download=""{studentName}_fee_reminder.mp3"" class=""btn download-btn"">
+        <a href=""/api/finance/fee-recovery-agent/listen/{planId}?gender={gender}{familyQuery}&format=audio"" download=""{studentName}_fee_reminder.mp3"" class=""btn download-btn"">
           📥 वॉयस नोट डाउनलोड करें (.mp3)
         </a>
         {phoneHtml}

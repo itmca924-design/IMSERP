@@ -370,22 +370,22 @@ public class WhatsAppService : IWhatsAppService
         var normalizedPhone = NormalizePhone(recipientPhone);
         string deliveryStatus = "Delivered (Gateway Logged)";
 
-        // Try Meta Cloud API if configured
-        if (settings != null && 
-            !string.IsNullOrWhiteSpace(settings.WhatsAppCloudApiToken) && 
-            !string.IsNullOrWhiteSpace(settings.WhatsAppPhoneNumberId))
+        // Try Meta Cloud API if configured (prioritizing Company / Tenant page credentials, fallback to AutomationSettings)
+        var (metaPhoneId, metaAccessToken) = await ResolveMetaCredentialsAsync(tenantId, settings);
+        if (!string.IsNullOrWhiteSpace(metaAccessToken) &&
+            !string.IsNullOrWhiteSpace(metaPhoneId))
         {
             bool metaSent;
             bool usedVoiceLinkTemplate = false;
             var useVoiceTemplate = includeVoiceNote &&
-                                   settings.FeeDueVoiceNoteEnabled &&
-                                   !string.IsNullOrWhiteSpace(settings.WhatsAppFeeDueVoiceTemplateName) &&
+                                   (settings?.FeeDueVoiceNoteEnabled ?? false) &&
+                                   !string.IsNullOrWhiteSpace(settings?.WhatsAppFeeDueVoiceTemplateName) &&
                                    targetId.HasValue &&
                                    !string.IsNullOrWhiteSpace(tenantMeta.Website);
 
             if (useVoiceTemplate)
             {
-                var voiceLangCode = !string.IsNullOrWhiteSpace(settings.WhatsAppFeeDueVoiceTemplateLanguage)
+                var voiceLangCode = !string.IsNullOrWhiteSpace(settings!.WhatsAppFeeDueVoiceTemplateLanguage)
                     ? settings.WhatsAppFeeDueVoiceTemplateLanguage.Trim()
                     : "en";
                 var voiceUrl = $"{tenantMeta.Website}/api/finance/fee-recovery-agent/listen/{targetId!.Value}?gender={Uri.EscapeDataString(voiceGender)}";
@@ -402,8 +402,8 @@ public class WhatsAppService : IWhatsAppService
                     tenantMeta.ContactPhone
                 };
                 metaSent = await DispatchMetaCloudTemplateAsync(
-                    settings.WhatsAppPhoneNumberId,
-                    settings.WhatsAppCloudApiToken,
+                    metaPhoneId,
+                    metaAccessToken,
                     normalizedPhone,
                     settings.WhatsAppFeeDueVoiceTemplateName!.Trim(),
                     voiceLangCode,
@@ -411,9 +411,9 @@ public class WhatsAppService : IWhatsAppService
                 );
                 usedVoiceLinkTemplate = metaSent;
             }
-            else if (!string.IsNullOrWhiteSpace(settings.WhatsAppFeeReminderTemplateName))
+            else if (!string.IsNullOrWhiteSpace(settings?.WhatsAppFeeReminderTemplateName))
             {
-                var langCode = !string.IsNullOrWhiteSpace(settings.WhatsAppFeeReminderTemplateLanguage)
+                var langCode = !string.IsNullOrWhiteSpace(settings!.WhatsAppFeeReminderTemplateLanguage)
                     ? settings.WhatsAppFeeReminderTemplateLanguage.Trim()
                     : "en";
                 // edu_desk_due_reminder_utility (7 vars) vs legacy school_fee_due_utility (6 vars)
@@ -438,8 +438,8 @@ public class WhatsAppService : IWhatsAppService
                         instName
                     };
                 metaSent = await DispatchMetaCloudTemplateAsync(
-                    settings.WhatsAppPhoneNumberId,
-                    settings.WhatsAppCloudApiToken,
+                    metaPhoneId,
+                    metaAccessToken,
                     normalizedPhone,
                     settings.WhatsAppFeeReminderTemplateName.Trim(),
                     langCode,
@@ -449,8 +449,8 @@ public class WhatsAppService : IWhatsAppService
             else
             {
                 metaSent = await DispatchMetaCloudApiAsync(
-                    settings.WhatsAppPhoneNumberId,
-                    settings.WhatsAppCloudApiToken,
+                    metaPhoneId,
+                    metaAccessToken,
                     normalizedPhone,
                     content
                 );
@@ -463,8 +463,8 @@ public class WhatsAppService : IWhatsAppService
             if (metaSent && !usedVoiceLinkTemplate && includeVoiceNote && audioBytes != null && audioBytes.Length > 0)
             {
                 var voiceSent = await DispatchMetaCloudAudioAsync(
-                    settings.WhatsAppPhoneNumberId,
-                    settings.WhatsAppCloudApiToken,
+                    metaPhoneId,
+                    metaAccessToken,
                     normalizedPhone,
                     audioBytes
                 );
@@ -507,13 +507,13 @@ public class WhatsAppService : IWhatsAppService
         var normPhone = NormalizePhone(recipientPhone);
         var msg = testMessage ?? $"*IMSERP WhatsApp Gateway Test*\nInstitute: {instName}\nTime: {DateTime.UtcNow:dd-MMM-yyyy HH:mm:ss} UTC\nStatus: Active and Ready for Automated Dues & AI Voice Reminders.";
 
-        bool hasMeta = settings != null &&
-            !string.IsNullOrWhiteSpace(settings.WhatsAppCloudApiToken) &&
-            !string.IsNullOrWhiteSpace(settings.WhatsAppPhoneNumberId);
+        var (metaPhoneId, metaAccessToken) = await ResolveMetaCredentialsAsync(tenantId, settings);
+        bool hasMeta = !string.IsNullOrWhiteSpace(metaAccessToken) &&
+            !string.IsNullOrWhiteSpace(metaPhoneId);
 
         if (hasMeta)
         {
-            var sent = await DispatchMetaCloudApiAsync(settings!.WhatsAppPhoneNumberId!, settings.WhatsAppCloudApiToken!, normPhone, msg);
+            var sent = await DispatchMetaCloudApiAsync(metaPhoneId!, metaAccessToken!, normPhone, msg);
             var mode = sent ? "Meta WhatsApp Cloud API (Active Live Dispatch)" : "Meta Cloud API (Error - Token/Phone ID validation failed)";
             
             var log = new WhatsAppLog
@@ -668,6 +668,33 @@ public class WhatsAppService : IWhatsAppService
         return (name, phone, rawSite);
     }
 
+    /// <summary>
+    /// Resolves the active Meta WhatsApp Cloud API credentials for a tenant.
+    /// Prioritizes the Company / Tenant profile (Tenants.WhatsAppPhoneId &amp; Tenants.WhatsAppAccessToken)
+    /// and falls back to AutomationSettings if not set on the Tenant record.
+    /// </summary>
+    private async Task<(string? PhoneNumberId, string? AccessToken)> ResolveMetaCredentialsAsync(
+        Guid tenantId,
+        AutomationSettings? settings)
+    {
+        var tenantCreds = await _dbContext.Tenants
+            .AsNoTracking()
+            .IgnoreQueryFilters()
+            .Where(t => t.Id == tenantId)
+            .Select(t => new { t.WhatsAppPhoneId, t.WhatsAppAccessToken })
+            .FirstOrDefaultAsync();
+
+        var phoneId = !string.IsNullOrWhiteSpace(tenantCreds?.WhatsAppPhoneId)
+            ? tenantCreds.WhatsAppPhoneId.Trim()
+            : settings?.WhatsAppPhoneNumberId?.Trim();
+
+        var accessToken = !string.IsNullOrWhiteSpace(tenantCreds?.WhatsAppAccessToken)
+            ? tenantCreds.WhatsAppAccessToken.Trim()
+            : settings?.WhatsAppCloudApiToken?.Trim();
+
+        return (phoneId, accessToken);
+    }
+
     public async Task<bool> SendAbsenteeAlertAsync(Guid tenantId, string recipientPhone, string studentName, string rollNumber, string dateStr)
     {
         if (string.IsNullOrWhiteSpace(recipientPhone)) return false;
@@ -733,17 +760,17 @@ public class WhatsAppService : IWhatsAppService
         var normalizedPhone = NormalizePhone(recipientPhone);
         string deliveryStatus = "Delivered (Gateway Logged)";
 
-        if (settings != null &&
-            !string.IsNullOrWhiteSpace(settings.WhatsAppCloudApiToken) &&
-            !string.IsNullOrWhiteSpace(settings.WhatsAppPhoneNumberId))
+        var (metaPhoneId, metaAccessToken) = await ResolveMetaCredentialsAsync(tenantId, settings);
+        if (!string.IsNullOrWhiteSpace(metaAccessToken) &&
+            !string.IsNullOrWhiteSpace(metaPhoneId))
         {
             bool metaSent;
             if (!string.IsNullOrWhiteSpace(templateName))
             {
                 var langCode = !string.IsNullOrWhiteSpace(templateLanguage) ? templateLanguage.Trim() : "en";
                 metaSent = await DispatchMetaCloudTemplateAsync(
-                    settings.WhatsAppPhoneNumberId,
-                    settings.WhatsAppCloudApiToken,
+                    metaPhoneId,
+                    metaAccessToken,
                     normalizedPhone,
                     templateName.Trim(),
                     langCode,
@@ -752,8 +779,8 @@ public class WhatsAppService : IWhatsAppService
             else
             {
                 metaSent = await DispatchMetaCloudApiAsync(
-                    settings.WhatsAppPhoneNumberId,
-                    settings.WhatsAppCloudApiToken,
+                    metaPhoneId,
+                    metaAccessToken,
                     normalizedPhone,
                     fallbackContent);
             }

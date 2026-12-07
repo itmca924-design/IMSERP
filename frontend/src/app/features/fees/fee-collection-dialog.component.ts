@@ -437,9 +437,20 @@ export interface SiblingCollectionEntry {
                           <span class="sib-disc-badge">🎁 {{ entry.sibling.discountPercent }}% Sibling Concession</span>
                         }
                       </div>
-                      <span class="sib-inv-summary">
-                        {{ entry.sibling.dueItems.length }} Pending {{ entry.sibling.dueItems.length === 1 ? 'Invoice' : 'Invoices' }} • Total Due: <strong>₹{{ entry.sibling.totalOutstandingDue | number:'1.2-2' }}</strong>
-                      </span>
+                      <div class="sib-inv-summary" style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;">
+                        <span>{{ entry.sibling.dueItems.length }} Pending {{ entry.sibling.dueItems.length === 1 ? 'Invoice' : 'Invoices' }}</span>
+                        <span>• Total: <strong style="color: #0f172a;">₹{{ (entry.sibling.totalFeesCharged ?? entry.sibling.totalOutstandingDue) | number:'1.2-2' }}</strong></span>
+                        <span>| Paid: <strong style="color: #16a34a;">₹{{ (entry.sibling.totalFeesPaid ?? 0) | number:'1.2-2' }}</strong></span>
+                        <span>| Due: <strong style="color: #dc2626;">₹{{ entry.sibling.totalOutstandingDue | number:'1.2-2' }}</strong></span>
+                      </div>
+                      @if (entry.sibling.parentName || entry.sibling.parentPhone) {
+                        <div class="sib-inv-summary" style="font-size: 0.72rem; color: #475569; margin-top: 2px;">
+                          👤 Parent: <strong style="color: #1e293b;">{{ entry.sibling.parentName || 'N/A' }}</strong>
+                          @if (entry.sibling.parentPhone) {
+                            <span style="margin-left: 6px; color: #15803d; font-weight: 600;">📞 {{ entry.sibling.parentPhone }}</span>
+                          }
+                        </div>
+                      }
                     </div>
                   </div>
                   <div class="sib-pay-controls">

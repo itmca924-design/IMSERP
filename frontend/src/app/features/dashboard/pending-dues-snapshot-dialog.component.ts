@@ -928,7 +928,7 @@ export class PendingDuesSnapshotDialogComponent implements OnInit, OnDestroy {
 
   openStudentInFees(s: PendingDueStudentRow): void {
     this.dialogRef.close();
-    this.router.navigate(['/fees'], { queryParams: { studentId: s.id, studentName: s.studentName } });
+    this.router.navigate(['/fees'], { queryParams: { studentId: s.id, studentName: s.studentName, from: 'dashboard' } });
   }
 
   navigateTo(path: string): void {

@@ -5062,6 +5062,23 @@ export class StudentsComponent implements OnInit, OnDestroy {
       this.isEditMode = true;
       this.loadStudentAdmissionRecord(admissionStudentId);
     } else {
+      try {
+        const savedRaw = sessionStorage.getItem('imserp_students_return_state');
+        if (savedRaw) {
+          const saved = JSON.parse(savedRaw);
+          if (saved.searchTerm !== undefined) this.searchTerm = saved.searchTerm;
+          if (saved.selectedClassFilter !== undefined) this.selectedClassFilter = saved.selectedClassFilter;
+          if (saved.selectedSectionFilter !== undefined) this.selectedSectionFilter = saved.selectedSectionFilter;
+          if (saved.selectedBatchFilter !== undefined) this.selectedBatchFilter = saved.selectedBatchFilter;
+          if (saved.selectedStatusFilter !== undefined) this.selectedStatusFilter = saved.selectedStatusFilter;
+          if (saved.selectedStreamFilter !== undefined) this.selectedStreamFilter = saved.selectedStreamFilter;
+          if (typeof saved.pageIndex === 'number') this.pageIndex = saved.pageIndex;
+          if (typeof saved.pageSize === 'number') this.pageSize = saved.pageSize;
+          if (saved.sortBy) this.sortBy = saved.sortBy;
+          if (typeof saved.sortDescending === 'boolean') this.sortDescending = saved.sortDescending;
+          sessionStorage.removeItem('imserp_students_return_state');
+        }
+      } catch { /* ignore storage errors */ }
       this.loadStudents();
     }
     this.setupBatchIdWatcher();
@@ -6303,10 +6320,25 @@ export class StudentsComponent implements OnInit, OnDestroy {
   // ── Load Students ────────────────────────────────────────
 
   openInFeeCollection(s: { id: string; studentName?: string }): void {
+    try {
+      sessionStorage.setItem('imserp_students_return_state', JSON.stringify({
+        searchTerm: this.searchTerm,
+        selectedClassFilter: this.selectedClassFilter,
+        selectedSectionFilter: this.selectedSectionFilter,
+        selectedBatchFilter: this.selectedBatchFilter,
+        selectedStatusFilter: this.selectedStatusFilter,
+        selectedStreamFilter: this.selectedStreamFilter,
+        pageIndex: this.pageIndex,
+        pageSize: this.pageSize,
+        sortBy: this.sortBy,
+        sortDescending: this.sortDescending
+      }));
+    } catch { /* ignore storage errors */ }
     this.router.navigate(['/fees'], {
       queryParams: {
         studentId: s.id,
-        studentName: s.studentName || ''
+        studentName: s.studentName || '',
+        from: 'students'
       }
     });
   }

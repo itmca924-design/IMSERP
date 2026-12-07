@@ -52,16 +52,31 @@ import { AuthService } from '../../core/services/auth.service';
           <!-- Student & Invoice Details -->
           <div class="details-section">
             <div class="detail-row">
-              <span class="label">Student Name:</span>
+              <span class="label">{{ isFamilyCombined ? 'Siblings:' : 'Student Name:' }}</span>
               <span class="value font-bold">{{ upiIntent.studentName }}</span>
             </div>
             @if (upiIntent.className) {
               <div class="detail-row">
-                <span class="label">Academic Class:</span>
+                <span class="label">{{ isFamilyCombined ? 'Scope:' : 'Academic Class:' }}</span>
                 <span class="value">{{ upiIntent.className }}</span>
               </div>
             }
-            @if (upiIntent.invoiceNumber) {
+            @if (isFamilyCombined && dueSlip?.familyMembers?.length) {
+              <div class="family-breakdown-mini">
+                @for (m of dueSlip!.familyMembers!; track m.studentId; let idx = $index) {
+                  <div class="fam-mini-row">
+                    <span class="fam-mini-name">{{ idx + 1 }}. {{ m.studentName }} <small>({{ m.className }})</small></span>
+                    <span class="fam-mini-amt">
+                      @if (m.totalPaid > 0) {
+                        <small class="fam-paid-tag">Paid ₹{{ m.totalPaid | number:'1.0-0' }} | </small>
+                      }
+                      <strong>Due ₹{{ m.netDue | number:'1.0-0' }}</strong>
+                    </span>
+                  </div>
+                }
+              </div>
+            }
+            @if (!isFamilyCombined && upiIntent.invoiceNumber) {
               <div class="detail-row">
                 <span class="label">Invoice Reference:</span>
                 <span class="value">#{{ upiIntent.invoiceNumber }}</span>
@@ -76,7 +91,7 @@ import { AuthService } from '../../core/services/auth.service';
               class="download-slip-btn"
               (click)="printOrDownloadSlip()">
               <mat-icon>download_for_offline</mat-icon>
-              <span>{{ upiIntent.dueAmount <= 0 ? 'Download Official Fee Receipt (रसीद PDF)' : 'Download Fee Due Slip (मांग पत्र / पर्ची PDF)' }}</span>
+              <span>{{ upiIntent.dueAmount <= 0 ? 'Download Official Fee Receipt (रसीद PDF)' : (isFamilyCombined ? 'Download Family Fee Demand Bill (संयुक्त पर्ची PDF)' : 'Download Fee Due Slip (मांग पत्र / पर्ची PDF)') }}</span>
             </button>
           </div>
 
@@ -223,8 +238,8 @@ import { AuthService } from '../../core/services/auth.service';
                 </div>
                 <div class="due-badge-block">
                   <div class="badge-title-wrap">
-                    <span class="badge-title">{{ dueSlip.dueAmount <= 0 ? 'FEE PAYMENT RECEIPT' : 'FEE DUE SLIP' }}</span>
-                    <span class="badge-sub">{{ dueSlip.dueAmount <= 0 ? 'शुल्क भुगतान रसीद' : 'शुल्क बकाया पर्ची / मांग पत्र' }}</span>
+                    <span class="badge-title">{{ dueSlip.dueAmount <= 0 ? 'FEE PAYMENT RECEIPT' : (isFamilyCombined ? 'FAMILY FEE DEMAND BILL' : 'FEE DUE SLIP') }}</span>
+                    <span class="badge-sub">{{ dueSlip.dueAmount <= 0 ? 'शुल्क भुगतान रसीद' : (isFamilyCombined ? 'संयुक्त पारिवारिक शुल्क मांग पत्र' : 'शुल्क बकाया पर्ची / मांग पत्र') }}</span>
                   </div>
                   <span class="copy-tag" [class.office-copy-tag]="copy.isOffice">
                     {{ copy.title }} ({{ copy.hindiTitle }})
@@ -264,74 +279,134 @@ import { AuthService } from '../../core/services/auth.service';
                 </div>
               </div>
 
-              <!-- Student Profile Card -->
-              <div class="student-profile-card">
-                <div class="prof-col">
-                  <div class="prof-row">
-                    <span class="k">Student Name:</span>
-                    <span class="v student-highlight">{{ dueSlip.studentName }}</span>
-                  </div>
-                  <div class="prof-row">
-                    <span class="k">Roll / Admission No:</span>
-                    <span class="v">
-                      <strong>{{ dueSlip.rollNumber || 'N/A' }}</strong>
-                      @if (dueSlip.admissionNumber && dueSlip.admissionNumber !== dueSlip.rollNumber) {
-                        <span> (Adm: {{ dueSlip.admissionNumber }})</span>
-                      }
-                    </span>
-                  </div>
-                  @if (dueSlip.admissionDate) {
+              <!-- Student / Family Profile Card -->
+              @if (isFamilyCombined && dueSlip.familyMembers?.length) {
+                <div class="student-profile-card">
+                  <div class="prof-col">
                     <div class="prof-row">
-                      <span class="k">Admission Date:</span>
-                      <span class="v"><strong>{{ dueSlip.admissionDate | date:'dd-MMM-yyyy' }}</strong></span>
+                      <span class="k">Father / Guardian:</span>
+                      <span class="v student-highlight">{{ dueSlip.parentName || 'N/A' }}</span>
                     </div>
-                  }
-                  @if (dueSlip.className) {
                     <div class="prof-row">
-                      <span class="k">Class:</span>
+                      <span class="k">Registered Mobile:</span>
+                      <span class="v"><strong>{{ dueSlip.parentPhone || 'N/A' }}</strong></span>
+                    </div>
+                    <div class="prof-row">
+                      <span class="k">Settlement Policy:</span>
+                      <span class="v">Combined Family FIFO Settlement</span>
+                    </div>
+                  </div>
+                  <div class="prof-col">
+                    <div class="prof-row">
+                      <span class="k">Siblings Included ({{ dueSlip.familyMembers!.length }}):</span>
                       <span class="v">
-                        <strong>{{ dueSlip.className }}</strong>
-                        @if (dueSlip.sectionName) {
-                          <span> - Section {{ dueSlip.sectionName }}</span>
+                        @for (m of dueSlip.familyMembers!; track m.studentId; let idx = $index) {
+                          <div><strong>{{ idx + 1 }}. {{ m.studentName }}</strong> ({{ m.className }} • Roll: {{ m.rollNumber }}) — Due: <strong>₹{{ m.netDue | number:'1.2-2' }}</strong></div>
                         }
                       </span>
                     </div>
-                  }
-                  @if (dueSlip.batchName && !dueSlip.className) {
-                    <div class="prof-row">
-                      <span class="k">Batch:</span>
-                      <span class="v"><strong>{{ dueSlip.batchName }}</strong></span>
-                    </div>
-                  }
-                  @if (!dueSlip.className && !dueSlip.batchName) {
-                    <div class="prof-row">
-                      <span class="k">Class:</span>
-                      <span class="v">N/A</span>
-                    </div>
-                  }
-                </div>
-                <div class="prof-col">
-                  <div class="prof-row">
-                    <span class="k">Father / Guardian:</span>
-                    <span class="v">{{ dueSlip.parentName || 'N/A' }}</span>
-                  </div>
-                  <div class="prof-row">
-                    <span class="k">Registered Mobile:</span>
-                    <span class="v">{{ dueSlip.parentPhone || 'N/A' }}</span>
-                  </div>
-                  <div class="prof-row">
-                    <span class="k">Settlement Policy:</span>
-                    <span class="v">FIFO (Oldest Dues Settled First)</span>
                   </div>
                 </div>
-              </div>
+
+                <!-- Complete Family Fee Account Summary Table -->
+                <div class="family-ledger-summary-box">
+                  <div class="fls-title">Complete Family Fee Account Summary (सभी भाई-बहनों का कुल शुल्क एवं भुगतान विवरण)</div>
+                  <table class="fls-table">
+                    <thead>
+                      <tr>
+                        <th>Student (छात्र)</th>
+                        <th class="text-right">Total Billed (कुल शुल्क)</th>
+                        <th class="text-right">Total Paid (कुल जमा)</th>
+                        <th class="text-right">Net Pending Due (शेष बकाया)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (m of dueSlip.familyMembers!; track m.studentId; let idx = $index) {
+                        <tr>
+                          <td><strong>{{ idx + 1 }}. {{ m.studentName }}</strong> <span style="color:#475569;">({{ m.className }} • Roll: {{ m.rollNumber }})</span></td>
+                          <td class="text-right">₹{{ m.totalCharged | number:'1.2-2' }}</td>
+                          <td class="text-right amount-paid">₹{{ m.totalPaid | number:'1.2-2' }}</td>
+                          <td class="text-right amount-due"><strong>₹{{ m.netDue | number:'1.2-2' }}</strong></td>
+                        </tr>
+                      }
+                      <tr class="fls-total-row">
+                        <td><strong>COMBINED FAMILY TOTAL ({{ dueSlip.familyMembers!.length }} Siblings)</strong></td>
+                        <td class="text-right"><strong>₹{{ dueSlip.totalAmount | number:'1.2-2' }}</strong></td>
+                        <td class="text-right amount-paid"><strong>₹{{ dueSlip.paidAmount | number:'1.2-2' }}</strong></td>
+                        <td class="text-right amount-due"><strong>₹{{ dueSlip.dueAmount | number:'1.2-2' }}</strong></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              } @else {
+                <div class="student-profile-card">
+                  <div class="prof-col">
+                    <div class="prof-row">
+                      <span class="k">Student Name:</span>
+                      <span class="v student-highlight">{{ dueSlip.studentName }}</span>
+                    </div>
+                    <div class="prof-row">
+                      <span class="k">Roll / Admission No:</span>
+                      <span class="v">
+                        <strong>{{ dueSlip.rollNumber || 'N/A' }}</strong>
+                        @if (dueSlip.admissionNumber && dueSlip.admissionNumber !== dueSlip.rollNumber) {
+                          <span> (Adm: {{ dueSlip.admissionNumber }})</span>
+                        }
+                      </span>
+                    </div>
+                    @if (dueSlip.admissionDate) {
+                      <div class="prof-row">
+                        <span class="k">Admission Date:</span>
+                        <span class="v"><strong>{{ dueSlip.admissionDate | date:'dd-MMM-yyyy' }}</strong></span>
+                      </div>
+                    }
+                    @if (dueSlip.className) {
+                      <div class="prof-row">
+                        <span class="k">Class:</span>
+                        <span class="v">
+                          <strong>{{ dueSlip.className }}</strong>
+                          @if (dueSlip.sectionName) {
+                            <span> - Section {{ dueSlip.sectionName }}</span>
+                          }
+                        </span>
+                      </div>
+                    }
+                    @if (dueSlip.batchName && !dueSlip.className) {
+                      <div class="prof-row">
+                        <span class="k">Batch:</span>
+                        <span class="v"><strong>{{ dueSlip.batchName }}</strong></span>
+                      </div>
+                    }
+                    @if (!dueSlip.className && !dueSlip.batchName) {
+                      <div class="prof-row">
+                        <span class="k">Class:</span>
+                        <span class="v">N/A</span>
+                      </div>
+                    }
+                  </div>
+                  <div class="prof-col">
+                    <div class="prof-row">
+                      <span class="k">Father / Guardian:</span>
+                      <span class="v">{{ dueSlip.parentName || 'N/A' }}</span>
+                    </div>
+                    <div class="prof-row">
+                      <span class="k">Registered Mobile:</span>
+                      <span class="v">{{ dueSlip.parentPhone || 'N/A' }}</span>
+                    </div>
+                    <div class="prof-row">
+                      <span class="k">Settlement Policy:</span>
+                      <span class="v">FIFO (Oldest Dues Settled First)</span>
+                    </div>
+                  </div>
+                </div>
+              }
 
               <!-- Dues Breakdown Table -->
               <div class="table-section">
                 <table class="due-table">
                   <thead>
                     <tr>
-                      <th class="text-center" style="width: 25px;">#</th>
+                      <th class="text-center" style="width: 28px;">#</th>
                       <th>Billing Period / Fee Head</th>
                       <th>Due Date</th>
                       <th class="text-right">Total Fee (₹)</th>
@@ -340,14 +415,36 @@ import { AuthService } from '../../core/services/auth.service';
                     </tr>
                   </thead>
                   <tbody>
-                    @if (dueSlip.items && dueSlip.items.length > 0) {
+                    @if (isFamilyCombined && dueSlip.familyMembers?.length) {
+                      @for (m of dueSlip.familyMembers!; track m.studentId; let gIdx = $index) {
+                        <tr class="family-due-group-header">
+                          <td colspan="5">
+                            <strong>{{ gIdx + 1 }}. {{ m.studentName }}</strong>
+                            <span> ({{ m.className }} • Roll: {{ m.rollNumber }})</span>
+                          </td>
+                          <td class="text-right amount-due"><strong>Due: ₹{{ m.netDue | number:'1.2-2' }}</strong></td>
+                        </tr>
+                        @for (item of m.items; track item.id; let i = $index) {
+                          <tr>
+                            <td class="text-center">{{ gIdx + 1 }}.{{ i + 1 }}</td>
+                            <td>
+                              <div class="due-item-title">{{ item.headName }}</div>
+                            </td>
+                            <td>{{ item.targetMonthKey || (dueSlip.dueDate | date:'dd-MMM-yyyy') }}</td>
+                            <td class="text-right">₹{{ item.amount | number:'1.2-2' }}</td>
+                            <td class="text-right amount-paid">₹{{ item.paidAmount | number:'1.2-2' }}</td>
+                            <td class="text-right amount-due"><strong>₹{{ (item.amount - item.paidAmount) | number:'1.2-2' }}</strong></td>
+                          </tr>
+                        }
+                      }
+                    } @else if (dueSlip.items && dueSlip.items.length > 0) {
                       @for (item of dueSlip.items; track item.id; let i = $index) {
                         <tr>
                           <td class="text-center">{{ i + 1 }}</td>
                           <td>
                             <div class="due-item-title">{{ item.headName }}</div>
                           </td>
-                          <td>{{ dueSlip.dueDate | date:'dd-MMM-yyyy' }}</td>
+                          <td>{{ item.targetMonthKey || (dueSlip.dueDate | date:'dd-MMM-yyyy') }}</td>
                           <td class="text-right">₹{{ item.amount | number:'1.2-2' }}</td>
                           <td class="text-right amount-paid">₹{{ item.paidAmount | number:'1.2-2' }}</td>
                           <td class="text-right amount-due"><strong>₹{{ (item.amount - item.paidAmount) | number:'1.2-2' }}</strong></td>
@@ -366,7 +463,7 @@ import { AuthService } from '../../core/services/auth.service';
                       </tr>
                     }
                     <tr class="summary-subtotal">
-                      <td colspan="5" class="text-right"><strong>NET OUTSTANDING AMOUNT DUE:</strong></td>
+                      <td colspan="5" class="text-right"><strong>{{ isFamilyCombined ? 'COMBINED FAMILY NET OUTSTANDING DUE:' : 'NET OUTSTANDING AMOUNT DUE:' }}</strong></td>
                       <td class="text-right grand-due">₹{{ dueSlip.dueAmount | number:'1.2-2' }}</td>
                     </tr>
                   </tbody>
@@ -606,6 +703,37 @@ import { AuthService } from '../../core/services/auth.service';
         .label { color: #64748b; }
         .value { color: #0f172a; font-weight: 600; }
         .font-bold { font-weight: 700; color: #1e293b; }
+      }
+
+      .family-breakdown-mini {
+        margin-top: 6px;
+        padding-top: 5px;
+        border-top: 1px dashed #cbd5e1;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+
+        .fam-mini-row {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          font-size: 0.72rem;
+          background: #eff6ff;
+          border: 1px solid #bfdbfe;
+          border-radius: 6px;
+          padding: 3px 7px;
+
+          .fam-mini-name {
+            color: #1e3a8a;
+            font-weight: 600;
+            small { color: #3b82f6; font-weight: 500; }
+          }
+          .fam-mini-amt {
+            color: #b91c1c;
+            white-space: nowrap;
+            .fam-paid-tag { color: #15803d; font-weight: 600; }
+          }
+        }
       }
     }
 
@@ -888,6 +1016,11 @@ export class PublicInvoicePayComponent implements OnInit {
   digitalSignatureUrl: string | null = null;
   copiedNotice = '';
   qrHighlighted = false;
+  isFamilyMode = false;
+
+  get isFamilyCombined(): boolean {
+    return this.isFamilyMode && !!(this.dueSlip?.isCombinedFamily && this.dueSlip.familyMembers && this.dueSlip.familyMembers.length > 1);
+  }
 
   slipCopies = [
     { title: 'STUDENT COPY', hindiTitle: 'छात्र प्रति', isOffice: false }
@@ -895,6 +1028,7 @@ export class PublicInvoicePayComponent implements OnInit {
 
   ngOnInit(): void {
     const invoiceId = this.route.snapshot.paramMap.get('invoiceId');
+    this.isFamilyMode = this.route.snapshot.queryParamMap.get('family') === 'true';
     if (!invoiceId) {
       this.loading = false;
       this.errorMsg = 'No invoice reference was specified.';
@@ -902,7 +1036,7 @@ export class PublicInvoicePayComponent implements OnInit {
     }
 
     // 1. Fetch public UPI intent for online pay
-    this.feesService.getInvoiceUpiIntent(invoiceId).subscribe({
+    this.feesService.getInvoiceUpiIntent(invoiceId, this.isFamilyMode).subscribe({
       next: (intent) => {
         this.upiIntent = intent;
         this.loading = false;
@@ -935,7 +1069,7 @@ export class PublicInvoicePayComponent implements OnInit {
     });
 
     // 2. Fetch full public due slip data for authentic slip / receipt printing
-    this.feesService.getInvoicePublicDueSlip(invoiceId).subscribe({
+    this.feesService.getInvoicePublicDueSlip(invoiceId, this.isFamilyMode).subscribe({
       next: (slip) => {
         this.dueSlip = slip;
 
@@ -1094,6 +1228,15 @@ export class PublicInvoicePayComponent implements OnInit {
       '.due-table th { background: #eff6ff !important; color: #1e3a8a !important; border-top: 1px solid #bfdbfe; border-bottom: 1.5px solid #bfdbfe; padding: 3px 5px; font-size: 0.67rem; font-weight: 700; text-align: left; }' +
       '.due-table td { padding: 2.5px 5px; border-bottom: 1px solid #e2e8f0; font-size: 0.68rem; line-height: 1.15; }' +
       '.due-item-title { font-size: 0.70rem; color: #0f172a; font-weight: 700; }' +
+      '.family-due-group-header { background: #eff6ff !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }' +
+      '.family-due-group-header td { border-top: 1px solid #bfdbfe !important; border-bottom: 1px solid #bfdbfe !important; padding: 3px 5px !important; color: #1e3a8a !important; font-size: 0.68rem !important; }' +
+      '.family-ledger-summary-box { margin: 4px 0 6px; border: 1px solid #bfdbfe; border-radius: 4px; overflow: hidden; }' +
+      '.family-ledger-summary-box .fls-title { background: #eff6ff !important; color: #1e3a8a; font-size: 0.64rem; font-weight: 700; padding: 3px 6px; border-bottom: 1px solid #bfdbfe; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }' +
+      '.family-ledger-summary-box .fls-table { width: 100%; border-collapse: collapse; font-size: 0.64rem; }' +
+      '.family-ledger-summary-box .fls-table th { background: #f8fafc !important; color: #475569; font-weight: 700; padding: 2.5px 6px; text-align: left; border-bottom: 1px solid #e2e8f0; }' +
+      '.family-ledger-summary-box .fls-table td { padding: 2.5px 6px; border-bottom: 1px solid #f1f5f9; }' +
+      '.family-ledger-summary-box .fls-table .text-right { text-align: right; }' +
+      '.family-ledger-summary-box .fls-table .fls-total-row td { background: #fef2f2 !important; border-top: 1px solid #fecaca; font-weight: 700; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }' +
       '.due-item-heads { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 2px; }' +
       '.due-head-chip { font-size: 0.60rem; background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; padding: 1px 4px; border-radius: 2px; font-weight: 600; }' +
       '.amount-paid { color: #16a34a; }' +

@@ -1233,7 +1233,9 @@ public record FeeDueSlipItemDto(
     decimal DueAmount,
     List<FeeInvoiceItemDto>? Breakdown = null,
     decimal AdvanceAdjustedAmount = 0,
-    string? AdvanceAdjustedFromReceipt = null
+    string? AdvanceAdjustedFromReceipt = null,
+    decimal ConcessionAmount = 0,
+    string? ConcessionReason = null
 );
 
 public record FeeDueSlipDto(
@@ -1952,7 +1954,11 @@ public record SiblingPendingDueDto(
     string? Relationship,
     decimal DiscountPercent,
     decimal TotalOutstandingDue,
-    List<FeeDueSlipItemDto> DueItems
+    List<FeeDueSlipItemDto> DueItems,
+    string? ParentName = null,
+    string? ParentPhone = null,
+    decimal TotalFeesCharged = 0m,
+    decimal TotalFeesPaid = 0m
 );
 
 public record CollectFifoFeeDto(
@@ -1996,6 +2002,18 @@ public record UpiIntentResponseDto(
     string? InstituteLogo
 );
 
+public record PublicFamilyMemberDueDto(
+    Guid StudentId,
+    string StudentName,
+    string? ClassName,
+    string? RollNumber,
+    decimal TotalCharged,
+    decimal TotalPaid,
+    decimal NetDue,
+    int UnpaidCount,
+    List<FeeInvoiceItemDto> Items
+);
+
 public record PublicInvoiceDueSlipDto(
     Guid InvoiceId,
     string InvoiceNumber,
@@ -2028,7 +2046,9 @@ public record PublicInvoiceDueSlipDto(
     string? FooterNoteEnglish = null,
     string? FooterNoteHindi = null,
     DateTime? AdmissionDate = null,
-    string? AdmissionNumber = null
+    string? AdmissionNumber = null,
+    bool IsCombinedFamily = false,
+    List<PublicFamilyMemberDueDto>? FamilyMembers = null
 );
 
 public record CollectUpiPaymentRequestDto(

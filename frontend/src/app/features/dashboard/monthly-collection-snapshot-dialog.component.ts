@@ -885,7 +885,7 @@ export class MonthlyCollectionSnapshotDialogComponent implements OnInit, OnDestr
 
   openStudentInFees(r: CollectionReceiptItem): void {
     this.dialogRef.close();
-    this.router.navigate(['/fees'], { queryParams: { studentId: r.studentId, studentName: r.studentName } });
+    this.router.navigate(['/fees'], { queryParams: { studentId: r.studentId, studentName: r.studentName, from: 'dashboard' } });
   }
 
   navigateTo(path: string): void {
