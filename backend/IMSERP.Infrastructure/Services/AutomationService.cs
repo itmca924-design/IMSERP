@@ -143,10 +143,11 @@ public class AutomationService : IAutomationService
             if (student == null || string.IsNullOrWhiteSpace(student.ParentWhatsAppPhone))
                 continue;
 
-            // Check if already dispatched today to avoid duplicates
+            // Check if already dispatched today for this specific student to avoid duplicates (while allowing separate alerts for siblings)
             var alreadySent = await _db.WhatsAppLogs.AnyAsync(l =>
                 l.TenantId == tenantId &&
                 l.RecipientPhone == student.ParentWhatsAppPhone &&
+                l.StudentName == student.StudentName &&
                 l.MessageType == MessageType.Announcement &&
                 l.SentAt.Date == today &&
                 l.Content.Contains("DAILY ABSENTEE ALERT"));

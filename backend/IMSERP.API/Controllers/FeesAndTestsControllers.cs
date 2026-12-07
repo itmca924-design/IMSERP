@@ -2182,13 +2182,28 @@ public class FeesController : ControllerBase
             if (dto.SendWhatsAppReceipt && isWhatsAppReceiptActive && student != null)
             {
                 var receiptUrl = await BuildTenantReceiptUrlAsync(_currentUser.TenantId, receiptNo);
+                var waStudentNames = siblingAllocatedRecords.Count > 0
+                    ? string.Join(" + ", new[] { student.StudentName }.Concat(siblingAllocatedRecords.Select(x => x.Sibling.StudentName)))
+                    : student.StudentName;
+                var waTotalPaid = dto.AmountPaid + siblingAllocatedRecords.Sum(x => x.AmountPaid);
+                var waBalanceDue = totalOutstandingDue + remainingPendingLibFine;
+                if (siblingAllocatedRecords.Count > 0)
+                {
+                    var sibIdsForWa = siblingAllocatedRecords.Select(x => x.Sibling.Id).Distinct().ToList();
+                    var sibRemainingForWa = await _dbContext.FeeInvoices
+                        .AsNoTracking()
+                        .Where(i => sibIdsForWa.Contains(i.StudentId) && i.Status != InvoiceStatus.Cancelled && i.TotalAmount > i.PaidAmount)
+                        .SumAsync(i => (decimal?)(i.TotalAmount - i.PaidAmount)) ?? 0m;
+                    waBalanceDue += sibRemainingForWa;
+                }
+
                 await _whatsAppService.SendFeeReceiptAsync(
                     _currentUser.TenantId,
                     student.ParentWhatsAppPhone,
-                    student.StudentName,
+                    waStudentNames,
                     receiptNo,
-                    dto.AmountPaid,
-                    totalOutstandingDue + remainingPendingLibFine,
+                    waTotalPaid,
+                    waBalanceDue,
                     receiptUrl
                 );
             }
