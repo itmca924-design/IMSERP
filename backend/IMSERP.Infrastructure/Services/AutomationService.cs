@@ -847,6 +847,38 @@ public class AutomationService : IAutomationService
         int skippedCount = 0;
         var details = new List<string>();
 
+        var autoStudentIds = students.Select(st => st.Id).ToList();
+
+        // Pre-fetch active Student Fee Concessions & Sibling Discount links (100% parity with Manual Invoice Generation)
+        var autoConcessions = await _db.StudentFeeConcessions
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(c => c.TenantId == tenantId && c.Status == "Active" && autoStudentIds.Contains(c.StudentId)
+                && c.ApplicableFrom <= periodEnd
+                && (c.ApplicableTo == null || c.ApplicableTo >= periodStart))
+            .ToListAsync();
+        var autoConcessionsByStudent = autoConcessions
+            .GroupBy(c => c.StudentId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var autoSiblingLinks = await _db.StudentSiblings
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(l => l.TenantId == tenantId && l.DiscountPercent > 0 && autoStudentIds.Contains(l.StudentId))
+            .ToListAsync();
+        var autoSiblingLinksByStudent = autoSiblingLinks
+            .GroupBy(l => l.StudentId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var autoAcademicHeadIds = await _db.FeeHeads
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(h => h.TenantId == tenantId &&
+                h.Category != "Transport" && h.Category != "Hostel" && h.Category != "Library" &&
+                h.Category != "OneTime" && h.Frequency != "OneTime")
+            .Select(h => h.Id)
+            .ToHashSetAsync();
+
         foreach (var s in students)
         {
             // Enforce dynamic Admission Cutoff & Past-Month Shield
@@ -1155,6 +1187,81 @@ public class AutomationService : IAutomationService
                 });
             }
 
+            // Apply Explicit Student Concessions & Automatic Sibling Discount (> 0%) — 100% parity with Manual Generation
+            decimal totalConcessionAmount = 0m;
+            var concessionReasons = new List<string>();
+            bool siblingConcessionApplied = false;
+
+            decimal GetAcademicBaseAmount()
+            {
+                var academicItems = invoiceItems.Where(it => it.Amount > 0 && it.FeeHeadId.HasValue && autoAcademicHeadIds.Contains(it.FeeHeadId.Value)).ToList();
+                if (academicItems.Any()) return academicItems.Sum(it => it.Amount);
+                var legacyItems = invoiceItems.Where(it => it.Amount > 0 && !it.FeeHeadId.HasValue && it.Description != "InventoryKit").ToList();
+                return legacyItems.Any() ? legacyItems.Sum(it => it.Amount) : 0m;
+            }
+
+            if (autoConcessionsByStudent.TryGetValue(s.Id, out var stuConcs))
+            {
+                foreach (var conc in stuConcs)
+                {
+                    decimal discount = 0m;
+                    if (conc.DiscountMode == "Percentage")
+                    {
+                        var baseAmt = conc.FeeHeadId.HasValue
+                            ? invoiceItems.Where(it => it.FeeHeadId == conc.FeeHeadId.Value).Sum(it => it.Amount)
+                            : GetAcademicBaseAmount();
+                        discount = Math.Round(baseAmt * (conc.DiscountValue / 100m), 2);
+                    }
+                    else
+                    {
+                        discount = Math.Min(conc.DiscountValue, totalAmount);
+                    }
+
+                    if (discount > 0)
+                    {
+                        if (string.Equals(conc.ConcessionType, "SiblingDiscount", StringComparison.OrdinalIgnoreCase))
+                            siblingConcessionApplied = true;
+                        totalConcessionAmount += discount;
+                        var label = $"{conc.Title} ({(conc.DiscountMode == "Percentage" ? $"{conc.DiscountValue}%" : $"₹{conc.DiscountValue}")})";
+                        concessionReasons.Add(label);
+                        invoiceItems.Add(new FeeInvoiceItem
+                        {
+                            TenantId = tenantId,
+                            FeeHeadId = conc.FeeHeadId,
+                            HeadName = $"🎁 Concession: {label}",
+                            Amount = -discount,
+                            PaidAmount = 0
+                        });
+                    }
+                }
+            }
+
+            if (autoSiblingLinksByStudent.TryGetValue(s.Id, out var stuSibLinks) && !siblingConcessionApplied)
+            {
+                var bestSibLink = stuSibLinks.OrderByDescending(x => x.DiscountPercent).First();
+                if (bestSibLink.DiscountPercent > 0)
+                {
+                    var baseAmt = GetAcademicBaseAmount();
+                    var sibDiscount = Math.Round(baseAmt * (bestSibLink.DiscountPercent / 100m), 2);
+                    if (sibDiscount > 0)
+                    {
+                        totalConcessionAmount += sibDiscount;
+                        var label = $"Sibling Discount ({bestSibLink.DiscountPercent}% - {bestSibLink.Relationship})";
+                        concessionReasons.Add(label);
+                        invoiceItems.Add(new FeeInvoiceItem
+                        {
+                            TenantId = tenantId,
+                            FeeHeadId = null,
+                            HeadName = $"🎁 Sibling Concession: {bestSibLink.DiscountPercent}% Off",
+                            Amount = -sibDiscount,
+                            PaidAmount = 0
+                        });
+                    }
+                }
+            }
+
+            var netTotalAmount = Math.Max(0m, totalAmount - totalConcessionAmount);
+
             var invoice = new FeeInvoice
             {
                 TenantId = tenantId,
@@ -1169,18 +1276,20 @@ public class AutomationService : IAutomationService
                 InvoiceCategory = (s.IsSchoolStudent && s.IsCoachingStudent) ? "Integrated" :
                                   (s.IsSchoolStudent) ? "School" :
                                   (s.IsCoachingStudent || s.BatchId.HasValue) ? "Coaching" : "General",
-                TotalAmount = totalAmount,
+                TotalAmount = netTotalAmount,
+                ConcessionAmount = totalConcessionAmount,
+                ConcessionReason = concessionReasons.Any() ? string.Join("; ", concessionReasons) : null,
                 PaidAmount = 0,
                 DueDate = dueDate,
-                Status = InvoiceStatus.Pending,
+                Status = netTotalAmount <= 0 ? InvoiceStatus.Paid : InvoiceStatus.Pending,
                 Items = invoiceItems,
                 CreatedAt = DateTime.UtcNow
             };
 
             _db.FeeInvoices.Add(invoice);
             generatedCount++;
-            totalBilledNow += totalAmount;
-            details.Add($"{s.StudentName} ({s.RollNumber}): ₹{totalAmount:N0} [#{invoice.InvoiceNumber}]");
+            totalBilledNow += netTotalAmount;
+            details.Add($"{s.StudentName} ({s.RollNumber}): ₹{netTotalAmount:N0} [#{invoice.InvoiceNumber}]");
         }
 
         settings.LastAutoPilotInvoicingRun = DateTime.UtcNow;
