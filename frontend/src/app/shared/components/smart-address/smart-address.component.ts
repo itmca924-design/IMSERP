@@ -9,8 +9,11 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { MatButtonModule } from '@angular/material/button';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { BlockOptionItem, LocationService, PostOfficeItem } from '../../../core/services/location.service';
 import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autocorrect.directive';
+import { MapAddressPickerDialogComponent, MapPickedAddress } from './map-address-picker-dialog.component';
 
 @Component({
   selector: 'app-smart-address',
@@ -24,6 +27,8 @@ import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autoco
     MatIconModule,
     MatProgressBarModule,
     MatTooltipModule,
+    MatButtonModule,
+    MatDialogModule,
     UppercaseAutocorrectDirective
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -34,12 +39,24 @@ import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autoco
           <mat-icon>location_on</mat-icon>
           <span>Structured Residential Address (PIN &rarr; State &rarr; District &rarr; Block &rarr; Panchayat &rarr; Village)</span>
         </div>
-        @if (pinStatusMessage) {
-          <span class="pin-status-badge" [class.pin-found]="pinFound" [class.pin-miss]="!pinFound">
-            <mat-icon>{{ pinFound ? 'verified' : 'info' }}</mat-icon>
-            {{ pinStatusMessage }}
-          </span>
-        }
+        <div class="sa-header-right">
+          @if (pinStatusMessage) {
+            <span class="pin-status-badge" [class.pin-found]="pinFound" [class.pin-miss]="!pinFound">
+              <mat-icon>{{ pinFound ? 'verified' : 'info' }}</mat-icon>
+              {{ pinStatusMessage }}
+            </span>
+          }
+          <button
+            type="button"
+            mat-stroked-button
+            color="primary"
+            class="pick-map-btn"
+            (click)="openMapPicker()"
+            matTooltip="Search PIN Code or drop a pin on map to auto-fill address">
+            <mat-icon>add_location_alt</mat-icon>
+            Pick on Map
+          </button>
+        </div>
       </div>
 
       @if (loadingGeo) {
@@ -305,6 +322,21 @@ import { UppercaseAutocorrectDirective } from '../../directives/uppercase-autoco
       align-items: center;
       gap: 8px;
     }
+    .sa-header-right {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .pick-map-btn {
+      height: 30px;
+      line-height: 28px;
+      padding: 0 10px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      border-radius: 999px;
+      background: #ffffff;
+    }
     .sa-title {
       display: flex;
       align-items: center;
@@ -424,8 +456,49 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
 
   constructor(
     private locationService: LocationService,
+    private dialog: MatDialog,
     private cdr: ChangeDetectorRef
   ) {}
+
+  openMapPicker(): void {
+    const v = this.group.value || {};
+    const initialPin = (v.pinCode || '').toString().trim();
+    const initialQuery = initialPin || [v.cityOrVillage, v.district, v.state].filter(Boolean).join(', ');
+
+    const ref = this.dialog.open(MapAddressPickerDialogComponent, {
+      width: '780px',
+      maxWidth: '95vw',
+      data: {
+        initialPinCode: /^\d{6}$/.test(initialPin) ? initialPin : undefined,
+        initialQuery
+      }
+    });
+
+    ref.afterClosed().subscribe((picked: MapPickedAddress | null) => {
+      if (!picked) return;
+
+      const patch: Record<string, any> = {};
+      if (picked.country) patch['country'] = picked.country.toUpperCase();
+      if (picked.state) patch['state'] = picked.state.toUpperCase();
+      if (picked.district) patch['district'] = picked.district.toUpperCase();
+      if (picked.block) patch['block'] = picked.block.toUpperCase();
+      if (picked.cityOrVillage) patch['cityOrVillage'] = picked.cityOrVillage.toUpperCase();
+      if (picked.houseStreet) patch['houseStreet'] = picked.houseStreet.toUpperCase();
+
+      this.isInternalPatch = true;
+      this.group.patchValue(patch, { emitEvent: false });
+      this.isInternalPatch = false;
+
+      if (picked.pinCode && /^\d{6}$/.test(picked.pinCode)) {
+        this.lastLookedUpPin = '';
+        this.group.get('pinCode')?.setValue(picked.pinCode);
+      }
+
+      this.composeFullAddress();
+      this.group.markAsDirty();
+      this.cdr.markForCheck();
+    });
+  }
 
   get countryOptions(): string[] {
     const cur = (this.group.get('country')?.value || '').toString().trim().toUpperCase();

@@ -2140,7 +2140,59 @@ public record WhatsAppLogPagedItemDto(
     string Status,
     DateTime SentAt,
     string? SentAtIstDate = null,
-    string? SentAtIstTime = null
+    string? SentAtIstTime = null,
+    Guid? ClassId = null,
+    string? ClassName = null,
+    string DeliveryState = "Accepted",
+    string? FailureReason = null,
+    string? MetaMessageId = null,
+    string? ParentName = null
+);
+
+public record WhatsAppMobileIssueStudentDto(
+    Guid StudentId,
+    string StudentName,
+    string? AdmissionNumber,
+    string? ParentName,
+    string? ParentWhatsAppPhone,
+    Guid? ClassId,
+    string ClassName,
+    string IssueType,
+    string IssueDetail,
+    decimal PendingDueAmount
+);
+
+public record WhatsAppMobileIssuesResultDto(
+    List<WhatsAppMobileIssueStudentDto> Students,
+    int TotalStudentsWithMobileIssues,
+    int MissingNumberCount,
+    int InvalidNumberCount,
+    int WithPendingDuesCount,
+    List<WhatsAppLogPagedItemDto>? FailedDispatches = null
+);
+
+public record WhatsAppClassBreakdownItemDto(
+    Guid? ClassId,
+    string ClassName,
+    int MessageCount,
+    int UniqueStudents
+);
+
+public record WhatsAppClassOptionDto(
+    Guid Id,
+    string Name
+);
+
+public record WhatsAppLogsAnalyticsPagedResultDto(
+    List<WhatsAppLogPagedItemDto> Items,
+    int TotalCount,
+    int PageNumber,
+    int PageSize,
+    int DeliveredCount,
+    int FailedCount,
+    int UniqueRecipientsCount,
+    List<WhatsAppClassBreakdownItemDto> ClassBreakdown,
+    List<WhatsAppClassOptionDto> AvailableClasses
 );
 
 public record StudentBillingCycleOverrideDto(

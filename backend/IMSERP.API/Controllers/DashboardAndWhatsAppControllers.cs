@@ -2080,10 +2080,336 @@ public class DashboardController : ControllerBase
 public class WhatsAppController : ControllerBase
 {
     private readonly IIMSERPDbContext _dbContext;
+    private readonly IConfiguration _configuration;
+    private readonly ILogger<WhatsAppController> _logger;
 
-    public WhatsAppController(IIMSERPDbContext dbContext)
+    public WhatsAppController(
+        IIMSERPDbContext dbContext,
+        IConfiguration configuration,
+        ILogger<WhatsAppController> logger)
     {
         _dbContext = dbContext;
+        _configuration = configuration;
+        _logger = logger;
+    }
+
+    // ── Subscribe Current Tenant's WABA to Meta App Webhooks ────────────────
+    [HttpPost("subscribe-waba")]
+    public async Task<IActionResult> SubscribeWabaWebhook()
+    {
+        var settings = await _dbContext.AutomationSettings
+            .AsNoTracking()
+            .OrderByDescending(s => s.UpdatedAt)
+            .FirstOrDefaultAsync();
+        var tenant = await _dbContext.Tenants
+            .AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Id == (settings != null ? settings.TenantId : Guid.Empty));
+
+        var wabaId = settings?.WhatsAppBusinessAccountId?.Trim();
+        var token = !string.IsNullOrWhiteSpace(tenant?.WhatsAppAccessToken)
+            ? tenant.WhatsAppAccessToken.Trim()
+            : settings?.WhatsAppCloudApiToken?.Trim();
+
+        if (string.IsNullOrWhiteSpace(wabaId) || string.IsNullOrWhiteSpace(token))
+        {
+            return BadRequest(new { success = false, message = "WhatsApp Business Account ID (WABA ID) or Permanent Access Token is missing in Tenant Settings." });
+        }
+
+        try
+        {
+            using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            using var req = new System.Net.Http.HttpRequestMessage(
+                System.Net.Http.HttpMethod.Post,
+                $"https://graph.facebook.com/v21.0/{wabaId}/subscribed_apps");
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+
+            var resp = await http.SendAsync(req);
+            var body = await resp.Content.ReadAsStringAsync();
+
+            if (resp.IsSuccessStatusCode)
+            {
+                _logger.LogInformation("✅ [WhatsApp Webhook] WABA {WabaId} subscribed to Meta App successfully: {Body}", wabaId, body);
+                return Ok(new { success = true, message = $"WABA ({wabaId}) successfully subscribed! Meta will now push real-time Delivered / Read / Not on WhatsApp (131026) status updates." });
+            }
+
+            _logger.LogWarning("⚠️ [WhatsApp Webhook] WABA {WabaId} subscription failed ({Code}): {Body}", wabaId, resp.StatusCode, body);
+            return BadRequest(new { success = false, message = $"Meta rejected subscription ({(int)resp.StatusCode}): {body}" });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "❌ [WhatsApp Webhook] Exception subscribing WABA {WabaId}", wabaId);
+            return StatusCode(500, new { success = false, message = ex.Message });
+        }
+    }
+
+    // ── Meta Cloud API Webhook Verification (GET) ───────────────────────────
+    [AllowAnonymous]
+    [HttpGet("webhook")]
+    public IActionResult VerifyWebhook(
+        [FromQuery(Name = "hub.mode")] string? mode,
+        [FromQuery(Name = "hub.verify_token")] string? verifyToken,
+        [FromQuery(Name = "hub.challenge")] string? challenge)
+    {
+        var expectedToken = _configuration["WhatsApp:WebhookVerifyToken"] ?? "imserp_wa_webhook_verify";
+        if (string.Equals(mode, "subscribe", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(verifyToken, expectedToken, StringComparison.Ordinal))
+        {
+            _logger.LogInformation("✅ [WhatsApp Webhook] Meta verification handshake succeeded.");
+            return Content(challenge ?? string.Empty, "text/plain");
+        }
+
+        _logger.LogWarning("⚠️ [WhatsApp Webhook] Verification failed. Mode={Mode}", mode);
+        return Forbid();
+    }
+
+    // ── Meta Cloud API Real-Time Delivery Status Callback (POST) ────────────
+    [AllowAnonymous]
+    [HttpPost("webhook")]
+    public async Task<IActionResult> ReceiveWebhook([FromBody] System.Text.Json.JsonElement payload)
+    {
+        try
+        {
+            if (!payload.TryGetProperty("entry", out var entries) || entries.ValueKind != System.Text.Json.JsonValueKind.Array)
+                return Ok();
+
+            int updated = 0;
+            foreach (var entry in entries.EnumerateArray())
+            {
+                if (!entry.TryGetProperty("changes", out var changes) || changes.ValueKind != System.Text.Json.JsonValueKind.Array)
+                    continue;
+
+                foreach (var change in changes.EnumerateArray())
+                {
+                    if (!change.TryGetProperty("value", out var val) ||
+                        !val.TryGetProperty("statuses", out var statuses) ||
+                        statuses.ValueKind != System.Text.Json.JsonValueKind.Array)
+                        continue;
+
+                    foreach (var st in statuses.EnumerateArray())
+                    {
+                        var wamid = st.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
+                        var stateRaw = st.TryGetProperty("status", out var stEl) ? stEl.GetString() : null;
+                        if (string.IsNullOrWhiteSpace(wamid) || string.IsNullOrWhiteSpace(stateRaw))
+                            continue;
+
+                        var log = await _dbContext.WhatsAppLogs
+                            .IgnoreQueryFilters()
+                            .FirstOrDefaultAsync(l => l.MetaMessageId == wamid);
+                        if (log == null) continue;
+
+                        var normalizedState = stateRaw.Trim().ToLowerInvariant();
+                        if (normalizedState == "failed")
+                        {
+                            string reason = "Delivery failed on recipient mobile";
+                            if (st.TryGetProperty("errors", out var errors) &&
+                                errors.ValueKind == System.Text.Json.JsonValueKind.Array &&
+                                errors.GetArrayLength() > 0)
+                            {
+                                var firstErr = errors[0];
+                                var code = firstErr.TryGetProperty("code", out var cEl) ? cEl.GetInt32() : 0;
+                                var title = firstErr.TryGetProperty("title", out var tEl) ? tEl.GetString() : null;
+                                var msg = firstErr.TryGetProperty("message", out var mEl) ? mEl.GetString() : null;
+
+                                reason = code switch
+                                {
+                                    131026 => "Not on WhatsApp / Message Undeliverable (131026)",
+                                    131030 => "Invalid / Unregistered Mobile Number (131030)",
+                                    131047 => "Re-engagement / 24h Window Required (131047)",
+                                    131049 => "Meta Healthy Ecosystem Cap (131049)",
+                                    131051 => "Unsupported Message Type (131051)",
+                                    _ => !string.IsNullOrWhiteSpace(title)
+                                        ? $"{title} ({code})"
+                                        : (!string.IsNullOrWhiteSpace(msg) ? $"{msg} ({code})" : $"Meta Error #{code}")
+                                };
+                            }
+
+                            log.DeliveryState = "Failed";
+                            log.FailureReason = reason;
+                            log.Status = $"Failed ({reason})";
+                            log.DeliveryUpdatedAt = DateTime.UtcNow;
+                            updated++;
+                        }
+                        else if (normalizedState == "read")
+                        {
+                            log.DeliveryState = "Read";
+                            log.Status = "Read (Blue Tick ✓✓)";
+                            log.DeliveryUpdatedAt = DateTime.UtcNow;
+                            updated++;
+                        }
+                        else if (normalizedState == "delivered")
+                        {
+                            if (!string.Equals(log.DeliveryState, "Read", StringComparison.OrdinalIgnoreCase))
+                            {
+                                log.DeliveryState = "Delivered";
+                                log.Status = "Delivered (Confirmed ✓✓)";
+                                log.DeliveryUpdatedAt = DateTime.UtcNow;
+                                updated++;
+                            }
+                        }
+                        else if (normalizedState == "sent")
+                        {
+                            if (string.Equals(log.DeliveryState, "Accepted", StringComparison.OrdinalIgnoreCase))
+                            {
+                                log.DeliveryState = "Sent";
+                                log.Status = "Sent to WhatsApp (✓)";
+                                log.DeliveryUpdatedAt = DateTime.UtcNow;
+                                updated++;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (updated > 0)
+            {
+                await _dbContext.SaveChangesAsync();
+                _logger.LogInformation("📲 [WhatsApp Webhook] Updated real-time delivery status for {Count} log(s).", updated);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "❌ [WhatsApp Webhook] Error processing Meta callback.");
+        }
+
+        return Ok();
+    }
+
+    // ── Students with Missing or Invalid WhatsApp Mobile Numbers ────────────
+    [HttpGet("mobile-issues")]
+    public async Task<ActionResult<WhatsAppMobileIssuesResultDto>> GetMobileIssues(
+        [FromQuery] Guid? classId = null,
+        [FromQuery] Guid? branchId = null,
+        [FromQuery] bool onlyWithDues = false)
+    {
+        var studentsQuery = _dbContext.Students
+            .AsNoTracking()
+            .Where(s => !s.IsDeleted && s.IsActive);
+
+        if (classId.HasValue)
+            studentsQuery = studentsQuery.Where(s => s.ClassId == classId.Value);
+        if (branchId.HasValue)
+            studentsQuery = studentsQuery.Where(s => s.BranchId == branchId.Value);
+
+        var activeStudents = await studentsQuery
+            .Select(s => new
+            {
+                s.Id,
+                s.StudentName,
+                s.AdmissionNumber,
+                s.ParentName,
+                s.ParentWhatsAppPhone,
+                s.ClassId,
+                ClassName = s.Class != null ? s.Class.Name : "Unassigned",
+                ClassOrder = s.Class != null ? s.Class.DisplayOrder : 9999
+            })
+            .ToListAsync();
+
+        var dueMap = await _dbContext.FeeInvoices
+            .AsNoTracking()
+            .Where(i => i.Status != InvoiceStatus.Paid && i.Status != InvoiceStatus.Cancelled && i.TotalAmount > i.PaidAmount)
+            .GroupBy(i => i.StudentId)
+            .Select(g => new { StudentId = g.Key, Due = g.Sum(x => x.TotalAmount - x.PaidAmount) })
+            .ToDictionaryAsync(x => x.StudentId, x => x.Due);
+
+        var issues = new List<WhatsAppMobileIssueStudentDto>();
+        int missingCount = 0;
+        int invalidCount = 0;
+
+        foreach (var s in activeStudents)
+        {
+            var raw = (s.ParentWhatsAppPhone ?? string.Empty).Trim();
+            var digits = new string(raw.Where(char.IsDigit).ToArray());
+            var last10 = digits.Length > 10 ? digits[^10..] : digits;
+
+            string? issueType = null;
+            string? issueDetail = null;
+
+            if (string.IsNullOrWhiteSpace(raw) || digits.Length == 0)
+            {
+                issueType = "Missing Number";
+                issueDetail = "Parent WhatsApp number is blank";
+                missingCount++;
+            }
+            else if (last10.Length < 10)
+            {
+                issueType = "Invalid Number";
+                issueDetail = $"Only {last10.Length} digit(s) saved ({raw})";
+                invalidCount++;
+            }
+            else if (last10.Distinct().Count() <= 1 || last10 == "1234567890" || last10 == "0123456789" || last10.StartsWith("0") || last10.StartsWith("1") || last10.StartsWith("2") || last10.StartsWith("3") || last10.StartsWith("4") || last10.StartsWith("5"))
+            {
+                issueType = "Invalid Number";
+                issueDetail = $"Non-standard / dummy mobile number ({raw})";
+                invalidCount++;
+            }
+
+            if (issueType == null) continue;
+
+            var dueAmt = dueMap.TryGetValue(s.Id, out var d) ? d : 0m;
+            if (onlyWithDues && dueAmt <= 0) continue;
+
+            issues.Add(new WhatsAppMobileIssueStudentDto(
+                s.Id,
+                s.StudentName ?? "Student",
+                s.AdmissionNumber,
+                s.ParentName,
+                string.IsNullOrWhiteSpace(raw) ? null : raw,
+                s.ClassId,
+                s.ClassName,
+                issueType,
+                issueDetail!,
+                dueAmt
+            ));
+        }
+
+        var ordered = issues
+            .OrderByDescending(x => x.PendingDueAmount > 0)
+            .ThenBy(x => x.ClassName)
+            .ThenBy(x => x.StudentName)
+            .ToList();
+
+        var failedRaw = await _dbContext.WhatsAppLogs
+            .AsNoTracking()
+            .Where(l => l.DeliveryState == "Failed" || l.Status.ToLower().Contains("fail"))
+            .OrderByDescending(l => l.SentAt)
+            .Take(100)
+            .ToListAsync();
+
+        var failedDispatches = failedRaw.Select(l =>
+        {
+            var sentUtc = l.SentAt.Kind == DateTimeKind.Local
+                ? l.SentAt.ToUniversalTime()
+                : DateTime.SpecifyKind(l.SentAt, DateTimeKind.Utc);
+            var sentIst = IMSERP.API.Helpers.IstTimeZoneHelper.UtcToIst(sentUtc);
+            var stu = activeStudents.FirstOrDefault(s =>
+                string.Equals((s.StudentName ?? "").Trim(), (l.StudentName ?? "").Trim(), StringComparison.OrdinalIgnoreCase));
+            return new WhatsAppLogPagedItemDto(
+                l.Id,
+                l.RecipientPhone,
+                l.StudentName,
+                l.MessageType.ToString(),
+                l.Content,
+                l.Status,
+                sentUtc,
+                sentIst.ToString("dd MMM yyyy", System.Globalization.CultureInfo.InvariantCulture),
+                sentIst.ToString("hh:mm tt", System.Globalization.CultureInfo.InvariantCulture),
+                stu?.ClassId,
+                stu?.ClassName,
+                l.DeliveryState ?? "Failed",
+                l.FailureReason ?? l.Status,
+                l.MetaMessageId,
+                stu?.ParentName
+            );
+        }).ToList();
+
+        return Ok(new WhatsAppMobileIssuesResultDto(
+            ordered,
+            ordered.Count,
+            missingCount,
+            invalidCount,
+            ordered.Count(x => x.PendingDueAmount > 0),
+            failedDispatches
+        ));
     }
 
     [HttpGet("logs")]
@@ -2106,16 +2432,37 @@ public class WhatsAppController : ControllerBase
     }
 
     [HttpGet("paged")]
-    public async Task<ActionResult<PagedResultDto<WhatsAppLogPagedItemDto>>> GetLogsPaged(
+    public async Task<ActionResult<WhatsAppLogsAnalyticsPagedResultDto>> GetLogsPaged(
         [FromQuery] int pageNumber = 1,
         [FromQuery] int pageSize = 10,
         [FromQuery] string? searchTerm = null,
         [FromQuery] string? messageType = null,
         [FromQuery] string? sortBy = "sentAt",
-        [FromQuery] bool sortDescending = true)
+        [FromQuery] bool sortDescending = true,
+        [FromQuery] string? fromDate = null,
+        [FromQuery] string? toDate = null,
+        [FromQuery] Guid? classId = null,
+        [FromQuery] string? status = null,
+        [FromQuery] Guid? branchId = null)
     {
         var query = _dbContext.WhatsAppLogs.AsNoTracking().AsQueryable();
 
+        // 1. IST-exact Date Range Filter
+        var istZone = IMSERP.API.Helpers.IstTimeZoneHelper.Zone;
+        if (!string.IsNullOrWhiteSpace(fromDate) &&
+            DateTime.TryParseExact(fromDate.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsedFrom))
+        {
+            var fromUtc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(parsedFrom.Date, DateTimeKind.Unspecified), istZone);
+            query = query.Where(l => l.SentAt >= fromUtc);
+        }
+        if (!string.IsNullOrWhiteSpace(toDate) &&
+            DateTime.TryParseExact(toDate.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsedTo))
+        {
+            var toEndUtc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(parsedTo.Date.AddDays(1), DateTimeKind.Unspecified), istZone);
+            query = query.Where(l => l.SentAt < toEndUtc);
+        }
+
+        // 2. Search Term
         if (!string.IsNullOrWhiteSpace(searchTerm))
         {
             var term = searchTerm.Trim().ToLower();
@@ -2125,6 +2472,7 @@ public class WhatsAppController : ControllerBase
                 l.Content.ToLower().Contains(term));
         }
 
+        // 3. Message Type Filter
         if (!string.IsNullOrWhiteSpace(messageType))
         {
             if (Enum.TryParse<MessageType>(messageType, true, out var parsedType))
@@ -2133,19 +2481,84 @@ public class WhatsAppController : ControllerBase
             }
         }
 
-        query = sortBy?.ToLower() switch
+        // 4. Status Filter
+        if (!string.IsNullOrWhiteSpace(status))
         {
-            "studentname" => sortDescending ? query.OrderByDescending(l => l.StudentName) : query.OrderBy(l => l.StudentName),
-            "recipientphone" => sortDescending ? query.OrderByDescending(l => l.RecipientPhone) : query.OrderBy(l => l.RecipientPhone),
-            "messagetype" => sortDescending ? query.OrderByDescending(l => l.MessageType) : query.OrderBy(l => l.MessageType),
-            "status" => sortDescending ? query.OrderByDescending(l => l.Status) : query.OrderBy(l => l.Status),
-            _ => sortDescending ? query.OrderByDescending(l => l.SentAt) : query.OrderBy(l => l.SentAt)
-        };
+            var st = status.Trim().ToLower();
+            if (st == "failed")
+            {
+                query = query.Where(l => l.DeliveryState == "Failed" || l.Status.ToLower().Contains("fail"));
+            }
+            else if (st == "read")
+            {
+                query = query.Where(l => l.DeliveryState == "Read");
+            }
+            else if (st == "delivered")
+            {
+                query = query.Where(l => l.DeliveryState != "Failed" && !l.Status.ToLower().Contains("fail"));
+            }
+        }
 
-        var totalCount = await query.CountAsync();
-        var rawItems = await query
-            .Skip((pageNumber - 1) * pageSize)
-            .Take(pageSize)
+        // 5. Load active classes & lightweight student lookup for dynamic Class + Branch resolution (works for both old & new logs)
+        var classesQuery = _dbContext.SchoolClasses.AsNoTracking().Where(c => c.IsActive);
+        if (branchId.HasValue)
+        {
+            classesQuery = classesQuery.Where(c => c.BranchId == branchId.Value || c.BranchId == null);
+        }
+        var schoolClasses = await classesQuery
+            .OrderBy(c => c.DisplayOrder)
+            .ThenBy(c => c.Name)
+            .Select(c => new { c.Id, c.Name, c.DisplayOrder })
+            .ToListAsync();
+
+        var availableClasses = schoolClasses
+            .Select(c => new WhatsAppClassOptionDto(c.Id, c.Name))
+            .ToList();
+
+        var classOrderMap = schoolClasses
+            .Select((c, idx) => new { c.Id, Order = idx })
+            .ToDictionary(x => x.Id, x => x.Order);
+
+        var studentsLookup = await _dbContext.Students
+            .AsNoTracking()
+            .Where(s => !s.IsDeleted)
+            .Select(s => new
+            {
+                NameNorm = (s.StudentName ?? "").Trim().ToLower(),
+                Phone = s.ParentWhatsAppPhone ?? "",
+                s.ParentName,
+                s.ClassId,
+                ClassName = s.Class != null ? s.Class.Name : null,
+                s.BranchId
+            })
+            .ToListAsync();
+
+        static string NormLast10(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            var d = new string(raw.Where(char.IsDigit).ToArray());
+            return d.Length > 10 ? d[^10..] : d;
+        }
+
+        var studentByNameAndPhone = new Dictionary<string, (Guid? ClassId, string? ClassName, Guid? BranchId, string? ParentName)>();
+        var studentByName = new Dictionary<string, (Guid? ClassId, string? ClassName, Guid? BranchId, string? ParentName)>();
+        var studentByPhone = new Dictionary<string, (Guid? ClassId, string? ClassName, Guid? BranchId, string? ParentName)>();
+
+        foreach (var s in studentsLookup)
+        {
+            var phone10 = NormLast10(s.Phone);
+            var info = (s.ClassId, s.ClassName, s.BranchId, s.ParentName);
+            if (!string.IsNullOrEmpty(s.NameNorm))
+            {
+                if (!string.IsNullOrEmpty(phone10))
+                    studentByNameAndPhone.TryAdd($"{s.NameNorm}|{phone10}", info);
+                studentByName.TryAdd(s.NameNorm, info);
+            }
+            if (!string.IsNullOrEmpty(phone10))
+                studentByPhone.TryAdd(phone10, info);
+        }
+
+        var rawLogs = await query
             .Select(l => new
             {
                 l.Id,
@@ -2154,30 +2567,137 @@ public class WhatsAppController : ControllerBase
                 MessageType = l.MessageType.ToString(),
                 l.Content,
                 l.Status,
-                l.SentAt
+                l.SentAt,
+                l.DeliveryState,
+                l.FailureReason,
+                l.MetaMessageId
             })
             .ToListAsync();
 
-        var items = rawItems.Select(l =>
+        var enriched = new List<(Guid Id, string RecipientPhone, string StudentName, string MessageType, string Content, string Status, DateTime SentUtc, Guid? ClassId, string? ClassName, Guid? BranchId, string DeliveryState, string? FailureReason, string? MetaMessageId, string? ParentName)>(rawLogs.Count);
+
+        foreach (var l in rawLogs)
         {
             var sentUtc = l.SentAt.Kind == DateTimeKind.Local
                 ? l.SentAt.ToUniversalTime()
                 : DateTime.SpecifyKind(l.SentAt, DateTimeKind.Utc);
-            var sentIst = IMSERP.API.Helpers.IstTimeZoneHelper.UtcToIst(sentUtc);
 
-            return new WhatsAppLogPagedItemDto(
-                l.Id,
-                l.RecipientPhone,
-                l.StudentName,
-                l.MessageType,
-                l.Content,
-                l.Status,
-                sentUtc,
-                sentIst.ToString("dd MMM yyyy", System.Globalization.CultureInfo.InvariantCulture),
-                sentIst.ToString("hh:mm tt", System.Globalization.CultureInfo.InvariantCulture)
-            );
-        }).ToList();
+            var phone10 = NormLast10(l.RecipientPhone);
+            var rawNameNorm = (l.StudentName ?? "").Trim().ToLower();
+            var primaryNameNorm = rawNameNorm.Split(new[] { " & ", " + ", "," }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? rawNameNorm;
 
-        return Ok(new PagedResultDto<WhatsAppLogPagedItemDto>(items, totalCount, pageNumber, pageSize));
+            (Guid? ClassId, string? ClassName, Guid? BranchId, string? ParentName) match = default;
+            bool matched =
+                (!string.IsNullOrEmpty(rawNameNorm) && !string.IsNullOrEmpty(phone10) && studentByNameAndPhone.TryGetValue($"{rawNameNorm}|{phone10}", out match)) ||
+                (!string.IsNullOrEmpty(primaryNameNorm) && !string.IsNullOrEmpty(phone10) && studentByNameAndPhone.TryGetValue($"{primaryNameNorm}|{phone10}", out match)) ||
+                (!string.IsNullOrEmpty(rawNameNorm) && studentByName.TryGetValue(rawNameNorm, out match)) ||
+                (!string.IsNullOrEmpty(primaryNameNorm) && studentByName.TryGetValue(primaryNameNorm, out match)) ||
+                (!string.IsNullOrEmpty(phone10) && studentByPhone.TryGetValue(phone10, out match));
+
+            Guid? resolvedClassId = matched ? match.ClassId : null;
+            string? resolvedClassName = matched ? match.ClassName : null;
+            Guid? resolvedBranchId = matched ? match.BranchId : null;
+            string? resolvedParentName = matched ? match.ParentName : null;
+
+            // Fallback: check content for "(<ClassName>)"
+            if (resolvedClassId == null && !string.IsNullOrWhiteSpace(l.Content))
+            {
+                foreach (var c in schoolClasses)
+                {
+                    if (l.Content.Contains($"({c.Name})", StringComparison.OrdinalIgnoreCase))
+                    {
+                        resolvedClassId = c.Id;
+                        resolvedClassName = c.Name;
+                        break;
+                    }
+                }
+            }
+
+            if (branchId.HasValue && resolvedBranchId.HasValue && resolvedBranchId.Value != branchId.Value)
+            {
+                continue;
+            }
+
+            enriched.Add((l.Id, l.RecipientPhone, l.StudentName ?? "", l.MessageType, l.Content, l.Status, sentUtc, resolvedClassId, resolvedClassName, resolvedBranchId, l.DeliveryState ?? "Accepted", l.FailureReason, l.MetaMessageId, resolvedParentName));
+        }
+
+        // 6. Compute Class-Wise Breakdown BEFORE applying classId filter (so user can 1-click switch classes)
+        var classBreakdown = enriched
+            .Where(x => !string.IsNullOrWhiteSpace(x.ClassName))
+            .GroupBy(x => new { x.ClassId, ClassName = x.ClassName! })
+            .Select(g => new WhatsAppClassBreakdownItemDto(
+                g.Key.ClassId,
+                g.Key.ClassName,
+                g.Count(),
+                g.Select(x => (x.StudentName ?? "").Trim().ToLower()).Distinct().Count()
+            ))
+            .OrderBy(x => x.ClassId.HasValue && classOrderMap.TryGetValue(x.ClassId.Value, out var ord) ? ord : 9999)
+            .ThenByDescending(x => x.MessageCount)
+            .ToList();
+
+        // 7. Apply Class Filter if selected
+        var filtered = classId.HasValue
+            ? enriched.Where(x => x.ClassId == classId.Value).ToList()
+            : enriched;
+
+        var totalCount = filtered.Count;
+        var failedCount = filtered.Count(x => string.Equals(x.DeliveryState, "Failed", StringComparison.OrdinalIgnoreCase) || x.Status.Contains("fail", StringComparison.OrdinalIgnoreCase));
+        var deliveredCount = totalCount - failedCount;
+        var uniqueRecipients = filtered
+            .Select(x => NormLast10(x.RecipientPhone))
+            .Where(p => !string.IsNullOrEmpty(p))
+            .Distinct()
+            .Count();
+
+        // 8. Sort & Paginate
+        IEnumerable<(Guid Id, string RecipientPhone, string StudentName, string MessageType, string Content, string Status, DateTime SentUtc, Guid? ClassId, string? ClassName, Guid? BranchId, string DeliveryState, string? FailureReason, string? MetaMessageId, string? ParentName)> sorted = sortBy?.ToLower() switch
+        {
+            "studentname" => sortDescending ? filtered.OrderByDescending(l => l.StudentName) : filtered.OrderBy(l => l.StudentName),
+            "recipientphone" => sortDescending ? filtered.OrderByDescending(l => l.RecipientPhone) : filtered.OrderBy(l => l.RecipientPhone),
+            "messagetype" => sortDescending ? filtered.OrderByDescending(l => l.MessageType) : filtered.OrderBy(l => l.MessageType),
+            "status" => sortDescending ? filtered.OrderByDescending(l => l.Status) : filtered.OrderBy(l => l.Status),
+            _ => sortDescending ? filtered.OrderByDescending(l => l.SentUtc) : filtered.OrderBy(l => l.SentUtc)
+        };
+
+        var safePageNumber = Math.Max(1, pageNumber);
+        var safePageSize = Math.Clamp(pageSize, 5, 100);
+
+        var items = sorted
+            .Skip((safePageNumber - 1) * safePageSize)
+            .Take(safePageSize)
+            .Select(l =>
+            {
+                var sentIst = IMSERP.API.Helpers.IstTimeZoneHelper.UtcToIst(l.SentUtc);
+                return new WhatsAppLogPagedItemDto(
+                    l.Id,
+                    l.RecipientPhone,
+                    l.StudentName,
+                    l.MessageType,
+                    l.Content,
+                    l.Status,
+                    l.SentUtc,
+                    sentIst.ToString("dd MMM yyyy", System.Globalization.CultureInfo.InvariantCulture),
+                    sentIst.ToString("hh:mm tt", System.Globalization.CultureInfo.InvariantCulture),
+                    l.ClassId,
+                    l.ClassName,
+                    l.DeliveryState,
+                    l.FailureReason,
+                    l.MetaMessageId,
+                    l.ParentName
+                );
+            })
+            .ToList();
+
+        return Ok(new WhatsAppLogsAnalyticsPagedResultDto(
+            items,
+            totalCount,
+            safePageNumber,
+            safePageSize,
+            deliveredCount,
+            failedCount,
+            uniqueRecipients,
+            classBreakdown,
+            availableClasses
+        ));
     }
 }

@@ -368,7 +368,14 @@ export class CoachingService {
     searchTerm: string = '',
     messageType: string = '',
     sortBy: string = 'sentAt',
-    sortDescending: boolean = true
+    sortDescending: boolean = true,
+    filters?: {
+      fromDate?: string;
+      toDate?: string;
+      classId?: string;
+      status?: string;
+      branchId?: string | null;
+    }
   ): Observable<any> {
     let params: any = {
       pageNumber: pageNumber.toString(),
@@ -378,8 +385,29 @@ export class CoachingService {
     };
     if (searchTerm) params.searchTerm = searchTerm;
     if (messageType) params.messageType = messageType;
+    if (filters?.fromDate) params.fromDate = filters.fromDate;
+    if (filters?.toDate) params.toDate = filters.toDate;
+    if (filters?.classId) params.classId = filters.classId;
+    if (filters?.status) params.status = filters.status;
+    if (filters?.branchId) params.branchId = filters.branchId;
 
     return this.http.get<any>(`${this.BASE_URL}/whatsapp/paged`, { params });
+  }
+
+  getWhatsAppMobileIssues(filters?: {
+    classId?: string;
+    branchId?: string | null;
+    onlyWithDues?: boolean;
+  }): Observable<any> {
+    const params: any = {};
+    if (filters?.classId) params.classId = filters.classId;
+    if (filters?.branchId) params.branchId = filters.branchId;
+    if (filters?.onlyWithDues) params.onlyWithDues = 'true';
+    return this.http.get<any>(`${this.BASE_URL}/whatsapp/mobile-issues`, { params });
+  }
+
+  subscribeWhatsAppWabaWebhook(): Observable<any> {
+    return this.http.post<any>(`${this.BASE_URL}/whatsapp/subscribe-waba`, {});
   }
 
   // ── Student 360 Profile & Documents ─────────────────────────────────────────

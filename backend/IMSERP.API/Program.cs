@@ -1138,6 +1138,26 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE AutomationSettings ADD FeeDueReminderEndTime NVARCHAR(10) NOT NULL CONSTRAINT DF_AutomationSettings_FeeDueReminderEndTime DEFAULT '11:00';
                     END
 
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'MetaMessageId' AND object_id = OBJECT_ID('WhatsAppLogs'))
+                    BEGIN
+                        ALTER TABLE WhatsAppLogs ADD MetaMessageId NVARCHAR(160) NULL;
+                    END
+
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'DeliveryState' AND object_id = OBJECT_ID('WhatsAppLogs'))
+                    BEGIN
+                        ALTER TABLE WhatsAppLogs ADD DeliveryState NVARCHAR(32) NOT NULL CONSTRAINT DF_WhatsAppLogs_DeliveryState DEFAULT 'Accepted';
+                    END
+
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'FailureReason' AND object_id = OBJECT_ID('WhatsAppLogs'))
+                    BEGIN
+                        ALTER TABLE WhatsAppLogs ADD FailureReason NVARCHAR(500) NULL;
+                    END
+
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'DeliveryUpdatedAt' AND object_id = OBJECT_ID('WhatsAppLogs'))
+                    BEGIN
+                        ALTER TABLE WhatsAppLogs ADD DeliveryUpdatedAt DATETIME2 NULL;
+                    END
+
                     -- Teacher Module Hybrid School & Login Migrations
                     IF EXISTS (SELECT 1 FROM sys.tables WHERE name = 'SchoolSections') AND NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'ClassTeacherId' AND object_id = OBJECT_ID('SchoolSections'))
                     BEGIN

@@ -890,6 +890,10 @@ public class WhatsAppLog
     public string Content { get; set; } = string.Empty;
     public string Status { get; set; } = "Sent";
     public DateTime SentAt { get; set; } = DateTime.UtcNow;
+    public string? MetaMessageId { get; set; }
+    public string DeliveryState { get; set; } = "Accepted";
+    public string? FailureReason { get; set; }
+    public DateTime? DeliveryUpdatedAt { get; set; }
 }
 
 // ─── Teacher Module Entities ─────────────────────────────────

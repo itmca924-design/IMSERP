@@ -51,6 +51,8 @@ import { AiAdmissionAssistantService, AiParsedAdmissionData } from '../../core/s
 import { CustomFieldsService, CustomFieldDefinitionDto } from '../../core/services/custom-fields.service';
 import { ManageCustomFieldsDialogComponent } from './manage-custom-fields-dialog.component';
 import { StudentBulkImportDialogComponent } from './student-bulk-import-dialog.component';
+import { AadhaarQrScannerDialogComponent } from './aadhaar-qr-scanner-dialog.component';
+import { ParsedAadhaarData } from '../../shared/utils/aadhaar-qr-parser.util';
 import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.directive';
 import { ResizableTableDirective } from '../../shared/directives/resizable-table.directive';
 import { environment } from '../../../environments/environment';
@@ -811,6 +813,21 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                   <mat-panel-description>Identity, contact &amp; family details</mat-panel-description>
                 </mat-expansion-panel-header>
                 <div class="enrollment-panel-fields">
+              <div class="aadhaar-qr-banner full-span">
+                <div class="aadhaar-qr-banner-left">
+                  <div class="aadhaar-qr-icon">
+                    <mat-icon>qr_code_scanner</mat-icon>
+                  </div>
+                  <div>
+                    <strong>Instant Aadhaar QR Auto-Fill (100% Free)</strong>
+                    <span>Scan Aadhaar Card QR or upload Aadhaar photo to auto-populate Name, DOB, Gender, Father Name &amp; Complete Address.</span>
+                  </div>
+                </div>
+                <button mat-flat-button color="primary" type="button" (click)="openAadhaarQrScanner()">
+                  <mat-icon>qr_code_2</mat-icon>
+                  Scan / Upload Aadhaar QR
+                </button>
+              </div>
               <mat-form-field appearance="outline">
                 <mat-label>Student Full Name</mat-label>
                 <input matInput formControlName="studentName" [appUppercaseAutocorrect]="'name'" placeholder="e.g. RAHUL SHARMA" />
@@ -1096,8 +1113,10 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                     <mat-form-field appearance="outline">
                       <mat-label>Student Aadhaar Number</mat-label>
                       <input matInput formControlName="aadhaarNumber" [appUppercaseAutocorrect]="'aadhaar'" placeholder="XXXX-XXXX-XXXX" maxlength="16" />
-                      <mat-icon matSuffix color="primary">credit_card</mat-icon>
-                      <mat-hint>Optional / Required for Govt benefits</mat-hint>
+                      <button mat-icon-button matSuffix type="button" color="primary" (click)="openAadhaarQrScanner()" matTooltip="Scan Aadhaar QR to auto-fill Name, DOB & Address">
+                        <mat-icon>qr_code_scanner</mat-icon>
+                      </button>
+                      <mat-hint>Click QR icon to scan Aadhaar &amp; auto-fill address</mat-hint>
                     </mat-form-field>
                     <mat-form-field appearance="outline">
                       <mat-label>Religion</mat-label>
@@ -2633,6 +2652,39 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
       grid-column: span 2;
       min-width: 0;
       width: 100%;
+    }
+    .aadhaar-qr-banner {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+      border: 1px solid #bfdbfe;
+      margin-bottom: 4px;
+    }
+    .aadhaar-qr-banner-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex: 1 1 260px;
+
+      strong { display: block; font-size: 0.9rem; color: #1e3a8a; font-weight: 700; }
+      span { display: block; font-size: 0.78rem; color: #3b82f6; margin-top: 2px; }
+    }
+    .aadhaar-qr-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: #2563eb;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 6px -1px rgba(37, 99, 235, 0.25);
+      flex-shrink: 0;
     }
     .enrollment-panel {
       width: 100%;
@@ -7570,6 +7622,48 @@ export class StudentsComponent implements OnInit, OnDestroy {
           this.confirmDialog.alert('Enrollment Failed', err?.error?.message || 'Failed to enroll student into coaching batch.', 'danger');
         }
       });
+    });
+  }
+
+  openAadhaarQrScanner(): void {
+    const ref = this.dialog.open(AadhaarQrScannerDialogComponent, {
+      width: '620px',
+      maxWidth: '95vw',
+      panelClass: 'clean-dialog-panel'
+    });
+
+    ref.afterClosed().subscribe((data: ParsedAadhaarData | null) => {
+      if (!data) return;
+
+      const patch: Record<string, any> = {};
+      if (data.studentName) patch['studentName'] = data.studentName.toUpperCase();
+      if (data.gender) patch['gender'] = data.gender;
+      if (data.dateOfBirth) patch['dateOfBirth'] = data.dateOfBirth;
+      if (data.parentName) patch['parentName'] = data.parentName.toUpperCase();
+      if (data.aadhaarNumber) patch['aadhaarNumber'] = data.aadhaarNumber;
+      if (data.country) patch['country'] = data.country.toUpperCase();
+      if (data.state) patch['state'] = data.state.toUpperCase();
+      if (data.district) patch['district'] = data.district.toUpperCase();
+      if (data.block) patch['block'] = data.block.toUpperCase();
+      if (data.cityOrVillage) patch['cityOrVillage'] = data.cityOrVillage.toUpperCase();
+      if (data.pinCode) patch['pinCode'] = data.pinCode;
+      if (data.houseStreet) patch['houseStreet'] = data.houseStreet.toUpperCase();
+      if (data.fullAddress) patch['address'] = data.fullAddress.toUpperCase();
+
+      this.studentForm.patchValue(patch);
+      this.studentForm.markAsDirty();
+      this.cdr.markForCheck();
+
+      const filledCount = Object.keys(patch).length;
+      const last4Note = !data.aadhaarNumber && data.aadhaarLast4
+        ? ` (Secure QR masked Aadhaar ends in ${data.aadhaarLast4} — please enter full 12-digit Aadhaar if required.)`
+        : '';
+
+      this.confirmDialog.alert(
+        'Aadhaar Details Auto-Filled',
+        `Successfully populated ${filledCount} field(s) including address from Aadhaar QR! Please review and save.${last4Note}`,
+        'success'
+      );
     });
   }
 }
