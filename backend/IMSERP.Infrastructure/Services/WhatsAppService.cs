@@ -316,26 +316,75 @@ public class WhatsAppService : IWhatsAppService
         string? upiPaymentUrl = null,
         bool includeVoiceNote = true,
         string voiceGender = "Female",
-        Guid? targetId = null)
+        Guid? targetId = null,
+        decimal? previousDueAmount = null,
+        decimal? currentMonthDueAmount = null,
+        string? previousPeriodLabel = null,
+        string? currentPeriodLabel = null,
+        string? fullPeriodLabel = null,
+        bool isFamilyCombined = false,
+        string? customDuesSection = null,
+        string? customTemplateAmountText = null)
     {
         var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
         var instName = tenantMeta.Name;
         var pName = !string.IsNullOrWhiteSpace(parentName) ? parentName : "अभिभावक";
         var cName = !string.IsNullOrWhiteSpace(className) ? className : "कक्षा";
-        var monthName = dueDate.ToString("MMMM yyyy");
+        var monthName = !string.IsNullOrWhiteSpace(fullPeriodLabel) ? fullPeriodLabel : dueDate.ToString("MMMM yyyy");
         var dueDay = dueDate.Day;
+
+        var prevDue = previousDueAmount ?? 0m;
+        var currDue = currentMonthDueAmount ?? (prevDue > 0 ? Math.Max(0m, amountDue - prevDue) : amountDue);
+        var prevLabel = !string.IsNullOrWhiteSpace(previousPeriodLabel) ? previousPeriodLabel : "Previous Months";
+        var currLabel = !string.IsNullOrWhiteSpace(currentPeriodLabel) ? currentPeriodLabel : dueDate.ToString("MMMM yyyy");
 
         var upiBlock = !string.IsNullOrWhiteSpace(upiPaymentUrl)
             ? $"\n📲 त्वरित UPI भुगतान लिंक: {upiPaymentUrl}\n"
             : "";
 
+        string duesSection;
+        if (!string.IsNullOrWhiteSpace(customDuesSection))
+        {
+            duesSection = customDuesSection;
+        }
+        else if (prevDue > 0 && currDue > 0)
+        {
+            duesSection =
+                $"आपके सुपुत्र/सुपुत्री *{studentName}* ({cName}) की कुल देय फीस का विवरण नीचे दिया गया है:\n\n" +
+                $"📊 *बकाया फीस विवरण (Dues Breakdown):*\n" +
+                $"• पिछला बकाया ({prevLabel}): *₹{prevDue:N0}*\n" +
+                $"• वर्तमान माह ({currLabel}): *₹{currDue:N0}*\n" +
+                $"━━━━━━━━━━━━━━━━━━\n" +
+                $"💰 *कुल देय राशि (Total Payable): ₹{amountDue:N0}*";
+        }
+        else if (prevDue > 0 && currDue <= 0)
+        {
+            duesSection =
+                $"आपके सुपुत्र/सुपुत्री *{studentName}* ({cName}) की बकाया फीस का विवरण नीचे दिया गया है:\n\n" +
+                $"📊 *बकाया फीस विवरण (Dues Breakdown):*\n" +
+                $"• पिछला बकाया ({prevLabel}): *₹{prevDue:N0}*\n" +
+                $"━━━━━━━━━━━━━━━━━━\n" +
+                $"💰 *कुल देय राशि (Total Payable): ₹{amountDue:N0}*";
+        }
+        else
+        {
+            duesSection =
+                $"आपके सुपुत्र/सुपुत्री *{studentName}* ({cName}) की *{currLabel}* माह की फीस *₹{amountDue:N0}* देय है।";
+        }
+
         var content = $"🔔 *फीस भुगतान अनुस्मारक | FEE PAYMENT NOTICE*\n\n" +
                       $"नमस्ते {pName} जी,\n" +
-                      $"{instName} से सादर अनुरोध है कि आपके सुपुत्र/सुपुत्री *{studentName}* ({cName}) की *{monthName}* माह की फीस *₹{amountDue:N0}* देय है।\n\n" +
+                      $"{instName} से सादर अनुरोध है कि {duesSection}\n\n" +
                       $"📅 नियत देय तिथि: *{dueDate:dd-MMM-yyyy}*\n" +
                       $"🧾 इनवॉइस संख्या: *#{invoiceNo}*{upiBlock}\n\n" +
                       (includeVoiceNote ? "🎙️ *(कृपया इस संदेश के साथ प्रेषित AI वॉयस मैसेज भी अवश्य सुनें)*\n\n" : "") +
                       $"कृपया समय पर फीस जमा कराकर सहयोग प्रदान करें।\nधन्यवाद,\n*{instName}*";
+
+        var templateAmountText = !string.IsNullOrWhiteSpace(customTemplateAmountText)
+            ? customTemplateAmountText
+            : ((prevDue > 0 && currDue > 0)
+                ? $"₹{amountDue:N0} (Previous: ₹{prevDue:N0} + Current: ₹{currDue:N0})"
+                : $"₹{amountDue:N0}");
 
         byte[]? audioBytes = null;
         if (includeVoiceNote)
@@ -388,11 +437,11 @@ public class WhatsAppService : IWhatsAppService
                 var voiceLangCode = !string.IsNullOrWhiteSpace(settings!.WhatsAppFeeDueVoiceTemplateLanguage)
                     ? settings.WhatsAppFeeDueVoiceTemplateLanguage.Trim()
                     : "en";
-                var voiceUrl = $"{tenantMeta.Website}/api/finance/fee-recovery-agent/listen/{targetId!.Value}?gender={Uri.EscapeDataString(voiceGender)}";
+                var voiceUrl = $"{tenantMeta.Website}/api/finance/fee-recovery-agent/listen/{targetId!.Value}?gender={Uri.EscapeDataString(voiceGender)}{(isFamilyCombined ? "&family=true" : "")}";
                 // edu_desk_fee_due_voice_link_utility (8 vars): [due_amount, student, class, month, due_date, school_name, voice_link, contact_phone]
                 var voiceTemplateParams = new[]
                 {
-                    $"₹{amountDue:N0}",
+                    templateAmountText,
                     studentName,
                     cName,
                     monthName,
@@ -420,7 +469,7 @@ public class WhatsAppService : IWhatsAppService
                 var templateParams = IncludesSupportPhoneVariable(settings.WhatsAppFeeReminderTemplateName)
                     ? new[]
                     {
-                        $"₹{amountDue:N0}",
+                        templateAmountText,
                         studentName,
                         cName,
                         monthName,
@@ -430,7 +479,7 @@ public class WhatsAppService : IWhatsAppService
                     }
                     : new[]
                     {
-                        $"₹{amountDue:N0}",
+                        templateAmountText,
                         studentName,
                         cName,
                         monthName,

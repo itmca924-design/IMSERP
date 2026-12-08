@@ -328,6 +328,8 @@ export interface TenantWhatsAppAutomationDto {
   feeDueVoiceNoteEnabled: boolean;
   feeDueReminderStartDay: number;
   feeDueReminderEndDay: number;
+  feeDueReminderStartTime?: string;
+  feeDueReminderEndTime?: string;
   whatsAppDailyMessageLimit: number;
   whatsAppFeeReminderTemplateName?: string | null;
   whatsAppFeeReminderTemplateLanguage: string;
@@ -360,6 +362,8 @@ export interface UpdateTenantWhatsAppAutomationDto {
   feeDueVoiceNoteEnabled: boolean;
   feeDueReminderStartDay: number;
   feeDueReminderEndDay: number;
+  feeDueReminderStartTime?: string | null;
+  feeDueReminderEndTime?: string | null;
   whatsAppDailyMessageLimit: number;
   whatsAppFeeReminderTemplateName?: string | null;
   whatsAppFeeReminderTemplateLanguage?: string | null;

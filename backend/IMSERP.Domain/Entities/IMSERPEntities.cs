@@ -1086,6 +1086,8 @@ public class AutomationSettings
     public string? WhatsAppBusinessAccountId { get; set; }
     public int FeeDueReminderStartDay { get; set; } = 5;
     public int FeeDueReminderEndDay { get; set; } = 10;
+    public string FeeDueReminderStartTime { get; set; } = "09:00";
+    public string FeeDueReminderEndTime { get; set; } = "11:00";
     public int WhatsAppDailyMessageLimit { get; set; } = 250;
     public string? WhatsAppFeeReminderTemplateName { get; set; }
     public string? WhatsAppFeeReminderTemplateLanguage { get; set; } = "en";

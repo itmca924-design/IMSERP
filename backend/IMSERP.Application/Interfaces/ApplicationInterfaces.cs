@@ -154,7 +154,15 @@ public interface IWhatsAppService
         string? upiPaymentUrl = null,
         bool includeVoiceNote = true,
         string voiceGender = "Female",
-        Guid? targetId = null);
+        Guid? targetId = null,
+        decimal? previousDueAmount = null,
+        decimal? currentMonthDueAmount = null,
+        string? previousPeriodLabel = null,
+        string? currentPeriodLabel = null,
+        string? fullPeriodLabel = null,
+        bool isFamilyCombined = false,
+        string? customDuesSection = null,
+        string? customTemplateAmountText = null);
     Task<WhatsAppTestResultDto> TestWhatsAppGatewayAsync(Guid tenantId, string recipientPhone, string? testMessage = null);
     Task<bool> SendTestMarksReportAsync(Guid tenantId, string recipientPhone, string studentName, string testTitle, decimal marksObtained, decimal maxMarks, int rank);
     Task<bool> SendAnnualExamReportAsync(Guid tenantId, string recipientPhone, string studentName, string examTitle, string academicYear, decimal totalObtained, decimal totalMax, decimal percentage, string grade, string resultStatus, int? rank);

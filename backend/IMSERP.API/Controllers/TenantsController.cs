@@ -1122,7 +1122,9 @@ public class TenantsController : ControllerBase
             WhatsAppDemandBillOnPrintEnabled: settings?.WhatsAppDemandBillOnPrintEnabled ?? false,
             WhatsAppDemandBillTemplateName: settings?.WhatsAppDemandBillTemplateName,
             WhatsAppDemandBillTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppDemandBillTemplateLanguage) ? settings.WhatsAppDemandBillTemplateLanguage : "en",
-            WhatsAppCloudApiToken: !string.IsNullOrWhiteSpace(settings?.WhatsAppCloudApiToken) ? settings!.WhatsAppCloudApiToken : tenant.WhatsAppAccessToken
+            WhatsAppCloudApiToken: !string.IsNullOrWhiteSpace(settings?.WhatsAppCloudApiToken) ? settings!.WhatsAppCloudApiToken : tenant.WhatsAppAccessToken,
+            FeeDueReminderStartTime: !string.IsNullOrWhiteSpace(settings?.FeeDueReminderStartTime) ? settings.FeeDueReminderStartTime : "09:00",
+            FeeDueReminderEndTime: !string.IsNullOrWhiteSpace(settings?.FeeDueReminderEndTime) ? settings.FeeDueReminderEndTime : "11:00"
         ));
     }
 
@@ -1171,6 +1173,14 @@ public class TenantsController : ControllerBase
         settings.DailyAbsenteeAlertEnabled = dto.DailyAbsenteeAlertEnabled;
         settings.FeeDueReminderStartDay = Math.Clamp(dto.FeeDueReminderStartDay > 0 ? dto.FeeDueReminderStartDay : 5, 1, 28);
         settings.FeeDueReminderEndDay = Math.Clamp(dto.FeeDueReminderEndDay > 0 ? dto.FeeDueReminderEndDay : 10, 1, 28);
+        if (!string.IsNullOrWhiteSpace(dto.FeeDueReminderStartTime) && TimeSpan.TryParse(dto.FeeDueReminderStartTime.Trim(), out _))
+        {
+            settings.FeeDueReminderStartTime = dto.FeeDueReminderStartTime.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(dto.FeeDueReminderEndTime) && TimeSpan.TryParse(dto.FeeDueReminderEndTime.Trim(), out _))
+        {
+            settings.FeeDueReminderEndTime = dto.FeeDueReminderEndTime.Trim();
+        }
         settings.WhatsAppDailyMessageLimit = Math.Max(0, dto.WhatsAppDailyMessageLimit);
         settings.WhatsAppFeeReminderTemplateName = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReminderTemplateName) ? null : dto.WhatsAppFeeReminderTemplateName.Trim();
         settings.WhatsAppFeeReminderTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReminderTemplateLanguage) ? "en" : dto.WhatsAppFeeReminderTemplateLanguage.Trim();
@@ -1229,7 +1239,9 @@ public class TenantsController : ControllerBase
             WhatsAppDemandBillOnPrintEnabled: settings.WhatsAppDemandBillOnPrintEnabled,
             WhatsAppDemandBillTemplateName: settings.WhatsAppDemandBillTemplateName,
             WhatsAppDemandBillTemplateLanguage: settings.WhatsAppDemandBillTemplateLanguage ?? "en",
-            WhatsAppCloudApiToken: !string.IsNullOrWhiteSpace(settings.WhatsAppCloudApiToken) ? settings.WhatsAppCloudApiToken : tenant.WhatsAppAccessToken
+            WhatsAppCloudApiToken: !string.IsNullOrWhiteSpace(settings.WhatsAppCloudApiToken) ? settings.WhatsAppCloudApiToken : tenant.WhatsAppAccessToken,
+            FeeDueReminderStartTime: !string.IsNullOrWhiteSpace(settings.FeeDueReminderStartTime) ? settings.FeeDueReminderStartTime : "09:00",
+            FeeDueReminderEndTime: !string.IsNullOrWhiteSpace(settings.FeeDueReminderEndTime) ? settings.FeeDueReminderEndTime : "11:00"
         ));
     }
 }

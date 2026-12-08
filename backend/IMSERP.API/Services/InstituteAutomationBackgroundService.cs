@@ -93,7 +93,13 @@ public class InstituteAutomationBackgroundService : BackgroundService
                             ? TimeZoneInfo.ConvertTimeFromUtc(settings.LastAbsenteeAlertDate.Value, istZone).Date
                             : (DateTime?)null;
 
-                        if (nowIst.TimeOfDay >= targetTime && lastRunDate != todayIst)
+                        var absenteeWindowEnd = targetTime.Add(TimeSpan.FromHours(2));
+                        if (absenteeWindowEnd >= TimeSpan.FromDays(1))
+                        {
+                            absenteeWindowEnd = new TimeSpan(23, 59, 0);
+                        }
+
+                        if (nowIst.TimeOfDay >= targetTime && nowIst.TimeOfDay <= absenteeWindowEnd && lastRunDate != todayIst)
                         {
                             try
                             {
@@ -107,19 +113,30 @@ public class InstituteAutomationBackgroundService : BackgroundService
                         }
                     }
 
-                    // 3. Fee Due Auto-Reminders (Morning dispatch, e.g. at or after 09:00 AM IST, respects per-tenant SkipSundaysForWhatsApp)
+                    // 3. Fee Due Auto-Reminders (Dynamic per-tenant IST dispatch window, respects per-tenant SkipSundaysForWhatsApp)
                     if (settings.FeeDueRemindersEnabled && !(settings.SkipSundaysForWhatsApp && nowIst.DayOfWeek == DayOfWeek.Sunday))
                     {
-                        var morningDueTime = new TimeSpan(9, 0, 0);
+                        var dueStartTime = TimeSpan.TryParse(settings.FeeDueReminderStartTime, out var parsedStart)
+                            ? parsedStart
+                            : new TimeSpan(9, 0, 0);
+                        var dueEndTime = TimeSpan.TryParse(settings.FeeDueReminderEndTime, out var parsedEnd)
+                            ? parsedEnd
+                            : new TimeSpan(11, 0, 0);
+                        if (dueEndTime < dueStartTime)
+                        {
+                            dueEndTime = dueStartTime.Add(TimeSpan.FromHours(2));
+                            if (dueEndTime >= TimeSpan.FromDays(1)) dueEndTime = new TimeSpan(23, 59, 0);
+                        }
+
                         var lastReminderDate = settings.LastFeeReminderDate.HasValue
                             ? TimeZoneInfo.ConvertTimeFromUtc(settings.LastFeeReminderDate.Value, istZone).Date
                             : (DateTime?)null;
 
-                        if (nowIst.TimeOfDay >= morningDueTime && lastReminderDate != todayIst)
+                        if (nowIst.TimeOfDay >= dueStartTime && nowIst.TimeOfDay <= dueEndTime && lastReminderDate != todayIst)
                         {
                             try
                             {
-                                _logger.LogInformation("📢 [BackgroundService] Triggering Fee Due Auto-Reminders for Tenant {TenantId}", tenantId);
+                                _logger.LogInformation("📢 [BackgroundService] Triggering Fee Due Auto-Reminders for Tenant {TenantId} (Window {Start}-{End} IST)", tenantId, dueStartTime, dueEndTime);
                                 await automationService.ExecuteFeeDueRemindersAsync(tenantId, settings.FeeDueDaysPrior);
                             }
                             catch (Exception ex)

@@ -2095,6 +2095,13 @@ public class WhatsAppController : ControllerBase
             .Take(50)
             .ToListAsync();
 
+        foreach (var log in logs)
+        {
+            log.SentAt = log.SentAt.Kind == DateTimeKind.Local
+                ? log.SentAt.ToUniversalTime()
+                : DateTime.SpecifyKind(log.SentAt, DateTimeKind.Utc);
+        }
+
         return Ok(logs);
     }
 
@@ -2151,15 +2158,25 @@ public class WhatsAppController : ControllerBase
             })
             .ToListAsync();
 
-        var items = rawItems.Select(l => new WhatsAppLogPagedItemDto(
-            l.Id,
-            l.RecipientPhone,
-            l.StudentName,
-            l.MessageType,
-            l.Content,
-            l.Status,
-            DateTime.SpecifyKind(l.SentAt, DateTimeKind.Utc)
-        )).ToList();
+        var items = rawItems.Select(l =>
+        {
+            var sentUtc = l.SentAt.Kind == DateTimeKind.Local
+                ? l.SentAt.ToUniversalTime()
+                : DateTime.SpecifyKind(l.SentAt, DateTimeKind.Utc);
+            var sentIst = IMSERP.API.Helpers.IstTimeZoneHelper.UtcToIst(sentUtc);
+
+            return new WhatsAppLogPagedItemDto(
+                l.Id,
+                l.RecipientPhone,
+                l.StudentName,
+                l.MessageType,
+                l.Content,
+                l.Status,
+                sentUtc,
+                sentIst.ToString("dd MMM yyyy", System.Globalization.CultureInfo.InvariantCulture),
+                sentIst.ToString("hh:mm tt", System.Globalization.CultureInfo.InvariantCulture)
+            );
+        }).ToList();
 
         return Ok(new PagedResultDto<WhatsAppLogPagedItemDto>(items, totalCount, pageNumber, pageSize));
     }

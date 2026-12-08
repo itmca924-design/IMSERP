@@ -1128,6 +1128,16 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE AutomationSettings ADD ShowFooterNoteOnDueSlip BIT NOT NULL CONSTRAINT DF_AutomationSettings_ShowFooterNoteOnDueSlip DEFAULT 1;
                     END
 
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'FeeDueReminderStartTime' AND object_id = OBJECT_ID('AutomationSettings'))
+                    BEGIN
+                        ALTER TABLE AutomationSettings ADD FeeDueReminderStartTime NVARCHAR(10) NOT NULL CONSTRAINT DF_AutomationSettings_FeeDueReminderStartTime DEFAULT '09:00';
+                    END
+
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'FeeDueReminderEndTime' AND object_id = OBJECT_ID('AutomationSettings'))
+                    BEGIN
+                        ALTER TABLE AutomationSettings ADD FeeDueReminderEndTime NVARCHAR(10) NOT NULL CONSTRAINT DF_AutomationSettings_FeeDueReminderEndTime DEFAULT '11:00';
+                    END
+
                     -- Teacher Module Hybrid School & Login Migrations
                     IF EXISTS (SELECT 1 FROM sys.tables WHERE name = 'SchoolSections') AND NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'ClassTeacherId' AND object_id = OBJECT_ID('SchoolSections'))
                     BEGIN

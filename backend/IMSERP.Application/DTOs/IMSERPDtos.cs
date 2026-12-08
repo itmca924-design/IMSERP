@@ -2138,7 +2138,9 @@ public record WhatsAppLogPagedItemDto(
     string MessageType,
     string Content,
     string Status,
-    DateTime SentAt
+    DateTime SentAt,
+    string? SentAtIstDate = null,
+    string? SentAtIstTime = null
 );
 
 public record StudentBillingCycleOverrideDto(
@@ -4650,7 +4652,9 @@ public record AutomationSettingsDto(
     int FeeDueReminderEndDay = 10,
     int WhatsAppDailyMessageLimit = 250,
     string? WhatsAppFeeReminderTemplateName = null,
-    string? WhatsAppFeeReminderTemplateLanguage = "en_US"
+    string? WhatsAppFeeReminderTemplateLanguage = "en_US",
+    string FeeDueReminderStartTime = "09:00",
+    string FeeDueReminderEndTime = "11:00"
 );
 
 public record SaveAutomationSettingsDto(
@@ -4685,7 +4689,9 @@ public record SaveAutomationSettingsDto(
     int FeeDueReminderEndDay = 10,
     int WhatsAppDailyMessageLimit = 250,
     string? WhatsAppFeeReminderTemplateName = null,
-    string? WhatsAppFeeReminderTemplateLanguage = "en_US"
+    string? WhatsAppFeeReminderTemplateLanguage = "en_US",
+    string? FeeDueReminderStartTime = null,
+    string? FeeDueReminderEndTime = null
 );
 
 public record TenantWhatsAppAutomationDto(
@@ -4719,7 +4725,9 @@ public record TenantWhatsAppAutomationDto(
     bool WhatsAppDemandBillOnPrintEnabled = false,
     string? WhatsAppDemandBillTemplateName = null,
     string WhatsAppDemandBillTemplateLanguage = "en",
-    string? WhatsAppCloudApiToken = null
+    string? WhatsAppCloudApiToken = null,
+    string FeeDueReminderStartTime = "09:00",
+    string FeeDueReminderEndTime = "11:00"
 );
 
 public record UpdateTenantWhatsAppAutomationDto(
@@ -4750,7 +4758,9 @@ public record UpdateTenantWhatsAppAutomationDto(
     bool WhatsAppAutoPilotInvoiceAlertEnabled = true,
     bool WhatsAppDemandBillOnPrintEnabled = false,
     string? WhatsAppDemandBillTemplateName = null,
-    string? WhatsAppDemandBillTemplateLanguage = "en"
+    string? WhatsAppDemandBillTemplateLanguage = "en",
+    string? FeeDueReminderStartTime = null,
+    string? FeeDueReminderEndTime = null
 );
 
 public record SendBulkDemandBillsWhatsAppRequest(

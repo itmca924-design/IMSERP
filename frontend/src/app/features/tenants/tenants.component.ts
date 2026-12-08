@@ -1107,6 +1107,20 @@ import { environment } from '../../../environments/environment';
                                           <mat-hint>e.g. 10 (stops after 10th of month)</mat-hint>
                                         </mat-form-field>
 
+                                        <mat-form-field appearance="outline">
+                                          <mat-label>Dispatch Start Time (IST)</mat-label>
+                                          <input matInput type="time" formControlName="feeDueReminderStartTime">
+                                          <mat-icon matPrefix>schedule</mat-icon>
+                                          <mat-hint>Auto-send starts at this IST time (e.g. 09:00)</mat-hint>
+                                        </mat-form-field>
+
+                                        <mat-form-field appearance="outline">
+                                          <mat-label>Dispatch End Time (IST)</mat-label>
+                                          <input matInput type="time" formControlName="feeDueReminderEndTime">
+                                          <mat-icon matPrefix>alarm_off</mat-icon>
+                                          <mat-hint>No auto-send after this IST time (e.g. 11:00)</mat-hint>
+                                        </mat-form-field>
+
                                         <mat-form-field appearance="outline" class="span-2">
                                           <mat-label>24-Hour Daily Message Cap</mat-label>
                                           <input matInput type="number" min="0" formControlName="whatsAppDailyMessageLimit">
@@ -3428,6 +3442,8 @@ export class TenantsComponent implements OnInit {
       skipSundaysForWhatsApp: [true],
       feeDueReminderStartDay: [5, [Validators.min(1), Validators.max(28)]],
       feeDueReminderEndDay: [10, [Validators.min(1), Validators.max(28)]],
+      feeDueReminderStartTime: ['09:00'],
+      feeDueReminderEndTime: ['11:00'],
       whatsAppDailyMessageLimit: [250, [Validators.min(0)]],
       whatsAppFeeReminderTemplateName: [''],
       whatsAppFeeReminderTemplateLanguage: ['en'],
@@ -3771,6 +3787,8 @@ export class TenantsComponent implements OnInit {
       feeDueVoiceNoteEnabled: true,
       feeDueReminderStartDay: 5,
       feeDueReminderEndDay: 10,
+      feeDueReminderStartTime: '09:00',
+      feeDueReminderEndTime: '11:00',
       whatsAppDailyMessageLimit: 250,
       whatsAppFeeReminderTemplateName: '',
       whatsAppFeeReminderTemplateLanguage: 'en',
@@ -3834,6 +3852,8 @@ export class TenantsComponent implements OnInit {
           skipSundaysForWhatsApp: wa.skipSundaysForWhatsApp !== false,
           feeDueReminderStartDay: wa.feeDueReminderStartDay,
           feeDueReminderEndDay: wa.feeDueReminderEndDay,
+          feeDueReminderStartTime: wa.feeDueReminderStartTime || '09:00',
+          feeDueReminderEndTime: wa.feeDueReminderEndTime || '11:00',
           whatsAppDailyMessageLimit: wa.whatsAppDailyMessageLimit,
           whatsAppFeeReminderTemplateName: wa.whatsAppFeeReminderTemplateName || '',
           whatsAppFeeReminderTemplateLanguage: wa.whatsAppFeeReminderTemplateLanguage || 'en',
@@ -4293,6 +4313,8 @@ export class TenantsComponent implements OnInit {
             skipSundaysForWhatsApp: val.skipSundaysForWhatsApp !== false,
             feeDueReminderStartDay: Number(val.feeDueReminderStartDay) || 5,
             feeDueReminderEndDay: Number(val.feeDueReminderEndDay) || 10,
+            feeDueReminderStartTime: val.feeDueReminderStartTime || '09:00',
+            feeDueReminderEndTime: val.feeDueReminderEndTime || '11:00',
             whatsAppDailyMessageLimit: Number(val.whatsAppDailyMessageLimit ?? 250),
             whatsAppFeeReminderTemplateName: val.whatsAppFeeReminderTemplateName?.trim() || null,
             whatsAppFeeReminderTemplateLanguage: val.whatsAppFeeReminderTemplateLanguage?.trim() || 'en',

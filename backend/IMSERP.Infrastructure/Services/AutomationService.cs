@@ -52,6 +52,14 @@ public class AutomationService : IAutomationService
         if (dto.WhatsAppBusinessAccountId != null) settings.WhatsAppBusinessAccountId = dto.WhatsAppBusinessAccountId.Trim();
         settings.FeeDueReminderStartDay = Math.Clamp(dto.FeeDueReminderStartDay > 0 ? dto.FeeDueReminderStartDay : 5, 1, 28);
         settings.FeeDueReminderEndDay = Math.Clamp(dto.FeeDueReminderEndDay > 0 ? dto.FeeDueReminderEndDay : 10, 1, 28);
+        if (!string.IsNullOrWhiteSpace(dto.FeeDueReminderStartTime) && TimeSpan.TryParse(dto.FeeDueReminderStartTime.Trim(), out _))
+        {
+            settings.FeeDueReminderStartTime = dto.FeeDueReminderStartTime.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(dto.FeeDueReminderEndTime) && TimeSpan.TryParse(dto.FeeDueReminderEndTime.Trim(), out _))
+        {
+            settings.FeeDueReminderEndTime = dto.FeeDueReminderEndTime.Trim();
+        }
         settings.WhatsAppDailyMessageLimit = Math.Max(0, dto.WhatsAppDailyMessageLimit);
         settings.WhatsAppFeeReminderTemplateName = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReminderTemplateName) ? null : dto.WhatsAppFeeReminderTemplateName.Trim();
         settings.WhatsAppFeeReminderTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReminderTemplateLanguage) ? "en_US" : dto.WhatsAppFeeReminderTemplateLanguage.Trim();
@@ -122,6 +130,7 @@ public class AutomationService : IAutomationService
             );
         }
         var todayStr = today.ToString("dd-MMM-yyyy");
+        var todayStartUtc = TimeZoneInfo.ConvertTimeToUtc(today, istZone);
 
         // Find students marked absent today
         var absentAttendances = await _db.StudentAttendances
@@ -134,32 +143,59 @@ public class AutomationService : IAutomationService
                         a.Status == TeacherAttendanceStatus.Absent)
             .ToListAsync();
 
+        static string NormalizeAbsentPhoneLast10(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            var digits = new string(raw.Where(char.IsDigit).ToArray());
+            return digits.Length > 10 ? digits[^10..] : digits;
+        }
+
+        // Group absent students by normalized 10-digit parent WhatsApp phone so absent siblings get 1 clean combined family alert
+        var absentFamilyGroups = absentAttendances
+            .Where(a => a.Student != null && !string.IsNullOrWhiteSpace(a.Student.ParentWhatsAppPhone))
+            .GroupBy(a => NormalizeAbsentPhoneLast10(a.Student!.ParentWhatsAppPhone))
+            .Where(g => !string.IsNullOrEmpty(g.Key))
+            .ToList();
+
         var dispatched = new List<string>();
         int sentCount = 0;
 
-        foreach (var att in absentAttendances)
+        foreach (var famGroup in absentFamilyGroups)
         {
-            var student = att.Student;
-            if (student == null || string.IsNullOrWhiteSpace(student.ParentWhatsAppPhone))
-                continue;
+            var phoneKey = famGroup.Key;
+            var uniqueAbsentStudents = famGroup
+                .Select(a => a.Student!)
+                .GroupBy(s => s.Id)
+                .Select(g => g.First())
+                .ToList();
 
-            // Check if already dispatched today for this specific student to avoid duplicates (while allowing separate alerts for siblings)
+            if (uniqueAbsentStudents.Count == 0) continue;
+
+            // Check if absentee alert was already dispatched today (IST) to this parent phone
             var alreadySent = await _db.WhatsAppLogs.AnyAsync(l =>
                 l.TenantId == tenantId &&
-                l.RecipientPhone == student.ParentWhatsAppPhone &&
-                l.StudentName == student.StudentName &&
+                l.RecipientPhone.EndsWith(phoneKey) &&
                 l.MessageType == MessageType.Announcement &&
-                l.SentAt.Date == today &&
+                l.SentAt >= todayStartUtc &&
                 l.Content.Contains("DAILY ABSENTEE ALERT"));
 
             if (!alreadySent)
             {
-                var classLabel = student.Class?.Name ?? student.Batch?.Name ?? (!string.IsNullOrWhiteSpace(student.RollNumber) ? $"Roll #{student.RollNumber}" : "School");
-                var ok = await _whatsAppService.SendAbsenteeAlertAsync(tenantId, student.ParentWhatsAppPhone, student.StudentName, classLabel, todayStr);
+                var firstStudent = uniqueAbsentStudents[0];
+                var studentNames = uniqueAbsentStudents.Count > 1
+                    ? string.Join(" & ", uniqueAbsentStudents.Select(s => s.StudentName))
+                    : firstStudent.StudentName;
+                var classLabels = uniqueAbsentStudents
+                    .Select(s => s.Class?.Name ?? s.Batch?.Name ?? (!string.IsNullOrWhiteSpace(s.RollNumber) ? $"Roll #{s.RollNumber}" : "School"))
+                    .Distinct()
+                    .ToList();
+                var combinedClassLabel = string.Join(", ", classLabels);
+
+                var ok = await _whatsAppService.SendAbsenteeAlertAsync(tenantId, firstStudent.ParentWhatsAppPhone!, studentNames, combinedClassLabel, todayStr);
                 if (ok)
                 {
                     sentCount++;
-                    dispatched.Add($"{student.StudentName} ({student.ParentWhatsAppPhone})");
+                    dispatched.Add($"{studentNames} ({firstStudent.ParentWhatsAppPhone})");
                 }
             }
         }
@@ -269,51 +305,207 @@ public class AutomationService : IAutomationService
 
         var dispatched = new List<string>();
         int sentCount = 0;
+        var currentMonthStart = new DateTime(today.Year, today.Month, 1);
 
-        foreach (var inv in invoices)
+        // Group pending invoices by normalized 10-digit parent WhatsApp phone so siblings get 1 clean combined family breakdown
+        static string NormalizeLast10(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            var digits = new string(raw.Where(char.IsDigit).ToArray());
+            return digits.Length > 10 ? digits[^10..] : digits;
+        }
+
+        static string BuildPeriodRange(List<FeeInvoice> list)
+        {
+            if (list.Count == 0) return string.Empty;
+            var ordered = list.OrderBy(x => x.DueDate).ToList();
+            var first = ordered.First().DueDate;
+            var last = ordered.Last().DueDate;
+            if (first.Year == last.Year && first.Month == last.Month)
+                return first.ToString("MMMM yyyy");
+            if (first.Year == last.Year)
+                return $"{first:MMM}–{last:MMM yyyy}";
+            return $"{first:MMM yyyy}–{last:MMM yyyy}";
+        }
+
+        var familyGroups = invoices
+            .Where(i => i.Student != null && !string.IsNullOrWhiteSpace(i.Student.ParentWhatsAppPhone))
+            .GroupBy(i => NormalizeLast10(i.Student!.ParentWhatsAppPhone))
+            .Where(g => !string.IsNullOrEmpty(g.Key))
+            .ToList();
+
+        foreach (var famGroup in familyGroups)
         {
             if (sentCount >= remainingQuota) break;
 
-            var student = inv.Student;
-            if (student == null || string.IsNullOrWhiteSpace(student.ParentWhatsAppPhone))
-                continue;
+            var familyPhoneKey = famGroup.Key;
+            var famInvoicesAll = famGroup.OrderBy(i => i.DueDate).ToList();
+            var perStudentGroups = famInvoicesAll.GroupBy(i => i.StudentId).ToList();
 
-            var balanceDue = inv.TotalAmount - inv.PaidAmount;
-            if (balanceDue <= 0) continue;
-
-            var sNameNorm = student.StudentName.Trim().ToLower();
-
-            // Per-student daily deduplication (Siblings sharing phone each get their own 1 message per day, whether Full Due or Partial Due)
+            // Check daily deduplication for this parent phone / students
             var recentReminderSent = await _db.WhatsAppLogs.AnyAsync(l =>
                 l.TenantId == tenantId &&
                 l.MessageType == MessageType.FeeReminder &&
                 l.SentAt >= todayStartUtc &&
-                l.StudentName.ToLower() == sNameNorm);
+                l.RecipientPhone.EndsWith(familyPhoneKey));
 
-            if (!recentReminderSent)
+            if (recentReminderSent) continue;
+
+            if (perStudentGroups.Count == 1)
             {
-                var className = !string.IsNullOrWhiteSpace(inv.ClassName) ? inv.ClassName : inv.Class?.Name ?? "School";
+                // Single student flow
+                var studentInvoices = perStudentGroups[0].OrderBy(i => i.DueDate).ToList();
+                var primaryInv = studentInvoices.Last();
+                var student = primaryInv.Student!;
+
+                var previousInvoices = studentInvoices.Where(i => i.DueDate.Date < currentMonthStart).ToList();
+                var currentInvoices = studentInvoices.Where(i => i.DueDate.Date >= currentMonthStart).ToList();
+
+                var previousDue = previousInvoices.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
+                var currentMonthDue = currentInvoices.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
+                var totalPayable = previousDue + currentMonthDue;
+
+                if (totalPayable <= 0) continue;
+
+                var className = !string.IsNullOrWhiteSpace(primaryInv.ClassName) ? primaryInv.ClassName : primaryInv.Class?.Name ?? "School";
                 var parentName = !string.IsNullOrWhiteSpace(student.ParentName) ? student.ParentName : "अभिभावक";
+
+                var prevPeriodLabel = BuildPeriodRange(previousInvoices);
+                var currPeriodLabel = currentInvoices.Count > 0
+                    ? BuildPeriodRange(currentInvoices)
+                    : today.ToString("MMMM yyyy");
+                var distinctMonths = studentInvoices.Select(i => (i.DueDate.Year, i.DueDate.Month)).Distinct().Count();
+                var baseRange = BuildPeriodRange(studentInvoices);
+                var fullPeriodLabel = distinctMonths > 1
+                    ? $"{baseRange} ({distinctMonths} Months)"
+                    : baseRange;
+
+                var invoiceSummary = studentInvoices.Count > 1
+                    ? $"{primaryInv.InvoiceNumber} (+{studentInvoices.Count - 1} previous)"
+                    : primaryInv.InvoiceNumber;
 
                 var ok = await _whatsAppService.SendFeeDueWithVoiceAsync(
                     tenantId,
-                    student.ParentWhatsAppPhone,
+                    student.ParentWhatsAppPhone!,
                     student.StudentName,
                     parentName,
                     className,
-                    inv.InvoiceNumber,
-                    balanceDue,
-                    inv.DueDate,
+                    invoiceSummary,
+                    totalPayable,
+                    primaryInv.DueDate,
                     null,
                     settings.FeeDueVoiceNoteEnabled,
                     settings.FeeDueVoiceGender ?? "Female",
-                    inv.Id
+                    primaryInv.Id,
+                    previousDueAmount: previousDue,
+                    currentMonthDueAmount: currentMonthDue,
+                    previousPeriodLabel: prevPeriodLabel,
+                    currentPeriodLabel: currPeriodLabel,
+                    fullPeriodLabel: fullPeriodLabel
                 );
 
                 if (ok)
                 {
                     sentCount++;
-                    dispatched.Add($"Inv #{inv.InvoiceNumber} - {student.StudentName} (Due: ₹{balanceDue:N0}) [Voice: {(settings.FeeDueVoiceNoteEnabled ? settings.FeeDueVoiceGender : "Off")}]");
+                    var breakdownNote = previousDue > 0 && currentMonthDue > 0
+                        ? $"Total: ₹{totalPayable:N0} [Prev: ₹{previousDue:N0} + Curr: ₹{currentMonthDue:N0}]"
+                        : $"Total: ₹{totalPayable:N0}";
+                    dispatched.Add($"Inv #{invoiceSummary} - {student.StudentName} ({breakdownNote}) [Voice: {(settings.FeeDueVoiceNoteEnabled ? settings.FeeDueVoiceGender : "Off")}]");
+                }
+            }
+            else
+            {
+                // Combined Family Sibling flow (2+ siblings sharing parent phone)
+                var siblingEntries = new List<(string Name, string ClassName, decimal PrevDue, decimal CurrDue, decimal Total, string PrevPeriod, string CurrPeriod, FeeInvoice PrimaryInv)>();
+                foreach (var sg in perStudentGroups)
+                {
+                    var sInvs = sg.OrderBy(i => i.DueDate).ToList();
+                    var pInv = sInvs.Last();
+                    var stu = pInv.Student!;
+                    var pInvs = sInvs.Where(i => i.DueDate.Date < currentMonthStart).ToList();
+                    var cInvs = sInvs.Where(i => i.DueDate.Date >= currentMonthStart).ToList();
+                    var pDue = pInvs.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
+                    var cDue = cInvs.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
+                    var tot = pDue + cDue;
+                    if (tot <= 0) continue;
+                    var cls = !string.IsNullOrWhiteSpace(pInv.ClassName) ? pInv.ClassName : pInv.Class?.Name ?? "School";
+                    siblingEntries.Add((stu.StudentName, cls, pDue, cDue, tot, BuildPeriodRange(pInvs), cInvs.Count > 0 ? BuildPeriodRange(cInvs) : today.ToString("MMMM yyyy"), pInv));
+                }
+
+                if (siblingEntries.Count == 0) continue;
+
+                var famPrevTotal = siblingEntries.Sum(x => x.PrevDue);
+                var famCurrTotal = siblingEntries.Sum(x => x.CurrDue);
+                var famGrandTotal = siblingEntries.Sum(x => x.Total);
+
+                var firstInv = siblingEntries[0].PrimaryInv;
+                var firstStudent = firstInv.Student!;
+                var parentName = !string.IsNullOrWhiteSpace(firstStudent.ParentName) ? firstStudent.ParentName : "अभिभावक";
+                var combinedNames = string.Join(" & ", siblingEntries.Select(x => x.Name));
+                var combinedClasses = string.Join(", ", siblingEntries.Select(x => x.ClassName).Distinct());
+                var latestDueDate = famInvoicesAll.Max(i => i.DueDate);
+
+                var distinctMonths = famInvoicesAll.Select(i => (i.DueDate.Year, i.DueDate.Month)).Distinct().Count();
+                var baseRange = BuildPeriodRange(famInvoicesAll);
+                var fullPeriodLabel = distinctMonths > 1
+                    ? $"{baseRange} ({distinctMonths} Months)"
+                    : baseRange;
+
+                var childLines = siblingEntries.Select((x, idx) =>
+                {
+                    if (x.PrevDue > 0 && x.CurrDue > 0)
+                        return $"{idx + 1}. *{x.Name}* ({x.ClassName})\n   • पिछला बकाया ({x.PrevPeriod}): *₹{x.PrevDue:N0}* | वर्तमान ({x.CurrPeriod}): *₹{x.CurrDue:N0}* → कुल: *₹{x.Total:N0}*";
+                    if (x.PrevDue > 0)
+                        return $"{idx + 1}. *{x.Name}* ({x.ClassName})\n   • पिछला बकाया ({x.PrevPeriod}): *₹{x.PrevDue:N0}*";
+                    return $"{idx + 1}. *{x.Name}* ({x.ClassName})\n   • वर्तमान माह ({x.CurrPeriod}): *₹{x.CurrDue:N0}*";
+                });
+
+                var famSummaryFooter = famPrevTotal > 0 && famCurrTotal > 0
+                    ? $"• कुल पिछला बकाया: *₹{famPrevTotal:N0}*\n• कुल वर्तमान माह: *₹{famCurrTotal:N0}*\n━━━━━━━━━━━━━━━━━━\n💰 *कुल पारिवारिक देय राशि (Grand Total): ₹{famGrandTotal:N0}*"
+                    : $"━━━━━━━━━━━━━━━━━━\n💰 *कुल पारिवारिक देय राशि (Grand Total): ₹{famGrandTotal:N0}*";
+
+                var customDuesSection =
+                    $"आपके बच्चों की संयुक्त देय फीस का विवरण नीचे दिया गया है:\n\n" +
+                    $"👨‍👩‍👧‍👦 *संयुक्त पारिवारिक बकाया विवरण (Family Dues Breakdown):*\n" +
+                    string.Join("\n", childLines) + "\n\n" +
+                    famSummaryFooter;
+
+                var compactSiblingParts = siblingEntries.Select(x =>
+                {
+                    var shortName = x.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? x.Name;
+                    return (x.PrevDue > 0 && x.CurrDue > 0)
+                        ? $"{shortName}: ₹{x.Total:N0} [Prev ₹{x.PrevDue:N0} + Curr ₹{x.CurrDue:N0}]"
+                        : $"{shortName}: ₹{x.Total:N0}";
+                });
+                var customTemplateAmount = $"₹{famGrandTotal:N0} ({string.Join(" | ", compactSiblingParts)})";
+
+                var invoiceSummary = $"{firstInv.InvoiceNumber} (+{famInvoicesAll.Count - 1} family invoices)";
+
+                var ok = await _whatsAppService.SendFeeDueWithVoiceAsync(
+                    tenantId,
+                    firstStudent.ParentWhatsAppPhone!,
+                    combinedNames,
+                    parentName,
+                    combinedClasses,
+                    invoiceSummary,
+                    famGrandTotal,
+                    latestDueDate,
+                    null,
+                    settings.FeeDueVoiceNoteEnabled,
+                    settings.FeeDueVoiceGender ?? "Female",
+                    firstInv.Id,
+                    previousDueAmount: famPrevTotal,
+                    currentMonthDueAmount: famCurrTotal,
+                    fullPeriodLabel: fullPeriodLabel,
+                    isFamilyCombined: true,
+                    customDuesSection: customDuesSection,
+                    customTemplateAmountText: customTemplateAmount
+                );
+
+                if (ok)
+                {
+                    sentCount++;
+                    dispatched.Add($"Family ({combinedNames}) - Grand Total: ₹{famGrandTotal:N0} [Prev: ₹{famPrevTotal:N0} + Curr: ₹{famCurrTotal:N0}] [Voice: {(settings.FeeDueVoiceNoteEnabled ? settings.FeeDueVoiceGender : "Off")}]");
                 }
             }
         }
@@ -1401,18 +1593,25 @@ public class AutomationService : IAutomationService
         FeeDueReminderEndDay: s.FeeDueReminderEndDay > 0 ? s.FeeDueReminderEndDay : 10,
         WhatsAppDailyMessageLimit: s.WhatsAppDailyMessageLimit >= 0 ? s.WhatsAppDailyMessageLimit : 250,
         WhatsAppFeeReminderTemplateName: s.WhatsAppFeeReminderTemplateName,
-        WhatsAppFeeReminderTemplateLanguage: string.IsNullOrWhiteSpace(s.WhatsAppFeeReminderTemplateLanguage) ? "en_US" : s.WhatsAppFeeReminderTemplateLanguage
+        WhatsAppFeeReminderTemplateLanguage: string.IsNullOrWhiteSpace(s.WhatsAppFeeReminderTemplateLanguage) ? "en" : s.WhatsAppFeeReminderTemplateLanguage,
+        FeeDueReminderStartTime: string.IsNullOrWhiteSpace(s.FeeDueReminderStartTime) ? "09:00" : s.FeeDueReminderStartTime,
+        FeeDueReminderEndTime: string.IsNullOrWhiteSpace(s.FeeDueReminderEndTime) ? "11:00" : s.FeeDueReminderEndTime
     );
 
     private static TimeZoneInfo GetIstTimeZone()
     {
         try
         {
-            return TimeZoneInfo.FindSystemTimeZoneById("India Standard Time");
+            return TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "India Standard Time" : "Asia/Kolkata");
         }
         catch
         {
-            return TimeZoneInfo.Utc;
+            try { return TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"); }
+            catch
+            {
+                try { return TimeZoneInfo.FindSystemTimeZoneById("India Standard Time"); }
+                catch { return TimeZoneInfo.CreateCustomTimeZone("IST", TimeSpan.FromHours(5.5), "India Standard Time", "IST"); }
+            }
         }
     }
 }
