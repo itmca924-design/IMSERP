@@ -470,13 +470,13 @@ public class AutomationService : IAutomationService
                 .Where(i => i.TenantId == tenantId &&
                             i.Status != InvoiceStatus.Paid &&
                             i.Status != InvoiceStatus.Cancelled &&
-                            i.Items.Any(it => it.Description == "LateFeeFine" || it.HeadName.Contains("Late Fine") || it.HeadName.Contains("विलंब शुल्क")))
+                            i.Items.Any(it => it.Description == "LateFeeFine"))
                 .ToListAsync();
 
             int removedCount = 0;
             foreach (var inv in invoicesWithLateFee)
             {
-                var lateItems = inv.Items.Where(it => it.Description == "LateFeeFine" || it.HeadName.Contains("Late Fine") || it.HeadName.Contains("विलंब शुल्क")).ToList();
+                var lateItems = inv.Items.Where(it => it.Description == "LateFeeFine").ToList();
                 foreach (var li in lateItems)
                 {
                     if (li.PaidAmount <= 0)
@@ -506,21 +506,11 @@ public class AutomationService : IAutomationService
 
         var istZone = GetIstTimeZone();
         var today = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istZone).Date;
-        if (settings.SkipSundaysForWhatsApp && today.DayOfWeek == DayOfWeek.Sunday)
-        {
-            return new RunAutomationJobResultDto(
-                JobName: "Fee Due Auto-Reminders",
-                Success: true,
-                Message: "Skipped: Automated WhatsApp fee reminders are paused on Sundays.",
-                ProcessedCount: 0,
-                ExecutedAt: DateTime.UtcNow
-            );
-        }
 
         var mode = !string.IsNullOrWhiteSpace(settings?.LateFineMode) ? settings.LateFineMode : "MonthlySlab";
         var cutoffDay = settings?.LateFineDueCutoffDay > 0 ? settings.LateFineDueCutoffDay : 10;
         var fineAmount = settings?.LateFineAmount >= 0 ? settings.LateFineAmount : 50.00m;
-        var perDayRate = dailyRate ?? (settings?.LateFeeDailyRate ?? 10m);
+        var perDayRate = fineAmount > 0 ? fineAmount : (dailyRate ?? (settings?.LateFeeDailyRate ?? 10m));
         var grace = graceDays ?? (settings?.LateFeeGraceDays ?? 0);
         var overdueCutoff = today.AddDays(-grace);
 
@@ -569,10 +559,7 @@ public class AutomationService : IAutomationService
 
             if (computedFine <= 0) continue;
 
-            var lateItem = inv.Items.FirstOrDefault(it => it.Description == "LateFeeFine" ||
-                                                          it.HeadName.Contains("Late Fee", StringComparison.OrdinalIgnoreCase) ||
-                                                          it.HeadName.Contains("Late Fine", StringComparison.OrdinalIgnoreCase) ||
-                                                          it.HeadName.Contains("विलंब शुल्क", StringComparison.OrdinalIgnoreCase));
+            var lateItem = inv.Items.FirstOrDefault(it => it.Description == "LateFeeFine");
 
             if (lateItem == null)
             {

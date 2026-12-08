@@ -292,8 +292,8 @@ export class TransportManagementComponent implements OnInit, OnDestroy {
     this.stopForm = this.fb.group({
       stopName: ['', [Validators.required]],
       stopOrder: [1, [Validators.required, Validators.min(1)]],
-      pickupTime: ['07:15 AM'],
-      dropTime: ['03:45 PM'],
+      pickupTime: ['07:15'],
+      dropTime: ['15:45'],
       monthlyFare: [0, [Validators.required, Validators.min(0)]],
       quarterlyFare: [0],
       halfYearlyFare: [0],
@@ -837,14 +837,47 @@ export class TransportManagementComponent implements OnInit, OnDestroy {
     this.openAddStop();
   }
 
+  private toTimeInput24h(timeStr?: string | null, fallback = '07:15'): string {
+    const raw = (timeStr || '').trim();
+    if (!raw) return fallback;
+    const ampmMatch = raw.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+    if (ampmMatch) {
+      let hh = parseInt(ampmMatch[1], 10);
+      const mm = ampmMatch[2];
+      const period = ampmMatch[3].toUpperCase();
+      if (period === 'PM' && hh < 12) hh += 12;
+      if (period === 'AM' && hh === 12) hh = 0;
+      return `${hh.toString().padStart(2, '0')}:${mm}`;
+    }
+    const h24Match = raw.match(/^(\d{1,2}):(\d{2})/);
+    if (h24Match) {
+      return `${parseInt(h24Match[1], 10).toString().padStart(2, '0')}:${h24Match[2]}`;
+    }
+    return fallback;
+  }
+
+  private toDisplay12h(time24?: string | null): string {
+    const raw = (time24 || '').trim();
+    if (!raw) return '';
+    if (/(AM|PM)$/i.test(raw)) return raw.toUpperCase();
+    const match = raw.match(/^(\d{1,2}):(\d{2})/);
+    if (!match) return raw;
+    let hh = parseInt(match[1], 10);
+    const mm = match[2];
+    const period = hh >= 12 ? 'PM' : 'AM';
+    hh = hh % 12;
+    if (hh === 0) hh = 12;
+    return `${hh.toString().padStart(2, '0')}:${mm} ${period}`;
+  }
+
   openAddStop(): void {
     this.editingStopId = null;
     const nextOrder = (this.selectedRouteForStops?.stops?.length || 0) + 1;
     this.stopForm.reset({
       stopName: '',
       stopOrder: nextOrder,
-      pickupTime: '07:15 AM',
-      dropTime: '03:45 PM',
+      pickupTime: '07:15',
+      dropTime: '15:45',
       monthlyFare: 0,
       quarterlyFare: 0,
       halfYearlyFare: 0,
@@ -862,8 +895,8 @@ export class TransportManagementComponent implements OnInit, OnDestroy {
     this.stopForm.reset({
       stopName: stop.stopName,
       stopOrder: stop.stopOrder,
-      pickupTime: stop.pickupTime || '07:15 AM',
-      dropTime: stop.dropTime || '03:45 PM',
+      pickupTime: this.toTimeInput24h(stop.pickupTime, '07:15'),
+      dropTime: this.toTimeInput24h(stop.dropTime, '15:45'),
       monthlyFare: monthly,
       quarterlyFare: (stop.quarterlyFare !== undefined && stop.quarterlyFare !== null) ? stop.quarterlyFare : (monthly * 3),
       halfYearlyFare: (stop.halfYearlyFare !== undefined && stop.halfYearlyFare !== null) ? stop.halfYearlyFare : (monthly * 6),
@@ -887,7 +920,12 @@ export class TransportManagementComponent implements OnInit, OnDestroy {
 
   saveStop(): void {
     if (!this.selectedRouteForStops || this.stopForm.invalid) return;
-    const val: CreateTransportRouteStopDto = this.stopForm.value;
+    const rawVal = this.stopForm.value;
+    const val: CreateTransportRouteStopDto = {
+      ...rawVal,
+      pickupTime: this.toDisplay12h(rawVal.pickupTime),
+      dropTime: this.toDisplay12h(rawVal.dropTime)
+    };
     if (this.editingStopId) {
       this.confirmDialog.confirm(
         'Confirm Stop Update',

@@ -4046,9 +4046,9 @@ export class FeesComponent implements OnInit, OnDestroy {
   getSortedInvoiceItems(items?: any[]): any[] {
     if (!items || items.length === 0) return [];
     let list = items;
-    // When Late Fee Rule Auto-Compute toggle is OFF, suppress late fee fines from Billing Period / Heads grid chips
+    // When Late Fee Rule Auto-Compute toggle is OFF, suppress only auto-computed late fines (preserve manually added Late Fine heads)
     if (!this.settingsService.lateFeeCalc()) {
-      list = list.filter(it => !this.isLateFeeHead(it.headName) && it.description !== 'LateFeeFine');
+      list = list.filter(it => it.description !== 'LateFeeFine');
     }
     return list.slice().sort((a, b) => {
       const getPriority = (name: string): number => {
