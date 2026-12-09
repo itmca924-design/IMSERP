@@ -94,9 +94,16 @@ public class FeesController : ControllerBase
             query = query.Where(i => i.SectionId.HasValue ? i.SectionId == sectionId.Value : (i.Student != null && i.Student.SectionId == sectionId.Value));
         }
 
-        if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<InvoiceStatus>(status, true, out var invoiceStatus))
+        if (!string.IsNullOrWhiteSpace(status))
         {
-            query = query.Where(i => i.Status == invoiceStatus);
+            if (string.Equals(status, "Unpaid", StringComparison.OrdinalIgnoreCase))
+            {
+                query = query.Where(i => i.Status == InvoiceStatus.Pending || i.Status == InvoiceStatus.Partial || i.Status == InvoiceStatus.Overdue);
+            }
+            else if (Enum.TryParse<InvoiceStatus>(status, true, out var invoiceStatus))
+            {
+                query = query.Where(i => i.Status == invoiceStatus);
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(rollNumber))
@@ -226,7 +233,19 @@ public class FeesController : ControllerBase
             };
         }
 
-        var totalCount = await query.CountAsync();
+        var summaryAgg = await query
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                Count = g.Count(),
+                TotalBilled = g.Sum(i => i.Status == InvoiceStatus.Cancelled ? 0m : i.TotalAmount),
+                TotalPaid = g.Sum(i => i.Status == InvoiceStatus.Cancelled ? 0m : i.PaidAmount),
+                TotalDue = g.Sum(i => i.Status == InvoiceStatus.Cancelled ? 0m : (i.TotalAmount > i.PaidAmount ? i.TotalAmount - i.PaidAmount : 0m)),
+                PendingCount = g.Count(i => i.Status == InvoiceStatus.Pending || i.Status == InvoiceStatus.Partial || i.Status == InvoiceStatus.Overdue)
+            })
+            .FirstOrDefaultAsync();
+
+        var totalCount = summaryAgg?.Count ?? 0;
         var items = await query
             .Skip((pageNumber - 1) * pageSize)
             .Take(pageSize)
@@ -403,7 +422,16 @@ public class FeesController : ControllerBase
             }
         }
 
-        return Ok(new PagedResultDto<FeeInvoicePagedItemDto>(items, totalCount, pageNumber, pageSize));
+        return Ok(new PagedResultDto<FeeInvoicePagedItemDto>(
+            items,
+            totalCount,
+            pageNumber,
+            pageSize,
+            summaryAgg?.TotalBilled ?? 0m,
+            summaryAgg?.TotalPaid ?? 0m,
+            summaryAgg?.TotalDue ?? 0m,
+            summaryAgg?.PendingCount ?? 0
+        ));
     }
 
     [HttpGet("my-ledger")]

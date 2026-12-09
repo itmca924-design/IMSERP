@@ -1698,7 +1698,11 @@ public record PagedResultDto<T>(
     List<T> Items,
     int TotalCount,
     int PageNumber,
-    int PageSize
+    int PageSize,
+    decimal? SummaryTotalAmount = null,
+    decimal? SummaryPaidAmount = null,
+    decimal? SummaryDueAmount = null,
+    int? SummaryPendingCount = null
 );
 
 public record SiblingFeeSummaryDto(

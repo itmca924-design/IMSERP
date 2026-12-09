@@ -335,8 +335,8 @@ import { FeeReminderDispatchDialogComponent } from '../dashboard/dialogs/fee-rem
                             <th class="text-right">Billed (₹)</th>
                             <th class="text-right">Paid (₹)</th>
                             <th class="text-right">Due (₹)</th>
-                            <th class="text-center">Status</th>
-                            <th class="text-center">Actions</th>
+                            <th class="text-center status-column">Status</th>
+                            <th class="text-center actions-column">Actions</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -374,12 +374,12 @@ import { FeeReminderDispatchDialogComponent } from '../dashboard/dialogs/fee-rem
                               <td class="text-right nowrap-col font-medium">₹{{ inv.totalAmount | number:'1.2-2' }}</td>
                               <td class="text-right nowrap-col text-green font-medium">₹{{ inv.paidAmount | number:'1.2-2' }}</td>
                               <td class="text-right nowrap-col font-semibold" [class.text-red]="inv.dueAmount > 0">₹{{ inv.dueAmount | number:'1.2-2' }}</td>
-                              <td class="text-center nowrap-col">
+                              <td class="text-center nowrap-col status-column">
                                 <span class="status-badge" [ngClass]="'status-' + inv.status.toLowerCase()">
                                   {{ inv.status }}
                                 </span>
                               </td>
-                              <td class="text-center nowrap-col">
+                              <td class="text-center nowrap-col actions-column">
                                 <div class="row-actions">
                                   <button mat-icon-button color="primary" type="button" matTooltip="View Fee Head Breakdown" (click)="openBreakdown(stu, inv)">
                                     <mat-icon>visibility</mat-icon>
@@ -793,6 +793,44 @@ import { FeeReminderDispatchDialogComponent } from '../dashboard/dialogs/fee-rem
       color: #1e293b;
     }
     .nowrap-col { white-space: nowrap; }
+    .ledger-table th.actions-column,
+    .ledger-table td.actions-column {
+      position: sticky;
+      right: 0;
+      z-index: 2;
+      min-width: 92px;
+      border-left: 1px solid #e2e8f0;
+      box-shadow: -6px 0 10px -8px rgba(15, 23, 42, 0.35);
+    }
+    .ledger-table th.status-column,
+    .ledger-table td.status-column {
+      position: sticky;
+      right: 92px;
+      z-index: 2;
+      min-width: 92px;
+      border-left: 1px solid #e2e8f0;
+      box-shadow: -6px 0 10px -8px rgba(15, 23, 42, 0.25);
+    }
+    .ledger-table th.actions-column {
+      z-index: 4;
+      background: #f1f5f9;
+    }
+    .ledger-table th.status-column {
+      z-index: 3;
+      background: #f1f5f9;
+    }
+    .ledger-table td.actions-column {
+      background: #ffffff;
+    }
+    .ledger-table td.status-column {
+      background: #ffffff;
+    }
+    .ledger-table .cancelled-row td.actions-column {
+      background: #fafafa;
+    }
+    .ledger-table .cancelled-row td.status-column {
+      background: #fafafa;
+    }
     .text-right { text-align: right !important; }
     .text-center { text-align: center !important; }
     .font-medium { font-weight: 500; }

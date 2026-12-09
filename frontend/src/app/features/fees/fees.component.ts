@@ -397,7 +397,79 @@ export interface UpcomingBillingCycleInfo {
           </div>
         }
 
+        <!-- Compact Counter KPI Summary Strip -->
+        <div class="fee-kpi-grid">
+          <div class="fee-kpi-card kpi-billed">
+            <div class="fee-kpi-icon billed">
+              <mat-icon>receipt_long</mat-icon>
+            </div>
+            <div class="fee-kpi-body">
+              <span class="fee-kpi-label">Total Billed</span>
+              <strong class="fee-kpi-value">₹{{ summaryTotalAmount | number:'1.0-0' }}</strong>
+              <span class="fee-kpi-sub">{{ totalCount | number }} matching invoice(s)</span>
+            </div>
+          </div>
+
+          <div class="fee-kpi-card kpi-collected">
+            <div class="fee-kpi-icon collected">
+              <mat-icon>check_circle</mat-icon>
+            </div>
+            <div class="fee-kpi-body">
+              <span class="fee-kpi-label">Collected Amount</span>
+              <strong class="fee-kpi-value green-val">₹{{ summaryPaidAmount | number:'1.0-0' }}</strong>
+              <span class="fee-kpi-sub">{{ collectionPercent }}% recovery rate</span>
+            </div>
+          </div>
+
+          <div class="fee-kpi-card kpi-due">
+            <div class="fee-kpi-icon due">
+              <mat-icon>account_balance_wallet</mat-icon>
+            </div>
+            <div class="fee-kpi-body">
+              <span class="fee-kpi-label">Pending Balance Due</span>
+              <strong class="fee-kpi-value red-val">₹{{ summaryDueAmount | number:'1.0-0' }}</strong>
+              <span class="fee-kpi-sub">Excluding cancelled invoices</span>
+            </div>
+          </div>
+
+          <div class="fee-kpi-card kpi-pending" (click)="applyQuickStatus(selectedStatusFilter === 'Unpaid' ? '' : 'Unpaid')" matTooltip="Click to toggle Unpaid / Partial invoices">
+            <div class="fee-kpi-icon pending">
+              <mat-icon>pending_actions</mat-icon>
+            </div>
+            <div class="fee-kpi-body">
+              <span class="fee-kpi-label">Pending / Overdue</span>
+              <strong class="fee-kpi-value amber-val">{{ summaryPendingCount | number }}</strong>
+              <span class="fee-kpi-sub">{{ selectedStatusFilter === 'Unpaid' ? 'Filter Active (Click to Clear)' : 'Click to filter unpaid' }}</span>
+            </div>
+          </div>
+        </div>
+
         <mat-card class="table-card mat-elevation-z2">
+          <!-- 1-Click Quick Status Pills -->
+          <div class="quick-status-bar">
+            <div class="quick-status-pills">
+              <span class="qsb-label">
+                <mat-icon>bolt</mat-icon>
+                Quick View:
+              </span>
+              <button type="button" class="qsb-pill" [class.active]="!selectedStatusFilter" (click)="applyQuickStatus('')">
+                All Invoices
+              </button>
+              <button type="button" class="qsb-pill pending-pill" [class.active]="selectedStatusFilter === 'Unpaid'" (click)="applyQuickStatus('Unpaid')">
+                Pending &amp; Partial
+              </button>
+              <button type="button" class="qsb-pill overdue-pill" [class.active]="selectedStatusFilter === 'Overdue'" (click)="applyQuickStatus('Overdue')">
+                Overdue
+              </button>
+              <button type="button" class="qsb-pill paid-pill" [class.active]="selectedStatusFilter === 'Paid'" (click)="applyQuickStatus('Paid')">
+                Paid
+              </button>
+              <button type="button" class="qsb-pill cancelled-pill" [class.active]="selectedStatusFilter === 'Cancelled'" (click)="applyQuickStatus('Cancelled')">
+                Cancelled
+              </button>
+            </div>
+          </div>
+
           <!-- Smart Reactive Filter Toolbar -->
           <form [formGroup]="invoiceFilterForm" class="filter-toolbar">
             <mat-form-field appearance="outline" class="search-field">
@@ -420,7 +492,8 @@ export interface UpcomingBillingCycleInfo {
               <mat-label>Status Filter</mat-label>
               <mat-select formControlName="status" (selectionChange)="syncFiltersFromForm(); onFilterChange()">
                 <mat-option value="">All Statuses</mat-option>
-                <mat-option value="Pending">Pending</mat-option>
+                <mat-option value="Unpaid">Pending &amp; Partial Dues</mat-option>
+                <mat-option value="Pending">Pending Only</mat-option>
                 <mat-option value="Partial">Partial Dues</mat-option>
                 <mat-option value="Overdue">Overdue Dues</mat-option>
                 <mat-option value="Paid">Fully Paid</mat-option>
@@ -553,7 +626,7 @@ export interface UpcomingBillingCycleInfo {
                     }
                     @if (inv.createdAt) {
                       <div class="inv-created-meta" matTooltip="Invoice Created Date &amp; Time (IST)">
-                        Invoice Date: <span [appIstDatetime]="inv.createdAt" format="datetime"></span>
+                        <span [appIstDatetime]="inv.createdAt" format="shortDatetime"></span>
                       </div>
                     }
                   </div>
@@ -704,8 +777,8 @@ export interface UpcomingBillingCycleInfo {
                 <td mat-cell *matCellDef="let inv" class="text-right amount-paid">₹{{ inv.paidAmount | number:'1.2-2' }}</td>
               </ng-container>
               <ng-container matColumnDef="dueAmount">
-                <th mat-header-cell *matHeaderCellDef mat-sort-header="dueAmount" class="text-right">Balance Due (₹)</th>
-                <td mat-cell *matCellDef="let inv" class="text-right">
+                <th mat-header-cell *matHeaderCellDef mat-sort-header="dueAmount" class="text-center">Balance Due (₹)</th>
+                <td mat-cell *matCellDef="let inv" class="text-center">
                   @if (inv.cancellationReason && inv.cancellationReason.includes('[BALANCE WAIVED & SETTLED]')) {
                     <span class="waived-due-pill" [matTooltip]="inv.cancellationReason">₹0.00 (Waived)</span>
                   }
@@ -752,6 +825,26 @@ export interface UpcomingBillingCycleInfo {
                 </th>
                 <td mat-cell *matCellDef="let inv" class="text-center col-actions">
                   <div class="smart-action-group">
+                    @if (inv.dueAmount > 0 && inv.status !== 'Cancelled' && !isKitOrInventoryInvoice(inv)) {
+                      <button
+                        type="button"
+                        class="btn-quick-collect"
+                        (click)="openCollectFeeModal(inv); $event.stopPropagation()"
+                        matTooltip="Collect Fee Now (FIFO Settlement)">
+                        <mat-icon>payments</mat-icon>
+                        <span>Collect</span>
+                      </button>
+                    }
+                    @if (inv.status === 'Paid' && !isKitOrInventoryInvoice(inv)) {
+                      <button
+                        type="button"
+                        class="btn-quick-receipt"
+                        (click)="openReceiptForInvoice(inv); $event.stopPropagation()"
+                        matTooltip="View &amp; Print Payment Receipt">
+                        <mat-icon>receipt</mat-icon>
+                        <span>Receipt</span>
+                      </button>
+                    }
                     <!-- 3-Dots Action Menu Trigger -->
                     <button
                       disableRipple
@@ -1564,21 +1657,21 @@ export interface UpcomingBillingCycleInfo {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 4px;
+      gap: 3px;
       margin-top: 1px;
       max-width: 100%;
 
       .mini-head-chip {
-        font-size: 0.68rem;
+        font-size: 0.65rem;
         background: #f8fafc;
         color: #334155;
         border: 1px solid #e2e8f0;
-        padding: 1px 6px;
+        padding: 1px 5px;
         border-radius: 5px;
         font-weight: 600;
         display: inline-flex;
         align-items: center;
-        gap: 3px;
+        gap: 2px;
         white-space: nowrap;
         max-width: 100%;
         box-shadow: 0 1px 2px rgba(0,0,0,0.02);
@@ -1670,12 +1763,12 @@ export interface UpcomingBillingCycleInfo {
       }
 
       .mini-head-breakdown-btn {
-        font-size: 0.72rem;
+        font-size: 0.67rem;
         background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
         color: #1d4ed8;
         border: 1px solid #60a5fa;
-        padding: 3px 9px;
-        border-radius: 6px;
+        padding: 2px 7px;
+        border-radius: 5px;
         font-weight: 700;
         cursor: pointer;
         display: inline-flex;
@@ -2385,6 +2478,114 @@ export interface UpcomingBillingCycleInfo {
       }
     }
 
+    /* Compact 4-Column Counter KPI Summary Strip */
+    .fee-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .fee-kpi-card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+
+      &.kpi-pending {
+        cursor: pointer;
+        &:hover {
+          border-color: #f59e0b;
+          transform: translateY(-1px);
+          box-shadow: 0 6px 14px -4px rgba(245, 158, 11, 0.22);
+        }
+      }
+    }
+    .fee-kpi-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+
+      mat-icon { font-size: 21px; width: 21px; height: 21px; }
+      &.billed { background: #eff6ff; color: #2563eb; }
+      &.collected { background: #ecfdf5; color: #059669; }
+      &.due { background: #fef2f2; color: #dc2626; }
+      &.pending { background: #fffbeb; color: #d97706; }
+    }
+    .fee-kpi-body {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+
+      .fee-kpi-label { font-size: 0.7rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.03em; }
+      .fee-kpi-value {
+        font-size: 1.25rem;
+        font-weight: 800;
+        color: #0f172a;
+        line-height: 1.2;
+        margin: 1px 0;
+        &.green-val { color: #059669; }
+        &.red-val { color: #dc2626; }
+        &.amber-val { color: #d97706; }
+      }
+      .fee-kpi-sub { font-size: 0.71rem; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    }
+
+    /* Quick Status Filter Bar */
+    .quick-status-bar {
+      padding: 10px 20px;
+      background: linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%);
+      border-bottom: 1px solid #e2e8f0;
+    }
+    .quick-status-pills {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+    .qsb-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      color: #1e3a8a;
+      margin-right: 4px;
+      mat-icon { font-size: 16px; width: 16px; height: 16px; color: #2563eb; }
+    }
+    .qsb-pill {
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #334155;
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+
+      &:hover { border-color: #2563eb; color: #1e40af; background: #eff6ff; }
+      &.active {
+        background: #2563eb;
+        border-color: #2563eb;
+        color: #ffffff;
+        box-shadow: 0 2px 6px rgba(37, 99, 235, 0.28);
+      }
+      &.pending-pill.active { background: #d97706; border-color: #d97706; box-shadow: 0 2px 6px rgba(217, 119, 6, 0.28); }
+      &.overdue-pill.active { background: #dc2626; border-color: #dc2626; box-shadow: 0 2px 6px rgba(220, 38, 38, 0.28); }
+      &.paid-pill.active { background: #059669; border-color: #059669; box-shadow: 0 2px 6px rgba(5, 150, 105, 0.28); }
+      &.cancelled-pill.active { background: #475569; border-color: #475569; }
+    }
+
     .table-card {
       border-radius: 8px;
       overflow: hidden;
@@ -2633,29 +2834,40 @@ export interface UpcomingBillingCycleInfo {
     }
 
     .mat-column-batchName {
-      min-width: 140px;
+      min-width: 105px;
     }
 
     .col-billing-head,
     .mat-column-title {
-      min-width: 210px;
+      min-width: 185px;
       white-space: normal !important;
     }
 
     .mat-column-totalAmount,
-    .mat-column-paidAmount,
+    .mat-column-paidAmount {
+      white-space: nowrap !important;
+      min-width: 72px;
+      font-size: 0.79rem;
+      padding-left: 6px !important;
+      padding-right: 8px !important;
+    }
+
     .mat-column-dueAmount {
       white-space: nowrap !important;
-      min-width: 82px;
-      font-size: 0.8rem;
+      min-width: 96px;
+      font-size: 0.79rem;
       padding-left: 8px !important;
-      padding-right: 14px !important;
+      padding-right: 8px !important;
+      text-align: center !important;
+      ::ng-deep .mat-sort-header-container {
+        justify-content: center;
+      }
     }
 
     .col-due-date,
     .mat-column-dueDate {
       white-space: nowrap !important;
-      min-width: 88px !important;
+      min-width: 82px !important;
 
       .due-date-pill {
         white-space: nowrap !important;
@@ -2667,14 +2879,35 @@ export interface UpcomingBillingCycleInfo {
     }
 
     .mat-column-status {
+      position: sticky !important;
+      right: 114px !important;
+      z-index: 11 !important;
+      background: #ffffff !important;
+      box-shadow: -4px 0 10px -2px rgba(15, 23, 42, 0.10) !important;
+      border-left: 1px solid #e2e8f0;
+      box-sizing: border-box !important;
       white-space: nowrap !important;
-      min-width: 82px !important;
-      padding-left: 8px !important;
-      padding-right: 12px !important;
-      text-align: center;
+      width: 96px !important;
+      min-width: 96px !important;
+      max-width: 96px !important;
+      padding-left: 6px !important;
+      padding-right: 6px !important;
+      text-align: center !important;
       .status-badge {
-        padding: 3px 9px;
-        font-size: 0.71rem;
+        padding: 3px 8px;
+        font-size: 0.70rem;
+      }
+    }
+
+    th.mat-column-status {
+      position: sticky !important;
+      right: 114px !important;
+      top: 0 !important;
+      z-index: 120 !important;
+      background: #f1f5f9 !important;
+      box-shadow: -4px 0 10px -2px rgba(15, 23, 42, 0.10) !important;
+      ::ng-deep .mat-sort-header-container {
+        justify-content: center;
       }
     }
 
@@ -2710,6 +2943,7 @@ export interface UpcomingBillingCycleInfo {
     }
     .amount-paid { color: #16a34a; font-weight: 600; }
     .amount-due { color: #dc2626; }
+    .text-left { text-align: left !important; }
     .text-right { text-align: right; }
     .text-center { text-align: center; }
     .status-badge {
@@ -2772,20 +3006,21 @@ export interface UpcomingBillingCycleInfo {
       }
     }
 
-    /* PERMANENT STICKY RIGHT ACTIONS COLUMN (Zero horizontal scroll needed!) */
+    /* PERMANENT STICKY RIGHT ACTIONS COLUMN (Collect / Receipt + ⋮ Always Pinned Next to Sticky Status!) */
     .col-actions,
     .mat-column-actions {
       position: sticky !important;
       right: 0 !important;
       background: #ffffff !important;
-      z-index: 10 !important;
-      box-shadow: -4px 0 8px -2px rgba(0, 0, 0, 0.08) !important;
-      width: 48px !important;
-      min-width: 48px !important;
-      max-width: 50px !important;
+      z-index: 12 !important;
+      box-sizing: border-box !important;
+      border-left: 1px solid #f1f5f9;
+      width: 114px !important;
+      min-width: 114px !important;
+      max-width: 114px !important;
       white-space: nowrap !important;
       text-align: center !important;
-      padding: 0 4px !important;
+      padding: 0 6px !important;
     }
 
     th.col-actions,
@@ -2794,8 +3029,7 @@ export interface UpcomingBillingCycleInfo {
       right: 0 !important;
       top: 0 !important;
       background: #f1f5f9 !important;
-      z-index: 20 !important;
-      box-shadow: -4px 0 8px -2px rgba(0, 0, 0, 0.08) !important;
+      z-index: 121 !important;
       text-align: center !important;
 
       .col-header-action-icon {
@@ -2816,6 +3050,7 @@ export interface UpcomingBillingCycleInfo {
       }
     }
 
+    tr.mat-mdc-row:hover .mat-column-status,
     tr.mat-mdc-row:hover .mat-column-actions {
       background: #f1f5f9 !important;
     }
@@ -2824,7 +3059,49 @@ export interface UpcomingBillingCycleInfo {
       display: inline-flex;
       align-items: center;
       justify-content: center;
+      gap: 4px;
       white-space: nowrap;
+
+      .btn-quick-collect,
+      .btn-quick-receipt {
+        height: 28px;
+        padding: 0 8px;
+        border-radius: 7px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        cursor: pointer;
+        border: 1px solid transparent;
+        transition: all 0.15s ease;
+
+        mat-icon { font-size: 14px; width: 14px; height: 14px; }
+      }
+
+      .btn-quick-collect {
+        background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+        color: #ffffff;
+        box-shadow: 0 2px 4px rgba(37, 99, 235, 0.25);
+
+        &:hover {
+          background: linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%);
+          transform: translateY(-1px);
+          box-shadow: 0 3px 7px rgba(37, 99, 235, 0.35);
+        }
+      }
+
+      .btn-quick-receipt {
+        background: #ecfdf5;
+        color: #047857;
+        border-color: #a7f3d0;
+
+        &:hover {
+          background: #059669;
+          color: #ffffff;
+          border-color: #059669;
+        }
+      }
 
       .btn-more-dots {
         width: 32px !important;
@@ -3491,6 +3768,9 @@ export interface UpcomingBillingCycleInfo {
 
     /* All Mode Responsive Layout Rules */
     @media (max-width: 1024px) {
+      .fee-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
       .filter-toolbar {
         gap: 8px;
         .search-field { flex: 2 1 200px; }
@@ -3536,6 +3816,12 @@ export interface UpcomingBillingCycleInfo {
     }
 
     @media (max-width: 640px) {
+      .fee-kpi-grid {
+        grid-template-columns: 1fr;
+      }
+      .quick-status-bar {
+        padding: 10px 14px;
+      }
       .header-actions {
         gap: 10px;
 
@@ -3754,7 +4040,16 @@ export class FeesComponent implements OnInit, OnDestroy {
   pageIndex = 0;
   pageSize = 10;
   totalCount = 0;
+  summaryTotalAmount = 0;
+  summaryPaidAmount = 0;
+  summaryDueAmount = 0;
+  summaryPendingCount = 0;
   searchTerm = '';
+
+  get collectionPercent(): number {
+    if (this.summaryTotalAmount <= 0) return 0;
+    return Math.min(100, Math.round((this.summaryPaidAmount / this.summaryTotalAmount) * 100));
+  }
   selectedStatusFilter = '';
   selectedBatchFilter = '';
   selectedClassFilter = '';
@@ -4254,6 +4549,18 @@ export class FeesComponent implements OnInit, OnDestroy {
         next: (result) => {
           this.invoices = result.items;
           this.totalCount = result.totalCount;
+          if (typeof result.summaryTotalAmount === 'number') {
+            this.summaryTotalAmount = result.summaryTotalAmount;
+            this.summaryPaidAmount = result.summaryPaidAmount ?? 0;
+            this.summaryDueAmount = result.summaryDueAmount ?? 0;
+            this.summaryPendingCount = result.summaryPendingCount ?? 0;
+          } else {
+            const valid = (this.invoices || []).filter(i => i.status !== 'Cancelled');
+            this.summaryTotalAmount = valid.reduce((s, i) => s + (i.totalAmount || 0), 0);
+            this.summaryPaidAmount = valid.reduce((s, i) => s + (i.paidAmount || 0), 0);
+            this.summaryDueAmount = valid.reduce((s, i) => s + Math.max(0, i.dueAmount || 0), 0);
+            this.summaryPendingCount = (this.invoices || []).filter(i => i.status === 'Pending' || i.status === 'Partial' || i.status === 'Overdue').length;
+          }
           this.loading = false;
           // Keep only still-valid selections
           this.selectedInvoices = this.selectedInvoices.filter(sel =>
@@ -4427,6 +4734,12 @@ export class FeesComponent implements OnInit, OnDestroy {
   onFilterChange(): void {
     this.pageIndex = 0;
     this.loadInvoices();
+  }
+
+  applyQuickStatus(statusValue: string): void {
+    this.invoiceFilterForm.patchValue({ status: statusValue }, { emitEvent: false });
+    this.syncFiltersFromForm();
+    this.onFilterChange();
   }
 
   onSortChange(sortState: Sort): void {

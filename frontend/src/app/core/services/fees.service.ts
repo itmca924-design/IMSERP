@@ -258,6 +258,10 @@ export interface PagedResult<T> {
   totalCount: number;
   pageNumber: number;
   pageSize: number;
+  summaryTotalAmount?: number | null;
+  summaryPaidAmount?: number | null;
+  summaryDueAmount?: number | null;
+  summaryPendingCount?: number | null;
 }
 
 export interface FeeItemPayment {
