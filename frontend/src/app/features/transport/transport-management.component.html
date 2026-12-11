@@ -2061,7 +2061,7 @@
 <!-- MODAL: ADD / EDIT ROUTE (Light Blue Header strictly following AGENTS.md)  -->
 <!-- ========================================================================= -->
 @if (showRouteModal) {
-  <div class="modal-backdrop">
+  <div class="modal-backdrop" [class.quick-route-backdrop]="quickRouteFromAllocation">
     <div class="modal-dialog">
       <div class="modal-header">
         <div class="modal-header-left">
@@ -2073,7 +2073,7 @@
             <p class="modal-subtitle">Define route code, origin, destination and scheduled shift timings</p>
           </div>
         </div>
-        <button class="modal-close-btn" (click)="showRouteModal = false" mat-icon-button><mat-icon>close</mat-icon></button>
+        <button class="modal-close-btn" (click)="closeRouteModal()" mat-icon-button><mat-icon>close</mat-icon></button>
       </div>
       <form [formGroup]="routeForm" (ngSubmit)="saveRoute()">
         <div class="modal-body">
@@ -2120,7 +2120,7 @@
           </div>
         </div>
         <div class="modal-footer">
-          <button type="button" (click)="showRouteModal = false" matButton="filled" class="app-button-cancel">Cancel</button>
+          <button type="button" (click)="closeRouteModal()" matButton="filled" class="app-button-cancel">Cancel</button>
           <button color="primary" type="submit" [disabled]="routeForm.invalid" matButton="filled" class="app-button-save">
             <mat-icon>save</mat-icon> Save Route
           </button>
@@ -2588,9 +2588,19 @@
                   </mat-option>
                 }
               </mat-select>
+              <button
+                type="button"
+                matSuffix
+                mat-icon-button
+                class="quick-add-route-btn"
+                matTooltip="Add a new transport route"
+                aria-label="Add a new transport route"
+                (click)="openQuickAddRouteFromAllocation(); $event.stopPropagation()">
+                <mat-icon>add</mat-icon>
+              </button>
             </mat-form-field>
             <!-- Stop Selection with Empty Stop Warning -->
-            <mat-form-field appearance="outline">
+            <mat-form-field appearance="outline" class="stop-select-field">
               <mat-label>Select Boarding Stop *</mat-label>
               <mat-select formControlName="routeStopId" (selectionChange)="onStopChangeForAllocation($event.value)">
                 @for (s of getStopsForSelectedRoute(); track s) {
@@ -2604,6 +2614,7 @@
                   </mat-option>
                 }
               </mat-select>
+              <mat-icon matSuffix class="stop-field-icon">pin_drop</mat-icon>
               @if (!allocationForm.get('routeId')?.value) {
                 <mat-hint>Select a route first</mat-hint>
               }

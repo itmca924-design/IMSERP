@@ -3621,7 +3621,10 @@ public record SchoolExamDto(
     bool IsMarksLocked = false,
     DateTime? MarksLockedAt = null,
     string? MarksLockedBy = null,
-    string? EvaluationRemarks = null
+    string? EvaluationRemarks = null,
+    bool IsExamConducted = false,
+    DateTimeOffset? ExamConductedAt = null,
+    Guid? ExamConductedByUserId = null
 );
 
 public record UpdateExamEvaluationWorkflowDto(

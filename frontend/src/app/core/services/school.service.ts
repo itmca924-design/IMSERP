@@ -261,6 +261,9 @@ export interface SchoolExamDto {
   marksLockedAt?: string;
   marksLockedBy?: string;
   evaluationRemarks?: string;
+  isExamConducted?: boolean;
+  examConductedAt?: string;
+  examConductedByUserId?: string;
 }
 
 export interface UpdateExamEvaluationWorkflowDto {

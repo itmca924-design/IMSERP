@@ -2,6 +2,7 @@ using IMSERP.Application.DTOs;
 using IMSERP.Application.Interfaces;
 using IMSERP.Domain.Entities;
 using IMSERP.Domain.Enums;
+using IMSERP.API.Helpers;
 using IMSERP.API.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -856,9 +857,7 @@ public class DashboardController : ControllerBase
         if (teacher == null) return NotFound(new { message = "Teacher record not found." });
 
         // Timezone: Indian Standard Time (IST - Asia/Kolkata)
-        TimeZoneInfo istZone;
-        try { istZone = TimeZoneInfo.FindSystemTimeZoneById("India Standard Time"); }
-        catch { istZone = TimeZoneInfo.Utc; }
+        var istZone = IstTimeZoneHelper.Zone;
 
         var istNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istZone);
         var today = istNow.Date;

@@ -621,6 +621,8 @@ public class FeeInvoice
     public string? ConcessionReason { get; set; }
     public decimal AdvanceAdjustedAmount { get; set; } = 0m;
     public string? AdvanceAdjustedFromReceipt { get; set; }
+    public DateTime? LastReminderSentAt { get; set; }
+    public string? LastReminderStatus { get; set; }
 
     [ForeignKey("BranchId")]
     public Branch? Branch { get; set; }
@@ -742,6 +744,8 @@ public class Test
     public decimal MaxMarks { get; set; }
     public decimal PassingMarks { get; set; } = 33;
     public DateTime TestDate { get; set; }
+    public DateTimeOffset? ExamConductedAt { get; set; }
+    public Guid? ExamConductedByUserId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     [ForeignKey("BranchId")]
@@ -871,6 +875,9 @@ public class CoachingExamSeatAllocation
     public string SeatNumber { get; set; } = string.Empty;
     public int BenchNumber { get; set; } = 1;
     public string AttendanceStatus { get; set; } = "Scheduled"; // Scheduled, Present, Absent
+    public string? AttendanceSource { get; set; }
+    public DateTimeOffset? AttendanceMarkedAt { get; set; }
+    public Guid? AttendanceMarkedByUserId { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 
     [ForeignKey("BranchId")]

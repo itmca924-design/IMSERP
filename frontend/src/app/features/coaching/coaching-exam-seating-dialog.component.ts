@@ -12,6 +12,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { AuthService } from '../../core/services/auth.service';
+import { LocalDatetimePipe } from '../../shared/pipes/local-datetime.pipe';
 import { environment } from '../../../environments/environment';
 
 export interface CoachingExamSeatingDialogData {
@@ -39,7 +40,10 @@ interface SeatRow {
   punchCheckInTime?: string | null;
   punchSource?: string | null;
   dailyAttendanceStatus?: string | null;
-  isAutoFilledFromBiometric?: boolean;
+  attendanceSource?: 'Biometric' | 'DailyAttendance' | 'Manual' | string | null;
+  isManualOverride?: boolean;
+  isAutoFilledFromDailyAttendance?: boolean;
+  attendanceMarkedAt?: string | null;
 }
 
 interface HallRow {
@@ -66,7 +70,8 @@ interface HallRow {
     MatInputModule,
     MatSelectModule,
     MatProgressSpinnerModule,
-    MatTooltipModule
+    MatTooltipModule,
+    LocalDatetimePipe
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -83,10 +88,14 @@ interface HallRow {
               @if (seats.length > 0) {
                 <span class="allocated-badge">{{ seats.length }} Seats Allocated</span>
               }
+              @if (isExamConducted) {
+                <span class="conducted-badge">Exam Conducted</span>
+              }
             </div>
             <p class="dialog-subtitle">
               Exam: <strong>{{ data.title }}</strong>
               @if (data.batchName) { &bull; {{ data.divisionMode === 'school' ? 'Class' : 'Batch' }}: <strong>{{ data.batchName }}</strong> }
+              @if (data.testDate) { &bull; Exam Date: <strong>{{ data.testDate | localDatetime:'date' }}</strong> }
               &bull; Enrolled Students: <strong>{{ enrolledCount }}</strong>
             </p>
           </div>
@@ -139,7 +148,7 @@ interface HallRow {
                   }
                 </span>
               </div>
-              <button type="button" mat-stroked-button color="primary" (click)="addHallRow()" [disabled]="!data.canEdit">
+              <button type="button" mat-stroked-button color="primary" (click)="addHallRow()" [disabled]="!data.canEdit || isExamConducted">
                 <mat-icon>add</mat-icon> Add Exam Hall
               </button>
             </div>
@@ -147,15 +156,15 @@ interface HallRow {
             <div class="meta-grid">
               <mat-form-field appearance="outline" subscriptSizing="dynamic">
                 <mat-label>Exam Start Time</mat-label>
-                <input matInput type="time" formControlName="examStartTime" />
+                <input matInput type="time" formControlName="examStartTime" [disabled]="isExamConducted" />
               </mat-form-field>
               <mat-form-field appearance="outline" subscriptSizing="dynamic">
                 <mat-label>Exam End Time</mat-label>
-                <input matInput type="time" formControlName="examEndTime" />
+                <input matInput type="time" formControlName="examEndTime" [disabled]="isExamConducted" />
               </mat-form-field>
               <mat-form-field appearance="outline" subscriptSizing="dynamic">
                 <mat-label>Seat Allocation Order</mat-label>
-                <mat-select formControlName="orderBy">
+                <mat-select formControlName="orderBy" [disabled]="isExamConducted">
                   <mat-option value="RollNo">{{ data.divisionMode === 'school' ? 'School Roll No Order (Recommended)' : 'Coaching Roll No Order (Recommended)' }}</mat-option>
                   <mat-option value="Name">Alphabetical (Student Name)</mat-option>
                 </mat-select>
@@ -170,7 +179,7 @@ interface HallRow {
                   @if (rooms.length > 0) {
                     <mat-form-field appearance="outline" subscriptSizing="dynamic" class="f-room-pick">
                       <mat-label>Pick Room Master (Optional)</mat-label>
-                      <mat-select formControlName="roomId" (selectionChange)="onRoomPicked(idx, $event.value)">
+                      <mat-select formControlName="roomId" (selectionChange)="onRoomPicked(idx, $event.value)" [disabled]="isExamConducted">
                         <mat-option [value]="''">-- Custom Hall Name --</mat-option>
                         @for (r of rooms; track r.id) {
                           <mat-option [value]="r.id">{{ r.roomNumber }} (Cap: {{ r.capacity }})</mat-option>
@@ -181,17 +190,17 @@ interface HallRow {
 
                   <mat-form-field appearance="outline" subscriptSizing="dynamic" class="f-room-name">
                     <mat-label>Hall / Room Name *</mat-label>
-                    <input matInput formControlName="roomName" placeholder="e.g., Hall A / Room 101" />
+                    <input matInput formControlName="roomName" placeholder="e.g., Hall A / Room 101" [disabled]="isExamConducted" />
                   </mat-form-field>
 
                   <mat-form-field appearance="outline" subscriptSizing="dynamic" class="f-cap">
                     <mat-label>Seats *</mat-label>
-                    <input matInput type="number" formControlName="capacity" min="1" max="500" />
+                    <input matInput type="number" formControlName="capacity" min="1" max="500" [disabled]="isExamConducted" />
                   </mat-form-field>
 
                   <mat-form-field appearance="outline" subscriptSizing="dynamic" class="f-invig">
                     <mat-label>Invigilator Teacher</mat-label>
-                    <mat-select formControlName="invigilatorTeacherId" (selectionChange)="onInvigilatorPicked(idx, $event.value)">
+                    <mat-select formControlName="invigilatorTeacherId" (selectionChange)="onInvigilatorPicked(idx, $event.value)" [disabled]="isExamConducted">
                       <mat-option [value]="''">-- Unassigned --</mat-option>
                       @for (t of teachers; track t.id) {
                         <mat-option [value]="t.id">{{ t.fullName }} ({{ t.employeeCode }})</mat-option>
@@ -199,7 +208,7 @@ interface HallRow {
                     </mat-select>
                   </mat-form-field>
 
-                  @if (hallsArray.length > 1 && data.canEdit) {
+                  @if (hallsArray.length > 1 && data.canEdit && !isExamConducted) {
                     <button type="button" mat-icon-button color="warn" (click)="removeHallRow(idx)" matTooltip="Remove Hall">
                       <mat-icon>delete_outline</mat-icon>
                     </button>
@@ -214,7 +223,7 @@ interface HallRow {
                 mat-flat-button
                 color="primary"
                 class="allocate-btn"
-                [disabled]="loading || !data.canEdit || enrolledCount === 0 || totalHallCapacity < enrolledCount"
+                [disabled]="loading || !data.canEdit || isExamConducted || enrolledCount === 0 || totalHallCapacity < enrolledCount"
                 (click)="autoAllocate()">
                 <mat-icon>auto_fix_high</mat-icon>
                 <span>{{ seats.length > 0 ? 'Re-Allocate Seats & Sync Admit Cards' : 'Auto-Allocate Seats & Sync Admit Cards' }}</span>
@@ -231,6 +240,7 @@ interface HallRow {
                 <span class="stat-chip total">Total: {{ seats.length }}</span>
                 <span class="stat-chip present">Present: {{ presentSeatCount }}</span>
                 <span class="stat-chip absent">Absent: {{ absentSeatCount }}</span>
+                <span class="stat-chip pending">Unmarked: {{ unmarkedSeatCount }}</span>
                 <div class="filter-pills">
                   <button type="button" class="filter-pill" [class.active]="seatFilter === 'all'" (click)="seatFilter = 'all'">All ({{ seats.length }})</button>
                   <button type="button" class="filter-pill" [class.active]="seatFilter === 'punched'" (click)="seatFilter = 'punched'">Punched / Present ({{ punchedSeatCount }})</button>
@@ -239,10 +249,24 @@ interface HallRow {
               </div>
               @if (data.canEdit) {
                 <div class="att-btns">
-                  <button type="button" mat-flat-button color="primary" (click)="saveExamAttendance()" [disabled]="loading">
-                    <mat-icon>save</mat-icon> Save Attendance &amp; Sync Copy Bundle
+                  <button type="button" mat-stroked-button color="primary" (click)="saveExamAttendance()" [disabled]="loading" matTooltip="Save the attendance marks so you can continue later. This does not complete the exam conduct or enable the next workflow step.">
+                    <mat-icon>save</mat-icon> Save Attendance Draft
                   </button>
+                  @if (!isExamConducted) {
+                    <button type="button" mat-flat-button color="primary" (click)="completeExamConduct()" [disabled]="loading || unmarkedSeatCount > 0">
+                      <mat-icon>fact_check</mat-icon> Complete Exam Conduct
+                    </button>
+                  }
                 </div>
+              }
+            </div>
+
+            <div class="attendance-guidance">
+              <mat-icon>info</mat-icon>
+              @if (isExamConducted) {
+                <span>Exam conduct is recorded. Any attendance corrections must keep every allocated student marked Present or Absent.</span>
+              } @else {
+                <span>Biometric or daily attendance for the exam date can prefill Present. If no matching record exists for that date, mark the student's exam attendance manually. Conduct can be completed only after every allocated student is marked.</span>
               }
             </div>
 
@@ -271,7 +295,7 @@ interface HallRow {
                     </thead>
                     <tbody>
                       @for (s of group.seats; track s.studentId) {
-                        <tr [class.row-auto-present]="s.isAutoFilledFromBiometric" [class.row-scheduled]="s.attendanceStatus === 'Scheduled'">
+                        <tr [class.row-auto-present]="s.isAutoFilledFromDailyAttendance" [class.row-scheduled]="s.attendanceStatus === 'Scheduled'">
                           <td><span class="seat-pill">{{ s.seatNumber }}</span></td>
                           <td>Bench #{{ s.benchNumber }}</td>
                           <td><code>{{ s.rollNumber || '—' }}</code></td>
@@ -279,13 +303,21 @@ interface HallRow {
                             <div class="student-name-cell">
                               <div class="sname-line">
                                 <strong>{{ s.studentName }}</strong>
-                                @if (s.isAutoFilledFromBiometric) {
-                                  <span class="bio-sync-tag auto-filled" [matTooltip]="'Biometric punch at ' + formatTime(s.punchCheckInTime)">
-                                    &#x1F7E2; Bio In: {{ formatTime(s.punchCheckInTime) }}
+                                @if (s.attendanceSource === 'Biometric') {
+                                  <span class="bio-sync-tag auto-filled" [matTooltip]="'Biometric attendance at ' + formatTime(s.punchCheckInTime)">
+                                    Biometric &bull; {{ formatTime(s.punchCheckInTime) || s.dailyAttendanceStatus }}
                                   </span>
+                                } @else if (s.attendanceSource === 'DailyAttendance') {
+                                  <span class="bio-sync-tag">
+                                    Daily attendance &bull; {{ s.dailyAttendanceStatus }}
+                                  </span>
+                                } @else if (s.attendanceSource === 'Manual') {
+                                  <span class="bio-sync-tag">Manual exam mark</span>
+                                } @else if (s.attendanceStatus === 'Scheduled') {
+                                  <span class="bio-sync-tag">No match for exam date &bull; mark manually</span>
                                 } @else if (s.dailyAttendanceStatus) {
                                   <span class="bio-sync-tag">
-                                    {{ s.punchSource === 'Biometric' ? 'Bio' : 'Daily' }} &bull; {{ s.punchCheckInTime ? formatTime(s.punchCheckInTime) : s.dailyAttendanceStatus }}
+                                    Daily attendance &bull; {{ s.dailyAttendanceStatus }}
                                   </span>
                                 }
                               </div>
@@ -304,13 +336,17 @@ interface HallRow {
                                 class="att-btn"
                                 [disabled]="!data.canEdit"
                                 [class.active-present]="s.attendanceStatus === 'Present'"
-                                (click)="setSeatAttendance(s, 'Present')">P</button>
+                                [attr.aria-pressed]="s.attendanceStatus === 'Present'"
+                                [matTooltip]="s.attendanceStatus === 'Present' ? 'Present — attendance recorded' : 'Mark Present'"
+                                (click)="setSeatAttendance(s, 'Present')">Present</button>
                               <button
                                 type="button"
                                 class="att-btn"
                                 [disabled]="!data.canEdit"
                                 [class.active-absent]="s.attendanceStatus === 'Absent'"
-                                (click)="setSeatAttendance(s, 'Absent')">A</button>
+                                [attr.aria-pressed]="s.attendanceStatus === 'Absent'"
+                                [matTooltip]="s.attendanceStatus === 'Absent' ? 'Absent — attendance recorded' : 'Mark Absent'"
+                                (click)="setSeatAttendance(s, 'Absent')">Absent</button>
                             </div>
                           </td>
                         </tr>
@@ -354,7 +390,12 @@ interface HallRow {
 
       <div class="dialog-footer">
         <span class="footer-note">
-          <mat-icon>sync</mat-icon> Synced with Admit Cards &amp; Copy Bundle Handover
+          <mat-icon>sync</mat-icon>
+          @if (isExamConducted) {
+            Attendance synced with the conducted exam and copy-bundle count
+          } @else {
+            Copy-bundle count syncs when exam conduct is completed
+          }
         </span>
         <button type="button" mat-stroked-button [disabled]="loading" (click)="close()">Close</button>
       </div>
@@ -391,6 +432,10 @@ interface HallRow {
     .dialog-subtitle { margin: 2px 0 0; font-size: 0.8rem; color: #3b82f6; strong { color: #1e40af; } }
     .allocated-badge {
       background: #dcfce7; color: #15803d; font-size: 0.72rem; font-weight: 700;
+      padding: 2px 10px; border-radius: 12px;
+    }
+    .conducted-badge {
+      background: #dbeafe; color: #1e40af; font-size: 0.72rem; font-weight: 700;
       padding: 2px 10px; border-radius: 12px;
     }
     .close-btn { color: #64748b; &:hover { color: #1e293b; } }
@@ -463,6 +508,13 @@ interface HallRow {
       &.total { background: #f1f5f9; color: #334155; }
       &.present { background: #dcfce7; color: #15803d; }
       &.absent { background: #fee2e2; color: #b91c1c; }
+      &.pending { background: #fef3c7; color: #92400e; }
+    }
+    .attendance-guidance {
+      display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px;
+      background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 9px;
+      color: #1e40af; font-size: 0.8rem; line-height: 1.45;
+      mat-icon { flex: 0 0 auto; color: #2563eb; font-size: 18px; width: 18px; height: 18px; }
     }
     .filter-pills { display: inline-flex; gap: 4px; margin-left: 6px; flex-wrap: wrap; }
     .filter-pill {
@@ -507,6 +559,7 @@ interface HallRow {
       &.active-present { background: #16a34a; border-color: #16a34a; color: #ffffff; }
       &.active-absent { background: #dc2626; border-color: #dc2626; color: #ffffff; }
       &:disabled { opacity: 0.6; cursor: not-allowed; }
+      &.active-present:disabled, &.active-absent:disabled { opacity: 1; }
     }
 
     .print-cards-grid {
@@ -530,11 +583,35 @@ interface HallRow {
 
     .dialog-footer {
       padding: 10px 20px; background: #ffffff; border-top: 1px solid #e2e8f0;
-      display: flex; align-items: center; justify-content: space-between;
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
     }
     .footer-note {
-      display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; color: #64748b;
-      mat-icon { font-size: 16px; width: 16px; height: 16px; color: #2563eb; }
+      display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; color: #64748b; min-width: 0;
+      mat-icon { font-size: 16px; width: 16px; height: 16px; color: #2563eb; flex-shrink: 0; }
+    }
+
+    @media (max-width: 768px) {
+      .dialog-header { padding: 12px 14px; }
+      .dialog-body { padding: 12px 14px !important; }
+      .studio-tabs { padding: 8px 12px 0; }
+      .hall-row-card > * { min-width: 0; }
+      .f-room-pick, .f-room-name, .f-invig { flex: 1 1 220px; width: 100%; }
+      .f-cap { flex: 1 1 110px; width: auto; }
+      .action-bar-right { justify-content: stretch; }
+      .allocate-btn {
+        width: 100%;
+        height: auto;
+        min-height: 42px;
+        padding: 10px 14px;
+        white-space: normal;
+        line-height: 1.3;
+        text-align: center;
+      }
+      .dialog-footer { padding: 10px 14px; }
+    }
+
+    @media (max-width: 540px) {
+      .f-room-pick, .f-room-name, .f-cap, .f-invig { flex: 1 1 100%; width: 100%; }
     }
   `]
 })
@@ -548,6 +625,7 @@ export class CoachingExamSeatingDialogComponent implements OnInit {
   }
   loadingMessage = '';
   changed = false;
+  isExamConducted = false;
 
   enrolledCount = 0;
   rooms: any[] = [];
@@ -596,18 +674,29 @@ export class CoachingExamSeatingDialogComponent implements OnInit {
     return this.seats.filter(s => s.attendanceStatus === 'Absent').length;
   }
 
+  get unmarkedSeatCount(): number {
+    return this.seats.filter(s => s.attendanceStatus === 'Scheduled').length;
+  }
+
   get punchedSeatCount(): number {
-    return this.seats.filter(s => !!s.dailyAttendanceStatus || s.attendanceStatus === 'Present').length;
+    return this.seats.filter(s => this.hasPresentAttendanceSignal(s)).length;
   }
 
   get unpunchedSeatCount(): number {
-    return this.seats.filter(s => !s.dailyAttendanceStatus && s.attendanceStatus !== 'Present').length;
+    return this.seats.filter(s => !this.hasPresentAttendanceSignal(s)).length;
+  }
+
+  private hasPresentAttendanceSignal(seat: SeatRow): boolean {
+    return seat.attendanceStatus === 'Present'
+      || seat.dailyAttendanceStatus === 'Present'
+      || seat.dailyAttendanceStatus === 'Late'
+      || seat.dailyAttendanceStatus === 'HalfDay';
   }
 
   get groupedByHall(): { roomName: string; invigilatorName: string; seats: SeatRow[] }[] {
     const filtered = this.seats.filter(s => {
-      if (this.seatFilter === 'punched') return !!s.dailyAttendanceStatus || s.attendanceStatus === 'Present';
-      if (this.seatFilter === 'unpunched') return !s.dailyAttendanceStatus && s.attendanceStatus !== 'Present';
+      if (this.seatFilter === 'punched') return this.hasPresentAttendanceSignal(s);
+      if (this.seatFilter === 'unpunched') return !this.hasPresentAttendanceSignal(s);
       return true;
     });
     const map = new Map<string, SeatRow[]>();
@@ -629,6 +718,7 @@ export class CoachingExamSeatingDialogComponent implements OnInit {
         this.loading = false;
         this.loadingMessage = '';
         this.enrolledCount = res?.enrolledCount || 0;
+        this.isExamConducted = !!res?.isExamConducted;
         this.rooms = res?.rooms || [];
         this.teachers = (res?.teachers || []).filter((t: any) => {
           const st = String(t.staffType || '').toLowerCase();
@@ -699,6 +789,7 @@ export class CoachingExamSeatingDialogComponent implements OnInit {
   }
 
   autoAllocate(): void {
+    if (this.isExamConducted) return;
     const val = this.setupForm.value;
     const payload = {
       examStartTime: val.examStartTime,
@@ -742,11 +833,19 @@ export class CoachingExamSeatingDialogComponent implements OnInit {
 
   setSeatAttendance(s: SeatRow, status: 'Present' | 'Absent'): void {
     s.attendanceStatus = status;
+    s.attendanceSource = 'Manual';
+    s.isManualOverride = true;
+    s.isAutoFilledFromDailyAttendance = false;
     this.cdr.markForCheck();
   }
 
   markAllExamStatus(status: 'Present' | 'Absent'): void {
-    this.seats.forEach(s => s.attendanceStatus = status);
+    this.seats.forEach(s => {
+      s.attendanceStatus = status;
+      s.attendanceSource = 'Manual';
+      s.isManualOverride = true;
+      s.isAutoFilledFromDailyAttendance = false;
+    });
     this.cdr.markForCheck();
   }
 
@@ -754,21 +853,49 @@ export class CoachingExamSeatingDialogComponent implements OnInit {
     this.seats.forEach(s => {
       if (s.attendanceStatus !== 'Present') {
         s.attendanceStatus = 'Absent';
+        s.attendanceSource = 'Manual';
+        s.isManualOverride = true;
+        s.isAutoFilledFromDailyAttendance = false;
       }
     });
     this.cdr.markForCheck();
   }
 
-  saveExamAttendance(): void {
+  completeExamConduct(): void {
+    if (this.unmarkedSeatCount > 0) {
+      this.confirmDialog.alert(
+        'Attendance Incomplete',
+        'Mark every allocated student Present or Absent before completing the exam.',
+        'warning'
+      );
+      return;
+    }
+
+    this.confirmDialog.confirm(
+      'Complete Exam Conduct',
+      'This records the exam as conducted, saves the final attendance, and syncs the present-student copy count for bundle assignment.',
+      'Mark Conducted',
+      'Cancel',
+      'warning'
+    ).subscribe(confirmed => {
+      if (confirmed) this.saveExamAttendance(true);
+    });
+  }
+
+  saveExamAttendance(markAsConducted = false): void {
     this.loading = true;
-    this.loadingMessage = 'Saving exam hall attendance & syncing Copy Bundle count...';
+    this.loadingMessage = markAsConducted
+      ? 'Completing exam conduct and saving attendance...'
+      : 'Saving exam attendance...';
     this.cdr.markForCheck();
 
     const payload = {
-      syncCopyBundleCount: true,
+      syncCopyBundleCount: markAsConducted || this.isExamConducted,
+      markAsConducted,
       items: this.seats.map(s => ({
         studentId: s.studentId,
-        attendanceStatus: s.attendanceStatus === 'Absent' ? 'Absent' : 'Present'
+        attendanceStatus: s.attendanceStatus,
+        isManualOverride: !!s.isManualOverride
       }))
     };
 
@@ -777,7 +904,12 @@ export class CoachingExamSeatingDialogComponent implements OnInit {
         this.loading = false;
         this.loadingMessage = '';
         this.changed = true;
-        this.confirmDialog.alert('Exam Attendance Saved', `${res?.message || 'Saved!'} Copy Bundle count auto-synced to ${res?.presentCount || 0} copies.`, 'success');
+        this.isExamConducted = !!res?.isExamConducted || this.isExamConducted || markAsConducted;
+        this.confirmDialog.alert(
+          markAsConducted ? 'Exam Conducted' : 'Exam Attendance Saved',
+          res?.message || (markAsConducted ? 'Exam conduct recorded successfully.' : 'Exam attendance saved successfully.'),
+          'success'
+        );
         this.cdr.markForCheck();
       },
       error: err => {

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using IMSERP.Application.DTOs;
 using IMSERP.Application.Interfaces;
 using IMSERP.Domain.Entities;
@@ -9,6 +10,12 @@ namespace IMSERP.Infrastructure.Services;
 
 public class AutomationService : IAutomationService
 {
+    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> _feeReminderTenantLocks = new();
+    private const int FeeReminderBatchSize = 25;
+    private const int FeeReminderBatchCooldownSeconds = 30;
+    private const int FeeReminderMinDelayMs = 2500;
+    private const int FeeReminderMaxDelayMs = 4000;
+
     private readonly IIMSERPDbContext _db;
     private readonly IWhatsAppService _whatsAppService;
     private readonly ILogger<AutomationService> _logger;
@@ -219,314 +226,460 @@ public class AutomationService : IAutomationService
         );
     }
 
-    public async Task<RunAutomationJobResultDto> ExecuteFeeDueRemindersAsync(Guid tenantId, int? daysPrior = null)
+    public async Task<RunAutomationJobResultDto> ExecuteFeeDueRemindersAsync(
+        Guid tenantId,
+        int? daysPrior = null,
+        CancellationToken cancellationToken = default)
     {
-        var settings = await GetOrCreateSettingsEntityAsync(tenantId);
-        if (!settings.FeeDueRemindersEnabled)
-        {
-            return new RunAutomationJobResultDto(
-                JobName: "Fee Due Reminders",
-                Success: false,
-                Message: "Fee due auto-reminders are disabled in Workspace Settings. Please enable the toggle in Settings.",
-                ProcessedCount: 0,
-                ExecutedAt: DateTime.UtcNow
-            );
-        }
-
-        var istZone = GetIstTimeZone();
-        var today = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istZone).Date;
-        if (settings.SkipSundaysForWhatsApp && today.DayOfWeek == DayOfWeek.Sunday)
+        var tenantLock = _feeReminderTenantLocks.GetOrAdd(tenantId, _ => new SemaphoreSlim(1, 1));
+        if (!await tenantLock.WaitAsync(0, cancellationToken))
         {
             return new RunAutomationJobResultDto(
                 JobName: "Fee Due Auto-Reminders",
                 Success: true,
-                Message: "Skipped: Automated WhatsApp fee reminders are paused on Sundays.",
+                Message: "Fee due reminder batch is already running for this tenant. Concurrent run skipped to prevent duplicates.",
                 ProcessedCount: 0,
                 ExecutedAt: DateTime.UtcNow
             );
         }
 
-        // 1. Dynamic Reminder Window Check (configured per tenant from SuperAdmin Platform)
-        int startDay = Math.Clamp(settings.FeeDueReminderStartDay > 0 ? settings.FeeDueReminderStartDay : 5, 1, 28);
-        int endDay = Math.Clamp(settings.FeeDueReminderEndDay > 0 ? settings.FeeDueReminderEndDay : 10, 1, 28);
-        bool inWindow = startDay <= endDay
-            ? (today.Day >= startDay && today.Day <= endDay)
-            : (today.Day >= startDay || today.Day <= endDay);
-
-        if (!inWindow)
+        try
         {
-            return new RunAutomationJobResultDto(
-                JobName: "Fee Due Auto-Reminders",
-                Success: true,
-                Message: $"Skipped: Today (Day {today.Day}) is outside configured reminder window (Day {startDay}–{endDay}).",
-                ProcessedCount: 0,
-                ExecutedAt: DateTime.UtcNow
-            );
-        }
-
-        // 2. Dynamic 24-Hour Rate-Limit Quota Check (0 = unlimited)
-        int dailyLimit = Math.Max(0, settings.WhatsAppDailyMessageLimit);
-        int remainingQuota = int.MaxValue;
-        if (dailyLimit > 0)
-        {
-            var cutoff24h = DateTime.UtcNow.AddHours(-24);
-            var sentLast24h = await _db.WhatsAppLogs.CountAsync(l =>
-                l.TenantId == tenantId &&
-                l.SentAt >= cutoff24h &&
-                !l.Status.Contains("Failed"));
-            remainingQuota = Math.Max(0, dailyLimit - sentLast24h);
-            if (remainingQuota == 0)
+            var tenant = await _db.Tenants
+                .AsNoTracking()
+                .FirstOrDefaultAsync(t => t.Id == tenantId, cancellationToken);
+            if (tenant == null || !tenant.IsActive)
             {
                 return new RunAutomationJobResultDto(
                     JobName: "Fee Due Auto-Reminders",
-                    Success: true,
-                    Message: $"24-hour WhatsApp limit ({dailyLimit} messages) reached. Remaining students will be processed in the next cycle.",
+                    Success: false,
+                    Message: "Tenant is inactive or not found. Automated WhatsApp reminders skipped.",
                     ProcessedCount: 0,
                     ExecutedAt: DateTime.UtcNow
                 );
             }
-        }
 
-        var prior = daysPrior ?? settings.FeeDueDaysPrior;
-        var thresholdDate = today.AddDays(prior);
-
-        var todayStartUtc = TimeZoneInfo.ConvertTimeToUtc(today, istZone);
-
-        // Find unpaid / partially paid invoices due on or before thresholdDate
-        var invoices = await _db.FeeInvoices
-            .Include(i => i.Student)
-            .Include(i => i.Class)
-            .Where(i => i.TenantId == tenantId &&
-                        i.Status != InvoiceStatus.Paid &&
-                        i.Status != InvoiceStatus.Cancelled &&
-                        (i.TotalAmount - i.PaidAmount) > 0 &&
-                        i.DueDate.Date <= thresholdDate)
-            .ToListAsync();
-
-        var dispatched = new List<string>();
-        int sentCount = 0;
-        var currentMonthStart = new DateTime(today.Year, today.Month, 1);
-
-        // Group pending invoices by normalized 10-digit parent WhatsApp phone so siblings get 1 clean combined family breakdown
-        static string NormalizeLast10(string? raw)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
-            var digits = new string(raw.Where(char.IsDigit).ToArray());
-            return digits.Length > 10 ? digits[^10..] : digits;
-        }
-
-        static string BuildPeriodRange(List<FeeInvoice> list)
-        {
-            if (list.Count == 0) return string.Empty;
-            var ordered = list.OrderBy(x => x.DueDate).ToList();
-            var first = ordered.First().DueDate;
-            var last = ordered.Last().DueDate;
-            if (first.Year == last.Year && first.Month == last.Month)
-                return first.ToString("MMMM yyyy");
-            if (first.Year == last.Year)
-                return $"{first:MMM}–{last:MMM yyyy}";
-            return $"{first:MMM yyyy}–{last:MMM yyyy}";
-        }
-
-        var familyGroups = invoices
-            .Where(i => i.Student != null && !string.IsNullOrWhiteSpace(i.Student.ParentWhatsAppPhone))
-            .GroupBy(i => NormalizeLast10(i.Student!.ParentWhatsAppPhone))
-            .Where(g => !string.IsNullOrEmpty(g.Key))
-            .ToList();
-
-        foreach (var famGroup in familyGroups)
-        {
-            if (sentCount >= remainingQuota) break;
-
-            var familyPhoneKey = famGroup.Key;
-            var famInvoicesAll = famGroup.OrderBy(i => i.DueDate).ToList();
-            var perStudentGroups = famInvoicesAll.GroupBy(i => i.StudentId).ToList();
-
-            // Check daily deduplication for this parent phone / students
-            var recentReminderSent = await _db.WhatsAppLogs.AnyAsync(l =>
-                l.TenantId == tenantId &&
-                l.MessageType == MessageType.FeeReminder &&
-                l.SentAt >= todayStartUtc &&
-                l.RecipientPhone.EndsWith(familyPhoneKey));
-
-            if (recentReminderSent) continue;
-
-            if (perStudentGroups.Count == 1)
+            var settings = await GetOrCreateSettingsEntityAsync(tenantId);
+            if (!settings.FeeDueRemindersEnabled)
             {
-                // Single student flow
-                var studentInvoices = perStudentGroups[0].OrderBy(i => i.DueDate).ToList();
-                var primaryInv = studentInvoices.Last();
-                var student = primaryInv.Student!;
-
-                var previousInvoices = studentInvoices.Where(i => i.DueDate.Date < currentMonthStart).ToList();
-                var currentInvoices = studentInvoices.Where(i => i.DueDate.Date >= currentMonthStart).ToList();
-
-                var previousDue = previousInvoices.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
-                var currentMonthDue = currentInvoices.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
-                var totalPayable = previousDue + currentMonthDue;
-
-                if (totalPayable <= 0) continue;
-
-                var className = !string.IsNullOrWhiteSpace(primaryInv.ClassName) ? primaryInv.ClassName : primaryInv.Class?.Name ?? "School";
-                var parentName = !string.IsNullOrWhiteSpace(student.ParentName) ? student.ParentName : "अभिभावक";
-
-                var prevPeriodLabel = BuildPeriodRange(previousInvoices);
-                var currPeriodLabel = currentInvoices.Count > 0
-                    ? BuildPeriodRange(currentInvoices)
-                    : today.ToString("MMMM yyyy");
-                var distinctMonths = studentInvoices.Select(i => (i.DueDate.Year, i.DueDate.Month)).Distinct().Count();
-                var baseRange = BuildPeriodRange(studentInvoices);
-                var fullPeriodLabel = distinctMonths > 1
-                    ? $"{baseRange} ({distinctMonths} Months)"
-                    : baseRange;
-
-                var invoiceSummary = studentInvoices.Count > 1
-                    ? $"{primaryInv.InvoiceNumber} (+{studentInvoices.Count - 1} previous)"
-                    : primaryInv.InvoiceNumber;
-
-                var ok = await _whatsAppService.SendFeeDueWithVoiceAsync(
-                    tenantId,
-                    student.ParentWhatsAppPhone!,
-                    student.StudentName,
-                    parentName,
-                    className,
-                    invoiceSummary,
-                    totalPayable,
-                    primaryInv.DueDate,
-                    null,
-                    settings.FeeDueVoiceNoteEnabled,
-                    settings.FeeDueVoiceGender ?? "Female",
-                    primaryInv.Id,
-                    previousDueAmount: previousDue,
-                    currentMonthDueAmount: currentMonthDue,
-                    previousPeriodLabel: prevPeriodLabel,
-                    currentPeriodLabel: currPeriodLabel,
-                    fullPeriodLabel: fullPeriodLabel
+                return new RunAutomationJobResultDto(
+                    JobName: "Fee Due Reminders",
+                    Success: false,
+                    Message: "Fee due auto-reminders are disabled in Workspace Settings (is_whatsapp_enabled / FeeDueRemindersEnabled = false).",
+                    ProcessedCount: 0,
+                    ExecutedAt: DateTime.UtcNow
                 );
+            }
 
-                if (ok)
+            var effectivePhoneId = !string.IsNullOrWhiteSpace(tenant.WhatsAppPhoneId)
+                ? tenant.WhatsAppPhoneId.Trim()
+                : settings.WhatsAppPhoneNumberId?.Trim();
+            var effectiveToken = !string.IsNullOrWhiteSpace(tenant.WhatsAppAccessToken)
+                ? tenant.WhatsAppAccessToken.Trim()
+                : settings.WhatsAppCloudApiToken?.Trim();
+            bool hasMetaCredentials = !string.IsNullOrWhiteSpace(effectivePhoneId) && !string.IsNullOrWhiteSpace(effectiveToken);
+            bool hasActiveTemplate = !string.IsNullOrWhiteSpace(settings.WhatsAppFeeReminderTemplateName) ||
+                                     (settings.FeeDueVoiceNoteEnabled && !string.IsNullOrWhiteSpace(settings.WhatsAppFeeDueVoiceTemplateName));
+
+            if (hasMetaCredentials && !hasActiveTemplate)
+            {
+                return new RunAutomationJobResultDto(
+                    JobName: "Fee Due Auto-Reminders",
+                    Success: false,
+                    Message: "No active Meta WhatsApp Fee Due template is configured for this tenant. Job stopped before sending.",
+                    ProcessedCount: 0,
+                    ExecutedAt: DateTime.UtcNow
+                );
+            }
+
+            var istZone = GetIstTimeZone();
+            var today = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istZone).Date;
+            if (settings.SkipSundaysForWhatsApp && today.DayOfWeek == DayOfWeek.Sunday)
+            {
+                return new RunAutomationJobResultDto(
+                    JobName: "Fee Due Auto-Reminders",
+                    Success: true,
+                    Message: "Skipped: Automated WhatsApp fee reminders are paused on Sundays.",
+                    ProcessedCount: 0,
+                    ExecutedAt: DateTime.UtcNow
+                );
+            }
+
+            // 1. Dynamic Reminder Window Check (configured per tenant from SuperAdmin Platform)
+            int startDay = Math.Clamp(settings.FeeDueReminderStartDay > 0 ? settings.FeeDueReminderStartDay : 5, 1, 28);
+            int endDay = Math.Clamp(settings.FeeDueReminderEndDay > 0 ? settings.FeeDueReminderEndDay : 10, 1, 28);
+            bool inWindow = startDay <= endDay
+                ? (today.Day >= startDay && today.Day <= endDay)
+                : (today.Day >= startDay || today.Day <= endDay);
+
+            if (!inWindow)
+            {
+                return new RunAutomationJobResultDto(
+                    JobName: "Fee Due Auto-Reminders",
+                    Success: true,
+                    Message: $"Skipped: Today (Day {today.Day}) is outside configured reminder window (Day {startDay}–{endDay}).",
+                    ProcessedCount: 0,
+                    ExecutedAt: DateTime.UtcNow
+                );
+            }
+
+            // 2. Dynamic 24-Hour Rate-Limit Quota Check (0 = unlimited)
+            int dailyLimit = Math.Max(0, settings.WhatsAppDailyMessageLimit);
+            int remainingQuota = int.MaxValue;
+            if (dailyLimit > 0)
+            {
+                var cutoff24h = DateTime.UtcNow.AddHours(-24);
+                var sentLast24h = await _db.WhatsAppLogs.CountAsync(l =>
+                    l.TenantId == tenantId &&
+                    l.SentAt >= cutoff24h &&
+                    !l.Status.Contains("Failed"),
+                    cancellationToken);
+                remainingQuota = Math.Max(0, dailyLimit - sentLast24h);
+                if (remainingQuota == 0)
                 {
-                    sentCount++;
+                    return new RunAutomationJobResultDto(
+                        JobName: "Fee Due Auto-Reminders",
+                        Success: true,
+                        Message: $"24-hour WhatsApp limit ({dailyLimit} messages) reached. Remaining students will be processed in the next cycle.",
+                        ProcessedCount: 0,
+                        ExecutedAt: DateTime.UtcNow
+                    );
+                }
+            }
+
+            var prior = daysPrior ?? settings.FeeDueDaysPrior;
+            var thresholdDate = today.AddDays(prior);
+
+            var todayStartUtc = TimeZoneInfo.ConvertTimeToUtc(today, istZone);
+
+            // Find unpaid / partially paid invoices due on or before thresholdDate
+            var invoices = await _db.FeeInvoices
+                .Include(i => i.Student)
+                .Include(i => i.Class)
+                .Where(i => i.TenantId == tenantId &&
+                            i.Status != InvoiceStatus.Paid &&
+                            i.Status != InvoiceStatus.Cancelled &&
+                            (i.TotalAmount - i.PaidAmount) > 0 &&
+                            i.DueDate.Date <= thresholdDate)
+                .ToListAsync(cancellationToken);
+
+            var dispatched = new List<string>();
+            int sentCount = 0;
+            int failedCount = 0;
+            int skippedAlreadySent = 0;
+            int apiCallAttempts = 0;
+            bool abortedByKillSwitch = false;
+            string? killSwitchReason = null;
+            var currentMonthStart = new DateTime(today.Year, today.Month, 1);
+
+            // Group pending invoices by normalized 10-digit parent WhatsApp phone so siblings get 1 clean combined family breakdown
+            static string NormalizeLast10(string? raw)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+                var digits = new string(raw.Where(char.IsDigit).ToArray());
+                return digits.Length > 10 ? digits[^10..] : digits;
+            }
+
+            static string BuildPeriodRange(List<FeeInvoice> list)
+            {
+                if (list.Count == 0) return string.Empty;
+                var ordered = list.OrderBy(x => x.DueDate).ToList();
+                var first = ordered.First().DueDate;
+                var last = ordered.Last().DueDate;
+                if (first.Year == last.Year && first.Month == last.Month)
+                    return first.ToString("MMMM yyyy");
+                if (first.Year == last.Year)
+                    return $"{first:MMM}–{last:MMM yyyy}";
+                return $"{first:MMM yyyy}–{last:MMM yyyy}";
+            }
+
+            async Task ApplyThrottleDelayIfNeededAsync()
+            {
+                if (apiCallAttempts <= 0) return;
+
+                if (apiCallAttempts % FeeReminderBatchSize == 0)
+                {
+                    _logger.LogInformation(
+                        "⏸️ [FeeDueThrottle] Tenant {TenantId}: {Count} dispatches sent cleanly. Pausing {Seconds}s cool-down between batches of {BatchSize}...",
+                        tenantId, apiCallAttempts, FeeReminderBatchCooldownSeconds, FeeReminderBatchSize);
+                    await Task.Delay(TimeSpan.FromSeconds(FeeReminderBatchCooldownSeconds), cancellationToken);
+                }
+                else
+                {
+                    int jitterMs = Random.Shared.Next(FeeReminderMinDelayMs, FeeReminderMaxDelayMs + 1);
+                    await Task.Delay(jitterMs, cancellationToken);
+                }
+            }
+
+            var familyGroups = invoices
+                .Where(i => i.Student != null && !string.IsNullOrWhiteSpace(i.Student.ParentWhatsAppPhone))
+                .GroupBy(i => NormalizeLast10(i.Student!.ParentWhatsAppPhone))
+                .Where(g => !string.IsNullOrEmpty(g.Key))
+                .ToList();
+
+            foreach (var famGroup in familyGroups)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (sentCount >= remainingQuota) break;
+
+                var familyPhoneKey = famGroup.Key;
+                var famInvoicesAll = famGroup.OrderBy(i => i.DueDate).ToList();
+                var perStudentGroups = famInvoicesAll.GroupBy(i => i.StudentId).ToList();
+
+                // Duplicate Prevention: skip if all invoices already marked Sent today OR a successful WhatsAppLog exists today (IST)
+                bool allInvoicesAlreadySentToday = famInvoicesAll.All(i =>
+                    string.Equals(i.LastReminderStatus, "Sent", StringComparison.OrdinalIgnoreCase) &&
+                    i.LastReminderSentAt.HasValue &&
+                    i.LastReminderSentAt.Value >= todayStartUtc);
+
+                var recentSuccessfulLog = allInvoicesAlreadySentToday || await _db.WhatsAppLogs.AnyAsync(l =>
+                    l.TenantId == tenantId &&
+                    l.MessageType == MessageType.FeeReminder &&
+                    l.SentAt >= todayStartUtc &&
+                    l.DeliveryState != "Failed" &&
+                    !l.Status.StartsWith("Failed") &&
+                    l.RecipientPhone.EndsWith(familyPhoneKey),
+                    cancellationToken);
+
+                if (recentSuccessfulLog)
+                {
+                    skippedAlreadySent++;
+                    continue;
+                }
+
+                WhatsAppDispatchResultDto dispatchResult;
+                string successEntryNote;
+                List<FeeInvoice> targetInvoices;
+
+                if (perStudentGroups.Count == 1)
+                {
+                    // Single student flow
+                    var studentInvoices = perStudentGroups[0].OrderBy(i => i.DueDate).ToList();
+                    var primaryInv = studentInvoices.Last();
+                    var student = primaryInv.Student!;
+
+                    var previousInvoices = studentInvoices.Where(i => i.DueDate.Date < currentMonthStart).ToList();
+                    var currentInvoices = studentInvoices.Where(i => i.DueDate.Date >= currentMonthStart).ToList();
+
+                    var previousDue = previousInvoices.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
+                    var currentMonthDue = currentInvoices.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
+                    var totalPayable = previousDue + currentMonthDue;
+
+                    if (totalPayable <= 0) continue;
+
+                    var className = !string.IsNullOrWhiteSpace(primaryInv.ClassName) ? primaryInv.ClassName : primaryInv.Class?.Name ?? "School";
+                    var parentName = !string.IsNullOrWhiteSpace(student.ParentName) ? student.ParentName : "अभिभावक";
+
+                    var prevPeriodLabel = BuildPeriodRange(previousInvoices);
+                    var currPeriodLabel = currentInvoices.Count > 0
+                        ? BuildPeriodRange(currentInvoices)
+                        : today.ToString("MMMM yyyy");
+                    var distinctMonths = studentInvoices.Select(i => (i.DueDate.Year, i.DueDate.Month)).Distinct().Count();
+                    var baseRange = BuildPeriodRange(studentInvoices);
+                    var fullPeriodLabel = distinctMonths > 1
+                        ? $"{baseRange} ({distinctMonths} Months)"
+                        : baseRange;
+
+                    var invoiceSummary = studentInvoices.Count > 1
+                        ? $"{primaryInv.InvoiceNumber} (+{studentInvoices.Count - 1} previous)"
+                        : primaryInv.InvoiceNumber;
+
+                    await ApplyThrottleDelayIfNeededAsync();
+                    apiCallAttempts++;
+
+                    dispatchResult = await _whatsAppService.SendFeeDueWithVoiceDetailedAsync(
+                        tenantId,
+                        student.ParentWhatsAppPhone!,
+                        student.StudentName,
+                        parentName,
+                        className,
+                        invoiceSummary,
+                        totalPayable,
+                        primaryInv.DueDate,
+                        null,
+                        settings.FeeDueVoiceNoteEnabled,
+                        settings.FeeDueVoiceGender ?? "Female",
+                        primaryInv.Id,
+                        previousDueAmount: previousDue,
+                        currentMonthDueAmount: currentMonthDue,
+                        previousPeriodLabel: prevPeriodLabel,
+                        currentPeriodLabel: currPeriodLabel,
+                        fullPeriodLabel: fullPeriodLabel,
+                        cancellationToken: cancellationToken
+                    );
+
                     var breakdownNote = previousDue > 0 && currentMonthDue > 0
                         ? $"Total: ₹{totalPayable:N0} [Prev: ₹{previousDue:N0} + Curr: ₹{currentMonthDue:N0}]"
                         : $"Total: ₹{totalPayable:N0}";
-                    dispatched.Add($"Inv #{invoiceSummary} - {student.StudentName} ({breakdownNote}) [Voice: {(settings.FeeDueVoiceNoteEnabled ? settings.FeeDueVoiceGender : "Off")}]");
+                    successEntryNote = $"Inv #{invoiceSummary} - {student.StudentName} ({breakdownNote}) [Voice: {(settings.FeeDueVoiceNoteEnabled ? settings.FeeDueVoiceGender : "Off")}]";
+                    targetInvoices = studentInvoices;
                 }
-            }
-            else
-            {
-                // Combined Family Sibling flow (2+ siblings sharing parent phone)
-                var siblingEntries = new List<(string Name, string ClassName, decimal PrevDue, decimal CurrDue, decimal Total, string PrevPeriod, string CurrPeriod, FeeInvoice PrimaryInv)>();
-                foreach (var sg in perStudentGroups)
+                else
                 {
-                    var sInvs = sg.OrderBy(i => i.DueDate).ToList();
-                    var pInv = sInvs.Last();
-                    var stu = pInv.Student!;
-                    var pInvs = sInvs.Where(i => i.DueDate.Date < currentMonthStart).ToList();
-                    var cInvs = sInvs.Where(i => i.DueDate.Date >= currentMonthStart).ToList();
-                    var pDue = pInvs.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
-                    var cDue = cInvs.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
-                    var tot = pDue + cDue;
-                    if (tot <= 0) continue;
-                    var cls = !string.IsNullOrWhiteSpace(pInv.ClassName) ? pInv.ClassName : pInv.Class?.Name ?? "School";
-                    siblingEntries.Add((stu.StudentName, cls, pDue, cDue, tot, BuildPeriodRange(pInvs), cInvs.Count > 0 ? BuildPeriodRange(cInvs) : today.ToString("MMMM yyyy"), pInv));
+                    // Combined Family Sibling flow (2+ siblings sharing parent phone)
+                    var siblingEntries = new List<(string Name, string ClassName, decimal PrevDue, decimal CurrDue, decimal Total, string PrevPeriod, string CurrPeriod, FeeInvoice PrimaryInv)>();
+                    foreach (var sg in perStudentGroups)
+                    {
+                        var sInvs = sg.OrderBy(i => i.DueDate).ToList();
+                        var pInv = sInvs.Last();
+                        var stu = pInv.Student!;
+                        var pInvs = sInvs.Where(i => i.DueDate.Date < currentMonthStart).ToList();
+                        var cInvs = sInvs.Where(i => i.DueDate.Date >= currentMonthStart).ToList();
+                        var pDue = pInvs.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
+                        var cDue = cInvs.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
+                        var tot = pDue + cDue;
+                        if (tot <= 0) continue;
+                        var cls = !string.IsNullOrWhiteSpace(pInv.ClassName) ? pInv.ClassName : pInv.Class?.Name ?? "School";
+                        siblingEntries.Add((stu.StudentName, cls, pDue, cDue, tot, BuildPeriodRange(pInvs), cInvs.Count > 0 ? BuildPeriodRange(cInvs) : today.ToString("MMMM yyyy"), pInv));
+                    }
+
+                    if (siblingEntries.Count == 0) continue;
+
+                    var famPrevTotal = siblingEntries.Sum(x => x.PrevDue);
+                    var famCurrTotal = siblingEntries.Sum(x => x.CurrDue);
+                    var famGrandTotal = siblingEntries.Sum(x => x.Total);
+
+                    var firstInv = siblingEntries[0].PrimaryInv;
+                    var firstStudent = firstInv.Student!;
+                    var parentName = !string.IsNullOrWhiteSpace(firstStudent.ParentName) ? firstStudent.ParentName : "अभिभावक";
+                    var combinedNames = string.Join(" & ", siblingEntries.Select(x => x.Name));
+                    var combinedClasses = string.Join(", ", siblingEntries.Select(x => x.ClassName).Distinct());
+                    var latestDueDate = famInvoicesAll.Max(i => i.DueDate);
+
+                    var distinctMonths = famInvoicesAll.Select(i => (i.DueDate.Year, i.DueDate.Month)).Distinct().Count();
+                    var baseRange = BuildPeriodRange(famInvoicesAll);
+                    var fullPeriodLabel = distinctMonths > 1
+                        ? $"{baseRange} ({distinctMonths} Months)"
+                        : baseRange;
+
+                    var childLines = siblingEntries.Select((x, idx) =>
+                    {
+                        if (x.PrevDue > 0 && x.CurrDue > 0)
+                            return $"{idx + 1}. *{x.Name}* ({x.ClassName})\n   • पिछला बकाया ({x.PrevPeriod}): *₹{x.PrevDue:N0}* | वर्तमान ({x.CurrPeriod}): *₹{x.CurrDue:N0}* → कुल: *₹{x.Total:N0}*";
+                        if (x.PrevDue > 0)
+                            return $"{idx + 1}. *{x.Name}* ({x.ClassName})\n   • पिछला बकाया ({x.PrevPeriod}): *₹{x.PrevDue:N0}*";
+                        return $"{idx + 1}. *{x.Name}* ({x.ClassName})\n   • वर्तमान माह ({x.CurrPeriod}): *₹{x.CurrDue:N0}*";
+                    });
+
+                    var famSummaryFooter = famPrevTotal > 0 && famCurrTotal > 0
+                        ? $"• कुल पिछला बकाया: *₹{famPrevTotal:N0}*\n• कुल वर्तमान माह: *₹{famCurrTotal:N0}*\n━━━━━━━━━━━━━━━━━━\n💰 *कुल पारिवारिक देय राशि (Grand Total): ₹{famGrandTotal:N0}*"
+                        : $"━━━━━━━━━━━━━━━━━━\n💰 *कुल पारिवारिक देय राशि (Grand Total): ₹{famGrandTotal:N0}*";
+
+                    var customDuesSection =
+                        $"आपके बच्चों की संयुक्त देय फीस का विवरण नीचे दिया गया है:\n\n" +
+                        $"👨‍👩‍👧‍👦 *संयुक्त पारिवारिक बकाया विवरण (Family Dues Breakdown):*\n" +
+                        string.Join("\n", childLines) + "\n\n" +
+                        famSummaryFooter;
+
+                    var compactSiblingParts = siblingEntries.Select(x =>
+                    {
+                        var shortName = x.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? x.Name;
+                        return (x.PrevDue > 0 && x.CurrDue > 0)
+                            ? $"{shortName}: ₹{x.Total:N0} [Prev ₹{x.PrevDue:N0} + Curr ₹{x.CurrDue:N0}]"
+                            : $"{shortName}: ₹{x.Total:N0}";
+                    });
+                    var customTemplateAmount = $"₹{famGrandTotal:N0} ({string.Join(" | ", compactSiblingParts)})";
+
+                    var invoiceSummary = $"{firstInv.InvoiceNumber} (+{famInvoicesAll.Count - 1} family invoices)";
+
+                    await ApplyThrottleDelayIfNeededAsync();
+                    apiCallAttempts++;
+
+                    dispatchResult = await _whatsAppService.SendFeeDueWithVoiceDetailedAsync(
+                        tenantId,
+                        firstStudent.ParentWhatsAppPhone!,
+                        combinedNames,
+                        parentName,
+                        combinedClasses,
+                        invoiceSummary,
+                        famGrandTotal,
+                        latestDueDate,
+                        null,
+                        settings.FeeDueVoiceNoteEnabled,
+                        settings.FeeDueVoiceGender ?? "Female",
+                        firstInv.Id,
+                        previousDueAmount: famPrevTotal,
+                        currentMonthDueAmount: famCurrTotal,
+                        fullPeriodLabel: fullPeriodLabel,
+                        isFamilyCombined: true,
+                        customDuesSection: customDuesSection,
+                        customTemplateAmountText: customTemplateAmount,
+                        cancellationToken: cancellationToken
+                    );
+
+                    successEntryNote = $"Family ({combinedNames}) - Grand Total: ₹{famGrandTotal:N0} [Prev: ₹{famPrevTotal:N0} + Curr: ₹{famCurrTotal:N0}] [Voice: {(settings.FeeDueVoiceNoteEnabled ? settings.FeeDueVoiceGender : "Off")}]";
+                    targetInvoices = famInvoicesAll;
                 }
 
-                if (siblingEntries.Count == 0) continue;
-
-                var famPrevTotal = siblingEntries.Sum(x => x.PrevDue);
-                var famCurrTotal = siblingEntries.Sum(x => x.CurrDue);
-                var famGrandTotal = siblingEntries.Sum(x => x.Total);
-
-                var firstInv = siblingEntries[0].PrimaryInv;
-                var firstStudent = firstInv.Student!;
-                var parentName = !string.IsNullOrWhiteSpace(firstStudent.ParentName) ? firstStudent.ParentName : "अभिभावक";
-                var combinedNames = string.Join(" & ", siblingEntries.Select(x => x.Name));
-                var combinedClasses = string.Join(", ", siblingEntries.Select(x => x.ClassName).Distinct());
-                var latestDueDate = famInvoicesAll.Max(i => i.DueDate);
-
-                var distinctMonths = famInvoicesAll.Select(i => (i.DueDate.Year, i.DueDate.Month)).Distinct().Count();
-                var baseRange = BuildPeriodRange(famInvoicesAll);
-                var fullPeriodLabel = distinctMonths > 1
-                    ? $"{baseRange} ({distinctMonths} Months)"
-                    : baseRange;
-
-                var childLines = siblingEntries.Select((x, idx) =>
-                {
-                    if (x.PrevDue > 0 && x.CurrDue > 0)
-                        return $"{idx + 1}. *{x.Name}* ({x.ClassName})\n   • पिछला बकाया ({x.PrevPeriod}): *₹{x.PrevDue:N0}* | वर्तमान ({x.CurrPeriod}): *₹{x.CurrDue:N0}* → कुल: *₹{x.Total:N0}*";
-                    if (x.PrevDue > 0)
-                        return $"{idx + 1}. *{x.Name}* ({x.ClassName})\n   • पिछला बकाया ({x.PrevPeriod}): *₹{x.PrevDue:N0}*";
-                    return $"{idx + 1}. *{x.Name}* ({x.ClassName})\n   • वर्तमान माह ({x.CurrPeriod}): *₹{x.CurrDue:N0}*";
-                });
-
-                var famSummaryFooter = famPrevTotal > 0 && famCurrTotal > 0
-                    ? $"• कुल पिछला बकाया: *₹{famPrevTotal:N0}*\n• कुल वर्तमान माह: *₹{famCurrTotal:N0}*\n━━━━━━━━━━━━━━━━━━\n💰 *कुल पारिवारिक देय राशि (Grand Total): ₹{famGrandTotal:N0}*"
-                    : $"━━━━━━━━━━━━━━━━━━\n💰 *कुल पारिवारिक देय राशि (Grand Total): ₹{famGrandTotal:N0}*";
-
-                var customDuesSection =
-                    $"आपके बच्चों की संयुक्त देय फीस का विवरण नीचे दिया गया है:\n\n" +
-                    $"👨‍👩‍👧‍👦 *संयुक्त पारिवारिक बकाया विवरण (Family Dues Breakdown):*\n" +
-                    string.Join("\n", childLines) + "\n\n" +
-                    famSummaryFooter;
-
-                var compactSiblingParts = siblingEntries.Select(x =>
-                {
-                    var shortName = x.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? x.Name;
-                    return (x.PrevDue > 0 && x.CurrDue > 0)
-                        ? $"{shortName}: ₹{x.Total:N0} [Prev ₹{x.PrevDue:N0} + Curr ₹{x.CurrDue:N0}]"
-                        : $"{shortName}: ₹{x.Total:N0}";
-                });
-                var customTemplateAmount = $"₹{famGrandTotal:N0} ({string.Join(" | ", compactSiblingParts)})";
-
-                var invoiceSummary = $"{firstInv.InvoiceNumber} (+{famInvoicesAll.Count - 1} family invoices)";
-
-                var ok = await _whatsAppService.SendFeeDueWithVoiceAsync(
-                    tenantId,
-                    firstStudent.ParentWhatsAppPhone!,
-                    combinedNames,
-                    parentName,
-                    combinedClasses,
-                    invoiceSummary,
-                    famGrandTotal,
-                    latestDueDate,
-                    null,
-                    settings.FeeDueVoiceNoteEnabled,
-                    settings.FeeDueVoiceGender ?? "Female",
-                    firstInv.Id,
-                    previousDueAmount: famPrevTotal,
-                    currentMonthDueAmount: famCurrTotal,
-                    fullPeriodLabel: fullPeriodLabel,
-                    isFamilyCombined: true,
-                    customDuesSection: customDuesSection,
-                    customTemplateAmountText: customTemplateAmount
-                );
-
-                if (ok)
+                if (dispatchResult.Success)
                 {
                     sentCount++;
-                    dispatched.Add($"Family ({combinedNames}) - Grand Total: ₹{famGrandTotal:N0} [Prev: ₹{famPrevTotal:N0} + Curr: ₹{famCurrTotal:N0}] [Voice: {(settings.FeeDueVoiceNoteEnabled ? settings.FeeDueVoiceGender : "Off")}]");
+                    var sentTimestamp = DateTime.UtcNow;
+                    foreach (var inv in targetInvoices)
+                    {
+                        inv.LastReminderSentAt = sentTimestamp;
+                        inv.LastReminderStatus = "Sent";
+                    }
+                    await _db.SaveChangesAsync(cancellationToken);
+                    dispatched.Add(successEntryNote);
+                }
+                else
+                {
+                    failedCount++;
+                    foreach (var inv in targetInvoices)
+                    {
+                        inv.LastReminderStatus = "Failed";
+                    }
+                    await _db.SaveChangesAsync(cancellationToken);
+
+                    if (dispatchResult.ShouldAbortBatch)
+                    {
+                        abortedByKillSwitch = true;
+                        killSwitchReason = dispatchResult.RawMetaResponse ?? dispatchResult.ErrorSummary ?? "Fatal Meta Cloud API restriction/rate-limit.";
+                        _logger.LogError(
+                            "🛑 [FeeDueKillSwitch] Aborting remaining WhatsApp fee due loop for Tenant {TenantId} after {Sent} sent / {Failed} failed. HTTP={HttpStatus}, MetaCode={MetaCode}, ExactMetaResponse={RawMetaResponse}",
+                            tenantId, sentCount, failedCount, dispatchResult.HttpStatusCode, dispatchResult.MetaErrorCode, killSwitchReason);
+                        break;
+                    }
                 }
             }
+
+            settings.LastFeeReminderDate = DateTime.UtcNow;
+            await _db.SaveChangesAsync(cancellationToken);
+
+            if (abortedByKillSwitch)
+            {
+                return new RunAutomationJobResultDto(
+                    JobName: "Fee Due Auto-Reminders",
+                    Success: false,
+                    Message: $"Kill-Switch triggered: Aborted remaining reminders after {sentCount} sent because Meta Cloud API returned a fatal restriction/rate-limit/auth error: {killSwitchReason}",
+                    ProcessedCount: sentCount,
+                    ExecutedAt: DateTime.UtcNow,
+                    Details: dispatched
+                );
+            }
+
+            var message = sentCount > 0
+                ? $"Successfully dispatched {sentCount} fee payment reminders cleanly in throttled batches (skipped {skippedAlreadySent} already sent today, {failedCount} individual failures)."
+                : invoices.Count == 0
+                    ? $"Zero overdue or upcoming invoices found due within {prior} days. (All accounts clear)"
+                    : failedCount > 0
+                        ? $"Attempted {failedCount} reminders but delivery failed ({skippedAlreadySent} already sent today). Check WhatsApp Logs for Meta error details."
+                        : $"Reminders were already dispatched today for all {invoices.Count} pending invoices.";
+
+            return new RunAutomationJobResultDto(
+                JobName: "Fee Due Auto-Reminders",
+                Success: true,
+                Message: message,
+                ProcessedCount: sentCount,
+                ExecutedAt: DateTime.UtcNow,
+                Details: dispatched
+            );
         }
-
-        settings.LastFeeReminderDate = DateTime.UtcNow;
-        await _db.SaveChangesAsync();
-
-        var message = sentCount > 0
-            ? $"Successfully dispatched {sentCount} fee payment reminders for invoices due within {prior} days."
-            : invoices.Count == 0
-                ? $"Zero overdue or upcoming invoices found due within {prior} days. (All accounts clear)"
-                : $"Reminders were already dispatched recently for all {invoices.Count} pending invoices.";
-
-        return new RunAutomationJobResultDto(
-            JobName: "Fee Due Auto-Reminders",
-            Success: true,
-            Message: message,
-            ProcessedCount: sentCount,
-            ExecutedAt: DateTime.UtcNow,
-            Details: dispatched
-        );
+        finally
+        {
+            tenantLock.Release();
+        }
     }
 
     public async Task<RunAutomationJobResultDto> ExecuteBiometricSyncAsync(Guid tenantId)

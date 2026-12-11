@@ -498,7 +498,11 @@ import { environment } from '../../../environments/environment';
                   @if (selectedTest.testDate) {
                     <mat-chip class="custom-chip chip-date">
                       <mat-icon matChipAvatar>schedule</mat-icon>
-                      <span [appIstDatetime]="selectedTest.testDate" format="datetime"></span>
+                      @if (hasScheduledExamTime(selectedTest.testDate)) {
+                        <span [appIstDatetime]="selectedTest.testDate" format="datetime"></span>
+                      } @else {
+                        <span [appIstDatetime]="selectedTest.testDate" format="date"></span> · 09:00 AM
+                      }
                     </mat-chip>
                   }
                   @if (selectedTest.evaluatorTeacherName) {
@@ -1078,7 +1082,11 @@ import { environment } from '../../../environments/environment';
                   <td mat-cell *matCellDef="let t">
                     <div class="date-cell">
                       <span class="date-text" [appIstDatetime]="t.testDate" format="date"></span>
-                      <span class="time-badge" [appIstDatetime]="t.testDate" format="time"></span>
+                      @if (hasScheduledExamTime(t.testDate)) {
+                        <span class="time-badge" [appIstDatetime]="t.testDate" format="time"></span>
+                      } @else {
+                        <span class="time-badge">09:00 AM</span>
+                      }
                     </div>
                   </td>
                 </ng-container>
@@ -6059,6 +6067,32 @@ export class TestsComponent implements OnInit, OnDestroy {
   }
 
   onSearch(): void { this.pageIndex = 0; this.loadTests(); }
+
+  hasScheduledExamTime(value: string | Date | null | undefined): boolean {
+    if (!value) return false;
+
+    let dateValue: Date;
+    if (value instanceof Date) {
+      dateValue = value;
+    } else {
+      let normalizedValue = value.trim();
+      if (normalizedValue.includes('T') || normalizedValue.includes(' ')) {
+        const hasTimezone = /[zZ]|[+-]\d{2}(?::?\d{2})?$/.test(normalizedValue);
+        if (!hasTimezone) {
+          normalizedValue = normalizedValue.replace(' ', 'T') + 'Z';
+        }
+      }
+      dateValue = new Date(normalizedValue);
+    }
+
+    if (isNaN(dateValue.getTime())) return false;
+
+    // Date-only schedules serialize at UTC midnight; IST conversion must not appear as an exam time.
+    return dateValue.getUTCHours() !== 0
+      || dateValue.getUTCMinutes() !== 0
+      || dateValue.getUTCSeconds() !== 0
+      || dateValue.getUTCMilliseconds() !== 0;
+  }
 
   onSortChange(s: Sort): void {
     this.sortBy = s.active || 'testDate';

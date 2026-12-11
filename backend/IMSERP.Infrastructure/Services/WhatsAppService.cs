@@ -326,6 +326,53 @@ public class WhatsAppService : IWhatsAppService
         string? customDuesSection = null,
         string? customTemplateAmountText = null)
     {
+        var result = await SendFeeDueWithVoiceDetailedAsync(
+            tenantId,
+            recipientPhone,
+            studentName,
+            parentName,
+            className,
+            invoiceNo,
+            amountDue,
+            dueDate,
+            upiPaymentUrl,
+            includeVoiceNote,
+            voiceGender,
+            targetId,
+            previousDueAmount,
+            currentMonthDueAmount,
+            previousPeriodLabel,
+            currentPeriodLabel,
+            fullPeriodLabel,
+            isFamilyCombined,
+            customDuesSection,
+            customTemplateAmountText);
+        return result.Success;
+    }
+
+    public async Task<WhatsAppDispatchResultDto> SendFeeDueWithVoiceDetailedAsync(
+        Guid tenantId,
+        string recipientPhone,
+        string studentName,
+        string? parentName,
+        string? className,
+        string invoiceNo,
+        decimal amountDue,
+        DateTime dueDate,
+        string? upiPaymentUrl = null,
+        bool includeVoiceNote = true,
+        string voiceGender = "Female",
+        Guid? targetId = null,
+        decimal? previousDueAmount = null,
+        decimal? currentMonthDueAmount = null,
+        string? previousPeriodLabel = null,
+        string? currentPeriodLabel = null,
+        string? fullPeriodLabel = null,
+        bool isFamilyCombined = false,
+        string? customDuesSection = null,
+        string? customTemplateAmountText = null,
+        CancellationToken cancellationToken = default)
+    {
         var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
         var instName = tenantMeta.Name;
         var pName = !string.IsNullOrWhiteSpace(parentName) ? parentName : "अभिभावक";
@@ -412,22 +459,36 @@ public class WhatsAppService : IWhatsAppService
             .AsNoTracking()
             .Where(s => s.TenantId == tenantId)
             .OrderByDescending(s => s.UpdatedAt)
-            .FirstOrDefaultAsync();
+            .FirstOrDefaultAsync(cancellationToken);
 
-        if (settings != null && !settings.FeeDueRemindersEnabled) return false;
+        if (settings != null && !settings.FeeDueRemindersEnabled)
+        {
+            return new WhatsAppDispatchResultDto(
+                Success: false,
+                SentViaMeta: false,
+                HttpStatusCode: null,
+                MetaErrorCode: null,
+                MetaErrorSubcode: null,
+                ErrorSummary: "Fee due reminders are disabled for this tenant.",
+                RawMetaResponse: null,
+                ShouldAbortBatch: false,
+                Wamid: null);
+        }
 
         var normalizedPhone = NormalizePhone(recipientPhone);
         string deliveryStatus = "Delivered (Gateway Logged)";
         string? capturedWamid = null;
         string deliveryState = "Accepted";
         string? failureReason = null;
+        bool sentViaMeta = false;
+        MetaApiSendResult? detailedMetaResult = null;
 
         // Try Meta Cloud API if configured (prioritizing Company / Tenant page credentials, fallback to AutomationSettings)
         var (metaPhoneId, metaAccessToken) = await ResolveMetaCredentialsAsync(tenantId, settings);
         if (!string.IsNullOrWhiteSpace(metaAccessToken) &&
             !string.IsNullOrWhiteSpace(metaPhoneId))
         {
-            (bool Success, string? Wamid, string? Error) metaResult;
+            sentViaMeta = true;
             bool usedVoiceLinkTemplate = false;
             var useVoiceTemplate = includeVoiceNote &&
                                    (settings?.FeeDueVoiceNoteEnabled ?? false) &&
@@ -453,15 +514,16 @@ public class WhatsAppService : IWhatsAppService
                     voiceUrl,
                     tenantMeta.ContactPhone
                 };
-                metaResult = await DispatchMetaCloudTemplateWithResultAsync(
+                detailedMetaResult = await DispatchMetaCloudTemplateDetailedAsync(
                     metaPhoneId,
                     metaAccessToken,
                     normalizedPhone,
                     settings.WhatsAppFeeDueVoiceTemplateName!.Trim(),
                     voiceLangCode,
-                    voiceTemplateParams
+                    voiceTemplateParams,
+                    cancellationToken
                 );
-                usedVoiceLinkTemplate = metaResult.Success;
+                usedVoiceLinkTemplate = detailedMetaResult.Success;
             }
             else if (!string.IsNullOrWhiteSpace(settings?.WhatsAppFeeReminderTemplateName))
             {
@@ -489,34 +551,42 @@ public class WhatsAppService : IWhatsAppService
                         dueDate.ToString("dd-MMM-yyyy"),
                         instName
                     };
-                metaResult = await DispatchMetaCloudTemplateWithResultAsync(
+                detailedMetaResult = await DispatchMetaCloudTemplateDetailedAsync(
                     metaPhoneId,
                     metaAccessToken,
                     normalizedPhone,
                     settings.WhatsAppFeeReminderTemplateName.Trim(),
                     langCode,
-                    templateParams
+                    templateParams,
+                    cancellationToken
                 );
             }
             else
             {
-                metaResult = await DispatchMetaCloudApiWithResultAsync(
+                detailedMetaResult = await DispatchMetaCloudApiDetailedAsync(
                     metaPhoneId,
                     metaAccessToken,
                     normalizedPhone,
-                    content
+                    content,
+                    cancellationToken
                 );
             }
 
-            capturedWamid = metaResult.Wamid;
-            deliveryState = metaResult.Success ? "Accepted" : "Failed";
-            failureReason = metaResult.Error;
+            capturedWamid = detailedMetaResult.Wamid;
+            deliveryState = detailedMetaResult.Success ? "Accepted" : "Failed";
+            failureReason = detailedMetaResult.ErrorSummary;
+            if (!string.IsNullOrWhiteSpace(failureReason) && failureReason.Length > 490)
+            {
+                failureReason = failureReason[..490];
+            }
 
             deliveryStatus = usedVoiceLinkTemplate
                 ? "Delivered (Meta Cloud API + Voice Link)"
-                : (metaResult.Success ? "Delivered (Meta Cloud API)" : "Failed (Meta API Rejected)");
+                : (detailedMetaResult.Success
+                    ? "Delivered (Meta Cloud API)"
+                    : (detailedMetaResult.ShouldAbortBatch ? "Failed (Meta Kill-Switch)" : "Failed (Meta API Rejected)"));
 
-            if (metaResult.Success && !usedVoiceLinkTemplate && includeVoiceNote && audioBytes != null && audioBytes.Length > 0)
+            if (detailedMetaResult.Success && !usedVoiceLinkTemplate && includeVoiceNote && audioBytes != null && audioBytes.Length > 0)
             {
                 var voiceSent = await DispatchMetaCloudAudioAsync(
                     metaPhoneId,
@@ -548,9 +618,18 @@ public class WhatsAppService : IWhatsAppService
         };
 
         _dbContext.WhatsAppLogs.Add(log);
-        await _dbContext.SaveChangesAsync();
+        await _dbContext.SaveChangesAsync(cancellationToken);
 
-        return true;
+        return new WhatsAppDispatchResultDto(
+            Success: !sentViaMeta || (detailedMetaResult?.Success ?? false),
+            SentViaMeta: sentViaMeta,
+            HttpStatusCode: detailedMetaResult?.HttpStatusCode,
+            MetaErrorCode: detailedMetaResult?.MetaErrorCode,
+            MetaErrorSubcode: detailedMetaResult?.MetaErrorSubcode,
+            ErrorSummary: detailedMetaResult?.ErrorSummary,
+            RawMetaResponse: detailedMetaResult?.RawBody,
+            ShouldAbortBatch: detailedMetaResult?.ShouldAbortBatch ?? false,
+            Wamid: capturedWamid);
     }
 
     public async Task<WhatsAppTestResultDto> TestWhatsAppGatewayAsync(Guid tenantId, string recipientPhone, string? testMessage = null)
@@ -951,6 +1030,79 @@ public class WhatsAppService : IWhatsAppService
         return null;
     }
 
+    private sealed record MetaApiSendResult(
+        bool Success,
+        int? HttpStatusCode,
+        int? MetaErrorCode,
+        int? MetaErrorSubcode,
+        string? ErrorSummary,
+        string? RawBody,
+        bool ShouldAbortBatch,
+        string? Wamid);
+
+    private static readonly HashSet<int> FatalMetaErrorCodes = new()
+    {
+        4,      // Application request limit reached
+        10,     // Application does not have permission
+        17,     // User request limit reached
+        190,    // Invalid OAuth 2.0 Access Token (expired/revoked/disabled)
+        200,    // Permissions error
+        299,    // API permission denied
+        368,    // Temporarily blocked for policies violations
+        80007,  // Rate limit issues
+        130429, // Cloud API rate limit hit
+        131031, // Account has been locked / restricted
+        131042, // Business eligibility payment issue (account disabled)
+        131048, // Spam rate limit hit
+        131057, // Account in maintenance mode
+        132015, // Template is paused
+        132016  // Template is disabled
+    };
+
+    private static MetaApiSendResult EvaluateMetaFailure(System.Net.HttpStatusCode statusCode, string? errBody)
+    {
+        int httpCode = (int)statusCode;
+        int? metaCode = null;
+        int? metaSubcode = null;
+        string? rawMsg = null;
+
+        if (!string.IsNullOrWhiteSpace(errBody))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(errBody);
+                if (doc.RootElement.TryGetProperty("error", out var err))
+                {
+                    if (err.TryGetProperty("code", out var cEl) && cEl.ValueKind == JsonValueKind.Number)
+                        metaCode = cEl.GetInt32();
+                    if (err.TryGetProperty("error_subcode", out var scEl) && scEl.ValueKind == JsonValueKind.Number)
+                        metaSubcode = scEl.GetInt32();
+                    if (err.TryGetProperty("message", out var mEl))
+                        rawMsg = mEl.GetString();
+                }
+            }
+            catch { }
+        }
+
+        string summary = ParseMetaErrorSummary(errBody, statusCode);
+        bool isFatalStatus = httpCode == 429 || httpCode == 401 || httpCode == 403;
+        bool isFatalCode = metaCode.HasValue && FatalMetaErrorCodes.Contains(metaCode.Value);
+        bool isFatalText = !string.IsNullOrWhiteSpace(rawMsg) && (
+            rawMsg.Contains("account has been locked", StringComparison.OrdinalIgnoreCase) ||
+            rawMsg.Contains("restricted", StringComparison.OrdinalIgnoreCase) ||
+            rawMsg.Contains("disabled", StringComparison.OrdinalIgnoreCase) ||
+            rawMsg.Contains("spam", StringComparison.OrdinalIgnoreCase) ||
+            rawMsg.Contains("rate limit", StringComparison.OrdinalIgnoreCase) ||
+            rawMsg.Contains("too many", StringComparison.OrdinalIgnoreCase) ||
+            rawMsg.Contains("blocked", StringComparison.OrdinalIgnoreCase) ||
+            rawMsg.Contains("access token", StringComparison.OrdinalIgnoreCase) ||
+            rawMsg.Contains("session has expired", StringComparison.OrdinalIgnoreCase) ||
+            rawMsg.Contains("oauth", StringComparison.OrdinalIgnoreCase));
+
+        bool shouldAbort = isFatalStatus || isFatalCode || isFatalText;
+        return new MetaApiSendResult(false, httpCode, metaCode, metaSubcode, summary, errBody, shouldAbort, null);
+    }
+
     private static string ParseMetaErrorSummary(string? errBody, System.Net.HttpStatusCode statusCode)
     {
         if (string.IsNullOrWhiteSpace(errBody)) return $"HTTP {(int)statusCode} Error";
@@ -964,6 +1116,10 @@ public class WhatsAppService : IWhatsAppService
                 if (code == 131026) return "Not on WhatsApp / Undeliverable (131026)";
                 if (code == 131030) return "Invalid / Unregistered Mobile Number (131030)";
                 if (code == 131047) return "24-hour window / Re-engagement required (131047)";
+                if (code == 131031) return "Meta Account Locked / Restricted (131031)";
+                if (code == 131048) return "Meta Spam Rate Limit Hit (131048)";
+                if (code == 130429 || (int)statusCode == 429) return $"Meta Rate Limit Exceeded (#{code})";
+                if (code == 190 || (int)statusCode == 401) return $"Meta Auth / Token Expired or Disabled (#{code})";
                 return string.IsNullOrWhiteSpace(msg) ? $"Meta Error #{code}" : $"Meta #{code}: {msg}";
             }
         }
@@ -979,7 +1135,7 @@ public class WhatsAppService : IWhatsAppService
         string languageCode,
         string[] bodyParameters)
     {
-        var result = await DispatchMetaCloudTemplateWithResultAsync(phoneNumberId, token, recipientPhone, templateName, languageCode, bodyParameters);
+        var result = await DispatchMetaCloudTemplateDetailedAsync(phoneNumberId, token, recipientPhone, templateName, languageCode, bodyParameters);
         return result.Success;
     }
 
@@ -990,6 +1146,19 @@ public class WhatsAppService : IWhatsAppService
         string templateName,
         string languageCode,
         string[] bodyParameters)
+    {
+        var res = await DispatchMetaCloudTemplateDetailedAsync(phoneNumberId, token, recipientPhone, templateName, languageCode, bodyParameters);
+        return (res.Success, res.Wamid, res.ErrorSummary);
+    }
+
+    private async Task<MetaApiSendResult> DispatchMetaCloudTemplateDetailedAsync(
+        string phoneNumberId,
+        string token,
+        string recipientPhone,
+        string templateName,
+        string languageCode,
+        string[] bodyParameters,
+        CancellationToken cancellationToken = default)
     {
         try
         {
@@ -1022,23 +1191,35 @@ public class WhatsAppService : IWhatsAppService
 
             request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
 
-            var response = await _httpClient.SendAsync(request);
-            var body = await response.Content.ReadAsStringAsync();
+            var response = await _httpClient.SendAsync(request, cancellationToken);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
             if (response.IsSuccessStatusCode)
             {
                 var wamid = TryExtractWamid(body);
                 _logger.LogInformation("✅ [Meta Cloud API Template] '{Template}' sent successfully to {Phone} (wamid: {Wamid})", templateName, recipientPhone, wamid ?? "-");
-                return (true, wamid, null);
+                return new MetaApiSendResult(true, (int)response.StatusCode, null, null, null, body, false, wamid);
             }
 
-            var errSummary = ParseMetaErrorSummary(body, response.StatusCode);
-            _logger.LogWarning("⚠️ [Meta Cloud API Template] '{Template}' failed with status {Code}: {Error}", templateName, response.StatusCode, body);
-            return (false, null, errSummary);
+            var evaluated = EvaluateMetaFailure(response.StatusCode, body);
+            if (evaluated.ShouldAbortBatch)
+            {
+                _logger.LogError("🛑 [Meta Cloud API KILL-SWITCH] Template '{Template}' triggered fatal abort ({HttpCode} / Meta #{MetaCode}): {RawMetaBody}",
+                    templateName, evaluated.HttpStatusCode, evaluated.MetaErrorCode, body);
+            }
+            else
+            {
+                _logger.LogWarning("⚠️ [Meta Cloud API Template] '{Template}' failed with status {Code}: {Error}", templateName, response.StatusCode, body);
+            }
+            return evaluated;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "❌ [Meta Cloud API Template] Exception occurred while dispatching '{Template}' to {Phone}", templateName, recipientPhone);
-            return (false, null, ex.Message);
+            return new MetaApiSendResult(false, null, null, null, ex.Message, ex.Message, false, null);
         }
     }
 
@@ -1109,11 +1290,22 @@ public class WhatsAppService : IWhatsAppService
 
     private async Task<bool> DispatchMetaCloudApiAsync(string phoneNumberId, string token, string recipientPhone, string messageBody)
     {
-        var result = await DispatchMetaCloudApiWithResultAsync(phoneNumberId, token, recipientPhone, messageBody);
+        var result = await DispatchMetaCloudApiDetailedAsync(phoneNumberId, token, recipientPhone, messageBody);
         return result.Success;
     }
 
     private async Task<(bool Success, string? Wamid, string? Error)> DispatchMetaCloudApiWithResultAsync(string phoneNumberId, string token, string recipientPhone, string messageBody)
+    {
+        var result = await DispatchMetaCloudApiDetailedAsync(phoneNumberId, token, recipientPhone, messageBody);
+        return (result.Success, result.Wamid, result.ErrorSummary);
+    }
+
+    private async Task<MetaApiSendResult> DispatchMetaCloudApiDetailedAsync(
+        string phoneNumberId,
+        string token,
+        string recipientPhone,
+        string messageBody,
+        CancellationToken cancellationToken = default)
     {
         try
         {
@@ -1132,23 +1324,35 @@ public class WhatsAppService : IWhatsAppService
 
             request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
 
-            var response = await _httpClient.SendAsync(request);
-            var body = await response.Content.ReadAsStringAsync();
+            var response = await _httpClient.SendAsync(request, cancellationToken);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
             if (response.IsSuccessStatusCode)
             {
                 var wamid = TryExtractWamid(body);
                 _logger.LogInformation("✅ [Meta Cloud API] Message sent successfully to {Phone} (wamid: {Wamid})", recipientPhone, wamid ?? "-");
-                return (true, wamid, null);
+                return new MetaApiSendResult(true, (int)response.StatusCode, null, null, null, body, false, wamid);
             }
 
-            var errSummary = ParseMetaErrorSummary(body, response.StatusCode);
-            _logger.LogWarning("⚠️ [Meta Cloud API] Failed with status {Code}: {Error}", response.StatusCode, body);
-            return (false, null, errSummary);
+            var evaluated = EvaluateMetaFailure(response.StatusCode, body);
+            if (evaluated.ShouldAbortBatch)
+            {
+                _logger.LogError("🛑 [Meta Cloud API KILL-SWITCH] Raw text message triggered fatal abort ({HttpCode} / Meta #{MetaCode}): {RawMetaBody}",
+                    evaluated.HttpStatusCode, evaluated.MetaErrorCode, body);
+            }
+            else
+            {
+                _logger.LogWarning("⚠️ [Meta Cloud API] Failed with status {Code}: {Error}", response.StatusCode, body);
+            }
+            return evaluated;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "❌ [Meta Cloud API] Exception occurred while dispatching to {Phone}", recipientPhone);
-            return (false, null, ex.Message);
+            return new MetaApiSendResult(false, null, null, null, ex.Message, ex.Message, false, null);
         }
     }
 

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using IMSERP.API.Helpers;
 using IMSERP.Application.DTOs;
 using IMSERP.Application.Interfaces;
 using IMSERP.Domain.Entities;
@@ -28,17 +29,9 @@ public class AiAttendanceScannerController : ControllerBase
         _environment = environment;
     }
 
-    private static DateTime GetIstToday()
-    {
-        var istZone = TimeZoneInfo.FindSystemTimeZoneById("India Standard Time");
-        return TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istZone).Date;
-    }
+    private static DateTime GetIstToday() => IstTimeZoneHelper.NowIst.Date;
 
-    private static string GetIstTimeFormatted()
-    {
-        var istZone = TimeZoneInfo.FindSystemTimeZoneById("India Standard Time");
-        return TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istZone).ToString("hh:mm tt");
-    }
+    private static string GetIstTimeFormatted() => IstTimeZoneHelper.NowIst.ToString("hh:mm tt");
 
     [HttpGet("roster")]
     public async Task<ActionResult<object>> GetRoster(

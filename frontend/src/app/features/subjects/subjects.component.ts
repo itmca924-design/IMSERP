@@ -33,6 +33,7 @@ import {
 } from '../../core/services/subjects.service';
 import { SchoolService, SchoolClassDto } from '../../core/services/school.service';
 import { SubjectDialogComponent } from './subject-dialog.component';
+import { QuickAddTeacherDialogComponent } from './quick-add-teacher-dialog.component';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { environment } from '../../../environments/environment';
 
@@ -362,16 +363,27 @@ interface ClassSubjectRowState {
                               </div>
                             </td>
                             <td>
-                              <mat-form-field appearance="outline" class="dense-field teacher-select-field">
-                                <mat-select [(ngModel)]="row.teacherId" [disabled]="!row.isSelected" placeholder="-- Unassigned / General --">
-                                  <mat-option [value]="null">-- Unassigned / General --</mat-option>
-                                  @for (t of teachers; track t) {
-                                    <mat-option [value]="t.id">
-                                      👨‍🏫 {{ t.fullName }} ({{ t.employeeCode }})
-                                    </mat-option>
-                                  }
-                                </mat-select>
-                              </mat-form-field>
+                              <div class="teacher-select-control">
+                                <mat-form-field appearance="outline" class="dense-field teacher-select-field">
+                                  <mat-select [(ngModel)]="row.teacherId" [disabled]="!row.isSelected" placeholder="-- Unassigned / General --">
+                                    <mat-option [value]="null">-- Unassigned / General --</mat-option>
+                                    @for (t of teachers; track t) {
+                                      <mat-option [value]="t.id">
+                                        👨‍🏫 {{ t.fullName }} ({{ t.employeeCode }})
+                                      </mat-option>
+                                    }
+                                  </mat-select>
+                                </mat-form-field>
+                                <button
+                                  type="button"
+                                  mat-icon-button
+                                  class="quick-add-teacher-btn"
+                                  matTooltip="Add a new subject teacher"
+                                  [disabled]="!row.isSelected"
+                                  (click)="openQuickAddTeacher(row)">
+                                  <mat-icon>add</mat-icon>
+                                </button>
+                              </div>
                             </td>
                             <td>
                               <mat-slide-toggle
@@ -844,8 +856,30 @@ interface ClassSubjectRowState {
       font-weight: 700;
     }
     .teacher-select-field {
-      width: 100%;
+      flex: 1;
+      width: auto;
       max-width: 260px;
+    }
+    .teacher-select-control {
+      display:flex;
+      align-items:center;
+      gap:6px;
+      min-width:0;
+    }
+    .quick-add-teacher-btn {
+      flex-shrink:0;
+      width:34px !important;
+      height:34px !important;
+      padding:0 !important;
+      border:1px solid #93c5fd;
+      border-radius:8px;
+      background:#eff6ff;
+      color:#2563eb;
+    }
+    .quick-add-teacher-btn:hover:not(:disabled) {
+      background:#2563eb;
+      color:#fff;
+      border-color:#2563eb;
     }
     .dense-field ::ng-deep .mat-mdc-text-field-wrapper {
       padding-top: 0;
@@ -1186,6 +1220,25 @@ export class SubjectsComponent implements OnInit, OnDestroy {
           }
         });
       }
+    });
+  }
+
+  openQuickAddTeacher(row: ClassSubjectRowState): void {
+    const dialogRef = this.dialog.open(QuickAddTeacherDialogComponent, {
+      width: '720px',
+      maxWidth: 'calc(100vw - 32px)',
+      maxHeight: 'calc(100dvh - 32px)',
+      disableClose: true,
+      autoFocus: false
+    });
+
+    dialogRef.afterClosed().subscribe(teacher => {
+      if (!teacher?.id) return;
+      this.teachers = [
+        teacher,
+        ...this.teachers.filter(t => t.id !== teacher.id)
+      ];
+      row.teacherId = teacher.id;
     });
   }
 

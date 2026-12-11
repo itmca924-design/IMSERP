@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using IMSERP.API.Helpers;
 using IMSERP.Application.DTOs;
 using IMSERP.Application.Interfaces;
 using IMSERP.Domain.Entities;
@@ -526,7 +527,7 @@ public class AdmissionEnquiriesController : ControllerBase
         };
         _db.WhatsAppLogs.Add(log);
 
-        var nowIst = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("India Standard Time")).ToString("dd MMM hh:mm tt");
+        var nowIst = IstTimeZoneHelper.NowIst.ToString("dd MMM hh:mm tt");
         enquiry.Remarks = (enquiry.Remarks ?? "") + $"\n[AI Outreach: {dto.OutreachType} sent on {nowIst}]";
         enquiry.UpdatedAt = DateTime.UtcNow;
 

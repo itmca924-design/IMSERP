@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using IMSERP.API.Helpers;
 using IMSERP.API.Services;
 using IMSERP.Application.Interfaces;
 using IMSERP.Domain.Entities;
@@ -632,19 +633,7 @@ Note: Only include 4 options for MCQ type; for non-MCQ types use empty array [].
 
         var seatStudentIds = rawSeats.Select(s => s.StudentId).Distinct().ToList();
         string targetStream = isSchoolTest ? "School" : "Coaching";
-        var examDate = test.TestDate.Date;
-
-        var dailyAttendanceMap = seatStudentIds.Count > 0
-            ? (await _db.StudentAttendances
-                .AsNoTracking()
-                .Where(a => a.TenantId == _currentUser.TenantId
-                         && seatStudentIds.Contains(a.StudentId)
-                         && a.AttendanceDate == examDate
-                         && a.Stream == targetStream)
-                .ToListAsync())
-                .GroupBy(a => a.StudentId)
-                .ToDictionary(g => g.Key, g => g.First())
-            : new Dictionary<Guid, StudentAttendance>();
+        var dailyAttendanceMap = await GetExamDayAttendanceMapAsync(test, seatStudentIds, targetStream);
 
         var seats = rawSeats.Select(s =>
         {
@@ -654,9 +643,20 @@ Note: Only include 4 options for MCQ type; for non-MCQ types use empty array [].
                 dailyAtt.Status == TeacherAttendanceStatus.Late ||
                 dailyAtt.Status == TeacherAttendanceStatus.HalfDay);
 
-            // Auto-fill "Present" only when seat is still unmarked ("Scheduled") and student punched/present on exam date
             bool isAutoFilled = string.Equals(s.AttendanceStatus, "Scheduled", StringComparison.OrdinalIgnoreCase) && isDailyPresent;
             string effectiveStatus = isAutoFilled ? "Present" : s.AttendanceStatus;
+            var attendanceSource = s.AttendanceSource;
+            if (string.IsNullOrWhiteSpace(attendanceSource))
+            {
+                var hasSavedExamMark = s.AttendanceStatus == "Present" || s.AttendanceStatus == "Absent";
+                attendanceSource = hasSavedExamMark
+                    ? (s.AttendanceStatus == "Present" && isDailyPresent
+                        ? (string.Equals(dailyAtt!.CaptureSource, "Biometric", StringComparison.OrdinalIgnoreCase) ? "Biometric" : "DailyAttendance")
+                        : "Manual")
+                    : isDailyPresent
+                        ? (string.Equals(dailyAtt!.CaptureSource, "Biometric", StringComparison.OrdinalIgnoreCase) ? "Biometric" : "DailyAttendance")
+                        : null;
+            }
 
             return new
             {
@@ -677,8 +677,12 @@ Note: Only include 4 options for MCQ type; for non-MCQ types use empty array [].
                 attendanceStatus = effectiveStatus,
                 punchCheckInTime = dailyAtt?.CheckInTime,
                 punchSource = dailyAtt?.CaptureSource,
-                dailyAttendanceStatus = isDailyPresent ? dailyAtt!.Status.ToString() : null,
-                isAutoFilledFromBiometric = isAutoFilled
+                dailyAttendanceStatus = dailyAtt?.Status.ToString(),
+                attendanceSource,
+                isManualOverride = string.Equals(attendanceSource, "Manual", StringComparison.OrdinalIgnoreCase),
+                isAutoFilledFromDailyAttendance = isAutoFilled,
+                s.AttendanceMarkedAt,
+                s.AttendanceMarkedByUserId
             };
         }).ToList();
 
@@ -707,6 +711,9 @@ Note: Only include 4 options for MCQ type; for non-MCQ types use empty array [].
             testTitle = test.Title,
             batchName = groupLabel,
             isSchoolTest,
+            isExamConducted = test.ExamConductedAt.HasValue,
+            examConductedAt = test.ExamConductedAt,
+            examConductedByUserId = test.ExamConductedByUserId,
             enrolledCount,
             rooms,
             teachers,
@@ -714,6 +721,53 @@ Note: Only include 4 options for MCQ type; for non-MCQ types use empty array [].
             seats
         });
     }
+
+    private async Task<Dictionary<Guid, StudentAttendance>> GetExamDayAttendanceMapAsync(
+        Test test,
+        IReadOnlyCollection<Guid> studentIds,
+        string targetStream)
+    {
+        if (studentIds.Count == 0)
+            return new Dictionary<Guid, StudentAttendance>();
+
+        var examDate = test.TestDate.Date;
+        var nextExamDate = examDate.AddDays(1);
+        var indiaTimeZone = IstTimeZoneHelper.Zone;
+        var localExamStart = DateTime.SpecifyKind(examDate, DateTimeKind.Unspecified);
+        var examStartUtc = TimeZoneInfo.ConvertTimeToUtc(localExamStart, indiaTimeZone);
+        var examEndUtc = TimeZoneInfo.ConvertTimeToUtc(localExamStart.AddDays(1), indiaTimeZone);
+        var branchId = _currentUser.BranchId ?? test.BranchId;
+
+        var query = _db.StudentAttendances
+            .AsNoTracking()
+            .Where(a => a.TenantId == _currentUser.TenantId
+                     && studentIds.Contains(a.StudentId)
+                     && a.Stream == targetStream
+                     && ((a.AttendanceDate >= examDate && a.AttendanceDate < nextExamDate)
+                         || (a.CaptureSource == "Biometric"
+                             && a.CapturedAt.HasValue
+                             && a.CapturedAt.Value >= examStartUtc
+                             && a.CapturedAt.Value < examEndUtc)));
+
+        if (branchId.HasValue)
+            query = query.Where(a => a.BranchId == branchId || a.BranchId == null);
+
+        var records = await query.ToListAsync();
+        return records
+            .GroupBy(a => a.StudentId)
+            .ToDictionary(
+                group => group.Key,
+                group => group
+                    .OrderByDescending(a => IsPositiveAttendance(a.Status))
+                    .ThenByDescending(a => string.Equals(a.CaptureSource, "Biometric", StringComparison.OrdinalIgnoreCase))
+                    .ThenByDescending(a => a.CapturedAt ?? a.CreatedAt)
+                    .First());
+    }
+
+    private static bool IsPositiveAttendance(TeacherAttendanceStatus status) =>
+        status == TeacherAttendanceStatus.Present
+        || status == TeacherAttendanceStatus.Late
+        || status == TeacherAttendanceStatus.HalfDay;
 
     [HttpPost("tests/{testId:guid}/seating/auto-allocate")]
     public async Task<IActionResult> AutoAllocateSeating(Guid testId, [FromBody] AutoAllocateSeatingRequest req)
@@ -725,6 +779,8 @@ Note: Only include 4 options for MCQ type; for non-MCQ types use empty array [].
         var test = await _db.Tests
             .FirstOrDefaultAsync(t => t.Id == testId && t.TenantId == _currentUser.TenantId);
         if (test == null) return NotFound(new { message = "Coaching test not found." });
+        if (test.ExamConductedAt.HasValue)
+            return Conflict(new { message = "Seating cannot be reallocated after the exam has been conducted." });
 
         if (req.Halls == null || req.Halls.Count == 0)
             return BadRequest(new { message = "Please add at least one Exam Hall / Room." });
@@ -794,21 +850,6 @@ Note: Only include 4 options for MCQ type; for non-MCQ types use empty array [].
             _db.CoachingExamHallAllocations.Add(hallEntity);
         }
 
-        var allocStudentIds = students.Select(s => s.Id).ToList();
-        string allocStream = isSchoolTest ? "School" : "Coaching";
-        var allocExamDate = test.TestDate.Date;
-        var punchedStudentIds = (await _db.StudentAttendances
-            .AsNoTracking()
-            .Where(a => a.TenantId == _currentUser.TenantId
-                     && allocStudentIds.Contains(a.StudentId)
-                     && a.AttendanceDate == allocExamDate
-                     && a.Stream == allocStream
-                     && (a.Status == TeacherAttendanceStatus.Present || a.Status == TeacherAttendanceStatus.Late || a.Status == TeacherAttendanceStatus.HalfDay))
-            .Select(a => a.StudentId)
-            .Distinct()
-            .ToListAsync())
-            .ToHashSet();
-
         // Distribute students sequentially across halls
         int studentIdx = 0;
         for (int hi = 0; hi < newHalls.Count && studentIdx < students.Count; hi++)
@@ -829,7 +870,7 @@ Note: Only include 4 options for MCQ type; for non-MCQ types use empty array [].
                     StudentId = st.Id,
                     SeatNumber = $"{prefix}-{seatInHall:D2}",
                     BenchNumber = (seatInHall + 1) / 2,
-                    AttendanceStatus = punchedStudentIds.Contains(st.Id) ? "Present" : "Scheduled",
+                    AttendanceStatus = "Scheduled",
                     UpdatedAt = DateTime.UtcNow
                 });
             }
@@ -851,39 +892,113 @@ Note: Only include 4 options for MCQ type; for non-MCQ types use empty array [].
             !await HasCoachingTestPermissionAsync(MenuPermissionOperation.Create))
             return Forbid();
 
+        var test = await _db.Tests
+            .FirstOrDefaultAsync(t => t.Id == testId && t.TenantId == _currentUser.TenantId);
+        if (test == null)
+            return NotFound(new { message = "Exam / Test not found." });
+
         var seats = await _db.CoachingExamSeatAllocations
             .Where(s => s.TenantId == _currentUser.TenantId && s.TestId == testId)
             .ToListAsync();
+        if (seats.Count == 0)
+            return BadRequest(new { message = "Allocate exam seats before recording exam attendance." });
 
-        var map = seats.ToDictionary(s => s.StudentId);
-        foreach (var item in req.Items ?? new List<ExamHallAttendanceItem>())
+        var items = req.Items ?? new List<ExamHallAttendanceItem>();
+        if (items.GroupBy(i => i.StudentId).Any(g => g.Count() > 1))
+            return BadRequest(new { message = "Exam attendance contains duplicate students." });
+
+        var seatsByStudent = seats.ToDictionary(s => s.StudentId);
+        if (items.Any(i => !seatsByStudent.ContainsKey(i.StudentId)))
+            return BadRequest(new { message = "Exam attendance contains a student without an allocated seat." });
+
+        if (req.MarkAsConducted && items.Count != seats.Count)
+            return BadRequest(new { message = "Mark attendance for every allocated student before completing the exam." });
+
+        bool isSchoolTest = (!test.BatchId.HasValue || test.BatchId.Value == Guid.Empty) && test.ClassId.HasValue;
+        var dailyAttendanceMap = await GetExamDayAttendanceMapAsync(
+            test,
+            seats.Select(s => s.StudentId).Distinct().ToList(),
+            isSchoolTest ? "School" : "Coaching");
+
+        foreach (var item in items)
         {
-            if (map.TryGetValue(item.StudentId, out var seat))
+            var seat = seatsByStudent[item.StudentId];
+            var status = (item.AttendanceStatus ?? string.Empty).Trim();
+            if (status.Equals("Present", StringComparison.OrdinalIgnoreCase))
+                status = "Present";
+            else if (status.Equals("Absent", StringComparison.OrdinalIgnoreCase))
+                status = "Absent";
+            else if (status.Equals("Scheduled", StringComparison.OrdinalIgnoreCase))
+                status = "Scheduled";
+            else
+                return BadRequest(new { message = $"Invalid attendance status for student {item.StudentId}." });
+
+            if (status == "Scheduled")
             {
-                seat.AttendanceStatus = string.IsNullOrWhiteSpace(item.AttendanceStatus) ? "Present" : item.AttendanceStatus.Trim();
+                if (req.MarkAsConducted || test.ExamConductedAt.HasValue)
+                    return BadRequest(new { message = "Every student must be marked present or absent before saving a conducted exam." });
+
+                seat.AttendanceStatus = status;
+                seat.AttendanceSource = null;
+                seat.AttendanceMarkedAt = null;
+                seat.AttendanceMarkedByUserId = null;
                 seat.UpdatedAt = DateTime.UtcNow;
+                continue;
             }
+
+            string? attendanceSource = null;
+            if (item.IsManualOverride)
+            {
+                attendanceSource = "Manual";
+            }
+            else if (status == "Present"
+                     && dailyAttendanceMap.TryGetValue(item.StudentId, out var dailyAttendance)
+                     && IsPositiveAttendance(dailyAttendance.Status))
+            {
+                attendanceSource = string.Equals(dailyAttendance.CaptureSource, "Biometric", StringComparison.OrdinalIgnoreCase)
+                    ? "Biometric"
+                    : "DailyAttendance";
+            }
+            else if (seat.AttendanceStatus == status && !string.IsNullOrWhiteSpace(seat.AttendanceSource))
+            {
+                attendanceSource = seat.AttendanceSource;
+            }
+
+            if (attendanceSource == null)
+                return BadRequest(new { message = $"No present biometric or daily attendance record exists for {seat.StudentId}. Mark this student's exam attendance manually." });
+
+            seat.AttendanceStatus = status;
+            seat.AttendanceSource = attendanceSource;
+            seat.AttendanceMarkedAt = DateTimeOffset.UtcNow;
+            seat.AttendanceMarkedByUserId = _currentUser.UserId;
+            seat.UpdatedAt = DateTime.UtcNow;
         }
+
+        if ((req.MarkAsConducted || test.ExamConductedAt.HasValue)
+            && seats.Any(s => s.AttendanceStatus != "Present" && s.AttendanceStatus != "Absent"))
+            return BadRequest(new { message = "Every student must be marked present or absent before completing the exam." });
 
         int presentCount = seats.Count(s => s.AttendanceStatus == "Present");
-
-        // Auto-sync Present copies count onto Test.TotalCopiesIssued if requested
-        if (req.SyncCopyBundleCount)
+        if (req.MarkAsConducted && !test.ExamConductedAt.HasValue)
         {
-            var test = await _db.Tests.FirstOrDefaultAsync(t => t.Id == testId && t.TenantId == _currentUser.TenantId);
-            if (test != null && presentCount > 0)
-            {
-                test.TotalCopiesIssued = presentCount;
-            }
+            test.ExamConductedAt = DateTimeOffset.UtcNow;
+            test.ExamConductedByUserId = _currentUser.UserId;
         }
+
+        if (req.SyncCopyBundleCount || test.ExamConductedAt.HasValue)
+            test.TotalCopiesIssued = presentCount;
 
         await _db.SaveChangesAsync();
         return Ok(new
         {
-            message = $"Exam Hall Attendance saved ({presentCount} Present / {seats.Count} Total).",
+            message = req.MarkAsConducted
+                ? $"Exam conducted and attendance saved ({presentCount} Present / {seats.Count} Total)."
+                : $"Exam Hall Attendance saved ({presentCount} Present / {seats.Count} Total).",
             presentCount,
             absentCount = seats.Count(s => s.AttendanceStatus == "Absent"),
-            totalCount = seats.Count
+            totalCount = seats.Count,
+            isExamConducted = test.ExamConductedAt.HasValue,
+            examConductedAt = test.ExamConductedAt
         });
     }
 
@@ -1519,12 +1634,14 @@ public class AutoAllocateSeatingRequest
 public class ExamHallAttendanceItem
 {
     public Guid StudentId { get; set; }
-    public string AttendanceStatus { get; set; } = "Present";
+    public string AttendanceStatus { get; set; } = "Scheduled";
+    public bool IsManualOverride { get; set; }
 }
 
 public class UpdateExamHallAttendanceRequest
 {
-    public bool SyncCopyBundleCount { get; set; } = true;
+    public bool SyncCopyBundleCount { get; set; }
+    public bool MarkAsConducted { get; set; }
     public List<ExamHallAttendanceItem> Items { get; set; } = new();
 }
 

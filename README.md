@@ -51,6 +51,11 @@ C:\Projects\IMSERP
     │   │   └── whatsapp/       # Parent WhatsApp Delivery Audit Logs
 ```
 
+## Customer Guides
+
+- [Exam session scheduling and AI question paper guide](./docs/exam-session-and-ai-paper-user-guide.md)
+- [Exam session and AI question paper presentation](./docs/exam-session-and-ai-paper-customer-guide.pptx)
+
 ---
 
 ---

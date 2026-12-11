@@ -159,6 +159,7 @@ export class TransportManagementComponent implements OnInit, OnDestroy {
   editingRouteId: string | null = null;
   editingStopId: string | null = null;
   editingAllocationId: string | null = null;
+  quickRouteFromAllocation = false;
   selectedStudentIds: string[] = [];
   isSavingAllocation = false;
   selectedRouteForStops: TransportRouteDto | null = null;
@@ -754,6 +755,7 @@ export class TransportManagementComponent implements OnInit, OnDestroy {
   // --- Routes & Stops ---
 
   openAddRoute(): void {
+    this.quickRouteFromAllocation = false;
     this.editingRouteId = null;
     this.routeForm.reset({
       routeCode: '',
@@ -764,6 +766,16 @@ export class TransportManagementComponent implements OnInit, OnDestroy {
       eveningDepartureTime: '03:30 PM'
     });
     this.showRouteModal = true;
+  }
+
+  openQuickAddRouteFromAllocation(): void {
+    this.openAddRoute();
+    this.quickRouteFromAllocation = true;
+  }
+
+  closeRouteModal(): void {
+    this.showRouteModal = false;
+    this.quickRouteFromAllocation = false;
   }
 
   openEditRoute(r: TransportRouteDto): void {
@@ -804,8 +816,17 @@ export class TransportManagementComponent implements OnInit, OnDestroy {
       });
     } else {
       this.transportService.createRoute(val).subscribe({
-        next: () => {
+        next: (route) => {
           this.showRouteModal = false;
+          if (this.quickRouteFromAllocation) {
+            this.allocationForm.patchValue({
+              routeId: route.id,
+              routeStopId: null,
+              vehicleId: route.vehicleId || null,
+              monthlyFare: 0
+            });
+          }
+          this.quickRouteFromAllocation = false;
           this.loadRoutes();
           this.loadOverview();
           this.confirmDialog.alert('Route Created', `Route "${val.routeCode} - ${val.routeName}" created successfully.`, 'success');

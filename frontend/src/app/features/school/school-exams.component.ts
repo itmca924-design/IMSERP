@@ -90,7 +90,7 @@ export class SchoolExamsComponent implements OnInit {
   searchTerm = '';
   exams: SchoolExamDto[] = [];
   loadingExams = false;
-
+  private examsLoadSequence = 0;
   // Scheduler (Tab 2)
   scheduleForm: FormGroup;
   savingSchedule = false;
@@ -229,7 +229,7 @@ export class SchoolExamsComponent implements OnInit {
     return ['Annual Exam', 'Half-Yearly Exam', 'Unit Test 1', 'Unit Test 2', 'Quarterly Exam', 'Pre-Board'];
   }
 
-  getWorkflowStatus(exam: SchoolExamDto): 'Locked' | 'MarksEntered' | 'CopiesEvaluated' | 'CopyChecking' | 'Scheduled' {
+  getWorkflowStatus(exam: SchoolExamDto): 'Locked' | 'MarksEntered' | 'CopiesEvaluated' | 'CopyChecking' | 'Conducted' | 'Scheduled' {
     if (exam.isMarksLocked) return 'Locked';
     if (exam.evaluationStatus === 'MarksEntered' || (exam.evaluatedStudents > 0 && exam.evaluatedStudents === exam.totalStudents)) {
       return 'MarksEntered';
@@ -240,6 +240,7 @@ export class SchoolExamsComponent implements OnInit {
     if (exam.evaluationStatus === 'CopiesUnderEvaluation') {
       return 'CopyChecking';
     }
+    if (exam.isExamConducted) return 'Conducted';
     return 'Scheduled';
   }
 
@@ -264,10 +265,13 @@ export class SchoolExamsComponent implements OnInit {
 
 
   initAcademicYears(): void {
-    const yr = new Date().getFullYear();
-    this.filterAcademicYear = `${yr - 1}-${yr}`;
-    this.resultAcademicYear = `${yr - 1}-${yr}`;
-    this.scheduleForm.get('academicYear')?.setValue(`${yr - 1}-${yr}`);
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const sessionStartYear = now.getMonth() >= 3 ? currentYear : currentYear - 1;
+    const academicYear = `${sessionStartYear}-${sessionStartYear + 1}`;
+    this.filterAcademicYear = academicYear;
+    this.resultAcademicYear = academicYear;
+    this.scheduleForm.get('academicYear')?.setValue(academicYear);
   }
 
   get examRows(): FormArray {
@@ -279,16 +283,7 @@ export class SchoolExamsComponent implements OnInit {
       next: (res) => {
         this.classes = res;
         if (this.classes.length > 0) {
-          if (!this.isTeacher) {
-            if (!this.filterClassId) this.filterClassId = this.classes[0].id;
-          } else {
-            this.filterClassId = '';
-          }
           if (!this.resultClassId) this.resultClassId = this.classes[0].id;
-          if (!this.scheduleForm.get('classId')?.value) {
-            this.scheduleForm.get('classId')?.setValue(this.classes[0].id);
-            this.onScheduleClassChange(this.classes[0].id);
-          }
         }
         this.loadExams();
       },
@@ -333,6 +328,7 @@ export class SchoolExamsComponent implements OnInit {
   }
 
   loadExams(): void {
+    const requestSequence = ++this.examsLoadSequence;
     this.loadingExams = true;
     this.schoolService.getSchoolExams({
       classId: (!this.isTeacher ? (this.filterClassId || undefined) : undefined),
@@ -343,16 +339,15 @@ export class SchoolExamsComponent implements OnInit {
       pageSize: 50
     }).subscribe({
       next: (res) => {
+        if (requestSequence !== this.examsLoadSequence) return;
         this.loadingExams = false;
         this.exams = res.items;
 
-        // Auto-select class & exam type for Teacher to match their assigned exams
+        // Keep teacher filters aligned with their assigned exams.
         if (this.isTeacher) {
           const classIds = Array.from(new Set(this.assignedTeacherExams.map(e => e.classId)));
-          if (classIds.length === 1 && !this.filterClassId) {
-            this.filterClassId = classIds[0];
-          } else if (this.filterClassId && !classIds.includes(this.filterClassId)) {
-            this.filterClassId = classIds.length > 0 ? classIds[0] : '';
+          if (this.filterClassId && !classIds.includes(this.filterClassId)) {
+            this.filterClassId = '';
           }
 
           const examTypes = Array.from(new Set(this.assignedTeacherExams.map(e => e.examType).filter(Boolean)));
@@ -375,6 +370,7 @@ export class SchoolExamsComponent implements OnInit {
         }
       },
       error: () => {
+        if (requestSequence !== this.examsLoadSequence) return;
         this.loadingExams = false;
       }
     });
@@ -420,33 +416,40 @@ export class SchoolExamsComponent implements OnInit {
   }
 
   onScheduleClassChange(classId: string): void {
+    this.sections = [];
+    this.currentClassSubjects = [];
+    this.examRows.clear();
+    this.loadingClassSubjects = false;
+    this.scheduleForm.get('sectionId')?.setValue('');
     if (!classId) return;
+
     this.schoolService.getSections(classId).subscribe({
-      next: (secs) => { this.sections = secs; }
+      next: (secs) => {
+        if (this.scheduleForm.get('classId')?.value === classId) {
+          this.sections = secs;
+        }
+      }
     });
 
     this.loadingClassSubjects = true;
     this.subjectsService.getClassSubjects(classId).subscribe({
       next: (classSubs) => {
+        if (this.scheduleForm.get('classId')?.value !== classId) return;
         this.loadingClassSubjects = false;
         this.currentClassSubjects = classSubs || [];
-
-        // Auto-populate from curriculum if rows are empty or defaults
-        if (this.examRows.length === 0 || this.isDefaultPrefilledRows()) {
-          this.populateFromClassCurriculum();
-        }
+        this.populateFromClassCurriculum();
       },
       error: () => {
+        if (this.scheduleForm.get('classId')?.value !== classId) return;
         this.loadingClassSubjects = false;
         this.currentClassSubjects = [];
+        this.confirmDialog.alert(
+          'Subjects Could Not Load',
+          'Unable to load subjects mapped to the selected class. Please select the class again to retry.',
+          'danger'
+        );
       }
     });
-  }
-
-  isDefaultPrefilledRows(): boolean {
-    if (this.examRows.length === 0) return true;
-    const defaultSet = new Set(['mathematics', 'science', 'english', 'social studies', 'hindi']);
-    return this.examRows.controls.every(r => defaultSet.has((r.get('subject')?.value || '').toLowerCase()));
   }
 
   // ─── Date & Sunday Helpers ───────────────────────────
@@ -526,6 +529,8 @@ export class SchoolExamsComponent implements OnInit {
   }
 
   populateFromClassCurriculum(): void {
+    if (!this.scheduleForm.get('classId')?.value || this.loadingClassSubjects) return;
+
     const examType = this.scheduleForm.get('examType')?.value || 'Annual Exam';
     const formMaxMarks = this.scheduleForm.get('defaultMaxMarks')?.value || 100;
     const formPassMarks = this.scheduleForm.get('defaultPassingMarks')?.value || 33;
@@ -563,6 +568,8 @@ export class SchoolExamsComponent implements OnInit {
   }
 
   addScheduleRow(): void {
+    if (!this.scheduleForm.get('classId')?.value || this.loadingClassSubjects) return;
+
     const maxMarks = this.scheduleForm.get('defaultMaxMarks')?.value || 100;
     const passMarks = this.scheduleForm.get('defaultPassingMarks')?.value || 33;
     const examType = this.scheduleForm.get('examType')?.value || 'Annual Exam';
@@ -705,7 +712,7 @@ export class SchoolExamsComponent implements OnInit {
   openSeatingStudio(exam: SchoolExamDto): void {
     const classSection = exam.className ? (exam.sectionName ? `${exam.className} - Sec ${exam.sectionName}` : exam.className) : '';
     const isAdminOrEditor = !this.isTeacher || this.authService.isSuperAdmin();
-    this.dialog.open(CoachingExamSeatingDialogComponent, {
+    const seatingDialog = this.dialog.open(CoachingExamSeatingDialogComponent, {
       width: 'min(1150px, 96vw)',
       maxWidth: '96vw',
       height: '90vh',
@@ -720,6 +727,9 @@ export class SchoolExamsComponent implements OnInit {
         canEdit: isAdminOrEditor,
         divisionMode: 'school'
       }
+    });
+    seatingDialog.afterClosed().subscribe(result => {
+      if (result?.changed) this.loadExams();
     });
   }
 
@@ -1211,9 +1221,20 @@ export class SchoolExamsComponent implements OnInit {
         this.settingAllowGrace = settings.allowGraceMarks ?? true;
         this.settingMaxGrace = settings.maxGraceMarks ?? 5;
 
-        if (settings.activeAcademicYear) {
-          this.filterAcademicYear = settings.activeAcademicYear;
-          this.resultAcademicYear = settings.activeAcademicYear;
+        const activeAcademicYear = settings.activeAcademicYear?.trim();
+        const isSearchingForTargetExam = !!this.targetExamIdToAutoOpen;
+        const shouldReloadExams = !isSearchingForTargetExam
+          && !!activeAcademicYear
+          && this.filterAcademicYear !== activeAcademicYear;
+        if (activeAcademicYear) {
+          if (!isSearchingForTargetExam) {
+            this.filterAcademicYear = activeAcademicYear;
+          }
+          this.resultAcademicYear = activeAcademicYear;
+          const scheduleAcademicYear = this.scheduleForm.get('academicYear');
+          if (scheduleAcademicYear?.pristine) {
+            scheduleAcademicYear.setValue(activeAcademicYear);
+          }
         }
 
         if (settings.availableAcademicYears) {
@@ -1221,6 +1242,10 @@ export class SchoolExamsComponent implements OnInit {
           if (sessions.length > 0) {
             this.availableSessions = sessions;
           }
+        }
+
+        if (shouldReloadExams) {
+          this.loadExams();
         }
       }
     });

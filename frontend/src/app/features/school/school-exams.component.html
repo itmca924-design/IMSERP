@@ -192,6 +192,11 @@
                         <mat-icon>hourglass_empty</mat-icon> Scheduled
                       </span>
                     }
+                    @if (getWorkflowStatus(exam) === 'Conducted') {
+                      <span class="workflow-status-badge status-conducted" matTooltip="Exam attendance completed and conduct recorded">
+                        <mat-icon>fact_check</mat-icon> Exam Conducted
+                      </span>
+                    }
                   </div>
                   <span class="exam-session">{{ exam.academicYear }}</span>
                 </div>
@@ -227,11 +232,6 @@
                       <strong class="evaluator-name" [class.unassigned]="!exam.evaluatorTeacherName">
                         {{ exam.evaluatorTeacherName || 'Teacher Not Assigned' }}
                       </strong>
-                      @if (!exam.evaluatorTeacherName && !exam.isMarksLocked && !isTeacher) {
-                        <button type="button" class="quick-assign-btn" (click)="openEvaluationModal(exam)" matButton="filled">
-                          + Assign Bundle
-                        </button>
-                      }
                     </div>
                     <div class="evaluator-pills">
                       @if (exam.totalCopiesIssued !== null && exam.totalCopiesIssued !== undefined) {
@@ -274,13 +274,13 @@
                   <!-- Primary Action Row - STRICT STAGE AWARE -->
                   <div class="card-action-row-primary">
                     <!-- STAGE 1: Scheduled / Bundle Not Handed Over -->
-                    @if (!exam.isMarksLocked && (exam.evaluationStatus === 'Scheduled' || !exam.evaluatorTeacherId)) {
+                    @if (exam.isExamConducted && (exam.totalCopiesIssued || 0) > 0 && !exam.isMarksLocked && (exam.evaluationStatus === 'Scheduled' || !exam.evaluatorTeacherId)) {
                       <button
                         color="primary"
                         class="assign-bundle-primary-btn"
                         (click)="openEvaluationModal(exam)"
                         matTooltip="Assign Evaluator Teacher & Hand Over Answer Sheet Bundle" matButton="filled">
-                        <mat-icon>assignment_ind</mat-icon>
+                        <mat-icon aria-hidden="true">assignment_turned_in</mat-icon>
                         <span>Assign Copy Bundle</span>
                       </button>
                       <button
@@ -292,7 +292,7 @@
                       </button>
                     }
                     <!-- STAGE 2: Copies Under Evaluation (Teacher Checking In Progress) -->
-                    @if (!exam.isMarksLocked && exam.evaluatorTeacherId && exam.evaluationStatus === 'CopiesUnderEvaluation') {
+                    @if (exam.isExamConducted && !exam.isMarksLocked && exam.evaluatorTeacherId && exam.evaluationStatus === 'CopiesUnderEvaluation') {
                       <button
                         class="copies-evaluating-btn"
                         (click)="openEvaluationModal(exam)"
@@ -309,7 +309,7 @@
                       </button>
                     }
                     <!-- STAGE 3 & 4: Copies Checked & Received OR Marks In Progress -->
-                    @if (!exam.isMarksLocked && (exam.evaluationStatus === 'EvaluationCompleted' || exam.evaluationStatus === 'MarksEntered')) {
+                    @if (exam.isExamConducted && !exam.isMarksLocked && (exam.evaluationStatus === 'EvaluationCompleted' || exam.evaluationStatus === 'MarksEntered')) {
                       <button
                         color="primary"
                         class="enter-marks-btn app-button-update"
@@ -365,7 +365,7 @@
                   <!-- Secondary Utility Action Row -->
                   <div class="card-action-row-secondary">
                     <!-- For unassigned exams: allow direct oral entry link -->
-                    @if (!exam.isMarksLocked && (exam.evaluationStatus === 'Scheduled' || !exam.evaluatorTeacherId)) {
+                    @if (exam.isExamConducted && !exam.isMarksLocked && (exam.evaluationStatus === 'Scheduled' || !exam.evaluatorTeacherId)) {
                       <button
                         type="button"
                         class="bypass-link-btn"
@@ -375,7 +375,7 @@
                       </button>
                     }
                     <!-- Copy Tracking shortcut button (when assigned) -->
-                    @if (!exam.isMarksLocked && exam.evaluatorTeacherId) {
+                    @if (exam.isExamConducted && !exam.isMarksLocked && exam.evaluatorTeacherId) {
                       <button
                         class="tracking-quick-btn"
                         (click)="openEvaluationModal(exam)"
@@ -446,6 +446,7 @@
                 <mat-form-field appearance="outline">
                   <mat-label>Target Class *</mat-label>
                   <mat-select formControlName="classId" (selectionChange)="onScheduleClassChange($event.value)">
+                    <mat-option value="">All Classes</mat-option>
                     @for (c of classes; track c) {
                       <mat-option [value]="c.id">{{ c.name }}</mat-option>
                     }
@@ -510,6 +511,11 @@
                 </mat-form-field>
               </div>
               <!-- Subject Rows Table -->
+              @if (loadingClassSubjects) {
+                <p class="schedule-class-hint" role="status">Loading subjects assigned to the selected class...</p>
+              } @else if (!scheduleForm.get('classId')?.value) {
+                <p class="schedule-class-hint" role="status">Select a class to load its assigned subjects.</p>
+              }
               <div class="subjects-schedule-header">
                 <div class="schedule-header-title">
                   <h3>Subject Exam Papers ({{ examRows.length }})</h3>
@@ -520,15 +526,15 @@
                   }
                 </div>
                 <div class="schedule-actions-btns">
-                  <button type="button" class="populate-curriculum-btn" (click)="populateFromClassCurriculum()" matTooltip="Reset and auto-populate all subjects mapped to this class in Subject Master" matButton="filled">
+                  <button type="button" class="populate-curriculum-btn" (click)="populateFromClassCurriculum()" [disabled]="!scheduleForm.get('classId')?.value || loadingClassSubjects" matTooltip="Reset and auto-populate all subjects mapped to this class in Subject Master" matButton="filled">
                     <mat-icon>auto_awesome</mat-icon>
                     <span>{{ currentClassSubjects.length > 0 ? 'Load Curriculum (' + currentClassSubjects.length + ' Subjects)' : 'Load Default Subjects' }}</span>
                   </button>
-                  <button type="button" class="seq-dates-btn" (click)="autoSequenceExamDates()" matTooltip="Re-sequence all subject exam dates starting from start date and skip Sundays" matButton="filled">
+                  <button type="button" class="seq-dates-btn" (click)="autoSequenceExamDates()" [disabled]="examRows.length === 0 || loadingClassSubjects" matTooltip="Re-sequence all subject exam dates starting from start date and skip Sundays" matButton="filled">
                     <mat-icon>event_repeat</mat-icon>
                     <span>Re-Sequence (Skip Sun)</span>
                   </button>
-                  <button type="button" color="primary" (click)="addScheduleRow()" matButton="filled">
+                  <button type="button" color="primary" (click)="addScheduleRow()" [disabled]="!scheduleForm.get('classId')?.value || loadingClassSubjects" matButton="filled">
                     <mat-icon>add</mat-icon> Add Subject
                   </button>
                 </div>
@@ -597,7 +603,7 @@
               </div>
               <div class="scheduler-actions">
                 <button type="button" (click)="activeTabIndex = 0" matButton="filled" class="app-button-cancel">Cancel</button>
-                <button color="primary" type="submit" [disabled]="savingSchedule || examRows.length === 0" matButton="filled">
+                <button color="primary" type="submit" [disabled]="savingSchedule || examRows.length === 0 || !scheduleForm.get('classId')?.value || loadingClassSubjects" matButton="filled">
                   @if (savingSchedule) {
                     <mat-spinner diameter="18"></mat-spinner>
                   }
@@ -708,7 +714,8 @@
                 <!-- Field 4: Standalone Max Grace Marks (No Overlap) -->
                 <mat-form-field appearance="outline" subscriptSizing="dynamic" class="sd-field sd-grace-field" [class.disabled-field]="!settingAllowGrace">
                   <mat-label>Max Grace Marks</mat-label>
-                  <input matInput type="number" [(ngModel)]="settingMaxGrace" min="1" max="15" [disabled]="!settingAllowGrace">
+                  <input matInput type="number" [(ngModel)]="settingMaxGrace" min="1" max="15"
+                         [attr.disabled]="!settingAllowGrace ? '' : null">
                   <span matSuffix class="marks-suffix">Marks</span>
                 </mat-form-field>
               </div>
@@ -1035,7 +1042,7 @@
                           (keydown.enter)="focusAdjacentSchoolMarksInput($event, 1)"
                           (keydown.arrowdown)="focusAdjacentSchoolMarksInput($event, 1)"
                           (keydown.arrowup)="focusAdjacentSchoolMarksInput($event, -1)"
-                          [disabled]="item.isAbsent || !!activeExamForMarks.isMarksLocked"
+                          [attr.disabled]="item.isAbsent || !!activeExamForMarks.isMarksLocked ? '' : null"
                           [min]="0"
                           [max]="activeExamForMarks.maxMarks"
                           placeholder="0">
@@ -1056,7 +1063,9 @@
                         }
                       </td>
                       <td>
-                        <input type="text" class="remarks-input" [(ngModel)]="item.remarks" [disabled]="!!activeExamForMarks.isMarksLocked" placeholder="Optional remark...">
+                        <input type="text" class="remarks-input" [(ngModel)]="item.remarks"
+                               [attr.disabled]="!!activeExamForMarks.isMarksLocked ? '' : null"
+                               placeholder="Optional remark...">
                       </td>
                     </tr>
                   }
@@ -1109,9 +1118,17 @@
         <div class="modal-body eval-modal-body">
           <div class="eval-guidance-card">
             <mat-icon>info</mat-icon>
-            <p>
-              Track physical answer sheet bundles handed over to teachers for evaluation. Setting a due date and issuing blank award sheets ensures orderly copy checking before marks are keyed into the ERP.
-            </p>
+            <div class="eval-guidance-content">
+              <p>Bundle assign karne se pehle ye details bharein:</p>
+              <ul>
+                <li><strong>Evaluator:</strong> copies check karne wale teacher ko select karein.</li>
+                <li><strong>Stage:</strong> handover se pehle Scheduled rakhein; copies teacher ko dete waqt Copies Under Evaluation karein.</li>
+                <li><strong>Total Copies:</strong> current count {{ totalCopiesIssued ?? 0 }} hai; actual physical count alag ho tabhi badlein.</li>
+                <li><strong>Evaluation Due Date:</strong> teacher se agreed return deadline chunein; exam date se pehle ki date allowed nahi hai.</li>
+                <li><strong>Return / Submitted Date:</strong> checked copies wapas milne ke baad bharein; abhi blank chhodein.</li>
+                <li><strong>Remarks:</strong> optional instructions ya checking notes likhein.</li>
+              </ul>
+            </div>
           </div>
           <div class="eval-form-grid">
             <!-- Evaluator Teacher with Live Search & Smart Subject Badges -->
@@ -1226,11 +1243,11 @@
               <mat-hint>Physical copies handed over</mat-hint>
             </mat-form-field>
             <!-- Evaluation Due Date -->
-            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+            <mat-form-field appearance="outline" class="evaluation-date-field" subscriptSizing="dynamic">
               <mat-label>Evaluation Due Date</mat-label>
               <input matInput type="date" [(ngModel)]="evaluationDueDate" [min]="minExamDate">
               @if (!isDueDateInvalid) {
-                <mat-hint>Target deadline (Exam: {{ minExamDate | date:'mediumDate' }})</mat-hint>
+                <mat-hint>Agreed return deadline; exam date se pehle nahi</mat-hint>
               }
               @if (isDueDateInvalid) {
                 <mat-hint style="color: #dc2626 !important; font-size: 11px; font-weight: 600;">
@@ -1239,7 +1256,7 @@
               }
             </mat-form-field>
             <!-- Bundle Returned / Submitted Date -->
-            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+            <mat-form-field appearance="outline" class="evaluation-date-field" subscriptSizing="dynamic">
               <mat-label>Return / Submitted Date (Optional)</mat-label>
               <input matInput type="date" [(ngModel)]="copiesSubmittedDate" [min]="minExamDate" [max]="todayIsoDate">
               @if (!isReturnDateInvalid) {

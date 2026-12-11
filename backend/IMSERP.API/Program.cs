@@ -508,10 +508,20 @@ using (var scope = app.Services.CreateScope())
                         SeatNumber NVARCHAR(40) NOT NULL DEFAULT '',
                         BenchNumber INT NOT NULL DEFAULT 1,
                         AttendanceStatus NVARCHAR(30) NOT NULL DEFAULT 'Scheduled',
+                        AttendanceSource NVARCHAR(30) NULL,
+                        AttendanceMarkedAt DATETIMEOFFSET NULL,
+                        AttendanceMarkedByUserId UNIQUEIDENTIFIER NULL,
                         UpdatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
                     );
                     CREATE UNIQUE INDEX IX_CoachingExamSeatAllocations_Test_Student ON CoachingExamSeatAllocations (TestId, StudentId);
                 END");
+                context.Database.ExecuteSqlRaw(@"
+                    IF COL_LENGTH('CoachingExamSeatAllocations', 'AttendanceSource') IS NULL
+                        ALTER TABLE CoachingExamSeatAllocations ADD AttendanceSource NVARCHAR(30) NULL;
+                    IF COL_LENGTH('CoachingExamSeatAllocations', 'AttendanceMarkedAt') IS NULL
+                        ALTER TABLE CoachingExamSeatAllocations ADD AttendanceMarkedAt DATETIMEOFFSET NULL;
+                    IF COL_LENGTH('CoachingExamSeatAllocations', 'AttendanceMarkedByUserId') IS NULL
+                        ALTER TABLE CoachingExamSeatAllocations ADD AttendanceMarkedByUserId UNIQUEIDENTIFIER NULL;");
         }
         catch (Exception ex)
         {
@@ -1156,6 +1166,18 @@ using (var scope = app.Services.CreateScope())
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'DeliveryUpdatedAt' AND object_id = OBJECT_ID('WhatsAppLogs'))
                     BEGIN
                         ALTER TABLE WhatsAppLogs ADD DeliveryUpdatedAt DATETIME2 NULL;
+                    END
+
+                    IF EXISTS (SELECT 1 FROM sys.tables WHERE name = 'FeeInvoices')
+                    BEGIN
+                        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'LastReminderSentAt' AND object_id = OBJECT_ID('FeeInvoices'))
+                        BEGIN
+                            ALTER TABLE FeeInvoices ADD LastReminderSentAt DATETIME2 NULL;
+                        END
+                        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'LastReminderStatus' AND object_id = OBJECT_ID('FeeInvoices'))
+                        BEGIN
+                            ALTER TABLE FeeInvoices ADD LastReminderStatus NVARCHAR(32) NULL;
+                        END
                     END
 
                     -- Teacher Module Hybrid School & Login Migrations
@@ -3933,6 +3955,32 @@ using (var scope = app.Services.CreateScope())
     {
         Console.WriteLine($"[Database Warning] Could not connect to SQL Server: {ex.Message}");
     }
+}
+
+if (!string.IsNullOrEmpty(connectionString))
+{
+    using var examSchemaScope = app.Services.CreateScope();
+    var examSchemaContext = examSchemaScope.ServiceProvider.GetRequiredService<IMSERPDbContext>();
+    examSchemaContext.Database.ExecuteSqlRaw(@"
+        IF OBJECT_ID(N'dbo.Tests', N'U') IS NULL
+        BEGIN
+            THROW 50001, 'The Tests table is required for exam conduct schema updates.', 1;
+        END;
+        IF COL_LENGTH(N'dbo.Tests', N'ExamConductedAt') IS NULL
+            ALTER TABLE dbo.Tests ADD ExamConductedAt DATETIMEOFFSET NULL;
+        IF COL_LENGTH(N'dbo.Tests', N'ExamConductedByUserId') IS NULL
+            ALTER TABLE dbo.Tests ADD ExamConductedByUserId UNIQUEIDENTIFIER NULL;");
+    examSchemaContext.Database.ExecuteSqlRaw(@"
+        UPDATE dbo.Tests
+        SET ExamConductedAt = TODATETIMEOFFSET(
+            COALESCE(CopiesSubmittedDate, MarksLockedAt, TestDate), '+00:00')
+        WHERE ExamConductedAt IS NULL
+          AND (
+                CopiesSubmittedDate IS NOT NULL
+                OR IsMarksLocked = 1
+                OR TotalCopiesIssued > 0
+                OR EvaluationStatus IN ('CopiesUnderEvaluation', 'EvaluationCompleted', 'MarksEntered', 'MarksLocked')
+          );");
 }
 
 if (app.Environment.IsDevelopment())

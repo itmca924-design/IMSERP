@@ -343,6 +343,8 @@
 .exams-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  grid-auto-rows: 1fr;
+  align-items: stretch;
   gap: 20px;
   width: 100%;
   min-width: 0;
@@ -357,6 +359,7 @@
   overflow: hidden;
   box-sizing: border-box;
   width: 100%;
+  height: 100%;
   max-width: 100%;
   min-width: 0;
   display: flex;
@@ -531,12 +534,20 @@
         }
 
         mat-icon {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          flex: 0 0 18px;
           font-size: 18px;
           width: 18px;
           height: 18px;
+          line-height: 18px;
+          margin: 0;
+          color: #ffffff;
         }
 
         span {
+          min-width: 0;
           overflow: hidden;
           text-overflow: ellipsis;
         }
@@ -883,6 +894,12 @@
     padding: 20px;
     border-radius: 12px;
     border: 1px solid #f1f5f9;
+  }
+
+  .schedule-class-hint {
+    margin: -8px 0 16px;
+    color: #64748b;
+    font-size: 0.85rem;
   }
 
   .subjects-schedule-header {
@@ -2159,11 +2176,13 @@
   /* Force single-column on tablets, phones and narrow split viewports */
   .exams-grid {
     grid-template-columns: 1fr !important;
+    grid-auto-rows: auto;
     gap: 12px;
   }
 
   .exam-card {
     width: 100% !important;
+    height: auto;
     max-width: 100% !important;
   }
 
@@ -2276,6 +2295,12 @@
     background: #fef3c7;
     color: #92400e;
     border: 1px solid #fde68a;
+  }
+
+  &.status-conducted {
+    background: #dbeafe;
+    color: #1e40af;
+    border: 1px solid #bfdbfe;
   }
 
   &.status-evaluating {
@@ -2547,6 +2572,22 @@
       margin: 0;
       line-height: 1.45;
     }
+
+    .eval-guidance-content {
+      flex: 1;
+      min-width: 0;
+
+      ul {
+        margin: 6px 0 0;
+        padding-left: 18px;
+        display: grid;
+        gap: 4px;
+      }
+
+      li {
+        line-height: 1.4;
+      }
+    }
   }
 
   .eval-form-grid {
@@ -2568,6 +2609,13 @@
     .teacher-phone {
       color: #64748b;
       font-size: 11px;
+    }
+
+    .evaluation-date-field {
+      ::ng-deep .mat-mdc-form-field-subscript-wrapper {
+        min-height: 32px;
+        box-sizing: border-box;
+      }
     }
   }
 

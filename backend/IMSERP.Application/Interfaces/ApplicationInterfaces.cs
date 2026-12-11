@@ -138,6 +138,17 @@ public interface IIMSERPDbContext
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }
 
+public record WhatsAppDispatchResultDto(
+    bool Success,
+    bool SentViaMeta,
+    int? HttpStatusCode,
+    int? MetaErrorCode,
+    int? MetaErrorSubcode,
+    string? ErrorSummary,
+    string? RawMetaResponse,
+    bool ShouldAbortBatch,
+    string? Wamid);
+
 public interface IWhatsAppService
 {
     Task<bool> SendFeeReceiptAsync(Guid tenantId, string recipientPhone, string studentName, string receiptNo, decimal amount, decimal balanceDue, string? receiptUrl = null);
@@ -163,6 +174,28 @@ public interface IWhatsAppService
         bool isFamilyCombined = false,
         string? customDuesSection = null,
         string? customTemplateAmountText = null);
+    Task<WhatsAppDispatchResultDto> SendFeeDueWithVoiceDetailedAsync(
+        Guid tenantId,
+        string recipientPhone,
+        string studentName,
+        string? parentName,
+        string? className,
+        string invoiceNo,
+        decimal amountDue,
+        DateTime dueDate,
+        string? upiPaymentUrl = null,
+        bool includeVoiceNote = true,
+        string voiceGender = "Female",
+        Guid? targetId = null,
+        decimal? previousDueAmount = null,
+        decimal? currentMonthDueAmount = null,
+        string? previousPeriodLabel = null,
+        string? currentPeriodLabel = null,
+        string? fullPeriodLabel = null,
+        bool isFamilyCombined = false,
+        string? customDuesSection = null,
+        string? customTemplateAmountText = null,
+        CancellationToken cancellationToken = default);
     Task<WhatsAppTestResultDto> TestWhatsAppGatewayAsync(Guid tenantId, string recipientPhone, string? testMessage = null);
     Task<bool> SendTestMarksReportAsync(Guid tenantId, string recipientPhone, string studentName, string testTitle, decimal marksObtained, decimal maxMarks, int rank);
     Task<bool> SendAnnualExamReportAsync(Guid tenantId, string recipientPhone, string studentName, string examTitle, string academicYear, decimal totalObtained, decimal totalMax, decimal percentage, string grade, string resultStatus, int? rank);

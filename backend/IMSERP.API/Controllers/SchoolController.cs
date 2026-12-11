@@ -2553,7 +2553,9 @@ public class SchoolController : ControllerBase
                 t.IsMarksLocked,
                 t.MarksLockedAt,
                 t.MarksLockedBy,
-                t.EvaluationRemarks
+                t.EvaluationRemarks,
+                t.ExamConductedAt,
+                t.ExamConductedByUserId
             })
             .ToListAsync();
 
@@ -2605,7 +2607,10 @@ public class SchoolController : ControllerBase
                 t.IsMarksLocked,
                 t.MarksLockedAt,
                 t.MarksLockedBy,
-                t.EvaluationRemarks
+                t.EvaluationRemarks,
+                t.ExamConductedAt.HasValue,
+                t.ExamConductedAt,
+                t.ExamConductedByUserId
             );
         }).ToList();
 
@@ -2760,6 +2765,9 @@ public class SchoolController : ControllerBase
         if (test == null)
             return NotFound(new { message = "Exam not found." });
 
+        if (!test.ExamConductedAt.HasValue)
+            return BadRequest(new { message = "Mark the exam as conducted before entering or saving marks." });
+
         if (test.IsMarksLocked)
             return BadRequest(new { message = $"Marks for '{test.Title}' are locked/frozen by examination authority. Unlock marks first to make changes." });
 
@@ -2806,6 +2814,24 @@ public class SchoolController : ControllerBase
         var test = await _db.Tests.FirstOrDefaultAsync(t => t.Id == dto.ExamId);
         if (test == null)
             return NotFound(new { message = "Exam not found." });
+
+        bool isStartingCopyWorkflow =
+            (dto.EvaluatorTeacherId.HasValue && dto.EvaluatorTeacherId.Value != Guid.Empty)
+            || dto.TotalCopiesIssued.HasValue
+            || dto.CopiesSubmittedDate.HasValue
+            || (!string.IsNullOrWhiteSpace(dto.EvaluationStatus)
+                && !string.Equals(dto.EvaluationStatus, "Scheduled", StringComparison.OrdinalIgnoreCase));
+        if (!test.ExamConductedAt.HasValue && isStartingCopyWorkflow)
+            return BadRequest(new { message = "Mark the exam as conducted before assigning or processing answer-sheet bundles." });
+
+        if (dto.EvaluatorTeacherId.HasValue && dto.EvaluatorTeacherId.Value != Guid.Empty)
+        {
+            var availableCopies = dto.TotalCopiesIssued ?? test.TotalCopiesIssued;
+            if (!availableCopies.HasValue || availableCopies.Value <= 0)
+                return BadRequest(new { message = "No present exam attendees are available for copy-bundle assignment." });
+            if (test.TotalCopiesIssued.HasValue && availableCopies.Value > test.TotalCopiesIssued.Value)
+                return BadRequest(new { message = "Assigned copy count cannot exceed the number of students marked present." });
+        }
 
         if (test.IsMarksLocked)
             return BadRequest(new { message = "Cannot modify copy evaluation details because marks are already locked/frozen." });
@@ -2868,6 +2894,9 @@ public class SchoolController : ControllerBase
         var test = await _db.Tests.FirstOrDefaultAsync(t => t.Id == dto.ExamId);
         if (test == null)
             return NotFound(new { message = "Exam not found." });
+
+        if (dto.LockState && !test.ExamConductedAt.HasValue)
+            return BadRequest(new { message = "Mark the exam as conducted before locking marks." });
 
         test.IsMarksLocked = dto.LockState;
         if (dto.LockState)
@@ -3044,6 +3073,10 @@ public class SchoolController : ControllerBase
         var tests = await _db.Tests.Where(t => distinctExamIds.Contains(t.Id)).ToListAsync();
         if (tests.Count == 0)
             return BadRequest(new { message = "No valid exam tests found for the provided IDs." });
+
+        var unconductedExam = tests.FirstOrDefault(t => !t.ExamConductedAt.HasValue);
+        if (unconductedExam != null)
+            return BadRequest(new { message = $"Mark '{unconductedExam.Title}' as conducted before entering marks." });
 
         var lockedExam = tests.FirstOrDefault(t => t.IsMarksLocked);
         if (lockedExam != null)

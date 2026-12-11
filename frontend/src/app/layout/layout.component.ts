@@ -1775,9 +1775,9 @@ export interface BreadcrumbItem {
     .header-tools {
       display: flex;
       align-items: center;
-      gap: 6px;
-      margin-left: 6px;
-      flex: 0 1 auto;
+      gap: 4px;
+      margin-left: 4px;
+      flex: 1 1 auto;
       min-width: 0;
 
       @media (max-width: 600px) {
@@ -1862,15 +1862,16 @@ export interface BreadcrumbItem {
       position: relative;
       display: flex;
       align-items: center;
-      width: 190px;
-      height: 36px;
-      padding: 0 10px;
-      gap: 7px;
+      width: 160px;
+      height: 34px;
+      padding: 0 9px;
+      gap: 6px;
       border: 1px solid #e2e8f0;
-      border-radius: 18px;
+      border-radius: 17px;
       background: #f8fafc;
       transition: all 180ms ease;
-      flex-shrink: 0;
+      flex: 0 1 160px;
+      min-width: 96px;
       cursor: pointer;
       color: #475569;
 
@@ -1887,12 +1888,15 @@ export interface BreadcrumbItem {
         border-color: #cbd5e1;
       }
 
-      @media (max-width: 1350px) {
-        width: 140px;
+      @media (max-width: 1366px) {
+        width: 125px;
+        flex-basis: 125px;
       }
 
       @media (max-width: 800px) {
         width: 36px;
+        flex: 0 0 36px;
+        min-width: 36px;
         height: 36px;
         padding: 0;
         justify-content: center;
@@ -1988,6 +1992,13 @@ export interface BreadcrumbItem {
       position: relative;
       color: #475569;
       flex-shrink: 0;
+      width: 34px !important;
+      height: 34px !important;
+      min-width: 34px !important;
+      padding: 0 !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
 
       &:hover {
         background: #f1f5f9;
@@ -1997,12 +2008,12 @@ export interface BreadcrumbItem {
     .header-copilot-pill {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       background: linear-gradient(135deg, #1e40af 0%, #2563eb 100%);
       color: #ffffff;
       border: 1px solid #60a5fa;
       border-radius: 999px;
-      padding: 6px 14px;
+      padding: 5px 11px;
       font-size: 12px;
       font-weight: 700;
       cursor: pointer;
@@ -2020,6 +2031,10 @@ export interface BreadcrumbItem {
         font-size: 16px;
         width: 16px;
         height: 16px;
+      }
+
+      @media (max-width: 1220px) {
+        padding: 5px 8px;
       }
 
       @media (max-width: 640px) {
@@ -2044,13 +2059,16 @@ export interface BreadcrumbItem {
     }
     .notification-dot {
       position: absolute;
-      top: 9px;
-      right: 9px;
-      width: 7px;
-      height: 7px;
+      top: 2px;
+      right: 2px;
+      width: 8px;
+      height: 8px;
+      box-sizing: border-box;
       border-radius: 50%;
       background: #ef4444;
       border: 1.5px solid #ffffff;
+      z-index: 2;
+      pointer-events: none;
     }
     .chat-unread-badge {
       position: absolute;
@@ -2423,18 +2441,21 @@ export interface BreadcrumbItem {
     .header-bell-widget {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      height: 34px !important;
-      padding: 0 12px !important;
-      border-radius: 17px !important;
+      gap: 5px;
+      height: 32px !important;
+      padding: 0 10px !important;
+      border-radius: 16px !important;
       background: #eff6ff !important;
       border: 1px solid #bfdbfe !important;
       color: #1e40af !important;
-      font-size: 0.8rem !important;
+      font-size: 0.78rem !important;
       font-weight: 600 !important;
       cursor: pointer;
       transition: all 0.2s ease !important;
-      flex-shrink: 0;
+      flex: 0 1 auto;
+      min-width: 34px;
+      max-width: 180px;
+      overflow: hidden;
 
       &:hover {
         background: #dbeafe !important;
@@ -2473,12 +2494,15 @@ export interface BreadcrumbItem {
       }
 
       .bell-widget-text {
-        font-size: 0.78rem;
+        font-size: 0.76rem;
         font-weight: 700;
         white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 138px;
       }
 
-      @media (max-width: 1080px) {
+      @media (max-width: 1180px) {
         padding: 0 8px !important;
         .bell-widget-text {
           display: none !important;
@@ -2577,22 +2601,23 @@ export interface BreadcrumbItem {
     }
     .menu-section-title { padding:10px 16px 6px; color:#64748b; font-size:.72rem; font-weight:700; text-transform:uppercase; letter-spacing:.5px; }
     .spacer {
-      flex: 1 1 0;
-      min-width: 0;
+      flex: 1 1 8px;
+      min-width: 6px;
     }
     .branch-selector-button {
-      height: 36px;
+      height: 34px;
       color: #1e293b !important;
       border: 1px solid #cbd5e1 !important;
       background: #f8fafc !important;
       border-radius: 8px;
       padding: 0 10px !important;
-      margin-right: 6px;
-      font-size: 0.84rem;
+      margin-right: 4px;
+      font-size: 0.82rem;
       font-weight: 600;
       cursor: pointer;
       transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-      flex-shrink: 0;
+      flex: 0 1 auto;
+      min-width: 0;
       --mat-button-outlined-label-text-color: #1e293b !important;
 
       ::ng-deep .mdc-button__label {
@@ -2620,7 +2645,7 @@ export interface BreadcrumbItem {
       }
 
       .branch-name-full {
-        max-width: 220px;
+        max-width: 185px;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -2630,10 +2655,10 @@ export interface BreadcrumbItem {
         color: #1e293b !important;
 
         @media (max-width: 1440px) {
-          max-width: 130px;
+          max-width: 145px;
         }
         @media (max-width: 1280px) {
-          max-width: 100px;
+          max-width: 112px;
         }
         @media (max-width: 1100px) {
           display: none !important;

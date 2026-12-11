@@ -42,6 +42,7 @@ import { StudentRollSequencerDialogComponent } from './student-roll-sequencer-di
 import { StudentPortalLoginDialogComponent } from './student-portal-login-dialog.component';
 import { StudentTransitGpsDialogComponent } from './student-transit-gps-dialog.component';
 import { QuickAddTransportStopDialogComponent } from './quick-add-transport-stop-dialog.component';
+import { QuickAddTransportRouteDialogComponent } from './quick-add-transport-route-dialog.component';
 import { AuthService } from '../../core/services/auth.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { UppercaseAutocorrectDirective } from '../../shared/directives/uppercase-autocorrect.directive';
@@ -679,6 +680,16 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                       </mat-option>
                     }
                   </mat-select>
+                  <button
+                    mat-icon-button
+                    matSuffix
+                    type="button"
+                    color="primary"
+                    (click)="openQuickAddRouteDialog(); $event.stopPropagation()"
+                    matTooltip="Quick Add New Transport Route"
+                    aria-label="Quick add new transport route">
+                    <mat-icon>add</mat-icon>
+                  </button>
                   <mat-hint>Select the bus route for this student</mat-hint>
                 </mat-form-field>
                 <mat-form-field appearance="outline">
@@ -5799,6 +5810,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
       this.confirmDialog.alert('Select Route First', 'Please select a Transport Route before adding a new stop.');
       return;
     }
+
     const route = this.transportRoutes.find(r => r.id === routeId);
     const routeLabel = route ? `${route.routeCode} — ${route.routeName}` : 'Selected Route';
     const nextOrder = (this.transportStops?.length || 0) + 1;
@@ -5819,6 +5831,28 @@ export class StudentsComponent implements OnInit, OnDestroy {
       this.studentForm.patchValue({
         transportRouteStopId: createdStop.id,
         monthlyTransportFare: createdStop.monthlyFare
+      });
+      this.cdr.markForCheck();
+    });
+  }
+
+  openQuickAddRouteDialog(): void {
+    const dialogRef = this.dialog.open(QuickAddTransportRouteDialogComponent, {
+      width: '620px',
+      maxWidth: '95vw',
+      maxHeight: '90vh',
+      autoFocus: false
+    });
+
+    dialogRef.afterClosed().subscribe((createdRoute: TransportRouteDto | undefined) => {
+      if (!createdRoute) return;
+      this.transportRoutes = [createdRoute, ...this.transportRoutes.filter(r => r.id !== createdRoute.id)];
+      this.transportStops = [];
+      this.selectedTransportFare = null;
+      this.studentForm.patchValue({
+        transportRouteId: createdRoute.id,
+        transportRouteStopId: '',
+        monthlyTransportFare: 0
       });
       this.cdr.markForCheck();
     });

@@ -561,35 +561,45 @@ interface UploadedChapterFile {
 
           <div class="a4-preview-sheet">
             <div class="sheet-header">
-              @if (instituteLogoUrl) {
-                <img [src]="instituteLogoUrl" alt="Logo" class="sheet-logo" />
-              }
-              <div class="sheet-org">
-                <h2>{{ instituteName }}</h2>
-                @if (branchAddress) {
-                  <p class="sheet-addr">{{ branchAddress }}</p>
+              <div class="sheet-brand">
+                @if (instituteLogoUrl) {
+                  <img [src]="instituteLogoUrl" alt="Institute logo" class="sheet-logo" />
                 }
-                <div class="sheet-exam-title">{{ data.title }} — <strong>SET {{ selectedPrintSet }}</strong></div>
+                <div class="sheet-org">
+                  <h2>{{ instituteName }}</h2>
+                  @if (branchAddress) {
+                    <p class="sheet-addr">{{ branchAddress }}</p>
+                  }
+                </div>
+                <span class="sheet-set">SET {{ selectedPrintSet }}</span>
+              </div>
+              <div class="sheet-title-block">
+                <span class="sheet-kicker">ASSESSMENT</span>
+                <h3>{{ data.title }}</h3>
+                <span class="sheet-document-title">QUESTION PAPER <span>प्रश्न-पत्र</span></span>
               </div>
             </div>
 
             <div class="sheet-meta-bar">
-              <span><strong>Subject:</strong> {{ generatorForm.get('subject')?.value || data.subject }}</span>
-              @if (groupDisplayValue) { <span><strong>{{ groupDisplayLabel }}:</strong> {{ groupDisplayValue }}</span> }
-              <span><strong>Chapter:</strong> {{ generatorForm.get('chapterTitle')?.value }}</span>
-              <span><strong>Time:</strong> {{ generatorForm.get('durationMinutes')?.value || 60 }} Mins</span>
-              <span><strong>Max Marks:</strong> {{ computedPaperMarks }}</span>
+              <div class="sheet-meta-item"><span>Subject / विषय</span><strong>{{ generatorForm.get('subject')?.value || data.subject }}</strong></div>
+              @if (groupDisplayValue) {
+                <div class="sheet-meta-item"><span>{{ groupDisplayLabel }}</span><strong>{{ groupDisplayValue }}</strong></div>
+              }
+              <div class="sheet-meta-item"><span>Chapter / पाठ</span><strong>{{ generatorForm.get('chapterTitle')?.value }}</strong></div>
+              <div class="sheet-meta-item"><span>Time / समय</span><strong>{{ generatorForm.get('durationMinutes')?.value || 60 }} min</strong></div>
+              <div class="sheet-meta-item"><span>Full Marks / पूर्णांक</span><strong>{{ computedPaperMarks }}</strong></div>
             </div>
 
             <div class="sheet-student-strip">
-              <span>Student Name: ______________________________</span>
-              <span>{{ isSchoolMode ? 'Roll No' : 'Coaching Roll No' }}: _________________</span>
-              <span>Date: ____________</span>
+              <div class="student-field student-name"><span>Student Name / विद्यार्थी का नाम</span><i></i></div>
+              <div class="student-field"><span>{{ isSchoolMode ? 'Roll No. / अनुक्रमांक' : 'Coaching Roll No. / अनुक्रमांक' }}</span><i></i></div>
+              <div class="student-field"><span>Date / दिनांक</span><i></i></div>
             </div>
 
             @if (instructionsControl.value) {
               <div class="sheet-instructions">
-                <strong>General Instructions:</strong> {{ instructionsControl.value }}
+                <span class="instruction-label">Instructions / निर्देश</span>
+                <span>{{ instructionsControl.value }}</span>
               </div>
             }
 
@@ -597,20 +607,28 @@ interface UploadedChapterFile {
               @for (q of printQuestions; track q.qNo) {
                 <div class="sheet-q-item">
                   <div class="sheet-q-line">
-                    <span class="sheet-q-no">Q{{ q.qNo }}.</span>
+                    <span class="sheet-q-no">{{ q.qNo }}</span>
                     <span class="sheet-q-text">{{ q.questionText }}</span>
-                    <span class="sheet-q-marks">[{{ q.marks }}]</span>
+                    <span class="sheet-q-marks">{{ q.marks }} <small>MARKS</small></span>
                   </div>
+                  <div class="sheet-q-section">{{ q.section }} <span>{{ q.type }}</span></div>
                   @if (q.options && q.options.length > 0) {
                     <div class="sheet-opts">
                       @for (opt of q.options; track $index; let oi = $index) {
-                        <span>({{ ['A','B','C','D'][oi] }}) {{ opt }}</span>
+                        <div class="sheet-option"><span class="option-letter">{{ ['A','B','C','D'][oi] }}</span><span>{{ opt }}</span></div>
+                      }
+                    </div>
+                  } @else if (q.type === 'FillInBlank' || q.type === 'ShortAnswer' || q.type === 'LongAnswer') {
+                    <div class="sheet-answer-lines" [class.answer-lines-short]="q.type === 'FillInBlank'" [class.answer-lines-medium]="q.type === 'ShortAnswer'">
+                      @for (line of (q.type === 'LongAnswer' ? [1, 2, 3, 4] : q.type === 'ShortAnswer' ? [1, 2] : [1]); track line) {
+                        <span></span>
                       }
                     </div>
                   }
                 </div>
               }
             </div>
+            <div class="sheet-end-note"><span>— End of Question Paper —</span></div>
           </div>
         }
       </mat-dialog-content>
@@ -1155,76 +1173,209 @@ interface UploadedChapterFile {
     }
 
     .a4-preview-sheet {
+      width: min(100%, 794px);
+      box-sizing: border-box;
+      margin: 0 auto;
       background: #ffffff;
-      border: 1px solid #cbd5e1;
-      border-radius: 8px;
-      padding: 24px 28px;
-      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+      border: 1px solid #dbe3ee;
+      border-radius: 12px;
+      padding: 30px 34px;
+      box-shadow: 0 8px 26px rgba(15, 23, 42, 0.08);
       color: #0f172a;
     }
     .sheet-header {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 14px;
-      border-bottom: 2px solid #0f172a;
-      padding-bottom: 12px;
-      margin-bottom: 12px;
-      text-align: center;
-      .sheet-logo { height: 52px; width: auto; object-fit: contain; }
-      h2 { margin: 0; font-size: 1.3rem; font-weight: 800; text-transform: uppercase; }
-      .sheet-addr { margin: 2px 0; font-size: 0.8rem; color: #475569; }
-      .sheet-exam-title { margin-top: 4px; font-size: 0.98rem; color: #1e3a8a; }
+      .sheet-brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding-bottom: 12px;
+        border-bottom: 1px solid #dbeafe;
+      }
+      .sheet-logo {
+        width: 52px;
+        height: 52px;
+        object-fit: contain;
+        flex: 0 0 auto;
+      }
+      .sheet-org { flex: 1; min-width: 0; }
+      h2 { margin: 0; color: #1e3a8a; font-size: 1.1rem; font-weight: 800; text-transform: uppercase; }
+      .sheet-addr { margin: 3px 0 0; color: #64748b; font-size: 0.75rem; }
+      .sheet-set {
+        flex: 0 0 auto;
+        padding: 6px 11px;
+        border: 1px solid #fed7aa;
+        border-radius: 7px;
+        background: #fff7ed;
+        color: #c2410c;
+        font-size: 0.76rem;
+        font-weight: 800;
+        letter-spacing: 0.05em;
+      }
+      .sheet-title-block { padding: 13px 0 12px; text-align: center; }
+      .sheet-kicker { color: #64748b; font-size: 0.65rem; font-weight: 800; letter-spacing: 0.18em; }
+      h3 { margin: 3px 0; color: #0f172a; font-size: 1.15rem; font-weight: 800; }
+      .sheet-document-title {
+        display: inline-flex;
+        gap: 7px;
+        align-items: center;
+        color: #1d4ed8;
+        font-size: 0.72rem;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        span { color: #64748b; font-weight: 600; letter-spacing: 0; }
+      }
     }
     .sheet-meta-bar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+      gap: 0;
+      margin-bottom: 12px;
+      border: 1px solid #bfdbfe;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #eff6ff;
+    }
+    .sheet-meta-item {
       display: flex;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 8px 16px;
-      font-size: 0.82rem;
-      padding: 8px 12px;
-      background: #f8fafc;
-      border: 1px solid #cbd5e1;
-      border-radius: 6px;
-      margin-bottom: 10px;
+      flex-direction: column;
+      justify-content: center;
+      gap: 3px;
+      min-height: 48px;
+      padding: 7px 10px;
+      border-right: 1px solid #dbeafe;
+      border-bottom: 1px solid #dbeafe;
+      span { color: #64748b; font-size: 0.65rem; font-weight: 700; }
+      strong { color: #1e293b; font-size: 0.78rem; }
     }
     .sheet-student-strip {
+      display: grid;
+      grid-template-columns: minmax(0, 1.7fr) minmax(120px, 1fr) minmax(105px, 0.8fr);
+      gap: 12px;
+      margin: 14px 0;
+    }
+    .student-field {
       display: flex;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 8px;
-      font-size: 0.82rem;
-      padding-bottom: 10px;
-      margin-bottom: 10px;
-      border-bottom: 1px dashed #94a3b8;
+      flex-direction: column;
+      gap: 15px;
+      color: #475569;
+      font-size: 0.68rem;
+      font-weight: 700;
+      i { height: 1px; border-bottom: 1px solid #94a3b8; }
     }
     .sheet-instructions {
-      font-size: 0.8rem;
-      color: #334155;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
       margin-bottom: 14px;
-      font-style: italic;
+      padding: 9px 11px;
+      border: 1px solid #fde68a;
+      border-radius: 7px;
+      background: #fffbeb;
+      color: #475569;
+      font-size: 0.74rem;
+      line-height: 1.5;
+      .instruction-label { flex: 0 0 auto; color: #92400e; font-weight: 800; }
     }
     .sheet-questions {
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 10px;
+    }
+    .sheet-q-item {
+      padding: 11px 12px 10px;
+      border: 1px solid #e2e8f0;
+      border-left: 3px solid #3b82f6;
+      border-radius: 8px;
+      background: #ffffff;
+      break-inside: avoid;
     }
     .sheet-q-line {
       display: flex;
-      gap: 8px;
-      font-size: 0.9rem;
-      line-height: 1.5;
-      .sheet-q-no { font-weight: 700; min-width: 28px; }
-      .sheet-q-text { flex: 1; }
-      .sheet-q-marks { font-weight: 700; white-space: nowrap; }
+      align-items: flex-start;
+      gap: 9px;
+      font-size: 0.88rem;
+      line-height: 1.55;
+      .sheet-q-no {
+        display: inline-grid;
+        place-items: center;
+        flex: 0 0 25px;
+        height: 25px;
+        border-radius: 7px;
+        background: #1d4ed8;
+        color: #ffffff;
+        font-size: 0.76rem;
+        font-weight: 800;
+      }
+      .sheet-q-text { flex: 1; color: #1e293b; font-weight: 700; }
+      .sheet-q-marks {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        flex: 0 0 auto;
+        min-width: 42px;
+        padding: 3px 6px;
+        border-radius: 6px;
+        background: #fff7ed;
+        color: #c2410c;
+        font-size: 0.78rem;
+        font-weight: 800;
+        line-height: 1.1;
+        small { margin-top: 2px; font-size: 0.48rem; letter-spacing: 0.05em; }
+      }
+    }
+    .sheet-q-section {
+      display: flex;
+      justify-content: space-between;
+      margin: 5px 0 7px 34px;
+      color: #64748b;
+      font-size: 0.6rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      span { color: #94a3b8; }
     }
     .sheet-opts {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 4px 16px;
-      padding-left: 36px;
-      margin-top: 4px;
-      font-size: 0.85rem;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px 10px;
+      margin: 0 0 0 34px;
+    }
+    .sheet-option {
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+      min-height: 26px;
+      color: #334155;
+      font-size: 0.78rem;
+      line-height: 1.45;
+      .option-letter {
+        display: inline-grid;
+        place-items: center;
+        flex: 0 0 19px;
+        height: 19px;
+        border: 1px solid #93c5fd;
+        border-radius: 50%;
+        color: #1d4ed8;
+        font-size: 0.62rem;
+        font-weight: 800;
+      }
+    }
+    .sheet-answer-lines {
+      display: flex;
+      flex-direction: column;
+      gap: 17px;
+      margin: 8px 0 2px 34px;
+      span { height: 1px; border-bottom: 1px solid #cbd5e1; }
+      &.answer-lines-short { max-width: 55%; }
+      &.answer-lines-medium { gap: 20px; }
+    }
+    .sheet-end-note {
+      margin-top: 18px;
+      text-align: center;
+      color: #64748b;
+      font-size: 0.65rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
     }
 
     .dialog-footer {
@@ -1840,34 +1991,43 @@ export class CoachingAiPaperDialogComponent implements OnInit {
     const subject = this.generatorForm.get('subject')?.value || this.data.subject;
     const chapter = this.generatorForm.get('chapterTitle')?.value || this.data.title;
     const duration = this.generatorForm.get('durationMinutes')?.value || 60;
-    const logoHtml = this.instituteLogoUrl ? `<img src="${this.instituteLogoUrl}" style="height:54px;object-fit:contain;" />` : '';
-    const addrHtml = this.branchAddress ? `<div style="font-size:12px;color:#475569;margin-top:2px;">${this.branchAddress}</div>` : '';
-    const docHeading = answerKeyMode
-      ? `${this.data.title} — OFFICIAL ANSWER KEY &amp; MARKING SCHEME (SET ${this.selectedPrintSet})`
-      : `${this.data.title} — QUESTION PAPER (SET ${this.selectedPrintSet})`;
+    const docHeading = answerKeyMode ? 'OFFICIAL ANSWER KEY & MARKING SCHEME' : 'QUESTION PAPER';
+    const printTitle = `${this.data.title} — ${docHeading} (SET ${this.selectedPrintSet})`;
+    const logoHtml = this.instituteLogoUrl
+      ? `<img src="${this.escapeHtml(this.instituteLogoUrl)}" alt="Institute logo" class="sheet-logo" />`
+      : '';
+    const addrHtml = this.branchAddress
+      ? `<div class="sheet-addr">${this.escapeHtml(this.branchAddress)}</div>`
+      : '';
 
     const rowsHtml = list.map(q => {
       const optsHtml = (q.options && q.options.length > 0)
-        ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 18px;padding-left:26px;margin-top:4px;font-size:13px;">
-            ${q.options.map((o, idx) => `<div><strong>(${['A','B','C','D'][idx]})</strong> ${this.escapeHtml(o)}</div>`).join('')}
+        ? `<div class="sheet-opts">
+            ${q.options.map((o, idx) => `<div class="sheet-option"><span class="option-letter">${['A', 'B', 'C', 'D'][idx]}</span><span>${this.escapeHtml(o)}</span></div>`).join('')}
            </div>`
         : '';
+      const answerLineCount = q.type === 'LongAnswer' ? 4 : q.type === 'ShortAnswer' ? 2 : q.type === 'FillInBlank' ? 1 : 0;
+      const answerLinesHtml = !answerKeyMode && answerLineCount > 0 && !optsHtml
+        ? `<div class="sheet-answer-lines ${q.type === 'FillInBlank' ? 'answer-lines-short' : q.type === 'ShortAnswer' ? 'answer-lines-medium' : ''}">${Array.from({ length: answerLineCount }, () => '<span></span>').join('')}</div>`
+        : '';
       const ansHtml = answerKeyMode
-        ? `<div style="margin:6px 0 0 26px;padding:6px 10px;background:#f0fdf4;border-left:3px solid #16a34a;font-size:12.5px;">
+        ? `<div class="sheet-answer-key">
              <div><strong>Answer:</strong> ${this.escapeHtml(q.correctAnswer)}</div>
-             ${q.markingScheme ? `<div style="color:#475569;margin-top:2px;"><strong>Rubric:</strong> ${this.escapeHtml(q.markingScheme)}</div>` : ''}
+             ${q.markingScheme ? `<div class="sheet-rubric"><strong>Marking scheme:</strong> ${this.escapeHtml(q.markingScheme)}</div>` : ''}
            </div>`
         : '';
       return `
-        <div style="margin-bottom:13px;page-break-inside:avoid;">
-          <div style="display:flex;gap:8px;font-size:13.5px;line-height:1.5;">
-            <strong style="min-width:26px;">Q${q.qNo}.</strong>
-            <div style="flex:1;">${this.escapeHtml(q.questionText)}</div>
-            <strong style="white-space:nowrap;">[${q.marks}]</strong>
+        <article class="sheet-q-item">
+          <div class="sheet-q-line">
+            <span class="sheet-q-no">${q.qNo}</span>
+            <span class="sheet-q-text">${this.escapeHtml(q.questionText)}</span>
+            <span class="sheet-q-marks">${q.marks}<small>MARKS</small></span>
           </div>
+          <div class="sheet-q-section">${this.escapeHtml(q.section)}<span>${this.escapeHtml(q.type)}</span></div>
           ${optsHtml}
           ${ansHtml}
-        </div>`;
+          ${answerLinesHtml}
+        </article>`;
     }).join('');
 
     win.document.write(`
@@ -1875,39 +2035,99 @@ export class CoachingAiPaperDialogComponent implements OnInit {
       <html>
       <head>
         <meta charset="utf-8" />
-        <title>${this.escapeHtml(docHeading)}</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>${this.escapeHtml(printTitle)}</title>
         <style>
-          @page { size: A4; margin: 14mm; }
-          body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; margin: 0; }
+          @page { size: A4; margin: 12mm; }
+          * { box-sizing: border-box; }
+          body { margin: 0; color: #0f172a; font-family: 'Segoe UI', Arial, sans-serif; font-size: 12px; }
+          .paper { width: 100%; }
+          .sheet-header { margin-bottom: 12px; }
+          .sheet-brand { display: flex; align-items: center; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid #dbeafe; }
+          .sheet-logo { width: 48px; height: 48px; object-fit: contain; flex: 0 0 auto; }
+          .sheet-org { flex: 1; min-width: 0; }
+          .sheet-org h1 { margin: 0; color: #1e3a8a; font-size: 17px; font-weight: 800; text-transform: uppercase; }
+          .sheet-addr { margin-top: 3px; color: #64748b; font-size: 10px; }
+          .sheet-set { flex: 0 0 auto; padding: 5px 9px; border: 1px solid #fed7aa; border-radius: 6px; background: #fff7ed; color: #c2410c; font-size: 10px; font-weight: 800; letter-spacing: .05em; }
+          .sheet-title-block { padding: 10px 0 9px; text-align: center; }
+          .sheet-kicker { color: #64748b; font-size: 8px; font-weight: 800; letter-spacing: .18em; }
+          .sheet-title-block h2 { margin: 3px 0; color: #0f172a; font-size: 16px; }
+          .sheet-document-title { color: #1d4ed8; font-size: 9px; font-weight: 800; letter-spacing: .08em; }
+          .sheet-meta-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); margin-bottom: 10px; overflow: hidden; border: 1px solid #bfdbfe; border-radius: 7px; background: #eff6ff; }
+          .sheet-meta-item { display: flex; flex-direction: column; justify-content: center; gap: 3px; min-height: 43px; padding: 6px 8px; border-right: 1px solid #dbeafe; border-bottom: 1px solid #dbeafe; }
+          .sheet-meta-item span { color: #64748b; font-size: 8px; font-weight: 700; }
+          .sheet-meta-item strong { color: #1e293b; font-size: 10px; overflow-wrap: anywhere; }
+          .sheet-student-strip { display: grid; grid-template-columns: 1.7fr 1fr .8fr; gap: 12px; margin: 12px 0; }
+          .student-field { display: flex; flex-direction: column; gap: 13px; color: #475569; font-size: 9px; font-weight: 700; }
+          .student-field i { height: 1px; border-bottom: 1px solid #94a3b8; }
+          .sheet-instructions { display: flex; gap: 8px; margin-bottom: 12px; padding: 8px 10px; border: 1px solid #fde68a; border-radius: 6px; background: #fffbeb; color: #475569; font-size: 9px; line-height: 1.5; }
+          .instruction-label { flex: 0 0 auto; color: #92400e; font-weight: 800; }
+          .sheet-questions { display: flex; flex-direction: column; gap: 8px; }
+          .sheet-q-item { padding: 9px 10px 8px; border: 1px solid #e2e8f0; border-left: 3px solid #3b82f6; border-radius: 7px; background: #fff; break-inside: avoid; page-break-inside: avoid; }
+          .sheet-q-line { display: flex; align-items: flex-start; gap: 8px; font-size: 11px; line-height: 1.5; }
+          .sheet-q-no { display: inline-grid; place-items: center; flex: 0 0 22px; height: 22px; border-radius: 6px; background: #1d4ed8; color: #fff; font-size: 10px; font-weight: 800; }
+          .sheet-q-text { flex: 1; color: #1e293b; font-weight: 700; }
+          .sheet-q-marks { display: flex; flex-direction: column; align-items: center; flex: 0 0 auto; min-width: 36px; padding: 3px 5px; border-radius: 5px; background: #fff7ed; color: #c2410c; font-size: 10px; font-weight: 800; line-height: 1.1; }
+          .sheet-q-marks small { margin-top: 2px; font-size: 6px; letter-spacing: .05em; }
+          .sheet-q-section { display: flex; justify-content: space-between; margin: 4px 0 6px 30px; color: #64748b; font-size: 7px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+          .sheet-q-section span { color: #94a3b8; }
+          .sheet-opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 9px; margin-left: 30px; }
+          .sheet-option { display: flex; align-items: flex-start; gap: 6px; min-height: 23px; color: #334155; font-size: 10px; line-height: 1.4; }
+          .option-letter { display: inline-grid; place-items: center; flex: 0 0 17px; height: 17px; border: 1px solid #93c5fd; border-radius: 50%; color: #1d4ed8; font-size: 8px; font-weight: 800; }
+          .sheet-answer-lines { display: flex; flex-direction: column; gap: 16px; margin: 7px 0 2px 30px; }
+          .sheet-answer-lines span { height: 1px; border-bottom: 1px solid #cbd5e1; }
+          .sheet-answer-lines.answer-lines-short { max-width: 55%; }
+          .sheet-answer-lines.answer-lines-medium { gap: 18px; }
+          .sheet-answer-key { margin: 7px 0 0 30px; padding: 7px 9px; border: 1px solid #bbf7d0; border-left: 3px solid #16a34a; border-radius: 5px; background: #f0fdf4; font-size: 10px; }
+          .sheet-rubric { margin-top: 3px; color: #475569; }
+          .sheet-end-note { margin-top: 14px; color: #64748b; text-align: center; font-size: 8px; font-weight: 700; letter-spacing: .08em; }
+          @media print { body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+          @media screen and (max-width: 640px) {
+            .sheet-meta-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .sheet-student-strip { grid-template-columns: 1fr 1fr; }
+            .student-name { grid-column: 1 / -1; }
+            .sheet-opts { grid-template-columns: 1fr; }
+          }
         </style>
       </head>
       <body>
-        <div style="display:flex;align-items:center;justify-content:center;gap:14px;border-bottom:2px solid #0f172a;padding-bottom:10px;margin-bottom:10px;text-align:center;">
-          ${logoHtml}
-          <div>
-            <div style="font-size:20px;font-weight:800;text-transform:uppercase;">${this.escapeHtml(this.instituteName)}</div>
-            ${addrHtml}
-            <div style="font-size:13.5px;font-weight:700;color:#1e3a8a;margin-top:4px;">${docHeading}</div>
+        <main class="paper">
+          <header class="sheet-header">
+            <div class="sheet-brand">
+              ${logoHtml}
+              <div class="sheet-org">
+                <h1>${this.escapeHtml(this.instituteName)}</h1>
+                ${addrHtml}
+              </div>
+              <span class="sheet-set">SET ${this.escapeHtml(this.selectedPrintSet)}</span>
+            </div>
+            <div class="sheet-title-block">
+              <span class="sheet-kicker">ASSESSMENT</span>
+              <h2>${this.escapeHtml(this.data.title)}</h2>
+              <span class="sheet-document-title">${this.escapeHtml(docHeading)} <span>${answerKeyMode ? 'उत्तर कुंजी' : 'प्रश्न-पत्र'}</span></span>
+            </div>
+          </header>
+          <div class="sheet-meta-bar">
+            <div class="sheet-meta-item"><span>Subject / विषय</span><strong>${this.escapeHtml(subject)}</strong></div>
+            ${this.groupDisplayValue ? `<div class="sheet-meta-item"><span>${this.escapeHtml(this.groupDisplayLabel)}</span><strong>${this.escapeHtml(this.groupDisplayValue)}</strong></div>` : ''}
+            <div class="sheet-meta-item"><span>Chapter / पाठ</span><strong>${this.escapeHtml(chapter)}</strong></div>
+            <div class="sheet-meta-item"><span>Time / समय</span><strong>${this.escapeHtml(String(duration))} min</strong></div>
+            <div class="sheet-meta-item"><span>Full Marks / पूर्णांक</span><strong>${this.computedPaperMarks}</strong></div>
           </div>
-        </div>
-        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:12.5px;padding:7px 10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:4px;margin-bottom:10px;">
-          <span><strong>Subject:</strong> ${this.escapeHtml(subject)}</span>
-          ${this.groupDisplayValue ? `<span><strong>${this.groupDisplayLabel}:</strong> ${this.escapeHtml(this.groupDisplayValue)}</span>` : ''}
-          <span><strong>Chapter:</strong> ${this.escapeHtml(chapter)}</span>
-          <span><strong>Time:</strong> ${duration} Mins</span>
-          <span><strong>Max Marks:</strong> ${this.computedPaperMarks}</span>
-        </div>
         ${!answerKeyMode ? `
-          <div style="display:flex;justify-content:space-between;font-size:12.5px;padding-bottom:8px;margin-bottom:10px;border-bottom:1px dashed #94a3b8;">
-            <span>Name: _______________________________</span>
-            <span>Roll No: ________________</span>
-            <span>Date: ___________</span>
+          <div class="sheet-student-strip">
+            <div class="student-field student-name"><span>Student Name / विद्यार्थी का नाम</span><i></i></div>
+            <div class="student-field"><span>${this.isSchoolMode ? 'Roll No. / अनुक्रमांक' : 'Coaching Roll No. / अनुक्रमांक'}</span><i></i></div>
+            <div class="student-field"><span>Date / दिनांक</span><i></i></div>
           </div>
-          <div style="font-size:12px;color:#334155;font-style:italic;margin-bottom:14px;">
-            <strong>General Instructions:</strong> ${this.escapeHtml(this.instructionsControl.value || '')}
-          </div>
+          ${this.instructionsControl.value ? `<div class="sheet-instructions">
+            <span class="instruction-label">Instructions / निर्देश</span>
+            <span>${this.escapeHtml(this.instructionsControl.value)}</span>
+          </div>` : ''}
         ` : ''}
-        ${rowsHtml}
+        <section class="sheet-questions">${rowsHtml}</section>
+        ${answerKeyMode ? '' : '<div class="sheet-end-note">— End of Question Paper —</div>'}
+        </main>
         <script>window.onload = function() { window.print(); };</script>
       </body>
       </html>

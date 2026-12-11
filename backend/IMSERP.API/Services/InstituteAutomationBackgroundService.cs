@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using IMSERP.Application.Interfaces;
 using IMSERP.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -8,6 +9,7 @@ public class InstituteAutomationBackgroundService : BackgroundService
 {
     private readonly IServiceProvider _serviceProvider;
     private readonly ILogger<InstituteAutomationBackgroundService> _logger;
+    private static readonly ConcurrentDictionary<Guid, byte> _activeDueReminderTenants = new();
 
     public InstituteAutomationBackgroundService(
         IServiceProvider serviceProvider,
@@ -132,17 +134,37 @@ public class InstituteAutomationBackgroundService : BackgroundService
                             ? TimeZoneInfo.ConvertTimeFromUtc(settings.LastFeeReminderDate.Value, istZone).Date
                             : (DateTime?)null;
 
-                        if (nowIst.TimeOfDay >= dueStartTime && nowIst.TimeOfDay <= dueEndTime && lastReminderDate != todayIst)
+                        if (nowIst.TimeOfDay >= dueStartTime &&
+                            nowIst.TimeOfDay <= dueEndTime &&
+                            lastReminderDate != todayIst &&
+                            _activeDueReminderTenants.TryAdd(tenantId, 0))
                         {
-                            try
+                            var daysPriorSnapshot = settings.FeeDueDaysPrior;
+                            _logger.LogInformation("📢 [BackgroundService] Triggering Fee Due Auto-Reminders for Tenant {TenantId} (Window {Start}-{End} IST)", tenantId, dueStartTime, dueEndTime);
+
+                            _ = Task.Run(async () =>
                             {
-                                _logger.LogInformation("📢 [BackgroundService] Triggering Fee Due Auto-Reminders for Tenant {TenantId} (Window {Start}-{End} IST)", tenantId, dueStartTime, dueEndTime);
-                                await automationService.ExecuteFeeDueRemindersAsync(tenantId, settings.FeeDueDaysPrior);
-                            }
-                            catch (Exception ex)
-                            {
-                                _logger.LogError(ex, "[BackgroundService] Fee Due Reminder execution failed for tenant {TenantId}", tenantId);
-                            }
+                                try
+                                {
+                                    using var reminderScope = _serviceProvider.CreateScope();
+                                    var scopedAutomation = reminderScope.ServiceProvider.GetRequiredService<IAutomationService>();
+                                    var res = await scopedAutomation.ExecuteFeeDueRemindersAsync(tenantId, daysPriorSnapshot, stoppingToken);
+                                    _logger.LogInformation("📢 [BackgroundService] Fee Due Auto-Reminders finished for Tenant {TenantId}: Success={Success}, Processed={Count}, Message={Msg}",
+                                        tenantId, res.Success, res.ProcessedCount, res.Message);
+                                }
+                                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                                {
+                                    _logger.LogInformation("🛑 [BackgroundService] Fee Due Auto-Reminders cancelled cleanly on shutdown for Tenant {TenantId}", tenantId);
+                                }
+                                catch (Exception ex)
+                                {
+                                    _logger.LogError(ex, "[BackgroundService] Fee Due Reminder execution failed for tenant {TenantId}", tenantId);
+                                }
+                                finally
+                                {
+                                    _activeDueReminderTenants.TryRemove(tenantId, out _);
+                                }
+                            }, stoppingToken);
                         }
                     }
 
@@ -204,11 +226,16 @@ public class InstituteAutomationBackgroundService : BackgroundService
     {
         try
         {
-            return TimeZoneInfo.FindSystemTimeZoneById("India Standard Time");
+            return TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "India Standard Time" : "Asia/Kolkata");
         }
         catch
         {
-            return TimeZoneInfo.Utc;
+            try { return TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"); }
+            catch
+            {
+                try { return TimeZoneInfo.FindSystemTimeZoneById("India Standard Time"); }
+                catch { return TimeZoneInfo.CreateCustomTimeZone("IST", TimeSpan.FromHours(5.5), "India Standard Time", "IST"); }
+            }
         }
     }
 }
