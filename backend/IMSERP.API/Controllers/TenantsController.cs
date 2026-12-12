@@ -1124,7 +1124,8 @@ public class TenantsController : ControllerBase
             WhatsAppDemandBillTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppDemandBillTemplateLanguage) ? settings.WhatsAppDemandBillTemplateLanguage : "en",
             WhatsAppCloudApiToken: !string.IsNullOrWhiteSpace(settings?.WhatsAppCloudApiToken) ? settings!.WhatsAppCloudApiToken : tenant.WhatsAppAccessToken,
             FeeDueReminderStartTime: !string.IsNullOrWhiteSpace(settings?.FeeDueReminderStartTime) ? settings.FeeDueReminderStartTime : "09:00",
-            FeeDueReminderEndTime: !string.IsNullOrWhiteSpace(settings?.FeeDueReminderEndTime) ? settings.FeeDueReminderEndTime : "11:00"
+            FeeDueReminderEndTime: !string.IsNullOrWhiteSpace(settings?.FeeDueReminderEndTime) ? settings.FeeDueReminderEndTime : "11:00",
+            FeeDueReminderFrequencyMode: !string.IsNullOrWhiteSpace(settings?.FeeDueReminderFrequencyMode) ? settings.FeeDueReminderFrequencyMode : "OncePerWindow"
         ));
     }
 
@@ -1173,14 +1174,31 @@ public class TenantsController : ControllerBase
         settings.DailyAbsenteeAlertEnabled = dto.DailyAbsenteeAlertEnabled;
         settings.FeeDueReminderStartDay = Math.Clamp(dto.FeeDueReminderStartDay > 0 ? dto.FeeDueReminderStartDay : 5, 1, 28);
         settings.FeeDueReminderEndDay = Math.Clamp(dto.FeeDueReminderEndDay > 0 ? dto.FeeDueReminderEndDay : 10, 1, 28);
-        if (!string.IsNullOrWhiteSpace(dto.FeeDueReminderStartTime) && TimeSpan.TryParse(dto.FeeDueReminderStartTime.Trim(), out _))
+        if (!string.IsNullOrWhiteSpace(dto.FeeDueReminderStartTime) && TimeSpan.TryParse(dto.FeeDueReminderStartTime.Trim(), out var parsedStartTime))
         {
             settings.FeeDueReminderStartTime = dto.FeeDueReminderStartTime.Trim();
+            if (!string.IsNullOrWhiteSpace(dto.FeeDueReminderEndTime) && TimeSpan.TryParse(dto.FeeDueReminderEndTime.Trim(), out var parsedEndTime))
+            {
+                if (dto.FeeDueRemindersEnabled && parsedEndTime <= parsedStartTime)
+                {
+                    return BadRequest(new { message = "Dispatch End Time (IST) must be later than Dispatch Start Time (IST)." });
+                }
+                settings.FeeDueReminderEndTime = dto.FeeDueReminderEndTime.Trim();
+            }
         }
-        if (!string.IsNullOrWhiteSpace(dto.FeeDueReminderEndTime) && TimeSpan.TryParse(dto.FeeDueReminderEndTime.Trim(), out _))
+        else if (!string.IsNullOrWhiteSpace(dto.FeeDueReminderEndTime) && TimeSpan.TryParse(dto.FeeDueReminderEndTime.Trim(), out _))
         {
             settings.FeeDueReminderEndTime = dto.FeeDueReminderEndTime.Trim();
         }
+        settings.FeeDueReminderFrequencyMode = dto.FeeDueReminderFrequencyMode?.Trim() switch
+        {
+            "OncePerWindow" => "OncePerWindow",
+            "StartAndEndOnly" => "StartAndEndOnly",
+            "Every3Days" => "Every3Days",
+            "Every5Days" => "Every5Days",
+            "Daily" => "Daily",
+            _ => string.IsNullOrWhiteSpace(settings.FeeDueReminderFrequencyMode) ? "OncePerWindow" : settings.FeeDueReminderFrequencyMode
+        };
         settings.WhatsAppDailyMessageLimit = Math.Max(0, dto.WhatsAppDailyMessageLimit);
         settings.WhatsAppFeeReminderTemplateName = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReminderTemplateName) ? null : dto.WhatsAppFeeReminderTemplateName.Trim();
         settings.WhatsAppFeeReminderTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReminderTemplateLanguage) ? "en" : dto.WhatsAppFeeReminderTemplateLanguage.Trim();
@@ -1241,7 +1259,8 @@ public class TenantsController : ControllerBase
             WhatsAppDemandBillTemplateLanguage: settings.WhatsAppDemandBillTemplateLanguage ?? "en",
             WhatsAppCloudApiToken: !string.IsNullOrWhiteSpace(settings.WhatsAppCloudApiToken) ? settings.WhatsAppCloudApiToken : tenant.WhatsAppAccessToken,
             FeeDueReminderStartTime: !string.IsNullOrWhiteSpace(settings.FeeDueReminderStartTime) ? settings.FeeDueReminderStartTime : "09:00",
-            FeeDueReminderEndTime: !string.IsNullOrWhiteSpace(settings.FeeDueReminderEndTime) ? settings.FeeDueReminderEndTime : "11:00"
+            FeeDueReminderEndTime: !string.IsNullOrWhiteSpace(settings.FeeDueReminderEndTime) ? settings.FeeDueReminderEndTime : "11:00",
+            FeeDueReminderFrequencyMode: !string.IsNullOrWhiteSpace(settings.FeeDueReminderFrequencyMode) ? settings.FeeDueReminderFrequencyMode : "OncePerWindow"
         ));
     }
 }

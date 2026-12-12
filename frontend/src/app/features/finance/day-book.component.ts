@@ -13,6 +13,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatCardModule } from '@angular/material/card';
 import { MatChipsModule } from '@angular/material/chips';
+import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatSortModule, Sort } from '@angular/material/sort';
 import { Subscription } from 'rxjs';
@@ -41,6 +42,7 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
     MatTooltipModule,
     MatCardModule,
     MatChipsModule,
+    MatButtonToggleModule,
     MatPaginatorModule,
     MatSortModule,
     IstDatetimeDirective
@@ -59,126 +61,95 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
       </div>
     </div>
 
-    <!-- Smart Control Deck -->
-    <div class="smart-control-deck">
-      <!-- Date Mode Switcher -->
-      <div class="date-mode-toggle">
-        <button type="button" class="dm-btn" [class.active]="dateMode === 'single'" (click)="setDateMode('single')">Single Day</button>
-        <button type="button" class="dm-btn" [class.active]="dateMode === 'range'" (click)="setDateMode('range')">Date Range</button>
+    <mat-card class="smart-control-deck no-print">
+      <div class="deck-heading">
+        <div>
+          <span class="deck-eyebrow">Smart Journal Filters</span>
+          <strong>Choose period and campus scope</strong>
+        </div>
+        <mat-button-toggle-group
+          class="date-mode-toggle"
+          [value]="dateMode"
+          (change)="setDateMode($event.value)"
+          aria-label="Date selection mode">
+          <mat-button-toggle value="single">
+            <mat-icon>today</mat-icon>
+            Single Day
+          </mat-button-toggle>
+          <mat-button-toggle value="range">
+            <mat-icon>date_range</mat-icon>
+            Date Range
+          </mat-button-toggle>
+        </mat-button-toggle-group>
       </div>
 
-      <!-- Date Pickers -->
-      @if (dateMode === 'single') {
-        <div class="control-unit date-unit">
-          <div class="unit-icon-badge">
-            <mat-icon>event</mat-icon>
-          </div>
-          <div class="unit-details">
-            <span class="unit-label">Transaction Date</span>
-            <div class="date-display-row" (click)="dayPicker.open()">
-              <span class="date-text">{{ selectedDate | date:'mediumDate' }}</span>
-              <input matInput [matDatepicker]="dayPicker" formControlName="date" class="hidden-picker-input">
-              <mat-datepicker-toggle [for]="dayPicker" class="inline-picker-toggle"></mat-datepicker-toggle>
-              <mat-datepicker #dayPicker></mat-datepicker>
-            </div>
-          </div>
-        </div>
-      } @else {
-        <div class="control-unit date-unit">
-          <div class="unit-icon-badge">
-            <mat-icon>date_range</mat-icon>
-          </div>
-          <div class="unit-details">
-            <span class="unit-label">From Date</span>
-            <div class="date-display-row" (click)="fromPicker.open()">
-              <span class="date-text">{{ selectedFromDate | date:'mediumDate' }}</span>
-              <input matInput [matDatepicker]="fromPicker" formControlName="fromDate" class="hidden-picker-input">
-              <mat-datepicker-toggle [for]="fromPicker" class="inline-picker-toggle"></mat-datepicker-toggle>
-              <mat-datepicker #fromPicker></mat-datepicker>
-            </div>
-          </div>
-        </div>
-        <div class="control-unit date-unit">
-          <div class="unit-icon-badge">
-            <mat-icon>event_available</mat-icon>
-          </div>
-          <div class="unit-details">
-            <span class="unit-label">To Date</span>
-            <div class="date-display-row" (click)="toPicker.open()">
-              <span class="date-text">{{ selectedToDate | date:'mediumDate' }}</span>
-              <input matInput [matDatepicker]="toPicker" formControlName="toDate" class="hidden-picker-input">
-              <mat-datepicker-toggle [for]="toPicker" class="inline-picker-toggle"></mat-datepicker-toggle>
-              <mat-datepicker #toPicker></mat-datepicker>
-            </div>
-          </div>
-        </div>
-      }
+      <div class="deck-fields">
+        @if (dateMode === 'single') {
+          <mat-form-field appearance="outline" class="date-field">
+            <mat-label>Transaction Date</mat-label>
+            <mat-icon matPrefix>event</mat-icon>
+            <input matInput [matDatepicker]="dayPicker" formControlName="date" readonly>
+            <mat-datepicker-toggle matSuffix [for]="dayPicker"></mat-datepicker-toggle>
+            <mat-datepicker #dayPicker></mat-datepicker>
+          </mat-form-field>
+        } @else {
+          <mat-form-field appearance="outline" class="date-field">
+            <mat-label>From Date</mat-label>
+            <mat-icon matPrefix>calendar_month</mat-icon>
+            <input matInput [matDatepicker]="fromPicker" formControlName="fromDate" readonly>
+            <mat-datepicker-toggle matSuffix [for]="fromPicker"></mat-datepicker-toggle>
+            <mat-datepicker #fromPicker></mat-datepicker>
+          </mat-form-field>
+          <mat-form-field appearance="outline" class="date-field">
+            <mat-label>To Date</mat-label>
+            <mat-icon matPrefix>event_available</mat-icon>
+            <input matInput [matDatepicker]="toPicker" formControlName="toDate" readonly>
+            <mat-datepicker-toggle matSuffix [for]="toPicker"></mat-datepicker-toggle>
+            <mat-datepicker #toPicker></mat-datepicker>
+          </mat-form-field>
+        }
 
-      @if (branches.length > 0) {
-        <div class="unit-separator"></div>
-      }
-
-      <!-- Campus / Branch Filter -->
-      @if (branches.length > 0) {
-        <div class="control-unit branch-unit">
-          <div class="unit-icon-badge">
-            <mat-icon>apartment</mat-icon>
-          </div>
-          <div class="unit-details">
-            <span class="unit-label">Campus Scope</span>
-            <mat-select formControlName="branchId" class="unit-select branch-select">
-              <mat-select-trigger>
-                <span class="select-value-text">{{ getSelectedBranchName() }}</span>
-              </mat-select-trigger>
+        @if (branches.length > 0) {
+          <mat-form-field appearance="outline" class="scope-field">
+            <mat-label>Campus Scope</mat-label>
+            <mat-icon matPrefix>apartment</mat-icon>
+            <mat-select formControlName="branchId">
               <mat-option [value]="null">All Campuses Consolidated</mat-option>
               @for (b of branches; track b) {
-                <mat-option [value]="b.id">
-                  {{ b.name }}
-                </mat-option>
+                <mat-option [value]="b.id">{{ b.name }}</mat-option>
               }
             </mat-select>
-          </div>
-        </div>
-      }
+          </mat-form-field>
+        }
 
-      <!-- Academic Division Scope Filter (Dynamic Module-Based) -->
-      @if (authService.hasSchoolModule() && authService.hasCoachingModule()) {
-        <div class="unit-separator"></div>
-        <div class="control-unit division-unit">
-          <div class="unit-icon-badge">
-            <mat-icon>hub</mat-icon>
-          </div>
-          <div class="unit-details">
-            <span class="unit-label">Division Scope</span>
-            <mat-select formControlName="academicScope" class="unit-select division-select">
+        @if (authService.hasSchoolModule() && authService.hasCoachingModule()) {
+          <mat-form-field appearance="outline" class="scope-field">
+            <mat-label>Division Scope</mat-label>
+            <mat-icon matPrefix>hub</mat-icon>
+            <mat-select formControlName="academicScope">
               <mat-option value="All">All Divisions (Hybrid Consolidated)</mat-option>
               <mat-option value="School">School Operations Only</mat-option>
               <mat-option value="Coaching">Coaching / Prep Division Only</mat-option>
             </mat-select>
-          </div>
-        </div>
-      }
+          </mat-form-field>
+        }
+      </div>
 
-      <div class="unit-separator"></div>
-
-      <!-- Action Buttons -->
       <div class="deck-actions">
-        <button class="smart-btn refresh-btn" (click)="loadDayBook()" matTooltip="Reload Day Book" [disabled]="loading" matButton="filled">
+        <button type="button" class="smart-btn refresh-btn" (click)="loadDayBook()" matTooltip="Reload Day Book" [disabled]="loading" matButton="filled">
           <mat-icon [class.spin-icon]="loading">refresh</mat-icon>
-          <span class="btn-text">Refresh</span>
+          <span>Refresh</span>
         </button>
-
-        <button color="primary" class="smart-btn print-btn" (click)="printDayBook()" matTooltip="Print Daily Journal Sheet" [disabled]="loading || !report" matButton="filled">
+        <button type="button" color="primary" class="smart-btn print-btn" (click)="printDayBook()" matTooltip="Print Daily Journal Sheet" [disabled]="loading || !report" matButton="filled">
           <mat-icon>print</mat-icon>
-          <span class="btn-text">Print Day Book</span>
+          <span>Print Day Book</span>
         </button>
-
-        <button class="smart-btn export-btn" (click)="exportToCSV()" matTooltip="Export to CSV / Excel" [disabled]="loading || !filteredTransactions.length" matButton="filled">
+        <button type="button" class="smart-btn export-btn" (click)="exportToCSV()" matTooltip="Export to CSV / Excel" [disabled]="loading || !filteredTransactions.length" matButton="filled">
           <mat-icon>download</mat-icon>
-          <span class="btn-text">Export CSV</span>
+          <span>Export CSV</span>
         </button>
       </div>
-    </div>
+    </mat-card>
   </div>
 
   <!-- Single Global Loading Bar (only when initial report not yet loaded) -->
@@ -801,6 +772,7 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
       display: flex;
       align-items: center;
       gap: 16px;
+      flex: 0 0 auto;
     }
 
     .header-icon-box {
@@ -839,14 +811,115 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
     /* Smart Control Deck */
     .smart-control-deck {
       display: flex;
+      flex-direction: column;
+      gap: 12px;
+      flex: 1 1 650px;
+      min-width: 0;
+      padding: 14px 16px;
+      background: #ffffff;
+      border: 1px solid #dbeafe;
+      border-radius: 14px;
+      box-shadow: 0 4px 16px -8px rgba(37, 99, 235, 0.22);
+    }
+
+    .deck-heading {
+      display: flex;
       align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .deck-heading > div {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .deck-eyebrow {
+      color: #2563eb;
+      font-size: 0.68rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    .deck-heading strong {
+      color: #1e3a8a;
+      font-size: 0.92rem;
+      margin-top: 2px;
+    }
+
+    .date-mode-toggle {
+      border-radius: 9px;
+      overflow: hidden;
+      background: #eff6ff;
+      border: 0;
+      box-shadow: none;
+
+      &.mat-button-toggle-group-appearance-standard {
+        border: 0 !important;
+        box-shadow: none !important;
+      }
+
+      ::ng-deep .mat-button-toggle-appearance-standard {
+        border: 0 !important;
+      }
+
+      ::ng-deep .mat-button-toggle-appearance-standard + .mat-button-toggle-appearance-standard {
+        border-left: 0 !important;
+      }
+
+      ::ng-deep .mat-button-toggle-button {
+        height: 36px;
+      }
+
+      ::ng-deep .mat-button-toggle-label-content {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 0 12px;
+        font-size: 0.78rem;
+        font-weight: 700;
+      }
+
+      ::ng-deep .mat-button-toggle-checked {
+        background: #2563eb;
+        color: #ffffff;
+      }
+
+      mat-icon {
+        font-size: 17px;
+        width: 17px;
+        height: 17px;
+      }
+    }
+
+    .deck-fields {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
       gap: 10px;
+      align-items: start;
+    }
+
+    .deck-fields mat-form-field {
+      width: 100%;
+    }
+
+    .deck-fields ::ng-deep .mat-mdc-form-field-subscript-wrapper {
+      display: none;
+    }
+
+    .deck-fields ::ng-deep .mat-mdc-text-field-wrapper {
       background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 12px;
-      padding: 6px 10px;
-      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.02);
-      flex-wrap: wrap;
+    }
+
+    .deck-fields ::ng-deep .mat-mdc-form-field-icon-prefix {
+      color: #2563eb;
+      padding-right: 8px;
+    }
+
+    .deck-fields ::ng-deep .mat-mdc-form-field-icon-suffix {
+      color: #64748b;
     }
 
     .control-unit {
@@ -946,6 +1019,7 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
     .deck-actions {
       display: flex;
       gap: 8px;
+      justify-content: flex-end;
     }
 
     .smart-btn {
@@ -1628,6 +1702,23 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
         flex-direction: column;
         gap: 8px;
         padding: 8px;
+      }
+
+      .deck-heading {
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      .date-mode-toggle {
+        width: 100%;
+      }
+
+      .date-mode-toggle ::ng-deep .mat-button-toggle {
+        flex: 1;
+      }
+
+      .deck-fields {
+        grid-template-columns: 1fr;
       }
 
       .control-unit {

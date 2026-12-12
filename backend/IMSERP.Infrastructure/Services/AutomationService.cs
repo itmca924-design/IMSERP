@@ -67,6 +67,10 @@ public class AutomationService : IAutomationService
         {
             settings.FeeDueReminderEndTime = dto.FeeDueReminderEndTime.Trim();
         }
+        if (!string.IsNullOrWhiteSpace(dto.FeeDueReminderFrequencyMode))
+        {
+            settings.FeeDueReminderFrequencyMode = NormalizeReminderFrequencyMode(dto.FeeDueReminderFrequencyMode);
+        }
         settings.WhatsAppDailyMessageLimit = Math.Max(0, dto.WhatsAppDailyMessageLimit);
         settings.WhatsAppFeeReminderTemplateName = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReminderTemplateName) ? null : dto.WhatsAppFeeReminderTemplateName.Trim();
         settings.WhatsAppFeeReminderTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReminderTemplateLanguage) ? "en_US" : dto.WhatsAppFeeReminderTemplateLanguage.Trim();
@@ -350,7 +354,57 @@ public class AutomationService : IAutomationService
             var prior = daysPrior ?? settings.FeeDueDaysPrior;
             var thresholdDate = today.AddDays(prior);
 
-            var todayStartUtc = TimeZoneInfo.ConvertTimeToUtc(today, istZone);
+            var frequencyMode = NormalizeReminderFrequencyMode(settings.FeeDueReminderFrequencyMode);
+            DateTime cycleStartIst;
+            DateTime cycleEndIst;
+            if (startDay <= endDay)
+            {
+                var safeStartDay = Math.Min(startDay, DateTime.DaysInMonth(today.Year, today.Month));
+                var safeEndDay = Math.Min(endDay, DateTime.DaysInMonth(today.Year, today.Month));
+                cycleStartIst = new DateTime(today.Year, today.Month, safeStartDay);
+                cycleEndIst = new DateTime(today.Year, today.Month, safeEndDay);
+            }
+            else if (today.Day >= startDay)
+            {
+                var safeStartDay = Math.Min(startDay, DateTime.DaysInMonth(today.Year, today.Month));
+                var nextMonth = today.AddMonths(1);
+                var safeEndDay = Math.Min(endDay, DateTime.DaysInMonth(nextMonth.Year, nextMonth.Month));
+                cycleStartIst = new DateTime(today.Year, today.Month, safeStartDay);
+                cycleEndIst = new DateTime(nextMonth.Year, nextMonth.Month, safeEndDay);
+            }
+            else
+            {
+                var prevMonth = today.AddMonths(-1);
+                var safeStartDay = Math.Min(startDay, DateTime.DaysInMonth(prevMonth.Year, prevMonth.Month));
+                var safeEndDay = Math.Min(endDay, DateTime.DaysInMonth(today.Year, today.Month));
+                cycleStartIst = new DateTime(prevMonth.Year, prevMonth.Month, safeStartDay);
+                cycleEndIst = new DateTime(today.Year, today.Month, safeEndDay);
+            }
+
+            // Option B (Smart Catch-Up): In StartAndEndOnly, if EndDay itself falls on Sunday while Pause-on-Sundays is enabled,
+            // shift the final Wave 2 day to Saturday (still inside StartDay..EndDay) so the final reminder is not lost.
+            var effectiveCycleEndIst = (frequencyMode == "StartAndEndOnly" &&
+                                        settings.SkipSundaysForWhatsApp &&
+                                        cycleEndIst.DayOfWeek == DayOfWeek.Sunday &&
+                                        cycleEndIst.AddDays(-1) > cycleStartIst)
+                ? cycleEndIst.AddDays(-1)
+                : cycleEndIst;
+
+            bool isFinalWaveDayInTwoTime = frequencyMode == "StartAndEndOnly" &&
+                                           cycleEndIst > cycleStartIst &&
+                                           today.Date == effectiveCycleEndIst.Date;
+
+            DateTime dedupCutoffIst = frequencyMode switch
+            {
+                "OncePerWindow" => cycleStartIst,
+                "StartAndEndOnly" => isFinalWaveDayInTwoTime ? today : cycleStartIst,
+                "Every3Days" => today.AddDays(-2),
+                "Every5Days" => today.AddDays(-4),
+                "Daily" => today,
+                _ => cycleStartIst
+            };
+            var dedupCutoffUtc = TimeZoneInfo.ConvertTimeToUtc(dedupCutoffIst, istZone);
+            var cycleStartUtc = TimeZoneInfo.ConvertTimeToUtc(cycleStartIst, istZone);
 
             // Find unpaid / partially paid invoices due on or before thresholdDate
             var invoices = await _db.FeeInvoices
@@ -426,22 +480,58 @@ public class AutomationService : IAutomationService
                 var famInvoicesAll = famGroup.OrderBy(i => i.DueDate).ToList();
                 var perStudentGroups = famInvoicesAll.GroupBy(i => i.StudentId).ToList();
 
-                // Duplicate Prevention: skip if all invoices already marked Sent today OR a successful WhatsAppLog exists today (IST)
-                bool allInvoicesAlreadySentToday = famInvoicesAll.All(i =>
+                // Duplicate Prevention respecting dynamic per-tenant FeeDueReminderFrequencyMode:
+                // 1. Skip if all unpaid invoices were already stamped Sent on/after dedupCutoffUtc.
+                // 2. Also check WhatsAppLogs (non-failed) on/after dedupCutoffUtc; and for StartAndEndOnly Option B, enforce strict max-2 messages across the full cycle.
+                bool allInvoicesAlreadySentInPeriod = famInvoicesAll.All(i =>
                     string.Equals(i.LastReminderStatus, "Sent", StringComparison.OrdinalIgnoreCase) &&
                     i.LastReminderSentAt.HasValue &&
-                    i.LastReminderSentAt.Value >= todayStartUtc);
+                    i.LastReminderSentAt.Value >= dedupCutoffUtc);
 
-                var recentSuccessfulLog = allInvoicesAlreadySentToday || await _db.WhatsAppLogs.AnyAsync(l =>
-                    l.TenantId == tenantId &&
-                    l.MessageType == MessageType.FeeReminder &&
-                    l.SentAt >= todayStartUtc &&
-                    l.DeliveryState != "Failed" &&
-                    !l.Status.StartsWith("Failed") &&
-                    l.RecipientPhone.EndsWith(familyPhoneKey),
-                    cancellationToken);
+                bool alreadySentInPeriod = allInvoicesAlreadySentInPeriod;
+                if (!alreadySentInPeriod && frequencyMode == "StartAndEndOnly")
+                {
+                    var successfulCycleLogs = await _db.WhatsAppLogs
+                        .Where(l => l.TenantId == tenantId &&
+                                    l.MessageType == MessageType.FeeReminder &&
+                                    l.SentAt >= cycleStartUtc &&
+                                    l.DeliveryState != "Failed" &&
+                                    !l.Status.StartsWith("Failed") &&
+                                    l.RecipientPhone.EndsWith(familyPhoneKey))
+                        .OrderByDescending(l => l.SentAt)
+                        .Select(l => l.SentAt)
+                        .ToListAsync(cancellationToken);
 
-                if (recentSuccessfulLog)
+                    if (successfulCycleLogs.Count >= 2)
+                    {
+                        alreadySentInPeriod = famInvoicesAll.All(i => i.CreatedAt <= successfulCycleLogs[0]);
+                    }
+                    else if (successfulCycleLogs.Any(ts => ts >= dedupCutoffUtc))
+                    {
+                        var latestInPeriod = successfulCycleLogs.First(ts => ts >= dedupCutoffUtc);
+                        alreadySentInPeriod = famInvoicesAll.All(i => i.CreatedAt <= latestInPeriod);
+                    }
+                }
+                else if (!alreadySentInPeriod)
+                {
+                    var latestSuccessSentAt = await _db.WhatsAppLogs
+                        .Where(l => l.TenantId == tenantId &&
+                                    l.MessageType == MessageType.FeeReminder &&
+                                    l.SentAt >= dedupCutoffUtc &&
+                                    l.DeliveryState != "Failed" &&
+                                    !l.Status.StartsWith("Failed") &&
+                                    l.RecipientPhone.EndsWith(familyPhoneKey))
+                        .OrderByDescending(l => l.SentAt)
+                        .Select(l => (DateTime?)l.SentAt)
+                        .FirstOrDefaultAsync(cancellationToken);
+
+                    if (latestSuccessSentAt.HasValue)
+                    {
+                        alreadySentInPeriod = famInvoicesAll.All(i => i.CreatedAt <= latestSuccessSentAt.Value);
+                    }
+                }
+
+                if (alreadySentInPeriod)
                 {
                     skippedAlreadySent++;
                     continue;
@@ -659,13 +749,24 @@ public class AutomationService : IAutomationService
                 );
             }
 
+            var scopeLabel = frequencyMode switch
+            {
+                "OncePerWindow" => $"current window (since {cycleStartIst:dd-MMM-yyyy})",
+                "StartAndEndOnly" => isFinalWaveDayInTwoTime
+                    ? $"2-Time Final Wave today ({today:dd-MMM-yyyy})"
+                    : $"2-Time Wave 1 (since {cycleStartIst:dd-MMM-yyyy})",
+                "Every3Days" => "the last 3 days",
+                "Every5Days" => "the last 5 days",
+                _ => "today"
+            };
+
             var message = sentCount > 0
-                ? $"Successfully dispatched {sentCount} fee payment reminders cleanly in throttled batches (skipped {skippedAlreadySent} already sent today, {failedCount} individual failures)."
+                ? $"Successfully dispatched {sentCount} fee payment reminders cleanly in throttled batches (skipped {skippedAlreadySent} already notified in {scopeLabel}, {failedCount} individual failures)."
                 : invoices.Count == 0
                     ? $"Zero overdue or upcoming invoices found due within {prior} days. (All accounts clear)"
                     : failedCount > 0
-                        ? $"Attempted {failedCount} reminders but delivery failed ({skippedAlreadySent} already sent today). Check WhatsApp Logs for Meta error details."
-                        : $"Reminders were already dispatched today for all {invoices.Count} pending invoices.";
+                        ? $"Attempted {failedCount} reminders but delivery failed ({skippedAlreadySent} already notified in {scopeLabel}). Check WhatsApp Logs for Meta error details."
+                        : $"Reminders were already dispatched in {scopeLabel} for all {invoices.Count} pending invoices.";
 
             return new RunAutomationJobResultDto(
                 JobName: "Fee Due Auto-Reminders",
@@ -1748,8 +1849,19 @@ public class AutomationService : IAutomationService
         WhatsAppFeeReminderTemplateName: s.WhatsAppFeeReminderTemplateName,
         WhatsAppFeeReminderTemplateLanguage: string.IsNullOrWhiteSpace(s.WhatsAppFeeReminderTemplateLanguage) ? "en" : s.WhatsAppFeeReminderTemplateLanguage,
         FeeDueReminderStartTime: string.IsNullOrWhiteSpace(s.FeeDueReminderStartTime) ? "09:00" : s.FeeDueReminderStartTime,
-        FeeDueReminderEndTime: string.IsNullOrWhiteSpace(s.FeeDueReminderEndTime) ? "11:00" : s.FeeDueReminderEndTime
+        FeeDueReminderEndTime: string.IsNullOrWhiteSpace(s.FeeDueReminderEndTime) ? "11:00" : s.FeeDueReminderEndTime,
+        FeeDueReminderFrequencyMode: NormalizeReminderFrequencyMode(s.FeeDueReminderFrequencyMode)
     );
+
+    private static string NormalizeReminderFrequencyMode(string? mode) => mode?.Trim() switch
+    {
+        "OncePerWindow" => "OncePerWindow",
+        "StartAndEndOnly" => "StartAndEndOnly",
+        "Every3Days" => "Every3Days",
+        "Every5Days" => "Every5Days",
+        "Daily" => "Daily",
+        _ => "OncePerWindow"
+    };
 
     private static TimeZoneInfo GetIstTimeZone()
     {

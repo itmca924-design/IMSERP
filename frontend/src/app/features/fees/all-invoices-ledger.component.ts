@@ -36,6 +36,15 @@ import { FeeDueReceiptDialogComponent } from './fee-due-receipt-dialog.component
 import { UpiPaymentDialogComponent } from './upi-payment-dialog.component';
 import { FeeReminderDispatchDialogComponent } from '../dashboard/dialogs/fee-reminder-dispatch-dialog.component';
 
+interface PaymentDateGroup {
+  dateKey: string;
+  dateLabel: string;
+  count: number;
+  totalAmount: number;
+  modeTotals: { mode: string; amount: number }[];
+  payments: LedgerPaymentDetail[];
+}
+
 @Component({
   selector: 'app-all-invoices-ledger',
   standalone: true,
@@ -423,25 +432,51 @@ import { FeeReminderDispatchDialogComponent } from '../dashboard/dialogs/fee-rem
                             </tr>
                           </thead>
                           <tbody>
-                            @for (pay of stu.payments; track pay.id) {
-                              <tr>
-                                <td class="nowrap-col"><strong class="rec-no">{{ pay.receiptNumber }}</strong></td>
-                                <td class="nowrap-col"><span [appIstDatetime]="pay.paymentDate" format="datetime"></span></td>
-                                <td class="nowrap-col">{{ pay.invoiceNumber }}</td>
-                                <td class="nowrap-col">
-                                  <span class="mode-badge">{{ pay.paymentMode }}</span>
-                                  @if (pay.transactionRef) {
-                                    <span class="utr-text"> • {{ pay.transactionRef }}</span>
-                                  }
-                                </td>
-                                <td class="text-right nowrap-col text-green font-semibold">₹{{ pay.amountPaid | number:'1.2-2' }}</td>
-                                <td class="text-center nowrap-col">
-                                  <button mat-stroked-button color="primary" type="button" class="print-btn" (click)="openPaymentReceipt(stu, pay)">
-                                    <mat-icon>print</mat-icon>
-                                    Print
-                                  </button>
+                            @for (group of getPaymentDateGroups(stu.payments); track group.dateKey) {
+                              <tr class="daily-summary-row">
+                                <td colspan="6">
+                                  <div class="daily-summary">
+                                    <div class="daily-summary-date">
+                                      <mat-icon>calendar_today</mat-icon>
+                                      <div>
+                                        <strong>{{ group.dateLabel }}</strong>
+                                        <span>{{ group.count }} receipt{{ group.count === 1 ? '' : 's' }}</span>
+                                      </div>
+                                    </div>
+                                    <div class="daily-mode-breakdown">
+                                      @for (mode of group.modeTotals; track mode.mode) {
+                                        <span class="daily-mode-chip">
+                                          {{ mode.mode }} <strong>₹{{ mode.amount | number:'1.2-2' }}</strong>
+                                        </span>
+                                      }
+                                    </div>
+                                    <div class="daily-total">
+                                      <span>Daily Collection</span>
+                                      <strong>₹{{ group.totalAmount | number:'1.2-2' }}</strong>
+                                    </div>
+                                  </div>
                                 </td>
                               </tr>
+                              @for (pay of group.payments; track pay.id) {
+                                <tr>
+                                  <td class="nowrap-col"><strong class="rec-no">{{ pay.receiptNumber }}</strong></td>
+                                  <td class="nowrap-col"><span [appIstDatetime]="pay.paymentDate" format="datetime"></span></td>
+                                  <td class="nowrap-col">{{ pay.invoiceNumber }}</td>
+                                  <td class="nowrap-col">
+                                    <span class="mode-badge">{{ pay.paymentMode }}</span>
+                                    @if (pay.transactionRef) {
+                                      <span class="utr-text"> • {{ pay.transactionRef }}</span>
+                                    }
+                                  </td>
+                                  <td class="text-right nowrap-col text-green font-semibold">₹{{ pay.amountPaid | number:'1.2-2' }}</td>
+                                  <td class="text-center nowrap-col">
+                                    <button mat-stroked-button color="primary" type="button" class="print-btn" (click)="openPaymentReceipt(stu, pay)">
+                                      <mat-icon>print</mat-icon>
+                                      Print
+                                    </button>
+                                  </td>
+                                </tr>
+                              }
                             }
                           </tbody>
                         </table>
@@ -792,6 +827,82 @@ import { FeeReminderDispatchDialogComponent } from '../dashboard/dialogs/fee-rem
       vertical-align: middle;
       color: #1e293b;
     }
+    .ledger-table .daily-summary-row td {
+      padding: 0;
+      background: #f8fbff;
+      border-top: 1px solid #bfdbfe;
+      border-bottom: 1px solid #bfdbfe;
+    }
+    .daily-summary {
+      display: grid;
+      grid-template-columns: minmax(180px, 0.8fr) minmax(220px, 1.4fr) minmax(150px, auto);
+      align-items: center;
+      gap: 14px;
+      padding: 12px 14px;
+    }
+    .daily-summary-date {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+      mat-icon {
+        color: #2563eb;
+        font-size: 20px;
+        width: 20px;
+        height: 20px;
+      }
+      div {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      strong {
+        color: #1e3a8a;
+        font-size: 0.88rem;
+      }
+      span {
+        color: #64748b;
+        font-size: 0.72rem;
+        margin-top: 2px;
+      }
+    }
+    .daily-mode-breakdown {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .daily-mode-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 8px;
+      border: 1px solid #dbeafe;
+      border-radius: 999px;
+      background: #ffffff;
+      color: #475569;
+      font-size: 0.72rem;
+      white-space: nowrap;
+      strong {
+        color: #1e40af;
+      }
+    }
+    .daily-total {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      text-align: right;
+      span {
+        color: #64748b;
+        font-size: 0.72rem;
+        font-weight: 600;
+      }
+      strong {
+        color: #15803d;
+        font-size: 1.05rem;
+        line-height: 1.2;
+      }
+    }
     .nowrap-col { white-space: nowrap; }
     .ledger-table th.actions-column,
     .ledger-table td.actions-column {
@@ -896,6 +1007,14 @@ import { FeeReminderDispatchDialogComponent } from '../dashboard/dialogs/fee-rem
       .stu-financials { width: 100%; justify-content: flex-start; }
       .fin-pill { flex: 1 1 42%; text-align: left; }
       .sub-section { margin: 0 4px; padding: 10px; }
+      .daily-summary {
+        grid-template-columns: 1fr;
+        gap: 8px;
+      }
+      .daily-total {
+        align-items: flex-start;
+        text-align: left;
+      }
     }
   `]
 })
@@ -943,6 +1062,70 @@ export class AllInvoicesLedgerComponent implements OnInit, OnDestroy {
 
   get pageTitle(): string {
     return this.currentScope === 'coaching' ? 'Coaching Invoices & Payment Ledger' : 'All Invoices & Payment Ledger';
+  }
+
+  getPaymentDateGroups(payments: LedgerPaymentDetail[]): PaymentDateGroup[] {
+    const groups = new Map<string, PaymentDateGroup>();
+
+    [...payments]
+      .sort((a, b) => new Date(b.paymentDate).getTime() - new Date(a.paymentDate).getTime())
+      .forEach(payment => {
+        const date = new Date(payment.paymentDate);
+        const dateParts = Number.isNaN(date.getTime())
+          ? null
+          : new Intl.DateTimeFormat('en-CA', {
+              timeZone: 'Asia/Kolkata',
+              year: 'numeric',
+              month: '2-digit',
+              day: '2-digit'
+            }).formatToParts(date);
+
+        const partMap = new Map(dateParts?.map(part => [part.type, part.value]) || []);
+        const dateKey = dateParts
+          ? `${partMap.get('year')}-${partMap.get('month')}-${partMap.get('day')}`
+          : 'unknown-date';
+        const dateLabel = dateParts
+          ? new Intl.DateTimeFormat('en-IN', {
+              timeZone: 'Asia/Kolkata',
+              day: '2-digit',
+              month: 'short',
+              year: 'numeric'
+            }).format(date)
+          : 'Date unavailable';
+
+        let group = groups.get(dateKey);
+        if (!group) {
+          group = {
+            dateKey,
+            dateLabel,
+            count: 0,
+            totalAmount: 0,
+            modeTotals: [],
+            payments: []
+          };
+          groups.set(dateKey, group);
+        }
+
+        const amount = Number(payment.amountPaid) || 0;
+        const mode = payment.paymentMode?.trim() || 'Other';
+        const existingMode = group.modeTotals.find(item => item.mode === mode);
+        if (existingMode) {
+          existingMode.amount += amount;
+        } else {
+          group.modeTotals.push({ mode, amount });
+        }
+
+        group.count += 1;
+        group.totalAmount += amount;
+        group.payments.push(payment);
+      });
+
+    return [...groups.values()]
+      .sort((a, b) => b.dateKey.localeCompare(a.dateKey))
+      .map(group => ({
+        ...group,
+        modeTotals: [...group.modeTotals].sort((a, b) => b.amount - a.amount)
+      }));
   }
 
   get scopeLabel(): string {

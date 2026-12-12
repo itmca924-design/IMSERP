@@ -1148,6 +1148,11 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE AutomationSettings ADD FeeDueReminderEndTime NVARCHAR(10) NOT NULL CONSTRAINT DF_AutomationSettings_FeeDueReminderEndTime DEFAULT '11:00';
                     END
 
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'FeeDueReminderFrequencyMode' AND object_id = OBJECT_ID('AutomationSettings'))
+                    BEGIN
+                        ALTER TABLE AutomationSettings ADD FeeDueReminderFrequencyMode NVARCHAR(32) NOT NULL CONSTRAINT DF_AutomationSettings_FeeDueReminderFrequencyMode DEFAULT 'OncePerWindow';
+                    END
+
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'MetaMessageId' AND object_id = OBJECT_ID('WhatsAppLogs'))
                     BEGIN
                         ALTER TABLE WhatsAppLogs ADD MetaMessageId NVARCHAR(160) NULL;

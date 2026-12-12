@@ -1118,7 +1118,11 @@ import { environment } from '../../../environments/environment';
                                           <mat-label>Dispatch End Time (IST)</mat-label>
                                           <input matInput type="time" formControlName="feeDueReminderEndTime">
                                           <mat-icon matPrefix>alarm_off</mat-icon>
-                                          <mat-hint>No auto-send after this IST time (e.g. 11:00)</mat-hint>
+                                          @if (isDispatchTimeRangeInvalid()) {
+                                            <mat-hint style="color:#dc2626;font-weight:600;">End time must be after Start time (IST)</mat-hint>
+                                          } @else {
+                                            <mat-hint>No auto-send after this IST time (e.g. 11:00)</mat-hint>
+                                          }
                                         </mat-form-field>
 
                                         <mat-form-field appearance="outline" class="span-2">
@@ -1127,6 +1131,67 @@ import { environment } from '../../../environments/environment';
                                           <mat-icon matPrefix>speed</mat-icon>
                                           <mat-hint>Default: 250 per 24h (0 = Unlimited)</mat-hint>
                                         </mat-form-field>
+
+                                        @let cyclePreview = getReminderCyclePreview();
+                                        <div class="span-2" style="padding:12px 14px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; display:flex; flex-direction:column; gap:10px;">
+                                          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                                            <span style="font-size:12.5px; font-weight:700; color:#1e3a8a; display:inline-flex; align-items:center; gap:6px;">
+                                              <mat-icon style="font-size:18px;width:18px;height:18px;color:#2563eb;">tune</mat-icon>
+                                              Reminder Frequency Mode (Any 1 Active Toggle)
+                                            </span>
+                                            <span style="font-size:11px; color:#475569;">Only 1 mode stays active at a time</span>
+                                          </div>
+
+                                          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
+                                            <div [style.borderColor]="tenantForm.get('feeDueReminderFrequencyMode')?.value === 'OncePerWindow' ? '#2563eb' : '#e2e8f0'"
+                                                 [style.background]="tenantForm.get('feeDueReminderFrequencyMode')?.value === 'OncePerWindow' ? '#eff6ff' : '#ffffff'"
+                                                 style="padding:10px 12px; border:1.5px solid #e2e8f0; border-radius:8px; display:flex; flex-direction:column; gap:4px;">
+                                              <mat-slide-toggle
+                                                color="primary"
+                                                [checked]="tenantForm.get('feeDueReminderFrequencyMode')?.value === 'OncePerWindow'"
+                                                (change)="selectReminderFrequencyToggle('OncePerWindow', $event)">
+                                                <strong>1-Time in Window</strong>
+                                              </mat-slide-toggle>
+                                              <small style="color:#475569; padding-left:4px;">Day {{ cyclePreview.startDay }}–{{ cyclePreview.endDay }} me sirf 1 baar (No Duplicate)</small>
+                                            </div>
+
+                                            <div [style.borderColor]="tenantForm.get('feeDueReminderFrequencyMode')?.value === 'StartAndEndOnly' ? '#2563eb' : '#e2e8f0'"
+                                                 [style.background]="tenantForm.get('feeDueReminderFrequencyMode')?.value === 'StartAndEndOnly' ? '#eff6ff' : '#ffffff'"
+                                                 style="padding:10px 12px; border:1.5px solid #e2e8f0; border-radius:8px; display:flex; flex-direction:column; gap:4px;">
+                                              <mat-slide-toggle
+                                                color="primary"
+                                                [checked]="tenantForm.get('feeDueReminderFrequencyMode')?.value === 'StartAndEndOnly'"
+                                                (change)="selectReminderFrequencyToggle('StartAndEndOnly', $event)">
+                                                <strong>2-Time (Day {{ cyclePreview.startDay }} &amp; {{ cyclePreview.endDay }})</strong>
+                                              </mat-slide-toggle>
+                                              <small style="color:#475569; padding-left:4px;">Wave 1 on Day {{ cyclePreview.startDay }} (Smart Catch-Up) + Final on Day {{ cyclePreview.endDay }}</small>
+                                            </div>
+
+                                            <div [style.borderColor]="tenantForm.get('feeDueReminderFrequencyMode')?.value === 'Daily' ? '#2563eb' : '#e2e8f0'"
+                                                 [style.background]="tenantForm.get('feeDueReminderFrequencyMode')?.value === 'Daily' ? '#eff6ff' : '#ffffff'"
+                                                 style="padding:10px 12px; border:1.5px solid #e2e8f0; border-radius:8px; display:flex; flex-direction:column; gap:4px;">
+                                              <mat-slide-toggle
+                                                color="primary"
+                                                [checked]="tenantForm.get('feeDueReminderFrequencyMode')?.value === 'Daily'"
+                                                (change)="selectReminderFrequencyToggle('Daily', $event)">
+                                                <strong>Daily (Day {{ cyclePreview.startDay }}–{{ cyclePreview.endDay }})</strong>
+                                              </mat-slide-toggle>
+                                              <small style="color:#475569; padding-left:4px;">Day {{ cyclePreview.startDay }} se {{ cyclePreview.endDay }} tak har roz jab tak unpaid hai</small>
+                                            </div>
+                                          </div>
+                                        </div>
+
+                                        @if (tenantForm.get('feeDueRemindersEnabled')?.value) {
+                                          <div class="span-2" [style.background]="cyclePreview.isTimeInvalid ? '#fef2f2' : '#eff6ff'" [style.borderColor]="cyclePreview.isTimeInvalid ? '#fecaca' : '#bfdbfe'" style="padding:10px 14px; border:1px solid #bfdbfe; border-radius:10px; display:flex; align-items:flex-start; gap:10px; font-size:12.5px; line-height:1.45;">
+                                            <mat-icon [style.color]="cyclePreview.isTimeInvalid ? '#dc2626' : '#2563eb'" style="font-size:19px;width:19px;height:19px;flex-shrink:0;margin-top:1px;">
+                                              {{ cyclePreview.isTimeInvalid ? 'error_outline' : 'verified_user' }}
+                                            </mat-icon>
+                                            <div>
+                                              <div style="font-weight:700; color:#1e3a8a;">Active Cycle: {{ cyclePreview.cycleLabel }}</div>
+                                              <div [style.color]="cyclePreview.isTimeInvalid ? '#b91c1c' : '#1e40af'">{{ cyclePreview.summary }}</div>
+                                            </div>
+                                          </div>
+                                        }
 
                                         <!-- 1. Fee Due Reminder Template -->
                                         <div class="span-2" style="padding:12px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; display:flex; flex-direction:column; gap:10px;">
@@ -3444,6 +3509,7 @@ export class TenantsComponent implements OnInit {
       feeDueReminderEndDay: [10, [Validators.min(1), Validators.max(28)]],
       feeDueReminderStartTime: ['09:00'],
       feeDueReminderEndTime: ['11:00'],
+      feeDueReminderFrequencyMode: ['OncePerWindow'],
       whatsAppDailyMessageLimit: [250, [Validators.min(0)]],
       whatsAppFeeReminderTemplateName: [''],
       whatsAppFeeReminderTemplateLanguage: ['en'],
@@ -3789,6 +3855,7 @@ export class TenantsComponent implements OnInit {
       feeDueReminderEndDay: 10,
       feeDueReminderStartTime: '09:00',
       feeDueReminderEndTime: '11:00',
+      feeDueReminderFrequencyMode: 'OncePerWindow',
       whatsAppDailyMessageLimit: 250,
       whatsAppFeeReminderTemplateName: '',
       whatsAppFeeReminderTemplateLanguage: 'en',
@@ -3854,6 +3921,7 @@ export class TenantsComponent implements OnInit {
           feeDueReminderEndDay: wa.feeDueReminderEndDay,
           feeDueReminderStartTime: wa.feeDueReminderStartTime || '09:00',
           feeDueReminderEndTime: wa.feeDueReminderEndTime || '11:00',
+          feeDueReminderFrequencyMode: wa.feeDueReminderFrequencyMode || 'OncePerWindow',
           whatsAppDailyMessageLimit: wa.whatsAppDailyMessageLimit,
           whatsAppFeeReminderTemplateName: wa.whatsAppFeeReminderTemplateName || '',
           whatsAppFeeReminderTemplateLanguage: wa.whatsAppFeeReminderTemplateLanguage || 'en',
@@ -4233,8 +4301,107 @@ export class TenantsComponent implements OnInit {
     });
   }
 
+  selectReminderFrequencyToggle(mode: 'OncePerWindow' | 'StartAndEndOnly' | 'Daily', event: any): void {
+    if (event?.checked) {
+      this.tenantForm.patchValue({ feeDueReminderFrequencyMode: mode });
+      return;
+    }
+    // Enforce mutually exclusive invariant: one of the 3 mode toggles must remain active
+    const currentMode = this.tenantForm.get('feeDueReminderFrequencyMode')?.value;
+    if (currentMode === mode && event?.source) {
+      event.source.checked = true;
+    }
+  }
+
+  isDispatchTimeRangeInvalid(): boolean {
+    const val = this.tenantForm?.getRawValue();
+    if (!val?.feeDueRemindersEnabled) return false;
+    const start = (val.feeDueReminderStartTime || '').trim();
+    const end = (val.feeDueReminderEndTime || '').trim();
+    if (!start || !end) return false;
+    return end <= start;
+  }
+
+  getReminderCyclePreview(): { startDay: number; endDay: number; cycleLabel: string; summary: string; isTimeInvalid: boolean } {
+    const val = this.tenantForm?.getRawValue();
+    const rawStart = Number(val?.feeDueReminderStartDay) || 5;
+    const rawEnd = Number(val?.feeDueReminderEndDay) || 10;
+    const startDay = Math.min(28, Math.max(1, rawStart));
+    const endDay = Math.min(28, Math.max(1, rawEnd));
+    const startTime = (val?.feeDueReminderStartTime || '09:00').trim();
+    const endTime = (val?.feeDueReminderEndTime || '11:00').trim();
+    const mode = (val?.feeDueReminderFrequencyMode || 'OncePerWindow').trim();
+
+    // Derive current IST date dynamically (zero hardcoded month/year)
+    const istParts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(new Date());
+    const y = Number(istParts.find(p => p.type === 'year')?.value || new Date().getFullYear());
+    const m = Number(istParts.find(p => p.type === 'month')?.value || (new Date().getMonth() + 1));
+    const d = Number(istParts.find(p => p.type === 'day')?.value || new Date().getDate());
+
+    const formatIstDayMonth = (yearVal: number, monthVal: number, dayVal: number) =>
+      new Intl.DateTimeFormat('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric'
+      }).format(new Date(Date.UTC(yearVal, monthVal - 1, dayVal, 6, 0, 0)));
+
+    let cycleStartLabel = '';
+    let cycleEndLabel = '';
+    if (startDay <= endDay) {
+      cycleStartLabel = formatIstDayMonth(y, m, startDay);
+      cycleEndLabel = formatIstDayMonth(y, m, endDay);
+    } else if (d >= startDay) {
+      cycleStartLabel = formatIstDayMonth(y, m, startDay);
+      const nextM = m === 12 ? 1 : m + 1;
+      const nextY = m === 12 ? y + 1 : y;
+      cycleEndLabel = formatIstDayMonth(nextY, nextM, endDay);
+    } else {
+      const prevM = m === 1 ? 12 : m - 1;
+      const prevY = m === 1 ? y - 1 : y;
+      cycleStartLabel = formatIstDayMonth(prevY, prevM, startDay);
+      cycleEndLabel = formatIstDayMonth(y, m, endDay);
+    }
+
+    const cycleLabel = `Day ${startDay} – Day ${endDay} • ${startTime}–${endTime} IST`;
+    if (this.isDispatchTimeRangeInvalid()) {
+      return {
+        startDay,
+        endDay,
+        cycleLabel,
+        summary: `Dispatch End Time (${endTime}) must be strictly later than Start Time (${startTime}). Please correct the time range before saving.`,
+        isTimeInvalid: true
+      };
+    }
+
+    const summary = mode === 'OncePerWindow'
+      ? `1-Time Mode: Parents who already received a successful (200 OK) fee reminder on or after ${cycleStartLabel} will NOT receive duplicates — only pending/failed or newly invoiced parents are notified.`
+      : mode === 'StartAndEndOnly'
+        ? `2-Time Mode (Smart Option B): Wave 1 goes on ${cycleStartLabel} (with automatic catch-up inside window if skipped by Sunday/250 cap), and Wave 2 final reminder goes on ${cycleEndLabel} to still-unpaid parents (strictly max 2 messages per cycle).`
+        : mode === 'Every3Days'
+          ? `Each unpaid parent receives at most 1 reminder every 3 days during Day ${startDay}–${endDay}.`
+          : mode === 'Every5Days'
+            ? `Each unpaid parent receives at most 1 reminder every 5 days during Day ${startDay}–${endDay}.`
+            : `Daily Mode: Unpaid parents receive 1 reminder per day from Day ${startDay} to Day ${endDay} until cleared (no same-day duplicate).`;
+
+    return { startDay, endDay, cycleLabel, summary, isTimeInvalid: false };
+  }
+
   saveTenant(): void {
     if (this.tenantForm.invalid) return;
+    if (this.isDispatchTimeRangeInvalid()) {
+      this.confirmDialog.alert(
+        'Invalid Dispatch Time Window',
+        'Dispatch End Time (IST) must be later than Dispatch Start Time (IST). Please adjust the time range before saving.',
+        'warning'
+      );
+      return;
+    }
 
     this.formSaving = true;
     this.formError = '';
@@ -4315,6 +4482,7 @@ export class TenantsComponent implements OnInit {
             feeDueReminderEndDay: Number(val.feeDueReminderEndDay) || 10,
             feeDueReminderStartTime: val.feeDueReminderStartTime || '09:00',
             feeDueReminderEndTime: val.feeDueReminderEndTime || '11:00',
+            feeDueReminderFrequencyMode: val.feeDueReminderFrequencyMode || 'OncePerWindow',
             whatsAppDailyMessageLimit: Number(val.whatsAppDailyMessageLimit ?? 250),
             whatsAppFeeReminderTemplateName: val.whatsAppFeeReminderTemplateName?.trim() || null,
             whatsAppFeeReminderTemplateLanguage: val.whatsAppFeeReminderTemplateLanguage?.trim() || 'en',
@@ -4333,7 +4501,12 @@ export class TenantsComponent implements OnInit {
             whatsAppDemandBillOnPrintEnabled: val.whatsAppDemandBillOnPrintEnabled === true,
             whatsAppDemandBillTemplateName: val.whatsAppDemandBillTemplateName?.trim() || null,
             whatsAppDemandBillTemplateLanguage: val.whatsAppDemandBillTemplateLanguage?.trim() || 'en'
-          }).subscribe({ error: () => {} });
+          }).subscribe({
+            error: (waErr: any) => {
+              const msg = waErr?.error?.message || 'WhatsApp automation settings validation failed.';
+              this.confirmDialog.alert('WhatsApp Settings Validation', msg, 'warning');
+            }
+          });
           this.formSaving = false;
           // Optimistically update tenant card in list
           const idx = this.tenants.findIndex(t => t.id === targetId);

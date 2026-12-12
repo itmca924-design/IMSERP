@@ -1099,6 +1099,7 @@ public class AutomationSettings
     public int FeeDueReminderEndDay { get; set; } = 10;
     public string FeeDueReminderStartTime { get; set; } = "09:00";
     public string FeeDueReminderEndTime { get; set; } = "11:00";
+    public string FeeDueReminderFrequencyMode { get; set; } = "OncePerWindow"; // "OncePerWindow", "Every3Days", "Every5Days", "Daily"
     public int WhatsAppDailyMessageLimit { get; set; } = 250;
     public string? WhatsAppFeeReminderTemplateName { get; set; }
     public string? WhatsAppFeeReminderTemplateLanguage { get; set; } = "en";

@@ -4713,7 +4713,8 @@ public record AutomationSettingsDto(
     string? WhatsAppFeeReminderTemplateName = null,
     string? WhatsAppFeeReminderTemplateLanguage = "en_US",
     string FeeDueReminderStartTime = "09:00",
-    string FeeDueReminderEndTime = "11:00"
+    string FeeDueReminderEndTime = "11:00",
+    string FeeDueReminderFrequencyMode = "OncePerWindow"
 );
 
 public record SaveAutomationSettingsDto(
@@ -4750,7 +4751,8 @@ public record SaveAutomationSettingsDto(
     string? WhatsAppFeeReminderTemplateName = null,
     string? WhatsAppFeeReminderTemplateLanguage = "en_US",
     string? FeeDueReminderStartTime = null,
-    string? FeeDueReminderEndTime = null
+    string? FeeDueReminderEndTime = null,
+    string? FeeDueReminderFrequencyMode = null
 );
 
 public record TenantWhatsAppAutomationDto(
@@ -4786,7 +4788,8 @@ public record TenantWhatsAppAutomationDto(
     string WhatsAppDemandBillTemplateLanguage = "en",
     string? WhatsAppCloudApiToken = null,
     string FeeDueReminderStartTime = "09:00",
-    string FeeDueReminderEndTime = "11:00"
+    string FeeDueReminderEndTime = "11:00",
+    string FeeDueReminderFrequencyMode = "OncePerWindow"
 );
 
 public record UpdateTenantWhatsAppAutomationDto(
@@ -4819,7 +4822,8 @@ public record UpdateTenantWhatsAppAutomationDto(
     string? WhatsAppDemandBillTemplateName = null,
     string? WhatsAppDemandBillTemplateLanguage = "en",
     string? FeeDueReminderStartTime = null,
-    string? FeeDueReminderEndTime = null
+    string? FeeDueReminderEndTime = null,
+    string? FeeDueReminderFrequencyMode = null
 );
 
 public record SendBulkDemandBillsWhatsAppRequest(
