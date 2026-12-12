@@ -1,5 +1,6 @@
 using IMSERP.Application.DTOs;
 using IMSERP.Application.Interfaces;
+using IMSERP.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -53,6 +54,8 @@ public class FeeRecoveryAgentController : ControllerBase
             ? tenantCreds.WhatsAppAccessToken.Trim()
             : settings?.WhatsAppCloudApiToken?.Trim();
 
+        var isSuperAdmin = string.Equals(_currentUser.UserRole, nameof(UserRole.SuperAdmin), StringComparison.OrdinalIgnoreCase);
+
         return Ok(new FeeDueAutomationStatusDto(
             FeeDueRemindersEnabled: settings?.FeeDueRemindersEnabled ?? true,
             FeeDueVoiceNoteEnabled: settings?.FeeDueVoiceNoteEnabled ?? true,
@@ -60,7 +63,7 @@ public class FeeRecoveryAgentController : ControllerBase
             FeeDueReminderDayOfMonth: settings?.FeeDueReminderDayOfMonth ?? 10,
             FeeDueDaysPrior: settings?.FeeDueDaysPrior ?? 7,
             HasMetaCloudApiConfigured: !string.IsNullOrWhiteSpace(effectiveToken) && !string.IsNullOrWhiteSpace(effectivePhoneId),
-            WhatsAppPhoneNumberId: effectivePhoneId,
+            WhatsAppPhoneNumberId: isSuperAdmin ? effectivePhoneId : null,
             LastFeeReminderDate: settings?.LastFeeReminderDate
         ));
     }
@@ -86,19 +89,22 @@ public class FeeRecoveryAgentController : ControllerBase
         settings.FeeDueVoiceGender = dto.FeeDueVoiceGender ?? "Female";
         settings.FeeDueReminderDayOfMonth = dto.FeeDueReminderDayOfMonth > 0 ? dto.FeeDueReminderDayOfMonth : 10;
         if (dto.FeeDueDaysPrior.HasValue) settings.FeeDueDaysPrior = dto.FeeDueDaysPrior.Value;
-        if (dto.WhatsAppCloudApiToken != null) settings.WhatsAppCloudApiToken = dto.WhatsAppCloudApiToken.Trim();
-        if (dto.WhatsAppPhoneNumberId != null) settings.WhatsAppPhoneNumberId = dto.WhatsAppPhoneNumberId.Trim();
-        if (dto.WhatsAppBusinessAccountId != null) settings.WhatsAppBusinessAccountId = dto.WhatsAppBusinessAccountId.Trim();
-        settings.UpdatedAt = DateTime.UtcNow;
-
-        // Sync back to Tenant profile so Company / Tenant page and AutomationSettings always stay identical
-        if (!string.IsNullOrWhiteSpace(dto.WhatsAppPhoneNumberId) || !string.IsNullOrWhiteSpace(dto.WhatsAppCloudApiToken))
+        var isSuperAdmin = string.Equals(_currentUser.UserRole, nameof(UserRole.SuperAdmin), StringComparison.OrdinalIgnoreCase);
+        if (isSuperAdmin)
         {
-            var tenantEntity = await _dbContext.Tenants.FirstOrDefaultAsync(t => t.Id == _currentUser.TenantId);
-            if (tenantEntity != null)
+            if (dto.WhatsAppCloudApiToken != null) settings.WhatsAppCloudApiToken = dto.WhatsAppCloudApiToken.Trim();
+            if (dto.WhatsAppPhoneNumberId != null) settings.WhatsAppPhoneNumberId = dto.WhatsAppPhoneNumberId.Trim();
+            if (dto.WhatsAppBusinessAccountId != null) settings.WhatsAppBusinessAccountId = dto.WhatsAppBusinessAccountId.Trim();
+
+            // Sync back to Tenant profile so Company / Tenant page and AutomationSettings always stay identical
+            if (!string.IsNullOrWhiteSpace(dto.WhatsAppPhoneNumberId) || !string.IsNullOrWhiteSpace(dto.WhatsAppCloudApiToken))
             {
-                if (!string.IsNullOrWhiteSpace(dto.WhatsAppPhoneNumberId)) tenantEntity.WhatsAppPhoneId = dto.WhatsAppPhoneNumberId.Trim();
-                if (!string.IsNullOrWhiteSpace(dto.WhatsAppCloudApiToken)) tenantEntity.WhatsAppAccessToken = dto.WhatsAppCloudApiToken.Trim();
+                var tenantEntity = await _dbContext.Tenants.FirstOrDefaultAsync(t => t.Id == _currentUser.TenantId);
+                if (tenantEntity != null)
+                {
+                    if (!string.IsNullOrWhiteSpace(dto.WhatsAppPhoneNumberId)) tenantEntity.WhatsAppPhoneId = dto.WhatsAppPhoneNumberId.Trim();
+                    if (!string.IsNullOrWhiteSpace(dto.WhatsAppCloudApiToken)) tenantEntity.WhatsAppAccessToken = dto.WhatsAppCloudApiToken.Trim();
+                }
             }
         }
 
@@ -111,7 +117,7 @@ public class FeeRecoveryAgentController : ControllerBase
             FeeDueReminderDayOfMonth: settings.FeeDueReminderDayOfMonth,
             FeeDueDaysPrior: settings.FeeDueDaysPrior,
             HasMetaCloudApiConfigured: !string.IsNullOrWhiteSpace(settings.WhatsAppCloudApiToken) && !string.IsNullOrWhiteSpace(settings.WhatsAppPhoneNumberId),
-            WhatsAppPhoneNumberId: settings.WhatsAppPhoneNumberId,
+            WhatsAppPhoneNumberId: isSuperAdmin ? settings.WhatsAppPhoneNumberId : null,
             LastFeeReminderDate: settings.LastFeeReminderDate
         ));
     }

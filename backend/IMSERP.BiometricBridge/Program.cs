@@ -43,6 +43,7 @@ public sealed class PunchPayload
     public string cardNo { get; set; } = "";
     public string dateTime { get; set; } = "";
     public string deviceEventId { get; set; } = "";
+    public string verifyMode { get; set; } = "";
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNameCaseInsensitive = true)]
@@ -59,6 +60,20 @@ public static class Program
     private static readonly string AppDir = AppContext.BaseDirectory;
     private static readonly string ConfigPath = Path.Combine(AppDir, "bridge-config.json");
     private static readonly string StatePath = Path.Combine(AppDir, "bridge-state.json");
+    private static readonly HashSet<int> DeniedMinorEventCodes = new()
+    {
+        10,  // Card expired
+        14,  // Invalid time schedule
+        26,  // Access denied / no permission
+        27,  // User does not exist
+        39,  // Fingerprint authentication failed
+        41,  // Face & fingerprint failed
+        76,  // Face verification failed / unrecognized
+        77,  // Face not in library
+        104, // Anti-spoofing / fake face rejected
+        112, // Authentication failed
+        153  // Person locked
+    };
     private static readonly JsonSerializerOptions PrettyJson = new()
     {
         WriteIndented = true,
@@ -123,9 +138,10 @@ public static class Program
         using var deviceClient = CreateDeviceHttpClient(config);
 
         var localIps = GetLocalIPv4Addresses();
+        var deviceScheme = GetDeviceScheme(config);
         LogInfo($"ERP Cloud Endpoint : {config.ErpWebhookUrl}");
         LogInfo($"This PC Local IP   : {(localIps.Count > 0 ? string.Join(", ", localIps) : "Not detected")}");
-        LogInfo($"Hikvision Terminal : http://{config.DeviceIp}:{config.DevicePort} (Serial: {config.DeviceSerialNumber})");
+        LogInfo($"Biometric Terminal : {deviceScheme}://{config.DeviceIp}:{config.DevicePort} (Serial: {config.DeviceSerialNumber})");
         LogInfo($"Sync Interval      : Every {Math.Max(3, config.PollIntervalSeconds)} seconds");
         Console.WriteLine("------------------------------------------------------------------");
 
@@ -324,7 +340,8 @@ public static class Program
             {
                 using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 probeCts.CancelAfter(2500);
-                using var resp = await deviceClient.GetAsync($"http://{ip}:{config.DevicePort}/ISAPI/System/deviceInfo", probeCts.Token);
+                var scheme = GetDeviceScheme(config);
+                using var resp = await deviceClient.GetAsync($"{scheme}://{ip}:{config.DevicePort}/ISAPI/System/deviceInfo", probeCts.Token);
                 var body = await resp.Content.ReadAsStringAsync(probeCts.Token);
 
                 if (resp.IsSuccessStatusCode && (body.Contains("<DeviceInfo", StringComparison.OrdinalIgnoreCase) || body.Contains("<serialNumber>", StringComparison.OrdinalIgnoreCase)))
@@ -356,9 +373,11 @@ public static class Program
         return fallbackHikvisionIp;
     }
 
+    private static string GetDeviceScheme(BridgeConfig config) => config.DevicePort == 443 ? "https" : "http";
+
     private static async Task<bool> VerifyHikvisionDeviceAsync(HttpClient deviceClient, BridgeConfig config, CancellationToken ct)
     {
-        var url = $"http://{config.DeviceIp}:{config.DevicePort}/ISAPI/System/deviceInfo";
+        var url = $"{GetDeviceScheme(config)}://{config.DeviceIp}:{config.DevicePort}/ISAPI/System/deviceInfo";
         try
         {
             using var resp = await deviceClient.GetAsync(url, ct);
@@ -401,7 +420,7 @@ public static class Program
     {
         try
         {
-            using var resp = await deviceClient.GetAsync($"http://{config.DeviceIp}:{config.DevicePort}/ISAPI/System/time", ct);
+            using var resp = await deviceClient.GetAsync($"{GetDeviceScheme(config)}://{config.DeviceIp}:{config.DevicePort}/ISAPI/System/time", ct);
             if (!resp.IsSuccessStatusCode) return null;
             var xml = await resp.Content.ReadAsStringAsync(ct);
             var localTimeStr = ExtractXmlTag(xml, "localTime");
@@ -471,7 +490,7 @@ public static class Program
 
         while (!ct.IsCancellationRequested)
         {
-            var acsUrl = $"http://{config.DeviceIp}:{config.DevicePort}/ISAPI/AccessControl/AcsEvent?format=json";
+            var acsUrl = $"{GetDeviceScheme(config)}://{config.DeviceIp}:{config.DevicePort}/ISAPI/AccessControl/AcsEvent?format=json";
             var searchPayload =
                 $$"""
                 {
@@ -534,6 +553,18 @@ public static class Program
                 {
                     foreach (var evt in infoList.EnumerateArray())
                     {
+                        string verifyMode = GetJsonString(evt, "currentVerifyMode") ?? "";
+                        int? minorCode = evt.TryGetProperty("minor", out var mnEl) && mnEl.TryGetInt32(out var mnVal)
+                            ? mnVal
+                            : (evt.TryGetProperty("subEventType", out var seEl) && seEl.TryGetInt32(out var seVal) ? seVal : null);
+
+                        // Skip unrecognized / failed face, fingerprint, or card attempts on multi-modal terminals (e.g. DS-K1T320EFWX)
+                        if (string.Equals(verifyMode, "invalid", StringComparison.OrdinalIgnoreCase) ||
+                            (minorCode.HasValue && DeniedMinorEventCodes.Contains(minorCode.Value)))
+                        {
+                            continue;
+                        }
+
                         string empNo = GetJsonString(evt, "employeeNoString") ?? GetJsonString(evt, "employeeNo") ?? "";
                         string cardNo = GetJsonString(evt, "cardNo") ?? "";
                         if (string.IsNullOrWhiteSpace(empNo) && string.IsNullOrWhiteSpace(cardNo))
@@ -554,7 +585,7 @@ public static class Program
                             continue;
                         }
 
-                        bool pushed = await PushPunchToErpAsync(erpClient, config, empNo, cardNo, evtTime, uniqueEventId, name, ct);
+                        bool pushed = await PushPunchToErpAsync(erpClient, config, empNo, cardNo, evtTime, uniqueEventId, name, verifyMode, ct);
                         if (pushed)
                         {
                             state.RecentEventIds.Add(uniqueEventId);
@@ -601,6 +632,7 @@ public static class Program
         string eventTime,
         string deviceEventId,
         string deviceUserName,
+        string verifyMode,
         CancellationToken ct)
     {
         try
@@ -612,7 +644,8 @@ public static class Program
                 employeeNoString = employeeNo,
                 cardNo = cardNo,
                 dateTime = eventTime,
-                deviceEventId = deviceEventId
+                deviceEventId = deviceEventId,
+                verifyMode = verifyMode
             }, BridgeJsonContext.Default.PunchPayload);
 
             using var req = new HttpRequestMessage(HttpMethod.Post, url)
@@ -626,7 +659,8 @@ public static class Program
 
             if (resp.IsSuccessStatusCode)
             {
-                LogPunch($"ID={(!string.IsNullOrWhiteSpace(employeeNo) ? employeeNo : cardNo)} {(string.IsNullOrWhiteSpace(deviceUserName) ? "" : $"({deviceUserName}) ")}@ {eventTime} -> Synced OK");
+                var modeLabel = string.IsNullOrWhiteSpace(verifyMode) ? "" : $" [{verifyMode}]";
+                LogPunch($"ID={(!string.IsNullOrWhiteSpace(employeeNo) ? employeeNo : cardNo)}{modeLabel} {(string.IsNullOrWhiteSpace(deviceUserName) ? "" : $"({deviceUserName}) ")}@ {eventTime} -> Synced OK");
                 return true;
             }
 

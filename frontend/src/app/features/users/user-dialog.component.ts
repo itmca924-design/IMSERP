@@ -476,15 +476,18 @@ export class ImmediateErrorStateMatcher implements ErrorStateMatcher {
     .form-grid {
       display: flex;
       flex-wrap: wrap;
+      align-items: flex-start;
       gap: 8px;
     }
     .full-width {
       width: 100%;
       flex: 1 1 100%;
+      align-self: flex-start;
     }
     .half-width {
       flex: 1 1 calc(50% - 4px);
       min-width: 200px;
+      align-self: flex-start;
 
       @media (max-width: 520px) {
         flex: 1 1 100% !important;
@@ -701,7 +704,7 @@ export class UserDialogComponent implements OnInit, OnDestroy {
     }
 
     // In Edit mode, if email is unchanged, ignore
-    if (this.isEditMode && this.data?.email?.trim().toLowerCase() === email.toLowerCase()) {
+    if (this.isEditMode && this.isSameEmail(this.data?.email, email)) {
       this.emailDuplicate = false;
       this.clearDuplicateError(ctrl);
       return;
@@ -734,8 +737,8 @@ export class UserDialogComponent implements OnInit, OnDestroy {
       return;
     }
 
-    // In Edit mode, if phone is unchanged, ignore
-    if (this.isEditMode && this.data?.phoneNumber?.trim() === phone) {
+    // In Edit mode, if phone is unchanged (ignoring spaces/formatting), ignore
+    if (this.isEditMode && this.isSamePhone(this.data?.phoneNumber, phone)) {
       this.phoneDuplicate = false;
       this.clearDuplicateError(ctrl);
       return;
@@ -843,9 +846,17 @@ export class UserDialogComponent implements OnInit, OnDestroy {
     const phone = formVal.phoneNumber?.trim();
     const excludeId = this.isEditMode ? this.data?.id : undefined;
 
-    this.usersService.checkDuplicate(phone, email, excludeId).subscribe({
+    const emailToCheck = (this.isEditMode && this.isSameEmail(this.data?.email, email)) ? undefined : email;
+    const phoneToCheck = (this.isEditMode && this.isSamePhone(this.data?.phoneNumber, phone)) ? undefined : phone;
+
+    if (!emailToCheck && !phoneToCheck) {
+      this.executeSave(formVal);
+      return;
+    }
+
+    this.usersService.checkDuplicate(phoneToCheck, emailToCheck, excludeId).subscribe({
       next: (dupRes) => {
-        if (dupRes.emailExists) {
+        if (emailToCheck && dupRes.emailExists) {
           this.saving = false;
           this.emailDuplicate = true;
           this.setDuplicateError(this.userForm.get('email'));
@@ -853,7 +864,7 @@ export class UserDialogComponent implements OnInit, OnDestroy {
           return;
         }
 
-        if (dupRes.phoneExists) {
+        if (phoneToCheck && dupRes.phoneExists) {
           this.saving = false;
           this.phoneDuplicate = true;
           this.setDuplicateError(this.userForm.get('phoneNumber'));
@@ -867,6 +878,22 @@ export class UserDialogComponent implements OnInit, OnDestroy {
         this.executeSave(formVal);
       }
     });
+  }
+
+  private normalizePhoneKey(phone?: string | null): string {
+    const digits = (phone || '').replace(/\D/g, '');
+    return digits.length >= 10 ? digits.slice(-10) : digits;
+  }
+
+  private isSamePhone(a?: string | null, b?: string | null): boolean {
+    const keyA = this.normalizePhoneKey(a);
+    const keyB = this.normalizePhoneKey(b);
+    if (keyA || keyB) return keyA === keyB;
+    return (a || '').trim() === (b || '').trim();
+  }
+
+  private isSameEmail(a?: string | null, b?: string | null): boolean {
+    return (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
   }
 
   private executeSave(formVal: any): void {

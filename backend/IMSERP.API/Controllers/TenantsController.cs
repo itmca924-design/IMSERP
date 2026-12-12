@@ -81,7 +81,7 @@ public class TenantsController : ControllerBase
                 t.ContactPhone,
                 t.Address,
                 t.ProfilePhoto,
-                t.WhatsAppPhoneId,
+                isSuperAdmin ? t.WhatsAppPhoneId : MaskIdentifier(t.WhatsAppPhoneId),
                 t.IsActive,
                 t.CreatedAt,
                 studentCount,
@@ -127,6 +127,16 @@ public class TenantsController : ControllerBase
         return Ok(tenantDtos);
     }
 
+    private bool IsPlatformSuperAdmin() =>
+        string.Equals(_currentUser.UserRole, nameof(UserRole.SuperAdmin), StringComparison.OrdinalIgnoreCase);
+
+    private static string? MaskIdentifier(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim();
+        return trimmed.Length <= 4 ? new string('•', trimmed.Length) : $"••••••••{trimmed[^4..]}";
+    }
+
     [HttpGet("current")]
     [IMSERP.API.Services.SkipMenuPermission]
     public async Task<ActionResult<TenantDto>> GetCurrentTenant()
@@ -141,6 +151,7 @@ public class TenantsController : ControllerBase
 
         if (t == null) return NotFound(new { message = "Institute tenant not found." });
 
+        var isSuperAdmin = IsPlatformSuperAdmin();
         var studentCount = await _dbContext.Students.IgnoreQueryFilters().CountAsync(s => s.TenantId == t.Id);
         var batchCount = await _dbContext.Batches.IgnoreQueryFilters().CountAsync(b => b.TenantId == t.Id);
 
@@ -151,7 +162,7 @@ public class TenantsController : ControllerBase
             t.ContactPhone,
             t.Address,
             t.ProfilePhoto,
-            t.WhatsAppPhoneId,
+            isSuperAdmin ? t.WhatsAppPhoneId : MaskIdentifier(t.WhatsAppPhoneId),
             t.IsActive,
             t.CreatedAt,
             studentCount,
@@ -200,6 +211,7 @@ public class TenantsController : ControllerBase
         var t = await _dbContext.Tenants.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id);
         if (t == null) return NotFound(new { message = "Institute tenant not found." });
 
+        var isSuperAdmin = IsPlatformSuperAdmin();
         var studentCount = await _dbContext.Students.IgnoreQueryFilters().CountAsync(s => s.TenantId == t.Id);
         var batchCount = await _dbContext.Batches.IgnoreQueryFilters().CountAsync(b => b.TenantId == t.Id);
 
@@ -210,7 +222,7 @@ public class TenantsController : ControllerBase
             t.ContactPhone,
             t.Address,
             t.ProfilePhoto,
-            t.WhatsAppPhoneId,
+            isSuperAdmin ? t.WhatsAppPhoneId : MaskIdentifier(t.WhatsAppPhoneId),
             t.IsActive,
             t.CreatedAt,
             studentCount,
@@ -633,21 +645,24 @@ public class TenantsController : ControllerBase
         if (dto.DigitalSignature != null) tenant.DigitalSignature = ImageStorageHelper.SaveBase64Image(dto.DigitalSignature, "signatures", tenant.Id.ToString(), _env.ContentRootPath);
         if (dto.OfficialSealsJson != null) tenant.OfficialSealsJson = dto.OfficialSealsJson;
         if (dto.DigitalSignaturesJson != null) tenant.DigitalSignaturesJson = dto.DigitalSignaturesJson;
-        if (!string.IsNullOrWhiteSpace(dto.WhatsAppPhoneId)) tenant.WhatsAppPhoneId = dto.WhatsAppPhoneId.Trim();
-        if (!string.IsNullOrWhiteSpace(dto.WhatsAppAccessToken)) tenant.WhatsAppAccessToken = dto.WhatsAppAccessToken.Trim();
-
-        // Keep AutomationSettings in 100% sync with Company / Tenant WhatsApp Cloud API credentials
-        if (!string.IsNullOrWhiteSpace(dto.WhatsAppPhoneId) || !string.IsNullOrWhiteSpace(dto.WhatsAppAccessToken))
+        if (isSuperAdmin)
         {
-            var autoSettings = await _dbContext.AutomationSettings
-                .IgnoreQueryFilters()
-                .Where(s => s.TenantId == tenant.Id)
-                .ToListAsync();
-            foreach (var s in autoSettings)
+            if (!string.IsNullOrWhiteSpace(dto.WhatsAppPhoneId)) tenant.WhatsAppPhoneId = dto.WhatsAppPhoneId.Trim();
+            if (!string.IsNullOrWhiteSpace(dto.WhatsAppAccessToken)) tenant.WhatsAppAccessToken = dto.WhatsAppAccessToken.Trim();
+
+            // Keep AutomationSettings in 100% sync with Company / Tenant WhatsApp Cloud API credentials (Platform Admin only)
+            if (!string.IsNullOrWhiteSpace(dto.WhatsAppPhoneId) || !string.IsNullOrWhiteSpace(dto.WhatsAppAccessToken))
             {
-                if (!string.IsNullOrWhiteSpace(dto.WhatsAppPhoneId)) s.WhatsAppPhoneNumberId = dto.WhatsAppPhoneId.Trim();
-                if (!string.IsNullOrWhiteSpace(dto.WhatsAppAccessToken)) s.WhatsAppCloudApiToken = dto.WhatsAppAccessToken.Trim();
-                s.UpdatedAt = DateTime.UtcNow;
+                var autoSettings = await _dbContext.AutomationSettings
+                    .IgnoreQueryFilters()
+                    .Where(s => s.TenantId == tenant.Id)
+                    .ToListAsync();
+                foreach (var s in autoSettings)
+                {
+                    if (!string.IsNullOrWhiteSpace(dto.WhatsAppPhoneId)) s.WhatsAppPhoneNumberId = dto.WhatsAppPhoneId.Trim();
+                    if (!string.IsNullOrWhiteSpace(dto.WhatsAppAccessToken)) s.WhatsAppCloudApiToken = dto.WhatsAppAccessToken.Trim();
+                    s.UpdatedAt = DateTime.UtcNow;
+                }
             }
         }
 
@@ -1091,11 +1106,14 @@ public class TenantsController : ControllerBase
             .IgnoreQueryFilters()
             .CountAsync(l => l.TenantId == id && l.SentAt >= cutoff24h && !l.Status.Contains("Failed"));
 
+        var effectivePhoneId = settings?.WhatsAppPhoneNumberId ?? tenant.WhatsAppPhoneId;
+        var hasToken = !string.IsNullOrWhiteSpace(settings?.WhatsAppCloudApiToken ?? tenant.WhatsAppAccessToken);
+
         return Ok(new TenantWhatsAppAutomationDto(
             TenantId: id,
-            WhatsAppPhoneNumberId: settings?.WhatsAppPhoneNumberId ?? tenant.WhatsAppPhoneId,
-            WhatsAppBusinessAccountId: settings?.WhatsAppBusinessAccountId,
-            HasPermanentToken: !string.IsNullOrWhiteSpace(settings?.WhatsAppCloudApiToken ?? tenant.WhatsAppAccessToken),
+            WhatsAppPhoneNumberId: isSuperAdmin ? effectivePhoneId : MaskIdentifier(effectivePhoneId),
+            WhatsAppBusinessAccountId: isSuperAdmin ? settings?.WhatsAppBusinessAccountId : MaskIdentifier(settings?.WhatsAppBusinessAccountId),
+            HasPermanentToken: hasToken,
             FeeDueRemindersEnabled: settings?.FeeDueRemindersEnabled ?? true,
             FeeDueVoiceNoteEnabled: settings?.FeeDueVoiceNoteEnabled ?? true,
             FeeDueReminderStartDay: settings != null && settings.FeeDueReminderStartDay > 0 ? settings.FeeDueReminderStartDay : 5,
@@ -1122,7 +1140,9 @@ public class TenantsController : ControllerBase
             WhatsAppDemandBillOnPrintEnabled: settings?.WhatsAppDemandBillOnPrintEnabled ?? false,
             WhatsAppDemandBillTemplateName: settings?.WhatsAppDemandBillTemplateName,
             WhatsAppDemandBillTemplateLanguage: !string.IsNullOrWhiteSpace(settings?.WhatsAppDemandBillTemplateLanguage) ? settings.WhatsAppDemandBillTemplateLanguage : "en",
-            WhatsAppCloudApiToken: !string.IsNullOrWhiteSpace(settings?.WhatsAppCloudApiToken) ? settings!.WhatsAppCloudApiToken : tenant.WhatsAppAccessToken,
+            WhatsAppCloudApiToken: isSuperAdmin
+                ? (!string.IsNullOrWhiteSpace(settings?.WhatsAppCloudApiToken) ? settings!.WhatsAppCloudApiToken : tenant.WhatsAppAccessToken)
+                : null,
             FeeDueReminderStartTime: !string.IsNullOrWhiteSpace(settings?.FeeDueReminderStartTime) ? settings.FeeDueReminderStartTime : "09:00",
             FeeDueReminderEndTime: !string.IsNullOrWhiteSpace(settings?.FeeDueReminderEndTime) ? settings.FeeDueReminderEndTime : "11:00",
             FeeDueReminderFrequencyMode: !string.IsNullOrWhiteSpace(settings?.FeeDueReminderFrequencyMode) ? settings.FeeDueReminderFrequencyMode : "OncePerWindow"
@@ -1149,6 +1169,9 @@ public class TenantsController : ControllerBase
             settings = new AutomationSettings { TenantId = id };
             _dbContext.AutomationSettings.Add(settings);
         }
+
+        if (!isSuperAdmin)
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Only Platform Administrator can modify Meta Cloud WhatsApp API settings." });
 
         if (dto.WhatsAppPhoneNumberId != null)
         {

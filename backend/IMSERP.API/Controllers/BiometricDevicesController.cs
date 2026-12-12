@@ -168,27 +168,31 @@ public class BiometricDevicesController : ControllerBase
             "echo.\r\n" +
             "pause\r\n";
 
+        var brandLabel = string.IsNullOrWhiteSpace(device.Brand) ? "Biometric" : device.Brand.Trim();
+        var modelLabel = string.IsNullOrWhiteSpace(device.Model) ? "ISAPI Terminal" : device.Model.Trim();
+
         var readmeTxt =
             "====================================================================\r\n" +
-            "   IMSERP BIOMETRIC LIVE SYNC BRIDGE (Hikvision DS-K1A802AEF)\r\n" +
+            $"   IMSERP BIOMETRIC LIVE SYNC BRIDGE ({brandLabel} {modelLabel})\r\n" +
             "====================================================================\r\n\r\n" +
             $"Device Name   : {device.Name}\r\n" +
+            $"Device Model  : {brandLabel} {modelLabel}\r\n" +
             $"Serial Number : {device.SerialNumber ?? "Not set"}\r\n" +
             $"Local IP      : {bridgeConfig.DeviceIp}:{bridgeConfig.DevicePort}\r\n" +
             $"Cloud ERP URL : {webhookUrl}\r\n\r\n" +
             "SETUP STEPS (Sirf 1 Baar Karna Hai - 2 Minute Setup):\r\n" +
             "1. Is ZIP folder ko apne School Desktop PC par extract kar lein\r\n" +
-            "   (Desktop PC usi Wi-Fi/LAN par hona chahiye jis par biometric machine hai).\r\n" +
+            "   (Desktop PC usi Wi-Fi/LAN network par hona chahiye jis par biometric device connected hai).\r\n" +
             "2. 'IMSERP.BiometricBridge.exe' par double-click karein.\r\n" +
-            "3. Pehli baar aapse Hikvision machine ka Admin Password pucha jayega.\r\n" +
+            "3. Pehli baar aapse Biometric Terminal ka Admin Password pucha jayega.\r\n" +
             "   Password daal kar Enter dabate hi:\r\n" +
             "   - Password locally bridge-config.json me save ho jayega.\r\n" +
             "   - ERP me machine turant 'Online' dikhne lagegi.\r\n" +
-            "   - Har 5 second me naye finger/RFID punches seedha ERP me sync honge!\r\n" +
+            "   - Har 5 second me Face / Fingerprint / RFID punches seedha ERP me sync honge!\r\n" +
             "4. (Optional) 'Install-AutoStart.bat' ko 1 baar double-click kar dein\r\n" +
             "   taaki har baar PC start hone par bridge apne aap background me chal jaye.\r\n\r\n" +
-            "NOTE: Biometric machine me koi extra URL, EHome ya Router Port Forwarding\r\n" +
-            "      karne ki bilkul zaroorat nahi hai!\r\n";
+            "NOTE: Biometric machine me sirf Network (Wi-Fi/LAN) & HTTP/ISAPI enabled rakhein.\r\n" +
+            "      Koi extra URL, EHome ya Router Port Forwarding karne ki zaroorat nahi hai!\r\n";
 
         using var ms = new MemoryStream();
         using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))

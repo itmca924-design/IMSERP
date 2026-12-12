@@ -1388,6 +1388,7 @@ public class AttendanceController : ControllerBase
         string? employeeNo = null;
         string? cardNo = null;
         string? serialNo = serialNumber;
+        string? verifyMode = null;
         string? incomingDeviceEventId = Request.Query["deviceEventId"].FirstOrDefault();
         DateTime eventTime = DateTime.UtcNow;
         string rawBody = string.Empty;
@@ -1457,11 +1458,13 @@ public class AttendanceController : ControllerBase
                     employeeNo = GetVal(acs, "employeeNoString") ?? GetVal(acs, "employeeNo");
                     cardNo = GetVal(acs, "cardNo");
                     serialNo ??= GetVal(acs, "serialNo") ?? GetVal(acs, "serialNumber");
+                    verifyMode ??= GetVal(acs, "currentVerifyMode") ?? GetVal(acs, "verifyMode");
                 }
 
                 employeeNo ??= GetVal(root, "employeeNoString") ?? GetVal(root, "employeeNo") ?? GetVal(root, "userId");
                 cardNo ??= GetVal(root, "cardNo");
                 serialNo ??= GetVal(root, "serialNumber") ?? GetVal(root, "serialNo");
+                verifyMode ??= GetVal(root, "currentVerifyMode") ?? GetVal(root, "verifyMode");
                 incomingDeviceEventId ??= GetVal(root, "deviceEventId");
 
                 var rawTimeStr = GetVal(root, "dateTime") ?? GetVal(root, "eventTime");
@@ -1530,6 +1533,12 @@ public class AttendanceController : ControllerBase
         employeeNo ??= Request.Query["employeeNo"].FirstOrDefault() ?? Request.Query["employeeNoString"].FirstOrDefault() ?? Request.Query["userId"].FirstOrDefault();
         cardNo ??= Request.Query["cardNo"].FirstOrDefault();
         serialNo ??= Request.Query["serialNo"].FirstOrDefault() ?? Request.Query["serialNumber"].FirstOrDefault();
+        verifyMode ??= Request.Query["verifyMode"].FirstOrDefault() ?? Request.Query["currentVerifyMode"].FirstOrDefault();
+
+        if (string.Equals(verifyMode?.Trim(), "invalid", StringComparison.OrdinalIgnoreCase))
+        {
+            return Ok(new { message = "Ignored invalid/failed biometric verification attempt.", ignored = true });
+        }
 
         var punchId = !string.IsNullOrWhiteSpace(employeeNo) ? employeeNo.Trim() : cardNo?.Trim();
         if (string.IsNullOrWhiteSpace(punchId))

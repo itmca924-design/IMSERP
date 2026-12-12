@@ -1,5 +1,6 @@
 using IMSERP.Application.DTOs;
 using IMSERP.Application.Interfaces;
+using IMSERP.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -21,19 +22,39 @@ public class AutomationSettingsController : ControllerBase
         _currentUser = currentUser;
     }
 
+    private bool IsPlatformSuperAdmin() =>
+        string.Equals(_currentUser.UserRole, nameof(UserRole.SuperAdmin), StringComparison.OrdinalIgnoreCase);
+
+    private static AutomationSettingsDto SanitizeForCustomer(AutomationSettingsDto dto) =>
+        dto with
+        {
+            WhatsAppCloudApiToken = null,
+            WhatsAppPhoneNumberId = null,
+            WhatsAppBusinessAccountId = null
+        };
+
     [HttpGet]
     [IMSERP.API.Services.SkipMenuPermission]
     public async Task<ActionResult<AutomationSettingsDto>> GetSettings()
     {
         var settings = await _automationService.GetSettingsAsync(_currentUser.TenantId);
-        return Ok(settings);
+        return Ok(IsPlatformSuperAdmin() ? settings : SanitizeForCustomer(settings));
     }
 
     [HttpPut]
     public async Task<ActionResult<AutomationSettingsDto>> UpdateSettings([FromBody] SaveAutomationSettingsDto dto)
     {
-        var updated = await _automationService.UpdateSettingsAsync(_currentUser.TenantId, dto);
-        return Ok(updated);
+        var isSuperAdmin = IsPlatformSuperAdmin();
+        var effectiveDto = isSuperAdmin
+            ? dto
+            : dto with
+            {
+                WhatsAppCloudApiToken = null,
+                WhatsAppPhoneNumberId = null,
+                WhatsAppBusinessAccountId = null
+            };
+        var updated = await _automationService.UpdateSettingsAsync(_currentUser.TenantId, effectiveDto);
+        return Ok(isSuperAdmin ? updated : SanitizeForCustomer(updated));
     }
 
     [HttpPost("run/{jobName}")]

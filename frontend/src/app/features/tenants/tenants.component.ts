@@ -1046,23 +1046,23 @@ import { environment } from '../../../environments/environment';
                                       <!-- WhatsApp Phone ID -->
                                       <mat-form-field appearance="outline">
                                         <mat-label>WhatsApp Phone Number ID</mat-label>
-                                        <input matInput formControlName="whatsAppPhoneId" placeholder="e.g. 1515201251676027">
+                                        <input matInput formControlName="whatsAppPhoneId" [placeholder]="isSuperAdmin ? 'e.g. 1515201251676027' : 'Managed by Platform Admin'">
                                         <mat-icon matPrefix>chat</mat-icon>
-                                        <mat-hint>Meta Cloud API Phone Number ID</mat-hint>
+                                        <mat-hint>{{ isSuperAdmin ? 'Meta Cloud API Phone Number ID' : 'Managed by Platform Console (Read-only)' }}</mat-hint>
                                       </mat-form-field>
                                       <!-- WhatsApp Business Account ID -->
                                       <mat-form-field appearance="outline">
                                         <mat-label>WhatsApp Business Account (WABA) ID</mat-label>
-                                        <input matInput formControlName="whatsAppWabaId" placeholder="e.g. 1177179778071228">
+                                        <input matInput formControlName="whatsAppWabaId" [placeholder]="isSuperAdmin ? 'e.g. 1177179778071228' : 'Managed by Platform Admin'">
                                         <mat-icon matPrefix>business</mat-icon>
-                                        <mat-hint>Meta Business WABA ID</mat-hint>
+                                        <mat-hint>{{ isSuperAdmin ? 'Meta Business WABA ID' : 'Managed by Platform Console (Read-only)' }}</mat-hint>
                                       </mat-form-field>
                                       <!-- WhatsApp Access Token -->
                                       <mat-form-field appearance="outline" class="span-2">
                                         <mat-label>WhatsApp Permanent Access Token</mat-label>
-                                        <input matInput formControlName="whatsAppAccessToken" [placeholder]="waHasPermanentToken ? 'Saved permanent token loaded' : 'Paste Meta Graph API System User Token'">
+                                        <input matInput formControlName="whatsAppAccessToken" [type]="isSuperAdmin ? 'text' : 'password'" [placeholder]="isSuperAdmin ? (waHasPermanentToken ? 'Saved permanent token loaded' : 'Paste Meta Graph API System User Token') : (waHasPermanentToken ? 'Configured & Protected by Platform Admin' : 'Not configured yet')">
                                         <mat-icon matPrefix>security</mat-icon>
-                                        @if (tenantForm.get('whatsAppAccessToken')?.value) {
+                                        @if (isSuperAdmin && tenantForm.get('whatsAppAccessToken')?.value) {
                                           <button type="button" mat-icon-button matSuffix
                                             (click)="copyWhatsAppToken()"
                                             [matTooltip]="waTokenCopied ? 'Copied!' : 'Copy Permanent Token'">
@@ -1071,8 +1071,26 @@ import { environment } from '../../../environments/environment';
                                             </mat-icon>
                                           </button>
                                         }
-                                        <mat-hint>{{ waHasPermanentToken ? 'Saved permanent token is populated above. You can copy it or replace it if rotating.' : 'System User Permanent Token from Meta Business Suite' }}</mat-hint>
+                                        @if (!isSuperAdmin) {
+                                          <mat-icon matSuffix style="color:#64748b;" matTooltip="Restricted to Platform Admin Console">lock</mat-icon>
+                                        }
+                                        <mat-hint>
+                                          @if (isSuperAdmin) {
+                                            {{ waHasPermanentToken ? 'Saved permanent token is populated above. You can copy it or replace it if rotating.' : 'System User Permanent Token from Meta Business Suite' }}
+                                          } @else {
+                                            Enabled exclusively on Platform Admin Console for security. Contact your SaaS provider to update Meta API credentials.
+                                          }
+                                        </mat-hint>
                                       </mat-form-field>
+
+                                      @if (!isSuperAdmin) {
+                                        <div class="span-2" style="padding:10px 14px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px; display:flex; align-items:center; gap:10px; font-size:12.5px; color:#1e40af;">
+                                          <mat-icon style="color:#2563eb; flex-shrink:0;">verified_user</mat-icon>
+                                          <div>
+                                            <strong>Platform Managed Credentials:</strong> Meta Cloud WhatsApp API credentials &amp; dispatch rules are securely configured and locked by your Platform Administrator.
+                                          </div>
+                                        </div>
+                                      }
 
                                       @if (isSuperAdmin) {
                                         <div class="span-2" style="display:flex; gap:18px; flex-wrap:wrap; padding:10px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px;">
@@ -3911,7 +3929,9 @@ export class TenantsComponent implements OnInit {
         this.tenantForm.patchValue({
           whatsAppPhoneId: wa.whatsAppPhoneNumberId || tenant.whatsAppPhoneId || '',
           whatsAppWabaId: wa.whatsAppBusinessAccountId || '',
-          whatsAppAccessToken: wa.whatsAppCloudApiToken || '',
+          whatsAppAccessToken: this.isSuperAdmin
+            ? (wa.whatsAppCloudApiToken || '')
+            : (wa.hasPermanentToken ? '••••••••••••••••••••••••••••' : ''),
           feeDueRemindersEnabled: wa.feeDueRemindersEnabled,
           dailyAbsenteeAlertEnabled: wa.dailyAbsenteeAlertEnabled,
           whatsAppFeeReceiptsEnabled: wa.whatsAppFeeReceiptsEnabled,
@@ -3946,6 +3966,9 @@ export class TenantsComponent implements OnInit {
     });
 
     if (!this.isSuperAdmin) {
+      this.tenantForm.get('whatsAppPhoneId')?.disable();
+      this.tenantForm.get('whatsAppWabaId')?.disable();
+      this.tenantForm.get('whatsAppAccessToken')?.disable();
       this.tenantForm.get('hasSchoolModule')?.disable();
       this.tenantForm.get('hasCoachingModule')?.disable();
       this.tenantForm.get('hasHostelModule')?.disable();
@@ -3956,6 +3979,9 @@ export class TenantsComponent implements OnInit {
       this.tenantForm.get('maxStudentsLimit')?.disable();
       this.tenantForm.get('maxBranchesLimit')?.disable();
     } else {
+      this.tenantForm.get('whatsAppPhoneId')?.enable();
+      this.tenantForm.get('whatsAppWabaId')?.enable();
+      this.tenantForm.get('whatsAppAccessToken')?.enable();
       this.tenantForm.get('hasSchoolModule')?.enable();
       this.tenantForm.get('hasCoachingModule')?.enable();
       this.tenantForm.get('hasHostelModule')?.enable();
@@ -4425,8 +4451,8 @@ export class TenantsComponent implements OnInit {
         digitalSignature: this.digitalSignaturePreview,
         officialSealsJson: JSON.stringify(this.savedSeals),
         digitalSignaturesJson: JSON.stringify(this.savedSignatures),
-        whatsAppPhoneId: val.whatsAppPhoneId?.trim() || null,
-        whatsAppAccessToken: val.whatsAppAccessToken?.trim() || null,
+        whatsAppPhoneId: this.isSuperAdmin ? (val.whatsAppPhoneId?.trim() || null) : null,
+        whatsAppAccessToken: this.isSuperAdmin ? (val.whatsAppAccessToken?.trim() || null) : null,
         upiId: val.upiId?.trim() || null,
         upiMerchantName: val.upiMerchantName?.trim() || null,
         upiMerchantCode: val.upiMerchantCode?.trim() || '8211',
@@ -4469,7 +4495,8 @@ export class TenantsComponent implements OnInit {
 
       this.tenantService.updateTenant(targetId, updateDto).subscribe({
         next: (res: any) => {
-          this.tenantService.updateWhatsAppAutomation(targetId, {
+          if (this.isSuperAdmin) {
+            this.tenantService.updateWhatsAppAutomation(targetId, {
             whatsAppPhoneNumberId: val.whatsAppPhoneId?.trim() || null,
             whatsAppBusinessAccountId: val.whatsAppWabaId?.trim() || null,
             whatsAppCloudApiToken: val.whatsAppAccessToken?.trim() || null,
@@ -4507,6 +4534,7 @@ export class TenantsComponent implements OnInit {
               this.confirmDialog.alert('WhatsApp Settings Validation', msg, 'warning');
             }
           });
+          }
           this.formSaving = false;
           // Optimistically update tenant card in list
           const idx = this.tenants.findIndex(t => t.id === targetId);
@@ -4570,8 +4598,8 @@ export class TenantsComponent implements OnInit {
         profilePhoto: this.profilePhotoPreview,
         officialSeal: this.officialSealPreview,
         digitalSignature: this.digitalSignaturePreview,
-        whatsAppPhoneId: val.whatsAppPhoneId?.trim() || null,
-        whatsAppAccessToken: val.whatsAppAccessToken?.trim() || null,
+        whatsAppPhoneId: this.isSuperAdmin ? (val.whatsAppPhoneId?.trim() || null) : null,
+        whatsAppAccessToken: this.isSuperAdmin ? (val.whatsAppAccessToken?.trim() || null) : null,
         adminUsername: val.adminUsername.trim(),
         adminPassword: val.adminPassword,
         adminFullName: val.adminFullName?.trim() || `${val.name.trim()} Administrator`,

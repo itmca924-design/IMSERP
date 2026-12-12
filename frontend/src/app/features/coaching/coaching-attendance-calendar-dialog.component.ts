@@ -2625,7 +2625,7 @@ export class CoachingAttendanceCalendarDialogComponent implements OnInit {
   }
 
   getBiometricTooltip(cell: CalendarDayRecord): string {
-    const source = cell.captureSource || 'Hikvision DS-K1A802AEF';
+    const source = cell.captureSource || 'Biometric Terminal';
     const lines = [`⚡ Biometric Punch Verified (${source})`];
     if (cell.checkInTime && cell.checkOutTime) {
       lines.push(`⏱ ${this.formatTime(cell.checkInTime)} - ${this.formatTime(cell.checkOutTime)} (IST)`);

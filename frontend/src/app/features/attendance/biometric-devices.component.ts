@@ -80,12 +80,12 @@ interface BiometricMappingPagedResult {
 <div class="page-container">
   <div class="page-header">
     <div>
-      <h1><mat-icon>fingerprint</mat-icon> Biometric & RFID Attendance Integration</h1>
-      <p>Seamless real-time synchronization with Hikvision DS-K1A802AEF (Fingerprint + 125kHz EM RFID) terminals.</p>
+      <h1><mat-icon>fingerprint</mat-icon> Biometric, Face &amp; RFID Attendance Integration</h1>
+      <p>Seamless real-time synchronization with {{ registeredModelsSummary }} attendance terminals.</p>
     </div>
     <div class="header-actions">
       <button color="primary" class="btn-header-action" (click)="prefillHikvision(); showForm = true" matButton="filled">
-        <mat-icon>settings_suggest</mat-icon> <span>Add Hikvision Device</span>
+        <mat-icon>settings_suggest</mat-icon> <span>Add Biometric Terminal</span>
       </button>
       <button color="primary" class="btn-header-action" (click)="showForm = !showForm" matButton="filled">
         <mat-icon>add</mat-icon> <span>{{ showForm ? 'Close Form' : 'Register Custom Device' }}</span>
@@ -97,18 +97,18 @@ interface BiometricMappingPagedResult {
     <mat-progress-bar mode="indeterminate"></mat-progress-bar>
   }
 
-  <!-- Hikvision DS-K1A802AEF Live Sync Banner -->
+  <!-- Multi-Modal Biometric Live Sync Banner -->
   <mat-card class="hikvision-banner">
     <div class="banner-top">
       <div class="badge-title">
         <span class="status-indicator"></span>
         <mat-icon class="verified-icon">verified_user</mat-icon>
         <div>
-          <h3>Hikvision DS-K1A802AEF Live Sync Active</h3>
-          <p>Real-time Biometric Fingerprint &amp; EM-125kHz RFID punches are automatically synced via the 1-Click Local Sync Bridge in Indian Standard Time (IST).</p>
+          <h3>{{ registeredModelsSummary }} Live Sync Active</h3>
+          <p>Real-time Face Recognition, Biometric Fingerprint &amp; RFID Card punches are automatically synced via the 1-Click Local Sync Bridge in Indian Standard Time (IST).</p>
         </div>
       </div>
-      <span class="protocol-chip">1-Click Sync Bridge Ready</span>
+      <span class="protocol-chip">Multi-Model ISAPI Ready</span>
     </div>
 
     <div class="guidelines-grid">
@@ -130,7 +130,7 @@ interface BiometricMappingPagedResult {
         <mat-icon>badge</mat-icon>
         <div>
           <strong>3. Person Enrollment</strong>
-          <small>Register student/staff with User ID (or Roll No/Adm No), then scan finger or tap RFID card.</small>
+          <small>Register student/staff with User ID (or Roll No/Adm No), then enroll Face, Fingerprint, or tap RFID card.</small>
         </div>
       </div>
       <div class="guide-item">
@@ -324,8 +324,8 @@ interface BiometricMappingPagedResult {
           <mat-icon class="dir-icon">contacts</mat-icon>
           {{ categoryTitle }} Enrollment Directory ({{ totalRecords }})
         </h3>
-        <p matTooltip="Pre-calculated unique biometric device IDs for Hikvision DS-K1A802AEF enrollment and 125kHz RFID card assignment." matTooltipPosition="below">
-          Pre-calculated unique biometric device IDs for Hikvision DS-K1A802AEF enrollment and 125kHz RFID card assignment.
+        <p [matTooltip]="'Pre-calculated unique biometric device IDs for ' + registeredModelsSummary + ' enrollment (Face / Finger / RFID).'" matTooltipPosition="below">
+          Pre-calculated unique biometric device IDs for <strong>{{ registeredModelsSummary }}</strong> enrollment (Face, Fingerprint &amp; RFID card).
         </p>
       </div>
       <div class="toolbar-actions">
@@ -538,44 +538,47 @@ interface BiometricMappingPagedResult {
   </mat-card>
 
   @if (showForm) {
-    <mat-card class="form-card">
+    <mat-card class="form-card" [formGroup]="deviceForm">
       <div class="form-card-header">
-        <h2>{{ editingId ? 'Edit Device Configuration' : 'Register Biometric / RFID Terminal' }}</h2>
-        @if (!editingId) {
-          <button color="accent" (click)="prefillHikvision()" matButton="filled">
-            <mat-icon>auto_fix_high</mat-icon> Auto-Fill DS-K1A802AEF Defaults
-          </button>
-        }
+        <h2>{{ editingId ? 'Edit Device Configuration' : 'Register Biometric / Face / RFID Terminal' }}</h2>
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" style="min-width: 280px;">
+          <mat-label>Quick Model Preset (Any Model Supported)</mat-label>
+          <mat-select formControlName="modelPreset" (selectionChange)="onModelPresetSelected($event.value)">
+            @for (preset of deviceModelPresets; track preset.model) {
+              <mat-option [value]="preset.model">{{ preset.label }}</mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
       </div>
       <div class="form-grid">
         <mat-form-field appearance="outline">
-          <mat-label>Device Name</mat-label>
-          <input matInput [(ngModel)]="form.name" placeholder="e.g. Main Gate Biometric">
+          <mat-label>Device Name *</mat-label>
+          <input matInput formControlName="name" placeholder="e.g. Main Gate Terminal">
         </mat-form-field>
         <mat-form-field appearance="outline">
           <mat-label>Brand</mat-label>
-          <input matInput [(ngModel)]="form.brand">
+          <input matInput formControlName="brand" placeholder="e.g. Hikvision">
         </mat-form-field>
         <mat-form-field appearance="outline">
-          <mat-label>Model</mat-label>
-          <input matInput [(ngModel)]="form.model">
+          <mat-label>Model (Any Model Name)</mat-label>
+          <input matInput formControlName="model" placeholder="e.g. DS-K1T320EFWX or DS-K1A802AEF">
         </mat-form-field>
         <mat-form-field appearance="outline">
           <mat-label>Serial Number (from device label)</mat-label>
-          <input matInput [(ngModel)]="form.serialNumber" placeholder="e.g. DS-K1A802AEF20230501...">
+          <input matInput formControlName="serialNumber" placeholder="Device Serial Number">
         </mat-form-field>
         <mat-form-field appearance="outline">
-          <mat-label>LAN IP Address</mat-label>
-          <input matInput [(ngModel)]="form.ipAddress" placeholder="192.168.1.100">
+          <mat-label>LAN / Wi-Fi IP Address</mat-label>
+          <input matInput formControlName="ipAddress" placeholder="192.168.1.100">
         </mat-form-field>
         <mat-form-field appearance="outline">
-          <mat-label>Device Port</mat-label>
-          <input matInput type="number" [(ngModel)]="form.port">
+          <mat-label>Device Port (80 HTTP / 443 HTTPS)</mat-label>
+          <input matInput type="number" formControlName="port">
         </mat-form-field>
       </div>
       <div class="actions">
-        <button (click)="cancelForm()" matButton="filled" class="app-button-cancel">Cancel</button>
-        <button color="primary" (click)="saveDevice()" [disabled]="!form.name" matButton="filled" class="app-button-save">Save Device</button>
+        <button type="button" (click)="cancelForm()" matButton="filled" class="app-button-cancel">Cancel</button>
+        <button type="button" color="primary" (click)="saveDevice()" [disabled]="deviceForm.invalid" matButton="filled" class="app-button-save">Save Device</button>
       </div>
     </mat-card>
   }
@@ -587,7 +590,7 @@ interface BiometricMappingPagedResult {
           <mat-icon class="dev-icon">devices</mat-icon>
           <div>
             <strong>{{device.name}}</strong>
-            <small>{{device.brand || 'Hikvision'}} {{device.model || 'DS-K1A802AEF'}}</small>
+            <small>{{device.brand || 'Biometric'}} {{device.model || 'ISAPI Terminal'}}</small>
           </div>
           <span class="status" [class.ready]="device.status === 'Online'">{{device.status}}</span>
         </div>
@@ -599,7 +602,7 @@ interface BiometricMappingPagedResult {
           <small class="error">{{device.lastError}}</small>
         }
         <div class="actions">
-          <button color="primary" (click)="downloadBridge(device)" [disabled]="downloadingBridgeId === device.id" matButton="filled" matTooltip="Download pre-configured Windows Sync Bridge ZIP for this Hikvision device">
+          <button color="primary" (click)="downloadBridge(device)" [disabled]="downloadingBridgeId === device.id" matButton="filled" matTooltip="Download pre-configured Windows Sync Bridge ZIP for this device">
             <mat-icon>download</mat-icon> {{ downloadingBridgeId === device.id ? 'Preparing ZIP...' : 'Download Sync Bridge' }}
           </button>
           <button (click)="testConnection(device)" matButton="outlined" matTooltip="Direct TCP Socket Test (for local/public IP)">
@@ -619,12 +622,12 @@ interface BiometricMappingPagedResult {
           </div>
           <div class="empty-device-text">
             <h3>No Biometric Terminals Registered Yet</h3>
-            <p>Register your Hikvision fingerprint or RFID terminal to monitor live status, IP configuration, and socket connectivity.</p>
+            <p>Register any Face, Fingerprint, or RFID biometric terminal to monitor live status, IP configuration, and auto-sync.</p>
           </div>
         </div>
         <button color="primary" class="btn-empty-add-device" (click)="prefillHikvision(); showForm = true" matButton="filled">
           <mat-icon>settings_suggest</mat-icon>
-          <span>Add Hikvision Device</span>
+          <span>Add Biometric Terminal</span>
         </button>
       </mat-card>
     }
@@ -660,7 +663,7 @@ interface BiometricMappingPagedResult {
       <mat-form-field appearance="outline">
         <mat-label>Device</mat-label>
         <mat-select [(ngModel)]="simulation.deviceId">
-          <mat-option [value]="''">Hikvision DS-K1A802AEF Push Adapter</mat-option>
+          <mat-option [value]="''">Multi-Modal ISAPI Push Adapter (Default)</mat-option>
           @for (device of devices; track device) {
             <mat-option [value]="device.id">{{device.name}}</mat-option>
           }
@@ -2292,20 +2295,39 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
   private eventsSub?: Subscription;
   simulating = false;
   isLiveSync = true;
+  readonly deviceModelPresets = [
+    { brand: 'Hikvision', model: 'DS-K1T320EFWX', label: 'Hikvision DS-K1T320EFWX (Face + Fingerprint + EM RFID + Wi-Fi)', defaultPort: 80 },
+    { brand: 'Hikvision', model: 'DS-K1A802AEF', label: 'Hikvision DS-K1A802AEF (Fingerprint + 125kHz EM RFID)', defaultPort: 80 },
+    { brand: 'Hikvision', model: 'DS-K1T341AMF', label: 'Hikvision DS-K1T341AMF (Face + Fingerprint + Card)', defaultPort: 80 },
+    { brand: '', model: '__CUSTOM__', label: 'Other / Custom Terminal Model (Future Models)', defaultPort: 80 }
+  ];
+
+  deviceForm = new FormGroup({
+    modelPreset: new FormControl<string>('DS-K1T320EFWX'),
+    name: new FormControl<string>('', { nonNullable: true }),
+    brand: new FormControl<string>('Hikvision', { nonNullable: true }),
+    model: new FormControl<string>('DS-K1T320EFWX', { nonNullable: true }),
+    serialNumber: new FormControl<string>('', { nonNullable: true }),
+    ipAddress: new FormControl<string>('192.168.1.100', { nonNullable: true }),
+    port: new FormControl<number>(80, { nonNullable: true }),
+    connectionMode: new FormControl<string>('ISAPI / HTTP Push', { nonNullable: true }),
+    isActive: new FormControl<boolean>(true, { nonNullable: true })
+  });
+
+  get registeredModelsSummary(): string {
+    const models = (this.devices || [])
+      .map(d => [d.brand, d.model].filter(Boolean).join(' ').trim())
+      .filter(Boolean);
+    const unique = Array.from(new Set(models));
+    return unique.length > 0
+      ? unique.join(' • ')
+      : 'Multi-Modal Biometric (Face • Fingerprint • RFID)';
+  }
+
   private liveSyncTimer?: any;
   showForm = false;
   editingId = '';
   message = '';
-  form = {
-    name: 'Main Gate Terminal',
-    brand: 'Hikvision',
-    model: 'DS-K1A802AEF',
-    serialNumber: '',
-    ipAddress: '192.168.1.100',
-    port: 80,
-    connectionMode: 'ISAPI / HTTP Push',
-    isActive: true
-  };
   simulation = { personType: 'Student', biometricUserId: '', eventId: `SIM-${Date.now()}`, deviceId: '' };
   mapping = {
     personType: 'Student',
@@ -2407,16 +2429,38 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
   }
 
   prefillHikvision(): void {
-    this.form = {
-      name: 'Hikvision DS-K1A802AEF Terminal',
-      brand: 'Hikvision',
-      model: 'DS-K1A802AEF',
+    const defaultPreset = this.deviceModelPresets[0];
+    this.editingId = '';
+    this.deviceForm.patchValue({
+      modelPreset: defaultPreset.model,
+      name: `${defaultPreset.brand} ${defaultPreset.model} Terminal`,
+      brand: defaultPreset.brand,
+      model: defaultPreset.model,
       serialNumber: '',
       ipAddress: '192.168.1.100',
-      port: 80,
+      port: defaultPreset.defaultPort,
       connectionMode: 'ISAPI / HTTP Push',
       isActive: true
-    };
+    });
+  }
+
+  onModelPresetSelected(selectedModel: string): void {
+    if (!selectedModel || selectedModel === '__CUSTOM__') {
+      if (selectedModel === '__CUSTOM__') {
+        this.deviceForm.patchValue({ model: '' });
+      }
+      return;
+    }
+    const preset = this.deviceModelPresets.find(p => p.model === selectedModel);
+    if (!preset) return;
+    const currentName = (this.deviceForm.controls.name.value || '').trim();
+    const isAutoName = !currentName || currentName.endsWith('Terminal');
+    this.deviceForm.patchValue({
+      brand: preset.brand,
+      model: preset.model,
+      port: preset.defaultPort,
+      name: isAutoName ? `${preset.brand} ${preset.model} Terminal` : currentName
+    });
   }
 
   loadDevices(): void {
@@ -3094,13 +3138,13 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
         <div class="sheet-container">
           <div class="header">
             <h2>${title}</h2>
-            <p>${instituteName ? '<strong>' + instituteName + '</strong> · ' : ''}Generated on ${dateStr} (IST) · Device Model: Hikvision DS-K1A802AEF</p>
+            <p>${instituteName ? '<strong>' + instituteName + '</strong> · ' : ''}Generated on ${dateStr} (IST) · Device Model: ${this.registeredModelsSummary}</p>
           </div>
           <div class="instructions">
             <strong>Staff Enrollment Checklist:</strong> 
             1. Go to Biometric Machine &gt; Add User &gt; Enter <strong>Biometric Device ID</strong>. 
-            2. Scan student's thumb or tap EM-125kHz RFID card. 
-            3. Tick [✓] for thumb or write down the 10-digit Card Number.
+            2. Enroll student's Face / Fingerprint or tap RFID card. 
+            3. Tick [✓] for biometric enrolled or write down the 10-digit Card Number.
           </div>
           <table>
             <thead>
@@ -3149,7 +3193,22 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
   }
 
   saveDevice(): void {
-    const request = this.editingId ? this.http.put(`${this.api}/biometric-devices/${this.editingId}`, this.form) : this.http.post(`${this.api}/biometric-devices`, this.form);
+    const raw = this.deviceForm.getRawValue();
+    if (!raw.name?.trim()) {
+      this.confirmDialog.alert('Device Name Required', 'Please enter a Device Name before saving.', 'warning');
+      return;
+    }
+    const payload = {
+      name: raw.name.trim(),
+      brand: raw.brand?.trim() || '',
+      model: raw.model?.trim() || '',
+      serialNumber: raw.serialNumber?.trim() || '',
+      ipAddress: raw.ipAddress?.trim() || '',
+      port: Number(raw.port) || 80,
+      connectionMode: raw.connectionMode || 'ISAPI / HTTP Push',
+      isActive: raw.isActive !== false
+    };
+    const request = this.editingId ? this.http.put(`${this.api}/biometric-devices/${this.editingId}`, payload) : this.http.post(`${this.api}/biometric-devices`, payload);
     request.subscribe({
       next: () => {
         this.cancelForm();
@@ -3166,23 +3225,35 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
 
   editDevice(device: Device): void {
     this.editingId = device.id;
-    this.form = {
-      name: device.name,
+    const matchedPreset = this.deviceModelPresets.find(p => p.model.toLowerCase() === (device.model || '').trim().toLowerCase());
+    this.deviceForm.patchValue({
+      modelPreset: matchedPreset ? matchedPreset.model : '__CUSTOM__',
+      name: device.name || '',
       brand: device.brand || '',
       model: device.model || '',
       serialNumber: device.serialNumber || '',
       ipAddress: device.ipAddress || '',
-      port: device.port,
-      connectionMode: device.connectionMode,
-      isActive: device.isActive
-    };
+      port: device.port || 80,
+      connectionMode: device.connectionMode || 'ISAPI / HTTP Push',
+      isActive: device.isActive !== false
+    });
     this.showForm = true;
   }
 
   cancelForm(): void {
     this.showForm = false;
     this.editingId = '';
-    this.form = { name: '', brand: '', model: '', serialNumber: '', ipAddress: '', port: 80, connectionMode: 'PendingAdapter', isActive: true };
+    this.deviceForm.reset({
+      modelPreset: 'DS-K1T320EFWX',
+      name: '',
+      brand: 'Hikvision',
+      model: 'DS-K1T320EFWX',
+      serialNumber: '',
+      ipAddress: '192.168.1.100',
+      port: 80,
+      connectionMode: 'ISAPI / HTTP Push',
+      isActive: true
+    });
   }
 
   downloadingBridgeId = '';

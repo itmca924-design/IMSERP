@@ -211,32 +211,21 @@ public class UsersController : ControllerBase
         var phoneExists = false;
         var emailExists = false;
 
-        if (!string.IsNullOrWhiteSpace(phone))
+        var currentUser = (excludeId.HasValue && excludeId.Value != Guid.Empty)
+            ? await _dbContext.Users.AsNoTracking()
+                .Where(u => u.Id == excludeId.Value)
+                .Select(u => new { u.PhoneNumber, u.Email })
+                .FirstOrDefaultAsync()
+            : null;
+
+        if (!string.IsNullOrWhiteSpace(phone) && !IsSamePhone(phone, currentUser?.PhoneNumber))
         {
-            var p = phone.Trim();
-            var digits = new string(p.Where(char.IsDigit).ToArray());
-            var last10 = digits.Length >= 10 ? digits.Substring(digits.Length - 10) : digits;
-
-            var q = _dbContext.Users.AsNoTracking().AsQueryable();
-            if (excludeId.HasValue && excludeId.Value != Guid.Empty)
-            {
-                q = q.Where(u => u.Id != excludeId.Value);
-            }
-
-            phoneExists = await q.AnyAsync(u => u.PhoneNumber != null && 
-                (u.PhoneNumber == p || (last10.Length >= 10 && (u.PhoneNumber.EndsWith(last10) || u.PhoneNumber.Contains(last10)))));
+            phoneExists = await PhoneExistsForOtherUserAsync(phone, excludeId);
         }
 
-        if (!string.IsNullOrWhiteSpace(email))
+        if (!string.IsNullOrWhiteSpace(email) && !IsSameEmail(email, currentUser?.Email))
         {
-            var e = email.Trim().ToLower();
-            var q = _dbContext.Users.AsNoTracking().AsQueryable();
-            if (excludeId.HasValue && excludeId.Value != Guid.Empty)
-            {
-                q = q.Where(u => u.Id != excludeId.Value);
-            }
-
-            emailExists = await q.AnyAsync(u => u.Email != null && u.Email.ToLower() == e);
+            emailExists = await EmailExistsForOtherUserAsync(email, excludeId);
         }
 
         return Ok(new { phoneExists, emailExists });
@@ -259,27 +248,14 @@ public class UsersController : ControllerBase
             return BadRequest(new { message = "Password is required for creating a new user." });
         }
 
-        if (!string.IsNullOrWhiteSpace(dto.Email))
+        if (!string.IsNullOrWhiteSpace(dto.Email) && await EmailExistsForOtherUserAsync(dto.Email))
         {
-            var emailTrimmed = dto.Email.Trim().ToLower();
-            var emailExists = await _dbContext.Users.AnyAsync(u => u.Email != null && u.Email.ToLower() == emailTrimmed);
-            if (emailExists)
-            {
-                return BadRequest(new { message = $"Email address '{dto.Email.Trim()}' is already registered with another user." });
-            }
+            return BadRequest(new { message = $"Email address '{dto.Email.Trim()}' is already registered with another user." });
         }
 
-        if (!string.IsNullOrWhiteSpace(dto.PhoneNumber))
+        if (!string.IsNullOrWhiteSpace(dto.PhoneNumber) && await PhoneExistsForOtherUserAsync(dto.PhoneNumber))
         {
-            var p = dto.PhoneNumber.Trim();
-            var digits = new string(p.Where(char.IsDigit).ToArray());
-            var last10 = digits.Length >= 10 ? digits.Substring(digits.Length - 10) : digits;
-            var phoneExists = await _dbContext.Users.AnyAsync(u => u.PhoneNumber != null &&
-                (u.PhoneNumber == p || (last10.Length >= 10 && (u.PhoneNumber.EndsWith(last10) || u.PhoneNumber.Contains(last10)))));
-            if (phoneExists)
-            {
-                return BadRequest(new { message = $"Phone number '{dto.PhoneNumber.Trim()}' is already registered with another user." });
-            }
+            return BadRequest(new { message = $"Phone number '{dto.PhoneNumber.Trim()}' is already registered with another user." });
         }
 
         var role = await _dbContext.Roles.FindAsync(dto.RoleId);
@@ -368,24 +344,17 @@ public class UsersController : ControllerBase
         var user = await _dbContext.Users.FindAsync(id);
         if (user == null) return NotFound();
 
-        if (!string.IsNullOrWhiteSpace(dto.Email))
+        if (!string.IsNullOrWhiteSpace(dto.Email) && !IsSameEmail(dto.Email, user.Email))
         {
-            var emailTrimmed = dto.Email.Trim().ToLower();
-            var emailExists = await _dbContext.Users.AnyAsync(u => u.Id != id && u.Email != null && u.Email.ToLower() == emailTrimmed);
-            if (emailExists)
+            if (await EmailExistsForOtherUserAsync(dto.Email, id))
             {
                 return BadRequest(new { message = $"Email address '{dto.Email.Trim()}' is already registered with another user." });
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(dto.PhoneNumber))
+        if (!string.IsNullOrWhiteSpace(dto.PhoneNumber) && !IsSamePhone(dto.PhoneNumber, user.PhoneNumber))
         {
-            var p = dto.PhoneNumber.Trim();
-            var digits = new string(p.Where(char.IsDigit).ToArray());
-            var last10 = digits.Length >= 10 ? digits.Substring(digits.Length - 10) : digits;
-            var phoneExists = await _dbContext.Users.AnyAsync(u => u.Id != id && u.PhoneNumber != null &&
-                (u.PhoneNumber == p || (last10.Length >= 10 && (u.PhoneNumber.EndsWith(last10) || u.PhoneNumber.Contains(last10)))));
-            if (phoneExists)
+            if (await PhoneExistsForOtherUserAsync(dto.PhoneNumber, id))
             {
                 return BadRequest(new { message = $"Phone number '{dto.PhoneNumber.Trim()}' is already registered with another user." });
             }
@@ -487,6 +456,48 @@ public class UsersController : ControllerBase
 
         return NoContent();
     }
+
+    private async Task<bool> EmailExistsForOtherUserAsync(string email, Guid? excludeUserId = null)
+    {
+        var emailTrimmed = email.Trim().ToLower();
+        var query = _dbContext.Users.AsNoTracking().AsQueryable();
+        if (excludeUserId.HasValue && excludeUserId.Value != Guid.Empty)
+            query = query.Where(u => u.Id != excludeUserId.Value);
+        return await query.AnyAsync(u => u.Email != null && u.Email.ToLower() == emailTrimmed);
+    }
+
+    private async Task<bool> PhoneExistsForOtherUserAsync(string phone, Guid? excludeUserId = null)
+    {
+        var trimmed = phone.Trim();
+        var last10 = NormalizePhoneKey(trimmed);
+        var query = _dbContext.Users.AsNoTracking().AsQueryable();
+        if (excludeUserId.HasValue && excludeUserId.Value != Guid.Empty)
+            query = query.Where(u => u.Id != excludeUserId.Value);
+
+        return await query.AnyAsync(u => u.PhoneNumber != null && (
+            u.PhoneNumber == trimmed ||
+            (last10.Length >= 10 &&
+                u.PhoneNumber.Replace(" ", "").Replace("-", "").Replace("+", "").EndsWith(last10))));
+    }
+
+    private static string NormalizePhoneKey(string? phone)
+    {
+        if (string.IsNullOrWhiteSpace(phone)) return string.Empty;
+        var digits = new string(phone.Where(char.IsDigit).ToArray());
+        return digits.Length >= 10 ? digits[^10..] : digits;
+    }
+
+    private static bool IsSamePhone(string? a, string? b)
+    {
+        var keyA = NormalizePhoneKey(a);
+        var keyB = NormalizePhoneKey(b);
+        if (!string.IsNullOrEmpty(keyA) || !string.IsNullOrEmpty(keyB))
+            return string.Equals(keyA, keyB, StringComparison.Ordinal);
+        return string.Equals(a?.Trim(), b?.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsSameEmail(string? a, string? b) =>
+        string.Equals(a?.Trim(), b?.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private static string NormalizeRoleName(string roleName) =>
         string.Concat(roleName.Where(char.IsLetterOrDigit));
