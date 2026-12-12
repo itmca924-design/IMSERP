@@ -8,7 +8,7 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { RoomDto, CreateRoomDto, UpdateRoomDto, RoomService } from '../../core/services/room.service';
+import { RoomDto, CreateRoomDto, UpdateRoomDto, RoomService, DEFAULT_SPEAKER_PRESETS, SpeakerProtocolPreset } from '../../core/services/room.service';
 import { BranchDto } from '../../core/services/branch.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { AuthService } from '../../core/services/auth.service';
@@ -99,7 +99,7 @@ export interface RoomDialogData {
             </mat-form-field>
     
             <!-- Seating Capacity -->
-            <mat-form-field appearance="outline" class="half-width">
+            <mat-form-field appearance="outline" class="half-width" subscriptSizing="dynamic">
               <mat-label>Seating Capacity (Desk Seats) *</mat-label>
               <input matInput type="number" formControlName="capacity" min="1" placeholder="e.g. 40" />
               <mat-icon matSuffix color="primary">groups</mat-icon>
@@ -111,24 +111,52 @@ export interface RoomDialogData {
             </mat-form-field>
     
             <!-- Floor / Block Details -->
-            <mat-form-field appearance="outline" class="half-width">
+            <mat-form-field appearance="outline" class="half-width" subscriptSizing="dynamic">
               <mat-label>Floor / Wing / Block Details</mat-label>
               <input matInput formControlName="floor" placeholder="e.g. Ground Floor, Science Wing" />
               <mat-icon matSuffix color="primary">layers</mat-icon>
             </mat-form-field>
 
-            <!-- Wi-Fi IP Audio Speaker Configuration -->
-            <mat-form-field appearance="outline" class="half-width">
+            <!-- Wi-Fi IP Audio Speaker Configuration (Multi-Protocol Dynamic Support) -->
+            <mat-form-field appearance="outline" class="full-width" subscriptSizing="dynamic">
+              <mat-label>Wi-Fi / Smart Speaker Type (Ready-Made / DIY)</mat-label>
+              <mat-select formControlName="speakerProtocol" (selectionChange)="onSpeakerProtocolChange($event.value)">
+                @for (preset of speakerPresets; track preset.protocol) {
+                  <mat-option [value]="preset.protocol">{{ preset.label }}</mat-option>
+                }
+              </mat-select>
+              <mat-icon matPrefix color="primary">speaker</mat-icon>
+            </mat-form-field>
+
+            @if (selectedPreset) {
+              <div class="speaker-hint-banner">
+                <mat-icon class="hint-icon">info_outline</mat-icon>
+                <span>{{ selectedPreset.setupHint }}</span>
+              </div>
+            }
+
+            <mat-form-field appearance="outline" class="half-width" subscriptSizing="dynamic">
               <mat-label>Wi-Fi Speaker IP (e.g. 192.168.1.105)</mat-label>
               <input matInput formControlName="speakerIp" placeholder="192.168.1.xxx" />
               <mat-icon matSuffix color="primary">wifi</mat-icon>
             </mat-form-field>
 
-            <mat-form-field appearance="outline" class="half-width">
+            <mat-form-field appearance="outline" class="half-width" subscriptSizing="dynamic">
               <mat-label>Speaker Port</mat-label>
-              <input matInput type="number" formControlName="speakerPort" placeholder="80" />
+              <input matInput type="number" formControlName="speakerPort" [placeholder]="'' + (selectedPreset?.defaultPort || 80)" />
               <mat-icon matSuffix color="primary">router</mat-icon>
             </mat-form-field>
+
+            @if (roomForm.get('speakerIp')?.value || roomForm.get('speakerProtocol')?.value === 'CustomTemplate') {
+              <mat-form-field appearance="outline" class="full-width" subscriptSizing="dynamic">
+                <mat-label>Speaker Endpoint / Bridge URL Template (Dynamic)</mat-label>
+                <input matInput formControlName="speakerEndpointTemplate" placeholder="http://{ip}:{port}/api/play?action={action}&name={period}" />
+                <mat-icon matSuffix color="primary">link</mat-icon>
+              </mat-form-field>
+              <div class="template-hint-text">
+                Placeholders: <code>&#123;ip&#125;</code>, <code>&#123;port&#125;</code>, <code>&#123;action&#125;</code>, <code>&#123;period&#125;</code>, <code>&#123;message&#125;</code>, <code>&#123;audioUrl&#125;</code>, <code>&#123;lang&#125;</code>
+              </div>
+            }
           </div>
     
           <!-- Live Preview Card -->
@@ -263,15 +291,63 @@ export interface RoomDialogData {
     .form-grid {
       display: flex;
       flex-wrap: wrap;
+      align-items: flex-start;
       gap: 12px;
     }
     .full-width {
       width: 100%;
       flex: 1 1 100%;
+      align-self: flex-start;
     }
     .half-width {
       flex: 1 1 calc(50% - 6px);
       min-width: 200px;
+      align-self: flex-start;
+    }
+
+    .speaker-hint-banner {
+      width: 100%;
+      flex: 1 1 100%;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 7px 11px;
+      margin-top: -4px;
+      margin-bottom: 2px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      border-radius: 8px;
+      font-size: 0.75rem;
+      line-height: 1.4;
+      color: #1e40af;
+      box-sizing: border-box;
+
+      .hint-icon {
+        font-size: 16px;
+        width: 16px;
+        height: 16px;
+        color: #2563eb;
+        flex-shrink: 0;
+        margin-top: 1px;
+      }
+    }
+
+    .template-hint-text {
+      width: 100%;
+      flex: 1 1 100%;
+      margin-top: -6px;
+      font-size: 0.72rem;
+      line-height: 1.4;
+      color: #64748b;
+      padding: 0 4px;
+
+      code {
+        background: #f1f5f9;
+        color: #0f172a;
+        padding: 1px 4px;
+        border-radius: 4px;
+        font-size: 0.7rem;
+      }
     }
 
     .preview-box {
@@ -347,6 +423,7 @@ export interface RoomDialogData {
 export class RoomDialogComponent implements OnInit {
   roomForm!: FormGroup;
   saving = false;
+  speakerPresets: SpeakerProtocolPreset[] = [...DEFAULT_SPEAKER_PRESETS];
 
   constructor(
     private dialogRef: MatDialogRef<RoomDialogComponent>,
@@ -366,13 +443,41 @@ export class RoomDialogComponent implements OnInit {
       this.data.branches.find(b => b.isMainBranch)?.id ||
       (this.data.branches.length > 0 ? this.data.branches[0].id : '');
 
+    const initialProtocol = this.data.room?.speakerProtocol || 'GenericHttp';
+    const initialPreset = this.speakerPresets.find(p => p.protocol === initialProtocol);
+
     this.roomForm = this.fb.group({
       branchId: [this.data.room?.branchId || defaultBranchId, Validators.required],
       roomNumber: [this.data.room?.roomNumber || '', Validators.required],
       capacity: [this.data.room?.capacity || 40, [Validators.required, Validators.min(1)]],
       floor: [this.data.room?.floor || 'Ground Floor'],
+      speakerProtocol: [initialProtocol],
       speakerIp: [this.data.room?.speakerIp || ''],
-      speakerPort: [this.data.room?.speakerPort || 80]
+      speakerPort: [this.data.room?.speakerPort || initialPreset?.defaultPort || 80],
+      speakerEndpointTemplate: [this.data.room?.speakerEndpointTemplate || initialPreset?.endpointTemplate || '']
+    });
+
+    this.roomService.getSpeakerPresets().subscribe({
+      next: (presets) => {
+        if (presets && presets.length > 0) {
+          this.speakerPresets = presets;
+        }
+      },
+      error: () => {}
+    });
+  }
+
+  get selectedPreset(): SpeakerProtocolPreset | undefined {
+    const protocol = this.roomForm?.get('speakerProtocol')?.value;
+    return this.speakerPresets.find(p => p.protocol === protocol);
+  }
+
+  onSpeakerProtocolChange(protocol: string): void {
+    const preset = this.speakerPresets.find(p => p.protocol === protocol);
+    if (!preset) return;
+    this.roomForm.patchValue({
+      speakerPort: preset.defaultPort,
+      speakerEndpointTemplate: preset.endpointTemplate
     });
   }
 
@@ -396,7 +501,9 @@ export class RoomDialogComponent implements OnInit {
         floor: formVal.floor?.trim() || null,
         isActive: this.data.room.isActive,
         speakerIp: formVal.speakerIp?.trim() || null,
-        speakerPort: Number(formVal.speakerPort) || 80
+        speakerPort: Number(formVal.speakerPort) || this.selectedPreset?.defaultPort || 80,
+        speakerProtocol: formVal.speakerProtocol || 'GenericHttp',
+        speakerEndpointTemplate: formVal.speakerEndpointTemplate?.trim() || null
       };
 
       this.roomService.updateRoom(this.data.room.id, updateDto).subscribe({
@@ -420,7 +527,9 @@ export class RoomDialogComponent implements OnInit {
         capacity: Number(formVal.capacity),
         floor: formVal.floor?.trim() || null,
         speakerIp: formVal.speakerIp?.trim() || null,
-        speakerPort: Number(formVal.speakerPort) || 80
+        speakerPort: Number(formVal.speakerPort) || this.selectedPreset?.defaultPort || 80,
+        speakerProtocol: formVal.speakerProtocol || 'GenericHttp',
+        speakerEndpointTemplate: formVal.speakerEndpointTemplate?.trim() || null
       };
 
       this.roomService.createRoom(createDto).subscribe({

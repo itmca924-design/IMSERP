@@ -167,6 +167,8 @@ public class Room
     public bool IsActive { get; set; } = true;
     public string? SpeakerIp { get; set; }
     public int SpeakerPort { get; set; } = 80;
+    public string SpeakerProtocol { get; set; } = "GenericHttp";
+    public string? SpeakerEndpointTemplate { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public Branch? Branch { get; set; }

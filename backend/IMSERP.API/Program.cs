@@ -2600,6 +2600,14 @@ using (var scope = app.Services.CreateScope())
                     BEGIN
                         ALTER TABLE dbo.Rooms ADD SpeakerPort INT NOT NULL CONSTRAINT DF_Rooms_SpeakerPort DEFAULT 80;
                     END
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Rooms') AND name = 'SpeakerProtocol')
+                    BEGIN
+                        ALTER TABLE dbo.Rooms ADD SpeakerProtocol NVARCHAR(60) NOT NULL CONSTRAINT DF_Rooms_SpeakerProtocol DEFAULT 'GenericHttp';
+                    END
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Rooms') AND name = 'SpeakerEndpointTemplate')
+                    BEGIN
+                        ALTER TABLE dbo.Rooms ADD SpeakerEndpointTemplate NVARCHAR(500) NULL;
+                    END
                     IF OBJECT_ID('dbo.SmartBellSettings', 'U') IS NULL
                     BEGIN
                         CREATE TABLE dbo.SmartBellSettings (

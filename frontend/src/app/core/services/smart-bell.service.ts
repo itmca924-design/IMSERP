@@ -1,7 +1,7 @@
 import { Injectable, signal, computed, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { SchoolService, SchoolPeriodSlotDto, SmartBellSettingDto } from './school.service';
-import { RoomService, RoomDto } from './room.service';
+import { RoomService, RoomDto, DEFAULT_SPEAKER_PRESETS, SpeakerProtocolPreset } from './room.service';
 import { AuthService } from './auth.service';
 
 @Injectable({
@@ -298,7 +298,7 @@ export class SmartBellService {
       this.speakText(message, lang, (s.volume || 100) / 100);
     }, 1200);
 
-    this.dispatchToSpeakers('warning', slot, message);
+    this.dispatchBellEventToRoomSpeakers('warning', slot.name, message, s.bellDurationSeconds || 3);
   }
 
   /**
@@ -314,6 +314,7 @@ export class SmartBellService {
     this.playBell(s.bellType || 'ElectricGong', duration, (s.volume || 100) / 100);
     this.triggerPhysicalRelay(duration);
 
+    let spokenMessage = slot.name;
     if (s.voiceAnnouncementEnabled) {
       const lang = s.voiceLanguage || 'hi-IN';
       const isHi = lang.startsWith('hi');
@@ -322,13 +323,14 @@ export class SmartBellService {
         template = isHi ? '{periodName} का समय समाप्त हो चुका है।' : '{periodName} has concluded.';
       }
       const message = template.replace(/{periodName}/g, slot.name);
+      spokenMessage = message;
 
       setTimeout(() => {
         this.speakText(message, lang, (s.volume || 100) / 100);
       }, (duration + 0.5) * 1000);
     }
 
-    this.dispatchToSpeakers('bell', slot, slot.name);
+    this.dispatchBellEventToRoomSpeakers('bell', slot.name, spokenMessage, duration);
   }
 
   /**
@@ -434,11 +436,13 @@ export class SmartBellService {
     }, 1200);
 
     this.triggerPhysicalRelay(2);
+    this.dispatchBellEventToRoomSpeakers('warning', 'Morning Assembly', message, 3);
   }
 
   triggerAssemblyStartBell(s: SmartBellSettingDto): void {
     this.playBell(s.bellType || 'ElectricGong', 4, (s.volume || 100) / 100);
     this.triggerPhysicalRelay(4);
+    this.dispatchBellEventToRoomSpeakers('bell', 'Morning Assembly Start', 'Morning assembly starting.', 4);
   }
 
   triggerAssemblyConclusion(s: SmartBellSettingDto): void {
@@ -453,6 +457,7 @@ export class SmartBellService {
 
     this.playBell(s.bellType || 'ElectricGong', 3, (s.volume || 100) / 100);
     this.triggerPhysicalRelay(3);
+    this.dispatchBellEventToRoomSpeakers('bell', 'Assembly Conclusion', template, 3);
 
     if (s.voiceAnnouncementEnabled) {
       setTimeout(() => {
@@ -468,6 +473,7 @@ export class SmartBellService {
     const s = this.settings();
     this.playBell(s.bellType || 'ElectricGong', seconds, (s.volume || 100) / 100);
     this.triggerPhysicalRelay(seconds);
+    this.dispatchBellEventToRoomSpeakers('bell', 'Manual School Bell', 'School Bell', seconds);
   }
 
   triggerEmergencySiren(): void {
@@ -561,20 +567,77 @@ export class SmartBellService {
   }
 
   /**
-   * Dispatch trigger to classroom Wi-Fi IP speakers
+   * Dispatch trigger to classroom Wi-Fi / Network IP speakers (ESP32, Google Nest Cast, Arylic, Hikvision, DLNA, Custom)
    */
-  private dispatchToSpeakers(action: 'warning' | 'bell', slot: SchoolPeriodSlotDto, payload: string): void {
+  private dispatchBellEventToRoomSpeakers(
+    action: 'warning' | 'bell' | 'siren',
+    periodName: string,
+    message: string,
+    durationSeconds: number = 3
+  ): void {
     const s = this.settings();
     if (s.broadcastMode !== 'RoomSpeakers') return;
 
-    const roomsWithSpeakers = this.activeRooms().filter(r => !!r.speakerIp);
+    const roomsWithSpeakers = this.activeRooms().filter(r => !!r.speakerIp?.trim());
     for (const room of roomsWithSpeakers) {
-      // Trigger via local IP speaker HTTP endpoint
-      try {
-        const url = `http://${room.speakerIp}:${room.speakerPort || 80}/api/play?action=${action}&name=${encodeURIComponent(slot.name)}`;
-        fetch(url, { method: 'GET', mode: 'no-cors' }).catch(() => {});
-      } catch {}
+      this.dispatchToSingleRoom(room, action, periodName, message, durationSeconds);
     }
+  }
+
+  dispatchToSingleRoom(
+    room: RoomDto,
+    action: 'warning' | 'bell' | 'siren' = 'bell',
+    periodName: string = 'Bell Test',
+    message: string = 'School Bell',
+    durationSeconds: number = 3
+  ): string | null {
+    const url = this.buildSpeakerDispatchUrl(room, action, periodName, message, durationSeconds);
+    if (!url) return null;
+
+    try {
+      fetch(url, { method: 'GET', mode: 'no-cors' }).catch(() => {});
+    } catch {}
+    return url;
+  }
+
+  buildSpeakerDispatchUrl(
+    room: RoomDto,
+    action: 'warning' | 'bell' | 'siren',
+    periodName: string,
+    message: string,
+    durationSeconds: number = 3
+  ): string | null {
+    const ip = room.speakerIp?.trim();
+    if (!ip) return null;
+
+    const s = this.settings();
+    const protocolKey = (room.speakerProtocol || 'GenericHttp').trim();
+    const preset: SpeakerProtocolPreset | undefined = DEFAULT_SPEAKER_PRESETS.find(
+      p => p.protocol.toLowerCase() === protocolKey.toLowerCase()
+    );
+    const port = room.speakerPort && room.speakerPort > 0 ? room.speakerPort : (preset?.defaultPort ?? 80);
+    const template = (room.speakerEndpointTemplate || '').trim()
+      || preset?.endpointTemplate
+      || 'http://{ip}:{port}/api/play?action={action}&name={period}&message={message}';
+
+    const bellType = s.bellType || 'ElectricGong';
+    const lang = s.voiceLanguage || 'hi-IN';
+    const volume = s.volume ?? 100;
+    const duration = Math.max(1, Math.round(durationSeconds || s.bellDurationSeconds || 3));
+    const audioUrl = this.roomService.getBellAudioUrl(bellType, duration);
+
+    return template
+      .replace(/\{ip\}/g, ip)
+      .replace(/\{port\}/g, String(port))
+      .replace(/\{action\}/g, encodeURIComponent(action))
+      .replace(/\{period\}/g, encodeURIComponent(periodName))
+      .replace(/\{message\}/g, encodeURIComponent(message))
+      .replace(/\{room\}/g, encodeURIComponent(room.roomNumber || ''))
+      .replace(/\{lang\}/g, encodeURIComponent(lang))
+      .replace(/\{bellType\}/g, encodeURIComponent(bellType))
+      .replace(/\{duration\}/g, String(duration))
+      .replace(/\{volume\}/g, String(volume))
+      .replace(/\{audioUrl\}/g, encodeURIComponent(audioUrl));
   }
 
   /**

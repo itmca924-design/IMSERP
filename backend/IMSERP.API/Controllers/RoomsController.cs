@@ -15,10 +15,140 @@ public class RoomsController : ControllerBase
     private readonly IIMSERPDbContext _dbContext;
     private readonly ICurrentUserService _currentUser;
 
+    private record SpeakerProtocolPreset(
+        string Protocol,
+        string Label,
+        int DefaultPort,
+        string EndpointTemplate,
+        bool RequiresLocalBridge,
+        string SetupHint);
+
+    private static readonly SpeakerProtocolPreset[] SupportedSpeakerPresets =
+    [
+        new(
+            Protocol: "GenericHttp",
+            Label: "ESP32 / ESP8266 / DIY Wi-Fi Speaker (HTTP)",
+            DefaultPort: 80,
+            EndpointTemplate: "http://{ip}:{port}/api/play?action={action}&name={period}&message={message}&room={room}",
+            RequiresLocalBridge: false,
+            SetupHint: "Direct local HTTP endpoint on Port 80 (ideal for DIY ESP32/ESP8266 or Android HTTP receiver)."
+        ),
+        new(
+            Protocol: "GoogleNestCast",
+            Label: "Google Nest / Home / Chromecast Audio",
+            DefaultPort: 8009,
+            EndpointTemplate: "http://127.0.0.1:5055/api/speaker/play?protocol=cast&ip={ip}&port={port}&action={action}&name={period}&message={message}&audioUrl={audioUrl}&lang={lang}",
+            RequiresLocalBridge: true,
+            SetupHint: "Save your Google Nest Wi-Fi IP (port 8009). Bell Standby routes Cast/TTS via Local Speaker Bridge on Port 5055."
+        ),
+        new(
+            Protocol: "ArylicLinkplay",
+            Label: "Arylic / Linkplay Wi-Fi Audio Receiver",
+            DefaultPort: 80,
+            EndpointTemplate: "http://{ip}:{port}/httpapi.asp?command=setPlayerCmd:play:{audioUrl}",
+            RequiresLocalBridge: false,
+            SetupHint: "Works directly over LAN/Wi-Fi using Linkplay HTTP API and plays the ERP bell audio stream URL."
+        ),
+        new(
+            Protocol: "HikvisionIsapi",
+            Label: "Hikvision IP Horn / Ceiling Speaker",
+            DefaultPort: 80,
+            EndpointTemplate: "http://127.0.0.1:5055/api/speaker/play?protocol=hikvision&ip={ip}&port={port}&action={action}&name={period}&message={message}&audioUrl={audioUrl}",
+            RequiresLocalBridge: true,
+            SetupHint: "Save Hikvision Speaker LAN IP (port 80). Uses Local Speaker Bridge for authenticated ISAPI audio dispatch."
+        ),
+        new(
+            Protocol: "DlnaUpnp",
+            Label: "DLNA / UPnP Smart Wi-Fi Speaker",
+            DefaultPort: 1400,
+            EndpointTemplate: "http://127.0.0.1:5055/api/speaker/play?protocol=dlna&ip={ip}&port={port}&action={action}&name={period}&audioUrl={audioUrl}",
+            RequiresLocalBridge: true,
+            SetupHint: "Works with any DLNA/UPnP speaker IP over Wi-Fi via Local Speaker Bridge."
+        ),
+        new(
+            Protocol: "CustomTemplate",
+            Label: "Custom / Future Wi-Fi Speaker Endpoint",
+            DefaultPort: 80,
+            EndpointTemplate: "http://{ip}:{port}/api/play?action={action}&name={period}&message={message}",
+            RequiresLocalBridge: false,
+            SetupHint: "Use placeholders {ip}, {port}, {action}, {period}, {message}, {audioUrl}, {room}, {lang}, {duration}, {volume}."
+        )
+    ];
+
     public RoomsController(IIMSERPDbContext dbContext, ICurrentUserService currentUser)
     {
         _dbContext = dbContext;
         _currentUser = currentUser;
+    }
+
+    [HttpGet("speaker-presets")]
+    [IMSERP.API.Services.SkipMenuPermission]
+    public ActionResult<IEnumerable<object>> GetSpeakerPresets() => Ok(SupportedSpeakerPresets);
+
+    [HttpGet("bell-audio")]
+    [AllowAnonymous]
+    public IActionResult GetBellAudio([FromQuery] string? bellType = "ElectricGong", [FromQuery] int duration = 3)
+    {
+        var clampedSeconds = Math.Clamp(duration, 1, 10);
+        const int sampleRate = 16000;
+        var totalSamples = sampleRate * clampedSeconds;
+        var dataBytes = totalSamples * 2;
+
+        using var ms = new MemoryStream(44 + dataBytes);
+        using var bw = new BinaryWriter(ms);
+
+        // Standard 16-bit mono PCM WAV header
+        bw.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
+        bw.Write(36 + dataBytes);
+        bw.Write(System.Text.Encoding.ASCII.GetBytes("WAVE"));
+        bw.Write(System.Text.Encoding.ASCII.GetBytes("fmt "));
+        bw.Write(16);
+        bw.Write((short)1);
+        bw.Write((short)1);
+        bw.Write(sampleRate);
+        bw.Write(sampleRate * 2);
+        bw.Write((short)2);
+        bw.Write((short)16);
+        bw.Write(System.Text.Encoding.ASCII.GetBytes("data"));
+        bw.Write(dataBytes);
+
+        var normalizedType = (bellType ?? "ElectricGong").Trim();
+        var freqs = normalizedType switch
+        {
+            "BrassBell" => new[] { 587.33, 880.0, 1174.66 },
+            "MelodicChime" => new[] { 523.25, 659.25, 783.99, 1046.5 },
+            _ => new[] { 440.0, 880.0, 1320.0, 1760.0 }
+        };
+
+        for (int i = 0; i < totalSamples; i++)
+        {
+            var t = (double)i / sampleRate;
+            var cycleT = t % 1.4;
+            var envelope = Math.Exp(-3.0 * cycleT);
+            double sample = 0;
+
+            if (normalizedType == "MelodicChime")
+            {
+                var step = Math.Min(freqs.Length - 1, (int)(t / (clampedSeconds / (double)freqs.Length)));
+                var stepStart = step * (clampedSeconds / (double)freqs.Length);
+                var noteEnv = Math.Exp(-3.5 * Math.Max(0, t - stepStart));
+                sample = Math.Sin(2 * Math.PI * freqs[step] * t) * noteEnv * 0.65;
+            }
+            else
+            {
+                for (int f = 0; f < freqs.Length; f++)
+                {
+                    sample += Math.Sin(2 * Math.PI * freqs[f] * t) * (0.35 / (f + 1));
+                }
+                sample *= envelope;
+            }
+
+            var pcm = (short)Math.Clamp(sample * short.MaxValue, short.MinValue, short.MaxValue);
+            bw.Write(pcm);
+        }
+
+        bw.Flush();
+        return File(ms.ToArray(), "audio/wav", "school-bell.wav");
     }
 
     [HttpGet]
@@ -53,21 +183,7 @@ public class RoomsController : ControllerBase
         foreach (var r in rooms)
         {
             var activeBatchCount = batchCountsByRoom.TryGetValue(r.Id, out var cnt) ? cnt : 0;
-
-            result.Add(new RoomDto(
-                r.Id,
-                r.TenantId,
-                r.BranchId,
-                r.Branch?.Name ?? "Branch",
-                r.RoomNumber,
-                r.Capacity,
-                r.Floor,
-                r.IsActive,
-                r.CreatedAt,
-                activeBatchCount,
-                r.SpeakerIp,
-                r.SpeakerPort
-            ));
+            result.Add(MapRoomDto(r, r.Branch?.Name ?? "Branch", activeBatchCount));
         }
 
         return Ok(result);
@@ -87,20 +203,7 @@ public class RoomsController : ControllerBase
             .IgnoreQueryFilters()
             .CountAsync(b => b.RoomId == r.Id);
 
-        return Ok(new RoomDto(
-            r.Id,
-            r.TenantId,
-            r.BranchId,
-            r.Branch?.Name ?? "Branch",
-            r.RoomNumber,
-            r.Capacity,
-            r.Floor,
-            r.IsActive,
-            r.CreatedAt,
-            activeBatchCount,
-            r.SpeakerIp,
-            r.SpeakerPort
-        ));
+        return Ok(MapRoomDto(r, r.Branch?.Name ?? "Branch", activeBatchCount));
     }
 
     [HttpPost]
@@ -124,6 +227,8 @@ public class RoomsController : ControllerBase
             return Conflict(new { message = $"A room with number '{normalizedNumber}' already exists in this branch." });
         }
 
+        var resolvedProtocol = NormalizeSpeakerProtocol(dto.SpeakerProtocol);
+        var defaultPort = GetPresetForProtocol(resolvedProtocol)?.DefaultPort ?? 80;
         var room = new Room
         {
             Id = Guid.NewGuid(),
@@ -134,7 +239,11 @@ public class RoomsController : ControllerBase
             Floor = dto.Floor?.Trim(),
             IsActive = true,
             SpeakerIp = dto.SpeakerIp?.Trim(),
-            SpeakerPort = dto.SpeakerPort ?? 80,
+            SpeakerPort = dto.SpeakerPort is > 0 ? dto.SpeakerPort.Value : defaultPort,
+            SpeakerProtocol = resolvedProtocol,
+            SpeakerEndpointTemplate = string.IsNullOrWhiteSpace(dto.SpeakerEndpointTemplate)
+                ? null
+                : dto.SpeakerEndpointTemplate.Trim(),
             CreatedAt = DateTime.UtcNow
         };
 
@@ -143,20 +252,7 @@ public class RoomsController : ControllerBase
 
         var branch = await _dbContext.Branches.AsNoTracking().FirstOrDefaultAsync(b => b.Id == dto.BranchId);
 
-        return CreatedAtAction(nameof(GetRoomById), new { id = room.Id }, new RoomDto(
-            room.Id,
-            room.TenantId,
-            room.BranchId,
-            branch?.Name ?? "Branch",
-            room.RoomNumber,
-            room.Capacity,
-            room.Floor,
-            room.IsActive,
-            room.CreatedAt,
-            0,
-            room.SpeakerIp,
-            room.SpeakerPort
-        ));
+        return CreatedAtAction(nameof(GetRoomById), new { id = room.Id }, MapRoomDto(room, branch?.Name ?? "Branch", 0));
     }
 
     [HttpPut("{id}")]
@@ -165,12 +261,18 @@ public class RoomsController : ControllerBase
         var room = await _dbContext.Rooms.FirstOrDefaultAsync(r => r.Id == id);
         if (room == null) return NotFound(new { message = "Classroom / Room not found." });
 
+        var resolvedProtocol = NormalizeSpeakerProtocol(dto.SpeakerProtocol);
+        var defaultPort = GetPresetForProtocol(resolvedProtocol)?.DefaultPort ?? 80;
         room.RoomNumber = dto.RoomNumber.Trim();
         room.Capacity = dto.Capacity > 0 ? dto.Capacity : room.Capacity;
         room.Floor = dto.Floor?.Trim();
         room.IsActive = dto.IsActive;
         room.SpeakerIp = dto.SpeakerIp?.Trim();
-        room.SpeakerPort = dto.SpeakerPort ?? 80;
+        room.SpeakerPort = dto.SpeakerPort is > 0 ? dto.SpeakerPort.Value : defaultPort;
+        room.SpeakerProtocol = resolvedProtocol;
+        room.SpeakerEndpointTemplate = string.IsNullOrWhiteSpace(dto.SpeakerEndpointTemplate)
+            ? null
+            : dto.SpeakerEndpointTemplate.Trim();
 
         await _dbContext.SaveChangesAsync();
         return Ok(new { message = "Classroom details updated successfully." });
@@ -187,12 +289,37 @@ public class RoomsController : ControllerBase
             return BadRequest(new { message = $"No Wi-Fi Speaker IP configured for Room {room.RoomNumber}." });
         }
 
+        var preset = GetPresetForProtocol(room.SpeakerProtocol);
+        var template = !string.IsNullOrWhiteSpace(room.SpeakerEndpointTemplate)
+            ? room.SpeakerEndpointTemplate!
+            : preset?.EndpointTemplate ?? "http://{ip}:{port}/api/play?action={action}&name={period}";
+
+        var effectivePort = room.SpeakerPort > 0 ? room.SpeakerPort : (preset?.DefaultPort ?? 80);
+        var baseUrl = $"{Request.Scheme}://{Request.Host}";
+        var audioUrl = $"{baseUrl}/api/rooms/bell-audio?bellType=ElectricGong&duration=3";
+        var resolvedUrl = template
+            .Replace("{ip}", room.SpeakerIp.Trim())
+            .Replace("{port}", effectivePort.ToString())
+            .Replace("{action}", "bell")
+            .Replace("{period}", Uri.EscapeDataString("Speaker Test"))
+            .Replace("{message}", Uri.EscapeDataString($"Test bell for {room.RoomNumber}"))
+            .Replace("{room}", Uri.EscapeDataString(room.RoomNumber))
+            .Replace("{lang}", "hi-IN")
+            .Replace("{bellType}", "ElectricGong")
+            .Replace("{duration}", "3")
+            .Replace("{volume}", "100")
+            .Replace("{audioUrl}", Uri.EscapeDataString(audioUrl));
+
         return Ok(new
         {
-            message = $"Test ping dispatched to Smart Speaker at {room.SpeakerIp}:{room.SpeakerPort} (Room {room.RoomNumber}).",
+            message = $"Test trigger prepared for {preset?.Label ?? room.SpeakerProtocol} at {room.SpeakerIp}:{effectivePort} (Room {room.RoomNumber}).",
             roomNumber = room.RoomNumber,
             speakerIp = room.SpeakerIp,
-            speakerPort = room.SpeakerPort
+            speakerPort = effectivePort,
+            speakerProtocol = room.SpeakerProtocol,
+            requiresLocalBridge = preset?.RequiresLocalBridge ?? false,
+            resolvedUrl,
+            audioUrl
         });
     }
 
@@ -225,4 +352,32 @@ public class RoomsController : ControllerBase
 
         return Ok(new { message = "Classroom deleted successfully." });
     }
+
+    private static RoomDto MapRoomDto(Room r, string branchName, int activeBatchCount) =>
+        new(
+            r.Id,
+            r.TenantId,
+            r.BranchId,
+            branchName,
+            r.RoomNumber,
+            r.Capacity,
+            r.Floor,
+            r.IsActive,
+            r.CreatedAt,
+            activeBatchCount,
+            r.SpeakerIp,
+            r.SpeakerPort,
+            string.IsNullOrWhiteSpace(r.SpeakerProtocol) ? "GenericHttp" : r.SpeakerProtocol,
+            r.SpeakerEndpointTemplate
+        );
+
+    private static string NormalizeSpeakerProtocol(string? protocol)
+    {
+        if (string.IsNullOrWhiteSpace(protocol)) return "GenericHttp";
+        return protocol.Trim();
+    }
+
+    private static SpeakerProtocolPreset? GetPresetForProtocol(string? protocol) =>
+        SupportedSpeakerPresets.FirstOrDefault(p =>
+            string.Equals(p.Protocol, protocol?.Trim(), StringComparison.OrdinalIgnoreCase));
 }

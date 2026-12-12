@@ -11,7 +11,8 @@ import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
-import { RoomDto, RoomService } from '../../core/services/room.service';
+import { RoomDto, RoomService, DEFAULT_SPEAKER_PRESETS } from '../../core/services/room.service';
+import { SmartBellService } from '../../core/services/smart-bell.service';
 import { BranchDto, BranchService } from '../../core/services/branch.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
@@ -168,7 +169,7 @@ import { RoomDialogComponent } from './room-dialog.component';
                   <mat-icon class="batch-icon">{{ r.speakerIp ? 'wifi' : 'volume_mute' }}</mat-icon>
                   <span>
                     @if (r.speakerIp) {
-                      <strong>Wi-Fi Speaker:</strong> {{ r.speakerIp }}:{{ r.speakerPort || 80 }}
+                      <strong>{{ getSpeakerProtocolShortLabel(r.speakerProtocol) }}:</strong> {{ r.speakerIp }}:{{ r.speakerPort || 80 }}
                     } @else {
                       <span style="color:#94a3b8;">No Speaker Assigned</span>
                     }
@@ -759,6 +760,7 @@ export class RoomsComponent implements OnInit {
 
   constructor(
     private roomService: RoomService,
+    private smartBellService: SmartBellService,
     private branchService: BranchService,
     private authService: AuthService,
     private confirmDialog: ConfirmDialogService,
@@ -919,13 +921,35 @@ export class RoomsComponent implements OnInit {
     });
   }
 
+  getSpeakerProtocolShortLabel(protocol?: string): string {
+    const key = (protocol || 'GenericHttp').trim();
+    const found = DEFAULT_SPEAKER_PRESETS.find(p => p.protocol.toLowerCase() === key.toLowerCase());
+    if (!found) return key;
+    if (found.protocol === 'GoogleNestCast') return 'Google Nest';
+    if (found.protocol === 'ArylicLinkplay') return 'Arylic Wi-Fi';
+    if (found.protocol === 'HikvisionIsapi') return 'Hikvision IP';
+    if (found.protocol === 'DlnaUpnp') return 'DLNA Speaker';
+    if (found.protocol === 'CustomTemplate') return 'Custom Wi-Fi';
+    return 'Wi-Fi Speaker';
+  }
+
   testSpeaker(room: RoomDto): void {
     if (!room.speakerIp) return;
+    const dispatchedUrl = this.smartBellService.dispatchToSingleRoom(
+      room,
+      'bell',
+      'Speaker Test',
+      `Test Bell for ${room.roomNumber}`,
+      3
+    );
     this.roomService.testSpeaker(room.id).subscribe({
       next: (res) => {
+        const bridgeNote = res.requiresLocalBridge
+          ? '\n\n(Note: Google Nest / Hikvision / DLNA speakers require Local Speaker Bridge running on port 5055 in the school network.)'
+          : '';
         this.confirmDialog.alert(
           'Wi-Fi Speaker Test',
-          `Ping dispatched successfully to Room ${room.roomNumber} (${room.speakerIp}:${room.speakerPort || 80}).`,
+          `Trigger dispatched to Room ${room.roomNumber} (${room.speakerIp}:${res.speakerPort || room.speakerPort || 80}) via ${this.getSpeakerProtocolShortLabel(room.speakerProtocol)}.\n\nEndpoint: ${dispatchedUrl || res.resolvedUrl || 'N/A'}${bridgeNote}`,
           'success'
         );
       },

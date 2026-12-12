@@ -93,7 +93,9 @@ public record RoomDto(
     DateTime CreatedAt,
     int ActiveBatchCount = 0,
     string? SpeakerIp = null,
-    int? SpeakerPort = 80
+    int? SpeakerPort = 80,
+    string? SpeakerProtocol = "GenericHttp",
+    string? SpeakerEndpointTemplate = null
 );
 
 public record CreateRoomDto(
@@ -102,7 +104,9 @@ public record CreateRoomDto(
     int Capacity,
     string? Floor,
     string? SpeakerIp = null,
-    int? SpeakerPort = 80
+    int? SpeakerPort = 80,
+    string? SpeakerProtocol = "GenericHttp",
+    string? SpeakerEndpointTemplate = null
 );
 
 public record UpdateRoomDto(
@@ -111,7 +115,9 @@ public record UpdateRoomDto(
     string? Floor,
     bool IsActive,
     string? SpeakerIp = null,
-    int? SpeakerPort = 80
+    int? SpeakerPort = 80,
+    string? SpeakerProtocol = "GenericHttp",
+    string? SpeakerEndpointTemplate = null
 );
 
 public record RefreshTokenRequestDto(string Token, string RefreshToken);
