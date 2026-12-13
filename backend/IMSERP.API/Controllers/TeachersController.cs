@@ -6839,4 +6839,207 @@ public class TeachersController : ControllerBase
             month, year, healthScore, totalStaff, readyCount, criticalCount, warningCount, issues
         ));
     }
+
+    // =========================================================================
+    // 🏢 STAFF DEPARTMENT MASTER CRUD (100% MULTI-TENANT & BRANCH-ISOLATED)
+    // =========================================================================
+
+    [HttpGet("departments")]
+    [IMSERP.API.Services.SkipMenuPermission]
+    public async Task<ActionResult<IEnumerable<StaffDepartmentDto>>> GetDepartments(
+        [FromQuery] bool includeInactive = false,
+        [FromQuery] Guid? branchId = null)
+    {
+        var query = _db.StaffDepartments
+            .AsNoTracking()
+            .Include(d => d.Branch)
+            .AsQueryable();
+
+        if (!includeInactive)
+        {
+            query = query.Where(d => d.IsActive);
+        }
+
+        if (branchId.HasValue && branchId.Value != Guid.Empty)
+        {
+            query = query.Where(d => d.BranchId == null || d.BranchId == branchId.Value);
+        }
+
+        var departments = await query
+            .OrderBy(d => d.Name)
+            .ToListAsync();
+
+        var staffCountsRaw = await _db.Teachers
+            .AsNoTracking()
+            .Where(t => !string.IsNullOrWhiteSpace(t.Department))
+            .GroupBy(t => t.Department!.Trim().ToLower())
+            .Select(g => new { DeptKey = g.Key, Count = g.Count() })
+            .ToListAsync();
+
+        var countMap = staffCountsRaw.ToDictionary(x => x.DeptKey, x => x.Count);
+
+        var result = departments.Select(d => new StaffDepartmentDto(
+            d.Id,
+            d.TenantId,
+            d.BranchId,
+            d.Branch?.Name,
+            d.Name,
+            d.Code,
+            d.Description,
+            d.IsActive,
+            countMap.TryGetValue(d.Name.Trim().ToLower(), out var cnt) ? cnt : 0,
+            d.CreatedAt,
+            d.UpdatedAt
+        )).ToList();
+
+        return Ok(result);
+    }
+
+    [HttpPost("departments")]
+    public async Task<ActionResult<StaffDepartmentDto>> CreateDepartment([FromBody] SaveStaffDepartmentDto dto)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/teachers", MenuPermissionOperation.Create))
+            return Forbid();
+
+        if (string.IsNullOrWhiteSpace(dto.Name))
+            return BadRequest(new { message = "Department name is required." });
+
+        var normalizedName = dto.Name.Trim();
+        var targetBranchId = dto.BranchId ?? _currentUser.BranchId;
+
+        var exists = await _db.StaffDepartments.AnyAsync(d =>
+            d.Name.ToLower() == normalizedName.ToLower() &&
+            (d.BranchId == targetBranchId || d.BranchId == null || targetBranchId == null));
+
+        if (exists)
+            return Conflict(new { message = $"Department '{normalizedName}' already exists." });
+
+        var entity = new StaffDepartment
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _currentUser.TenantId,
+            BranchId = targetBranchId,
+            Name = normalizedName,
+            Code = string.IsNullOrWhiteSpace(dto.Code) ? null : dto.Code.Trim().ToUpperInvariant(),
+            Description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description.Trim(),
+            IsActive = dto.IsActive,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        };
+
+        _db.StaffDepartments.Add(entity);
+        await _db.SaveChangesAsync();
+
+        var branchName = entity.BranchId.HasValue
+            ? (await _db.Branches.AsNoTracking().FirstOrDefaultAsync(b => b.Id == entity.BranchId.Value))?.Name
+            : null;
+
+        return Ok(new StaffDepartmentDto(
+            entity.Id,
+            entity.TenantId,
+            entity.BranchId,
+            branchName,
+            entity.Name,
+            entity.Code,
+            entity.Description,
+            entity.IsActive,
+            0,
+            entity.CreatedAt,
+            entity.UpdatedAt
+        ));
+    }
+
+    [HttpPut("departments/{id:guid}")]
+    public async Task<ActionResult<StaffDepartmentDto>> UpdateDepartment(Guid id, [FromBody] SaveStaffDepartmentDto dto)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/teachers", MenuPermissionOperation.Edit))
+            return Forbid();
+
+        if (string.IsNullOrWhiteSpace(dto.Name))
+            return BadRequest(new { message = "Department name is required." });
+
+        var entity = await _db.StaffDepartments
+            .Include(d => d.Branch)
+            .FirstOrDefaultAsync(d => d.Id == id);
+        if (entity == null) return NotFound(new { message = "Department not found." });
+
+        var oldName = entity.Name.Trim();
+        var newName = dto.Name.Trim();
+
+        var duplicate = await _db.StaffDepartments.AnyAsync(d =>
+            d.Id != id &&
+            d.Name.ToLower() == newName.ToLower() &&
+            (d.BranchId == entity.BranchId || d.BranchId == null || entity.BranchId == null));
+
+        if (duplicate)
+            return Conflict(new { message = $"Another department named '{newName}' already exists." });
+
+        entity.Name = newName;
+        entity.Code = string.IsNullOrWhiteSpace(dto.Code) ? null : dto.Code.Trim().ToUpperInvariant();
+        entity.Description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description.Trim();
+        entity.IsActive = dto.IsActive;
+        if (dto.BranchId.HasValue || dto.BranchId == null)
+        {
+            entity.BranchId = dto.BranchId ?? entity.BranchId;
+        }
+        entity.UpdatedAt = DateTime.UtcNow;
+
+        if (!string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase))
+        {
+            var affectedTeachers = await _db.Teachers
+                .Where(t => !string.IsNullOrWhiteSpace(t.Department) && t.Department!.ToLower() == oldName.ToLower())
+                .ToListAsync();
+            foreach (var teacher in affectedTeachers)
+            {
+                teacher.Department = newName;
+            }
+        }
+
+        await _db.SaveChangesAsync();
+
+        var staffCount = await _db.Teachers
+            .AsNoTracking()
+            .CountAsync(t => !string.IsNullOrWhiteSpace(t.Department) && t.Department!.ToLower() == newName.ToLower());
+
+        return Ok(new StaffDepartmentDto(
+            entity.Id,
+            entity.TenantId,
+            entity.BranchId,
+            entity.Branch?.Name,
+            entity.Name,
+            entity.Code,
+            entity.Description,
+            entity.IsActive,
+            staffCount,
+            entity.CreatedAt,
+            entity.UpdatedAt
+        ));
+    }
+
+    [HttpDelete("departments/{id:guid}")]
+    public async Task<ActionResult> DeleteDepartment(Guid id)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/teachers", MenuPermissionOperation.Delete))
+            return Forbid();
+
+        var entity = await _db.StaffDepartments.FirstOrDefaultAsync(d => d.Id == id);
+        if (entity == null) return NotFound(new { message = "Department not found." });
+
+        var activeStaffCount = await _db.Teachers
+            .AsNoTracking()
+            .CountAsync(t => t.IsActive && !string.IsNullOrWhiteSpace(t.Department) && t.Department!.ToLower() == entity.Name.Trim().ToLower());
+
+        if (activeStaffCount > 0)
+        {
+            return BadRequest(new
+            {
+                message = $"Cannot delete department '{entity.Name}' because {activeStaffCount} active staff member(s) are assigned to it. Deactivate it or reassign staff first."
+            });
+        }
+
+        _db.StaffDepartments.Remove(entity);
+        await _db.SaveChangesAsync();
+
+        return Ok(new { message = $"Department '{entity.Name}' deleted successfully." });
+    }
 }

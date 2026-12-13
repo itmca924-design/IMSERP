@@ -14,10 +14,11 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
-import { API_BASE, TeacherDto, TeacherLeaveBalancesSummaryDto } from './teacher.models';
+import { API_BASE, StaffDepartmentDto, TeacherDto, TeacherLeaveBalancesSummaryDto } from './teacher.models';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { TeacherIdCardDialogComponent } from './teacher-id-card-dialog.component';
 import { TeacherDocumentsDialogComponent } from './teacher-documents-dialog.component';
+import { DepartmentMasterDialogComponent, DepartmentMasterDialogResult } from './department-master-dialog.component';
 import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { AuthService } from '../../core/services/auth.service';
 import { environment } from '../../../environments/environment';
@@ -123,17 +124,23 @@ import { environment } from '../../../environments/environment';
           <mat-label>Full Name *</mat-label>
           <input matInput formControlName="fullName" placeholder="e.g. Ramesh Kumar Sharma">
         </mat-form-field>
-        <!-- Department (with smooth Material autocomplete) -->
+        <!-- Department (dynamically populated from Department Master DB) -->
         <mat-form-field appearance="outline">
           <mat-label>Department *</mat-label>
-          <input matInput formControlName="department" [matAutocomplete]="deptAuto" placeholder="e.g. Science, Accounts, HR, Admin">
-          <mat-icon matSuffix style="color:#64748b;font-size:18px">apartment</mat-icon>
+          <input matInput formControlName="department" [matAutocomplete]="deptAuto" placeholder="Select or enter department">
+          <button type="button" mat-icon-button matSuffix
+                  (click)="openDepartmentMasterDialog($event)"
+                  matTooltip="Manage Departments (Add / Edit / Delete)"
+                  aria-label="Manage Departments"
+                  style="color:#2563eb;">
+            <mat-icon style="font-size:19px;">apartment</mat-icon>
+          </button>
           <mat-autocomplete #deptAuto="matAutocomplete">
             @for (d of filteredDepartments; track d) {
               <mat-option [value]="d">{{ d }}</mat-option>
             }
           </mat-autocomplete>
-          <mat-hint>Select or type department</mat-hint>
+          <mat-hint>Select from list or click icon to manage</mat-hint>
         </mat-form-field>
         <!-- Designation (with smooth Material autocomplete) -->
         <mat-form-field appearance="outline">
@@ -2113,12 +2120,7 @@ export class TeacherProfilesComponent implements OnInit {
     'Kotak Mahindra Bank', 'IndusInd Bank', 'Bank of India', 'Indian Bank',
     'Central Bank of India', 'IDBI Bank', 'Yes Bank', 'Federal Bank'
   ];
-  departmentList: string[] = [
-    'Science Department', 'Mathematics Department', 'Humanities & Arts', 'Commerce & Economics',
-    'Computer Science & IT', 'Primary Wing', 'Secondary Wing', 'Administration & Management',
-    'Human Resources', 'Accounts & Finance', 'Library Division', 'Front Office & Reception',
-    'Transport & Fleet', 'Hostel & Maintenance'
-  ];
+  departmentList: string[] = [];
   designationList: string[] = [
     'PGT (Post Graduate Teacher)', 'TGT (Trained Graduate Teacher)', 'PRT (Primary Teacher)',
     'Head of Department (HOD)', 'Senior Lecturer / Faculty', 'Assistant Teacher',
@@ -2231,6 +2233,7 @@ export class TeacherProfilesComponent implements OnInit {
     this.initForm();
     this.loadTeachers();
     this.loadRoles();
+    this.loadDepartments();
     this.route.queryParams.subscribe(params => {
       const tid = params['teacherId'];
       if (tid && this.teachers.length > 0) {
@@ -2246,6 +2249,47 @@ export class TeacherProfilesComponent implements OnInit {
     this.http.get<any[]>(`${this.api}/roles`).subscribe({
       next: r => this.systemRoles = r || [],
       error: () => this.systemRoles = []
+    });
+  }
+
+  loadDepartments() {
+    let params = new HttpParams();
+    const branchId = this.authService.selectedBranchId();
+    if (branchId) params = params.set('branchId', branchId);
+
+    this.http.get<StaffDepartmentDto[]>(`${this.api}/teachers/departments`, { params }).subscribe({
+      next: (list) => {
+        this.departmentList = (list || [])
+          .filter(d => d.isActive)
+          .map(d => d.name.trim())
+          .filter(Boolean);
+      },
+      error: () => {
+        this.departmentList = [];
+      }
+    });
+  }
+
+  openDepartmentMasterDialog(event?: Event) {
+    event?.stopPropagation();
+    const currentDept = this.teacherForm?.get('department')?.value;
+    const dialogRef = this.dialog.open(DepartmentMasterDialogComponent, {
+      width: '720px',
+      maxWidth: '96vw',
+      maxHeight: '90vh',
+      panelClass: 'responsive-dialog-panel',
+      data: { currentDepartment: currentDept }
+    });
+
+    dialogRef.afterClosed().subscribe((res?: DepartmentMasterDialogResult) => {
+      if (res?.changed || res?.selectedDepartmentName) {
+        this.loadDepartments();
+        if (this.showForm) this.loadTeachers();
+      }
+      if (res?.selectedDepartmentName && this.teacherForm) {
+        this.teacherForm.patchValue({ department: res.selectedDepartmentName });
+        this.teacherForm.get('department')?.markAsDirty();
+      }
     });
   }
 

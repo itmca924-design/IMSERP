@@ -1,4 +1,4 @@
-import { Component, Inject, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, Inject, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MatDialogRef, MAT_DIALOG_DATA, MatDialogModule, MatDialog } from '@angular/material/dialog';
 import { MatTabsModule } from '@angular/material/tabs';
@@ -8,17 +8,22 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { FeesService, StudentLedger, StudentLedgerInvoiceItem, StudentLedgerPaymentItem, FeePaymentReceipt } from '../../core/services/fees.service';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
+import { FeesService, StudentLedger, StudentLedgerInvoiceItem, StudentLedgerPaymentItem, FeePaymentReceipt, LedgerStudentSearchItem } from '../../core/services/fees.service';
+import { SchoolService, SchoolClassDto } from '../../core/services/school.service';
+import { BatchesService, BatchDto } from '../../core/services/batches.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { FeeCollectionDialogComponent } from './fee-collection-dialog.component';
 import { FeeReceiptDialogComponent } from './fee-receipt-dialog.component';
 import { FeeDueReceiptDialogComponent } from './fee-due-receipt-dialog.component';
 
-import { ReactiveFormsModule, FormControl } from '@angular/forms';
+import { ReactiveFormsModule, FormBuilder, FormControl, FormGroup } from '@angular/forms';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
+import { Subscription } from 'rxjs';
+import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
 
 export type LedgerInvoiceRow = StudentLedgerInvoiceItem & {
   advanceAdjustedAmount?: number;
@@ -51,6 +56,7 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
     MatProgressBarModule,
     MatChipsModule,
     MatTooltipModule,
+    MatSlideToggleModule,
     MatFormFieldModule,
     MatInputModule,
     MatSelectModule
@@ -62,16 +68,142 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
           <mat-icon>menu_book</mat-icon>
         </div>
         <div class="header-titles">
-          <h2 mat-dialog-title class="main-title">Student Financial Passbook & Ledger</h2>
-          <p class="subtitle">Complete month-wise fee statement, arrears, and payment receipts audit trail.</p>
+          <h2 mat-dialog-title class="main-title">Student Financial Passbook &amp; Ledger</h2>
+          <p class="subtitle">Complete month-wise fee statement, arrears, sibling summary, and receipts audit trail.</p>
         </div>
         <button (click)="onClose()" class="close-btn" aria-label="Close dialog" mat-icon-button>
           <mat-icon>close</mat-icon>
         </button>
       </div>
-    
+
+      @if (loading || searchLoading) {
+        <mat-progress-bar mode="indeterminate" color="primary" class="ledger-top-loader"></mat-progress-bar>
+      }
+
       @if (ledger) {
         <div class="ledger-body">
+          <!-- Advance Class, Name, Parent, Mobile & Sibling Student Switcher (Staff/Admin Only) -->
+          @if (!isStudentOrParent) {
+            <div class="advance-search-deck" [formGroup]="searchForm">
+              <div class="search-deck-controls">
+                <mat-form-field appearance="outline" class="adv-class-field" subscriptSizing="dynamic">
+                  <mat-label>Class</mat-label>
+                  <mat-select formControlName="classId">
+                    <mat-option [value]="''">All Classes</mat-option>
+                    @for (cls of classesList; track cls.id) {
+                      <mat-option [value]="cls.id">{{ cls.name }}</mat-option>
+                    }
+                  </mat-select>
+                </mat-form-field>
+
+                @if (authService.hasCoachingModule() && filteredCoachingBatches.length > 0) {
+                  <mat-form-field appearance="outline" class="adv-batch-field" subscriptSizing="dynamic">
+                    <mat-label>Coaching Batch</mat-label>
+                    <mat-select formControlName="batchId">
+                      <mat-option [value]="''">All Batches</mat-option>
+                      @for (b of filteredCoachingBatches; track b.id) {
+                        <mat-option [value]="b.id">{{ b.name }}</mat-option>
+                      }
+                    </mat-select>
+                  </mat-form-field>
+                }
+
+                <mat-form-field appearance="outline" class="adv-search-input" subscriptSizing="dynamic">
+                  <mat-label>Quick Switch: Name, Parent, Mobile, Roll</mat-label>
+                  <input matInput formControlName="searchTerm"
+                         (focus)="onSearchFocus()"
+                         placeholder="Type student, parent, mobile or roll..." />
+                  <mat-icon matPrefix color="primary">person_search</mat-icon>
+                  @if (searchForm.get('searchTerm')?.value) {
+                    <button type="button" mat-icon-button matSuffix (click)="clearTextSearch()" aria-label="Clear">
+                      <mat-icon>close</mat-icon>
+                    </button>
+                  }
+                </mat-form-field>
+
+                <div class="adv-sibling-toggle" matTooltip="Automatically display brothers &amp; sisters together in search results">
+                  <mat-slide-toggle formControlName="includeSiblings" color="primary">
+                    <span class="sib-toggle-label">Siblings</span>
+                  </mat-slide-toggle>
+                </div>
+
+                @if (hasActiveSearchFilter) {
+                  <button type="button" mat-stroked-button class="adv-reset-btn" (click)="resetAdvanceSearch()">
+                    <mat-icon>restart_alt</mat-icon>
+                    <span>Clear</span>
+                  </button>
+                }
+              </div>
+
+              <!-- Search Results Drawer -->
+              @if (showSearchResults) {
+                <div class="adv-results-drawer">
+                  <div class="drawer-header-bar">
+                    <div class="drawer-title">
+                      <mat-icon>diversity_3</mat-icon>
+                      <span>Matching Students &amp; Family Members ({{ searchResults.length }})</span>
+                    </div>
+                    <button type="button" mat-icon-button class="drawer-close-btn" (click)="showSearchResults = false" aria-label="Hide results">
+                      <mat-icon>expand_less</mat-icon>
+                    </button>
+                  </div>
+
+                  @if (searchResults.length === 0 && !searchLoading) {
+                    <div class="drawer-empty">
+                      No active students found matching your Class / Name / Parent / Mobile criteria.
+                    </div>
+                  } @else {
+                    <div class="drawer-results-grid">
+                      @for (st of searchResults; track st.studentId) {
+                        <button type="button"
+                                class="result-student-card"
+                                [class.active-student]="st.studentId === activeStudentId"
+                                [class.sibling-matched]="st.matchedViaSibling"
+                                (click)="switchStudentLedger(st.studentId)">
+                          <div class="rsc-top">
+                            <div class="rsc-name-wrap">
+                              <strong class="rsc-name">{{ st.studentName }}</strong>
+                              @if (st.studentId === activeStudentId) {
+                                <span class="rsc-badge current">Viewing</span>
+                              }
+                              @if (st.matchedViaSibling) {
+                                <span class="rsc-badge sibling-tag">👨‍👧‍👦 Sibling Match</span>
+                              } @else if (st.hasSiblings) {
+                                <span class="rsc-badge family-tag">👨‍👧‍👦 +{{ st.siblingsInfo.length }} Sibling{{ st.siblingsInfo.length > 1 ? 's' : '' }}</span>
+                              }
+                            </div>
+                            <span class="rsc-due-pill" [class.has-due]="st.totalDue > 0" [class.clear-due]="st.totalDue <= 0">
+                              {{ st.totalDue > 0 ? ('Due ₹' + (st.totalDue | number:'1.0-0')) : 'Paid ✓' }}
+                            </span>
+                          </div>
+                          <div class="rsc-meta">
+                            <span>
+                              @if (st.className) {
+                                🏫 {{ st.className }}{{ st.sectionName ? ' (' + st.sectionName + ')' : '' }}
+                              } @else if (st.batchName) {
+                                🎯 {{ st.batchName }}
+                              }
+                            </span>
+                            @if (st.rollNumber) {
+                              <span>• Roll: <strong>{{ st.rollNumber }}</strong></span>
+                            }
+                            @if (st.hasSiblings && st.familyTotalDue > 0) {
+                              <span class="rsc-family-due">• Family Due: <strong>₹{{ st.familyTotalDue | number:'1.0-0' }}</strong></span>
+                            }
+                          </div>
+                          <div class="rsc-parent">
+                            <span>👤 {{ st.parentName || 'Parent' }}{{ st.motherName ? ' / ' + st.motherName : '' }}</span>
+                            <span>📞 {{ st.parentWhatsAppPhone }}</span>
+                          </div>
+                        </button>
+                      }
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          }
+
           <!-- Student Info & Outstanding KPI Card -->
           <div class="ledger-kpi-card mat-elevation-z1">
             <div class="student-profile">
@@ -97,6 +229,27 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
                   }
                 </div>
                 <span class="st-parent">Parent: {{ ledger.parentName }} (WA: {{ ledger.parentWhatsAppPhone }})</span>
+                @if (ledger.siblingsInfo && ledger.siblingsInfo.length > 0) {
+                  <div class="sibling-switch-strip">
+                    <span class="sib-strip-label">
+                      👨‍👧‍👦 Family ({{ ledger.siblingsInfo.length }} Sibling{{ ledger.siblingsInfo.length > 1 ? 's' : '' }} • Total Due ₹{{ (ledger.familyTotalDue ?? ledger.totalOutstandingDue) | number:'1.0-0' }}):
+                    </span>
+                    @for (sib of ledger.siblingsInfo; track sib.studentId) {
+                      <button type="button" class="sib-switch-chip"
+                              matTooltip="Click to open sibling's ledger"
+                              (click)="switchStudentLedger(sib.studentId)">
+                        <strong>{{ sib.studentName }}</strong>
+                        @if (sib.className) {
+                          <span>({{ sib.className }})</span>
+                        }
+                        <span class="sib-chip-due" [class.zero]="sib.balanceDue <= 0">
+                          {{ sib.balanceDue > 0 ? ('₹' + (sib.balanceDue | number:'1.0-0')) : '₹0' }}
+                        </span>
+                        <mat-icon>open_in_new</mat-icon>
+                      </button>
+                    }
+                  </div>
+                }
               </div>
             </div>
             <div class="kpi-metrics">
@@ -141,14 +294,38 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
               }
             </div>
           </div>
+          <!-- In-Passbook Filter Strip + Ledger Tabs -->
+          <div class="in-ledger-filter-row" [formGroup]="inLedgerFilterForm">
+            <div class="status-pills-wrap">
+              @for (opt of ledgerStatusOptions; track opt.value) {
+                <button type="button"
+                        class="status-filter-pill"
+                        [class.active]="inLedgerFilterForm.get('status')?.value === opt.value"
+                        (click)="inLedgerFilterForm.get('status')?.setValue(opt.value)">
+                  {{ opt.label }}
+                </button>
+              }
+            </div>
+            <mat-form-field appearance="outline" class="in-ledger-search" subscriptSizing="dynamic">
+              <mat-label>Filter inside passbook</mat-label>
+              <input matInput formControlName="keyword" placeholder="Month, Invoice #, Receipt #, Fee head..." />
+              <mat-icon matPrefix>filter_list</mat-icon>
+              @if (inLedgerFilterForm.get('keyword')?.value) {
+                <button type="button" mat-icon-button matSuffix (click)="inLedgerFilterForm.get('keyword')?.setValue('')" aria-label="Clear filter">
+                  <mat-icon>close</mat-icon>
+                </button>
+              }
+            </mat-form-field>
+          </div>
+
           <!-- Ledger Tabs (Invoices, Receipts, Reversals) -->
           <mat-tab-group class="ledger-tabs" animationDuration="0ms">
             <!-- Tab 1: Month-Wise Invoices & Arrears -->
             <mat-tab>
               <ng-template mat-tab-label>
                 <mat-icon class="tab-label-icon">receipt</mat-icon>
-                <span class="tab-label-desktop">Month-Wise Invoices & Arrears ({{ ledger.invoices.length }})</span>
-                <span class="tab-label-mobile">Invoices ({{ ledger.invoices.length }})</span>
+                <span class="tab-label-desktop">Month-Wise Invoices & Arrears ({{ filteredInvoices.length }})</span>
+                <span class="tab-label-mobile">Invoices ({{ filteredInvoices.length }})</span>
               </ng-template>
               <div class="tab-content">
                 <div class="mobile-swipe-hint">
@@ -169,7 +346,7 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
                       </tr>
                     </thead>
                     <tbody>
-                      @for (inv of ledger.invoices; track inv) {
+                      @for (inv of filteredInvoices; track inv) {
                         <tr [class.cancelled-row]="inv.status === 'Cancelled'">
                           <td class="nowrap-col"><strong>{{ inv.invoiceNumber }}</strong></td>
                           <td>
@@ -225,6 +402,11 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
                           </td>
                         </tr>
                       }
+                      @if (filteredInvoices.length === 0) {
+                        <tr>
+                          <td colspan="7" class="text-center empty-cell">No matching fee invoices found.</td>
+                        </tr>
+                      }
                     </tbody>
                   </table>
                 </div>
@@ -235,8 +417,8 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
             <mat-tab>
               <ng-template mat-tab-label>
                 <mat-icon class="tab-label-icon">history_edu</mat-icon>
-                <span class="tab-label-desktop">Payment Receipts History ({{ ledger.payments.length }})</span>
-                <span class="tab-label-mobile">Receipts ({{ ledger.payments.length }})</span>
+                <span class="tab-label-desktop">Payment Receipts History ({{ filteredPayments.length }})</span>
+                <span class="tab-label-mobile">Receipts ({{ filteredPayments.length }})</span>
               </ng-template>
               <div class="tab-content">
                 <!-- DEDICATED REVERSAL WORKFLOW CARD OUTSIDE HORIZONTAL SCROLL -->
@@ -351,7 +533,7 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
                       </tr>
                     </thead>
                     <tbody>
-                      @for (p of ledger.payments; track p) {
+                      @for (p of filteredPayments; track p) {
                         <tr [class.reversing-row]="reversingPaymentId === p.paymentId">
                           <td class="nowrap-col">
                             <strong class="receipt-no-text">{{ p.receiptNumber }}</strong>
@@ -401,9 +583,14 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
                           </td>
                         </tr>
                       }
-                      @if (ledger.payments.length === 0) {
+                      @if (filteredPayments.length === 0) {
                         <tr>
-                          <td colspan="8" class="text-center empty-cell">No active payment receipts found.</td>
+                          <td colspan="8" class="text-center empty-cell">No matching payment receipts found.</td>
+                        </tr>
+                      }
+                      @if (filteredInvoices.length === 0) {
+                        <tr>
+                          <td colspan="7" class="text-center empty-cell">No matching fee invoices found.</td>
                         </tr>
                       }
                     </tbody>
@@ -479,6 +666,11 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
                       @if (!ledger.reversedPayments || ledger.reversedPayments.length === 0) {
                         <tr>
                           <td colspan="9" class="text-center empty-cell">No reversed or refunded payment records found.</td>
+                        </tr>
+                      }
+                      @if (filteredInvoices.length === 0) {
+                        <tr>
+                          <td colspan="7" class="text-center empty-cell">No matching fee invoices found.</td>
                         </tr>
                       }
                     </tbody>
@@ -605,12 +797,373 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
       }
     }
 
+    .ledger-top-loader {
+      margin: -14px -20px 10px -20px;
+      width: calc(100% + 40px);
+      height: 3px;
+      flex-shrink: 0;
+      @media (max-width: 768px) {
+        margin: -10px -12px 8px -12px;
+        width: calc(100% + 24px);
+      }
+    }
+
     .ledger-body {
       flex: 1;
       min-height: 0;
       display: flex;
       flex-direction: column;
       overflow: hidden;
+    }
+
+    /* Advance Student & Family Search Bar */
+    .advance-search-deck {
+      position: relative;
+      margin-bottom: 10px;
+      flex-shrink: 0;
+    }
+
+    .search-deck-controls {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 8px 10px;
+      background: #f8fafc;
+      border: 1px solid #dbeafe;
+      border-radius: 10px;
+
+      .adv-class-field {
+        flex: 0 1 165px;
+        min-width: 140px;
+      }
+      .adv-batch-field {
+        flex: 0 1 165px;
+        min-width: 140px;
+      }
+      .adv-search-input {
+        flex: 1 1 250px;
+        min-width: 200px;
+      }
+      .adv-sibling-toggle {
+        display: inline-flex;
+        align-items: center;
+        padding: 4px 10px;
+        background: #eff6ff;
+        border: 1px solid #bfdbfe;
+        border-radius: 999px;
+        flex-shrink: 0;
+        .sib-toggle-label {
+          font-size: 0.76rem;
+          font-weight: 700;
+          color: #1e40af;
+        }
+      }
+      .adv-reset-btn {
+        height: 36px;
+        font-size: 0.78rem;
+        flex-shrink: 0;
+      }
+
+      @media (max-width: 640px) {
+        padding: 6px 8px;
+        gap: 6px;
+        .adv-class-field,
+        .adv-batch-field,
+        .adv-search-input {
+          flex: 1 1 100%;
+          min-width: 100%;
+        }
+      }
+    }
+
+    /* Shared vertical-centering for compact outline fields across search deck & passbook filter */
+    .search-deck-controls,
+    .in-ledger-filter-row .in-ledger-search {
+      --compact-field-height: 40px;
+
+      ::ng-deep .mat-mdc-form-field,
+      &.mat-mdc-form-field {
+        --mat-form-field-container-height: var(--compact-field-height);
+        --mat-form-field-container-vertical-padding: 8px;
+      }
+      ::ng-deep .mat-mdc-text-field-wrapper {
+        height: var(--compact-field-height) !important;
+        padding-top: 0 !important;
+        padding-bottom: 0 !important;
+      }
+      ::ng-deep .mat-mdc-form-field-flex {
+        height: var(--compact-field-height) !important;
+        align-items: center !important;
+      }
+      ::ng-deep .mat-mdc-form-field-infix {
+        min-height: var(--compact-field-height) !important;
+        height: var(--compact-field-height) !important;
+        padding-top: 0 !important;
+        padding-bottom: 0 !important;
+        display: flex !important;
+        align-items: center !important;
+      }
+      ::ng-deep .mat-mdc-form-field-icon-prefix,
+      ::ng-deep .mat-mdc-form-field-icon-suffix {
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        padding-top: 0 !important;
+        padding-bottom: 0 !important;
+      }
+      ::ng-deep input.mat-mdc-input-element {
+        margin: 0 !important;
+        padding: 0 !important;
+        line-height: 1.4 !important;
+      }
+      ::ng-deep .mat-mdc-select-trigger {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        height: 100% !important;
+        width: 100% !important;
+      }
+    }
+
+    .adv-results-drawer {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 0;
+      right: 0;
+      z-index: 60;
+      background: #ffffff;
+      border: 1px solid #93c5fd;
+      border-radius: 10px;
+      box-shadow: 0 18px 35px -8px rgba(15, 23, 42, 0.22), 0 8px 16px -6px rgba(37, 99, 235, 0.14);
+      padding: 10px;
+      max-height: 340px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+
+      .drawer-header-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-bottom: 6px;
+        border-bottom: 1px solid #e2e8f0;
+        .drawer-title {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 0.8rem;
+          font-weight: 700;
+          color: #1e3a8a;
+          mat-icon { font-size: 18px; width: 18px; height: 18px; color: #2563eb; }
+        }
+        .drawer-close-btn {
+          width: 28px;
+          height: 28px;
+          line-height: 28px;
+        }
+      }
+
+      .drawer-empty {
+        padding: 16px;
+        text-align: center;
+        font-size: 0.82rem;
+        color: #64748b;
+      }
+
+      .drawer-results-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+        gap: 8px;
+        overflow-y: auto;
+        padding-right: 2px;
+
+        @media (max-width: 640px) {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .result-student-card {
+        text-align: left;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 9px 11px;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        transition: all 0.15s ease;
+        font-family: inherit;
+
+        &:hover {
+          background: #eff6ff;
+          border-color: #60a5fa;
+          transform: translateY(-1px);
+        }
+        &.active-student {
+          background: #eff6ff;
+          border-color: #2563eb;
+          box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
+        }
+        &.sibling-matched {
+          background: #fefce8;
+          border-color: #fde047;
+        }
+
+        .rsc-top {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 6px;
+          .rsc-name-wrap {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            flex-wrap: wrap;
+            min-width: 0;
+            .rsc-name {
+              font-size: 0.85rem;
+              color: #0f172a;
+              font-weight: 700;
+            }
+            .rsc-badge {
+              font-size: 0.66rem;
+              font-weight: 700;
+              padding: 1px 6px;
+              border-radius: 999px;
+              white-space: nowrap;
+              &.current { background: #2563eb; color: #fff; }
+              &.sibling-tag { background: #fef08a; color: #854d0e; border: 1px solid #facc15; }
+              &.family-tag { background: #dbeafe; color: #1e40af; }
+            }
+          }
+          .rsc-due-pill {
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 2px 7px;
+            border-radius: 999px;
+            white-space: nowrap;
+            &.has-due { background: #fee2e2; color: #b91c1c; }
+            &.clear-due { background: #dcfce7; color: #15803d; }
+          }
+        }
+
+        .rsc-meta {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 6px;
+          font-size: 0.74rem;
+          color: #475569;
+          .rsc-family-due { color: #b45309; }
+        }
+
+        .rsc-parent {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          flex-wrap: wrap;
+          font-size: 0.72rem;
+          color: #64748b;
+        }
+      }
+    }
+
+    /* Sibling Quick-Switch Chips inside Student Profile Card */
+    .sibling-switch-strip {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+      .sib-strip-label {
+        font-size: 0.74rem;
+        font-weight: 700;
+        color: #92400e;
+        background: #fef3c7;
+        border: 1px solid #fde68a;
+        padding: 2px 8px;
+        border-radius: 999px;
+      }
+      .sib-switch-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        border: 1px solid #93c5fd;
+        background: #eff6ff;
+        color: #1e3a8a;
+        font-size: 0.73rem;
+        cursor: pointer;
+        font-family: inherit;
+        transition: all 0.15s ease;
+
+        mat-icon {
+          font-size: 13px;
+          width: 13px;
+          height: 13px;
+          color: #2563eb;
+        }
+        .sib-chip-due {
+          font-weight: 800;
+          color: #dc2626;
+          &.zero { color: #16a34a; }
+        }
+        &:hover {
+          background: #dbeafe;
+          border-color: #3b82f6;
+        }
+      }
+    }
+
+    /* In-Passbook Quick Filter Strip */
+    .in-ledger-filter-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 6px;
+      flex-shrink: 0;
+
+      .status-pills-wrap {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+      .status-filter-pill {
+        border: 1px solid #e2e8f0;
+        background: #f8fafc;
+        color: #475569;
+        border-radius: 999px;
+        padding: 4px 11px;
+        font-size: 0.74rem;
+        font-weight: 600;
+        cursor: pointer;
+        font-family: inherit;
+        transition: all 0.14s ease;
+        &:hover { background: #f1f5f9; }
+        &.active {
+          background: #2563eb;
+          border-color: #2563eb;
+          color: #ffffff;
+        }
+      }
+      .in-ledger-search {
+        flex: 0 1 260px;
+        min-width: 200px;
+        --compact-field-height: 36px;
+      }
+      @media (max-width: 640px) {
+        .in-ledger-search {
+          flex: 1 1 100%;
+          min-width: 100%;
+        }
+      }
     }
 
     .ledger-kpi-card {
@@ -1503,12 +2056,69 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
     }
   `]
 })
-export class StudentLedgerDialogComponent implements OnInit {
+export class StudentLedgerDialogComponent implements OnInit, OnDestroy {
   ledger?: ExtendedStudentLedger;
+  activeStudentId = '';
   loading = false;
+  searchLoading = false;
   reversingPaymentId: string | null = null;
   reversingInProgress = false;
   hasReversedPayment = false;
+
+  classesList: SchoolClassDto[] = [];
+  coachingBatches: BatchDto[] = [];
+  filteredCoachingBatches: BatchDto[] = [];
+  searchResults: LedgerStudentSearchItem[] = [];
+  showSearchResults = false;
+  private subs = new Subscription();
+
+  searchForm!: FormGroup;
+  inLedgerFilterForm!: FormGroup;
+  readonly ledgerStatusOptions = [
+    { value: 'ALL', label: 'All Entries' },
+    { value: 'PENDING', label: 'Pending / Partial' },
+    { value: 'PAID', label: 'Paid' },
+    { value: 'CANCELLED', label: 'Cancelled' }
+  ];
+
+  get isStudentOrParent(): boolean {
+    return this.authService.isStudentOrParent();
+  }
+
+  get hasActiveSearchFilter(): boolean {
+    const v = this.searchForm?.value;
+    return !!(v?.searchTerm?.trim() || v?.classId || v?.batchId);
+  }
+
+  get filteredInvoices(): LedgerInvoiceRow[] {
+    const invoices = this.ledger?.invoices || [];
+    const statusFilter = this.inLedgerFilterForm?.get('status')?.value || 'ALL';
+    const kw = (this.inLedgerFilterForm?.get('keyword')?.value || '').trim().toLowerCase();
+
+    return invoices.filter(inv => {
+      if (statusFilter === 'PENDING' && inv.status !== 'Unpaid' && inv.status !== 'Partial') return false;
+      if (statusFilter === 'PAID' && inv.status !== 'Paid') return false;
+      if (statusFilter === 'CANCELLED' && inv.status !== 'Cancelled') return false;
+
+      if (kw) {
+        const heads = (inv.items || []).map(i => i.headName || '').join(' ').toLowerCase();
+        const text = `${inv.invoiceNumber} ${inv.title} ${inv.status} ${heads}`.toLowerCase();
+        if (!text.includes(kw)) return false;
+      }
+      return true;
+    });
+  }
+
+  get filteredPayments(): LedgerPaymentRow[] {
+    const payments = this.ledger?.payments || [];
+    const kw = (this.inLedgerFilterForm?.get('keyword')?.value || '').trim().toLowerCase();
+    if (!kw) return payments;
+    return payments.filter(p => {
+      const month = this.getPaymentInvoiceMonth(p.invoiceNumber);
+      const text = `${p.receiptNumber} ${p.invoiceNumber} ${p.remarks || ''} ${p.transactionRef || ''} ${month}`.toLowerCase();
+      return text.includes(kw);
+    });
+  }
 
   get reversingPayment(): LedgerPaymentRow | undefined {
     return this.ledger?.payments?.find(p => p.paymentId === this.reversingPaymentId);
@@ -1543,8 +2153,11 @@ export class StudentLedgerDialogComponent implements OnInit {
   }
 
   constructor(
+    private fb: FormBuilder,
     private feesService: FeesService,
-    private authService: AuthService,
+    private schoolService: SchoolService,
+    private batchesService: BatchesService,
+    public authService: AuthService,
     private dialog: MatDialog,
     private dialogRef: MatDialogRef<StudentLedgerDialogComponent>,
     @Inject(MAT_DIALOG_DATA) public data: { studentId: string },
@@ -1552,12 +2165,144 @@ export class StudentLedgerDialogComponent implements OnInit {
   ) {}
 
   ngOnInit(): void {
+    this.activeStudentId = this.data.studentId;
+    this.searchForm = this.fb.group({
+      classId: [''],
+      batchId: [''],
+      searchTerm: [''],
+      includeSiblings: [true]
+    });
+    this.inLedgerFilterForm = this.fb.group({
+      status: ['ALL'],
+      keyword: ['']
+    });
+
+    if (!this.isStudentOrParent) {
+      this.loadFilterMetadata();
+      this.wireSearchStreams();
+    }
+
+    this.loadLedger();
+  }
+
+  ngOnDestroy(): void {
+    this.subs.unsubscribe();
+  }
+
+  private loadFilterMetadata(): void {
+    this.schoolService.getClasses(true).subscribe({
+      next: (list) => { this.classesList = list || []; },
+      error: () => {}
+    });
+
+    if (this.authService.hasCoachingModule()) {
+      const branchId = this.authService.selectedBranchId() || undefined;
+      this.batchesService.getBatches(branchId).subscribe({
+        next: (list) => {
+          this.coachingBatches = list || [];
+          this.updateCascadedBatches(this.searchForm.get('classId')?.value);
+        },
+        error: () => {}
+      });
+    }
+  }
+
+  private updateCascadedBatches(classId?: string): void {
+    if (!classId) {
+      this.filteredCoachingBatches = [...this.coachingBatches];
+    } else {
+      this.filteredCoachingBatches = this.coachingBatches.filter(b => b.classId === classId);
+    }
+  }
+
+  private wireSearchStreams(): void {
+    const classSub = this.searchForm.get('classId')!.valueChanges.subscribe((clsId: string) => {
+      this.updateCascadedBatches(clsId);
+      if (this.searchForm.get('batchId')?.value) {
+        this.searchForm.get('batchId')?.setValue('', { emitEvent: false });
+      }
+      this.executeAdvanceSearch();
+    });
+    this.subs.add(classSub);
+
+    const batchSub = this.searchForm.get('batchId')!.valueChanges.subscribe(() => {
+      this.executeAdvanceSearch();
+    });
+    this.subs.add(batchSub);
+
+    const sibSub = this.searchForm.get('includeSiblings')!.valueChanges.subscribe(() => {
+      if (this.hasActiveSearchFilter) this.executeAdvanceSearch();
+    });
+    this.subs.add(sibSub);
+
+    const termSub = this.searchForm.get('searchTerm')!.valueChanges.pipe(
+      debounceTime(260),
+      distinctUntilChanged()
+    ).subscribe(() => {
+      this.executeAdvanceSearch();
+    });
+    this.subs.add(termSub);
+  }
+
+  onSearchFocus(): void {
+    if (this.hasActiveSearchFilter && this.searchResults.length > 0) {
+      this.showSearchResults = true;
+    }
+  }
+
+  clearTextSearch(): void {
+    this.searchForm.patchValue({ searchTerm: '' });
+  }
+
+  resetAdvanceSearch(): void {
+    this.searchForm.patchValue({ classId: '', batchId: '', searchTerm: '' }, { emitEvent: false });
+    this.updateCascadedBatches('');
+    this.searchResults = [];
+    this.showSearchResults = false;
+  }
+
+  executeAdvanceSearch(): void {
+    const v = this.searchForm.value;
+    if (!v.searchTerm?.trim() && !v.classId && !v.batchId) {
+      this.searchResults = [];
+      this.showSearchResults = false;
+      return;
+    }
+
+    this.searchLoading = true;
+    this.showSearchResults = true;
+    this.feesService.searchLedgerStudents({
+      searchTerm: v.searchTerm,
+      classId: v.classId || null,
+      batchId: v.batchId || null,
+      branchId: this.authService.selectedBranchId() || null,
+      includeSiblings: v.includeSiblings !== false,
+      limit: 35
+    }).subscribe({
+      next: (list) => {
+        this.searchResults = list || [];
+        this.searchLoading = false;
+      },
+      error: () => {
+        this.searchLoading = false;
+      }
+    });
+  }
+
+  switchStudentLedger(studentId: string): void {
+    if (!studentId || studentId === this.activeStudentId) {
+      this.showSearchResults = false;
+      return;
+    }
+    this.activeStudentId = studentId;
+    this.reversingPaymentId = null;
+    this.showSearchResults = false;
     this.loadLedger();
   }
 
   loadLedger(): void {
     this.loading = true;
-    this.feesService.getStudentLedger(this.data.studentId).subscribe({
+    this.feesService.getStudentLedger(this.activeStudentId || this.data.studentId).subscribe({
       next: (res) => {
         this.ledger = res;
         this.loading = false;

@@ -4326,29 +4326,7 @@ export class StaffPromotionsComponent implements OnInit {
         .filter(d => d.length > 0)
     )).sort();
 
-    const standardDepts = [
-      'Academic Administration',
-      'Administration & HR',
-      'Art & Craft Department',
-      'Biology Department',
-      'Chemistry Department',
-      'Commerce & Accounts',
-      'Computer Science & IT',
-      'English Department',
-      'Finance & Accounts',
-      'Hindi Department',
-      'History & Civics',
-      'Mathematics Department',
-      'Music & Performing Arts',
-      'Physical Education & Sports',
-      'Physics Department',
-      'Primary Wing (PRT)',
-      'Science Department',
-      'Social Science Department'
-    ];
-
-    const merged = Array.from(new Set([...fromTeachers, ...standardDepts])).sort();
-    this.departments = merged;
+    this.departments = fromTeachers;
     this.filteredDepartments = [...this.departments];
   }
 

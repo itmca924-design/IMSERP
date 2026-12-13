@@ -39,6 +39,7 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
     public DbSet<CoachingExamSeatAllocation> CoachingExamSeatAllocations => Set<CoachingExamSeatAllocation>();
     public DbSet<WhatsAppLog> WhatsAppLogs => Set<WhatsAppLog>();
     public DbSet<Teacher> Teachers => Set<Teacher>();
+    public DbSet<StaffDepartment> StaffDepartments => Set<StaffDepartment>();
     public DbSet<TeacherBatchAssignment> TeacherBatchAssignments => Set<TeacherBatchAssignment>();
     public DbSet<TeacherAttendance> TeacherAttendances => Set<TeacherAttendance>();
     public DbSet<TeacherSalary> TeacherSalaries => Set<TeacherSalary>();
@@ -365,6 +366,9 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
         modelBuilder.Entity<TestMarks>().HasQueryFilter(x => _currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId));
         modelBuilder.Entity<WhatsAppLog>().HasQueryFilter(x => _currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId));
         modelBuilder.Entity<Teacher>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<StaffDepartment>().HasQueryFilter(x =>
             (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
             (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
         modelBuilder.Entity<TeacherBatchAssignment>().HasQueryFilter(x => _currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId));

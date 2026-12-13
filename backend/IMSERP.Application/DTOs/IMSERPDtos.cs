@@ -1879,7 +1879,30 @@ public record StudentLedgerDto(
     List<StudentLedgerPaymentItemDto>? ReversedPayments = null,
     decimal AdvanceBalance = 0,
     string? ClassName = null,
-    string? SectionName = null
+    string? SectionName = null,
+    List<SiblingFeeSummaryDto>? SiblingsInfo = null,
+    decimal FamilyTotalDue = 0
+);
+
+public record LedgerStudentSearchItemDto(
+    Guid StudentId,
+    string StudentName,
+    string RollNumber,
+    string? AdmissionNumber,
+    Guid? ClassId,
+    string? ClassName,
+    string? SectionName,
+    Guid? BatchId,
+    string? BatchName,
+    string ParentName,
+    string? MotherName,
+    string ParentWhatsAppPhone,
+    decimal TotalDue,
+    decimal AdvanceBalance,
+    bool HasSiblings,
+    bool MatchedViaSibling,
+    decimal FamilyTotalDue,
+    List<SiblingFeeSummaryDto> SiblingsInfo
 );
 
 public record FeeCardMonthEntryDto(
@@ -7763,6 +7786,28 @@ public class AiAttendanceSummaryDto
     public decimal AttendancePercentage { get; set; }
     public List<AiAttendanceRosterItemDto> RecentPunches { get; set; } = new();
 }
+
+public record StaffDepartmentDto(
+    Guid Id,
+    Guid TenantId,
+    Guid? BranchId,
+    string? BranchName,
+    string Name,
+    string? Code,
+    string? Description,
+    bool IsActive,
+    int StaffCount,
+    DateTime CreatedAt,
+    DateTime UpdatedAt
+);
+
+public record SaveStaffDepartmentDto(
+    string Name,
+    string? Code = null,
+    string? Description = null,
+    Guid? BranchId = null,
+    bool IsActive = true
+);
 
 
 

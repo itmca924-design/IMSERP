@@ -93,7 +93,7 @@
               <mat-label>Exam Type</mat-label>
               <mat-select [(value)]="filterExamType" (selectionChange)="loadExams()">
                 <mat-option value="">{{ isTeacher ? 'All Assigned Exam Types' : 'All Exam Types' }}</mat-option>
-                @for (et of availableExamTypes; track et) {
+                @for (et of filterExamTypeOptions; track et) {
                   <mat-option [value]="et">{{ et }}</mat-option>
                 }
               </mat-select>
@@ -463,19 +463,33 @@
                 </mat-form-field>
                 <mat-form-field appearance="outline">
                   <mat-label>Academic Session *</mat-label>
-                  <mat-select formControlName="academicYear">
-                    <mat-option value="2024-2025">2024-2025</mat-option>
-                    <mat-option value="2025-2026">2025-2026</mat-option>
-                    <mat-option value="2026-2027">2026-2027</mat-option>
+                  <mat-select formControlName="academicYear" (selectionChange)="onScheduleExamTypeChange()">
+                    @for (s of availableSessions; track s) {
+                      <mat-option [value]="s">{{ s }}</mat-option>
+                    }
                   </mat-select>
                 </mat-form-field>
                 <mat-form-field appearance="outline">
-                  <mat-label>Exam Type / Term *</mat-label>
-                  <mat-select formControlName="examType">
-                    @for (et of availableExamTypes; track et) {
-                      <mat-option [value]="et">{{ et }}</mat-option>
+                  <mat-label>Exam Type / Term (Fee Matrix) *</mat-label>
+                  <mat-select formControlName="examType" (selectionChange)="onScheduleExamTypeChange()">
+                    @for (opt of scheduleExamOptions; track opt.feeHeadId + '_' + (opt.applicableMonth ?? 0)) {
+                      <mat-option [value]="opt.examType">
+                        <span class="exam-opt-row">
+                          <span>{{ opt.examType }}</span>
+                          <span class="exam-opt-month">{{ opt.monthLabel }}</span>
+                        </span>
+                      </mat-option>
                     }
                   </mat-select>
+                  @if (selectedScheduleExamOption; as selOpt) {
+                    <mat-hint style="color:#1e40af;font-weight:600;">
+                      📅 {{ selOpt.monthLabel }} • Fee ₹{{ selOpt.amount | number:'1.0-0' }}
+                    </mat-hint>
+                  } @else if (scheduleForm.get('classId')?.value && !loadingFeeStructures) {
+                    <mat-hint style="color:#b45309;">
+                      ⚠️ No exam fee configured for this class in Fee Heads &amp; Structure
+                    </mat-hint>
+                  }
                 </mat-form-field>
                 <mat-form-field appearance="outline">
                   <mat-label>Default Max Marks</mat-label>
@@ -511,6 +525,17 @@
                 </mat-form-field>
               </div>
               <!-- Subject Rows Table -->
+              @if (scheduleForm.get('classId')?.value && scheduleExamOptions.length === 0 && !loadingFeeStructures) {
+                <div class="missing-fee-exam-banner">
+                  <mat-icon>info_outline</mat-icon>
+                  <span>
+                    इस Class के लिए <strong>Fee Heads &amp; Structure (Class Fee Matrix)</strong> में कोई Exam Fee Head save नहीं है। पहले वहाँ Exam Fee + Month configure करें।
+                  </span>
+                  <a mat-stroked-button color="primary" [routerLink]="['/fee-heads']">
+                    Open Fee Matrix
+                  </a>
+                </div>
+              }
               @if (loadingClassSubjects) {
                 <p class="schedule-class-hint" role="status">Loading subjects assigned to the selected class...</p>
               } @else if (!scheduleForm.get('classId')?.value) {
@@ -653,7 +678,7 @@
                 <mat-label>Exam Type</mat-label>
                 <mat-select [(value)]="resultExamType">
                   <mat-option value="">All Exam Types</mat-option>
-                  @for (et of availableExamTypes; track et) {
+                  @for (et of resultExamTypeOptions; track et) {
                     <mat-option [value]="et">{{ et }}</mat-option>
                   }
                 </mat-select>

@@ -251,6 +251,29 @@ export interface StudentLedger {
   advanceBalance?: number;
   className?: string | null;
   sectionName?: string | null;
+  siblingsInfo?: BulkSiblingDueInfo[];
+  familyTotalDue?: number;
+}
+
+export interface LedgerStudentSearchItem {
+  studentId: string;
+  studentName: string;
+  rollNumber: string;
+  admissionNumber?: string | null;
+  classId?: string | null;
+  className?: string | null;
+  sectionName?: string | null;
+  batchId?: string | null;
+  batchName?: string | null;
+  parentName: string;
+  motherName?: string | null;
+  parentWhatsAppPhone: string;
+  totalDue: number;
+  advanceBalance: number;
+  hasSiblings: boolean;
+  matchedViaSibling: boolean;
+  familyTotalDue: number;
+  siblingsInfo: BulkSiblingDueInfo[];
 }
 
 export interface PagedResult<T> {
@@ -532,6 +555,24 @@ export class FeesService {
 
   getStudentLedger(studentId: string): Observable<StudentLedger> {
     return this.http.get<StudentLedger>(`${this.apiUrl}/student-ledger/${studentId}`);
+  }
+
+  searchLedgerStudents(filters: {
+    searchTerm?: string;
+    classId?: string | null;
+    batchId?: string | null;
+    branchId?: string | null;
+    includeSiblings?: boolean;
+    limit?: number;
+  }): Observable<LedgerStudentSearchItem[]> {
+    let params = new HttpParams();
+    if (filters.searchTerm?.trim()) params = params.set('searchTerm', filters.searchTerm.trim());
+    if (filters.classId) params = params.set('classId', filters.classId);
+    if (filters.batchId) params = params.set('batchId', filters.batchId);
+    if (filters.branchId) params = params.set('branchId', filters.branchId);
+    if (filters.includeSiblings !== undefined) params = params.set('includeSiblings', String(filters.includeSiblings));
+    if (filters.limit) params = params.set('limit', String(filters.limit));
+    return this.http.get<LedgerStudentSearchItem[]>(`${this.apiUrl}/ledger-students-search`, { params });
   }
 
   getAllInvoicesLedger(filters: {

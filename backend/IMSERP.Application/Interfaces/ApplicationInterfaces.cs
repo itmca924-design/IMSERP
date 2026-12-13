@@ -32,6 +32,7 @@ public interface IIMSERPDbContext
     DbSet<CoachingExamSeatAllocation> CoachingExamSeatAllocations { get; }
     DbSet<WhatsAppLog> WhatsAppLogs { get; }
     DbSet<Teacher> Teachers { get; }
+    DbSet<StaffDepartment> StaffDepartments { get; }
     DbSet<TeacherBatchAssignment> TeacherBatchAssignments { get; }
     DbSet<TeacherAttendance> TeacherAttendances { get; }
     DbSet<TeacherSalary> TeacherSalaries { get; }

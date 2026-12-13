@@ -2,6 +2,20 @@ import { environment } from '../../../environments/environment';
 
 export const API_BASE = environment.apiUrl;
 
+export interface StaffDepartmentDto {
+  id: string;
+  tenantId: string;
+  branchId?: string | null;
+  branchName?: string | null;
+  name: string;
+  code?: string | null;
+  description?: string | null;
+  isActive: boolean;
+  staffCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface TeacherDto {
   id: string; employeeCode: string; fullName: string; fatherName?: string;
   gender: string; dateOfBirth?: string; qualification?: string; specialization?: string;

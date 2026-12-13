@@ -33,6 +33,7 @@ import { Router } from '@angular/router';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { AuthService } from '../../core/services/auth.service';
 import { TransportService, StudentLiveTransportStatusDto } from '../../core/services/transport.service';
+import { StudentAdmissionFormDialogComponent } from './student-admission-form-dialog.component';
 
 export interface StudentProfile360DialogData {
   studentId: string;
@@ -143,9 +144,21 @@ const API_BASE = environment.apiBaseUrl;
             </p>
           </div>
         </div>
-        <button (click)="dialogRef.close()" class="close-btn" aria-label="Close" mat-icon-button>
-          <mat-icon>close</mat-icon>
-        </button>
+        <div class="header-right-actions" style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+          @if (data360?.student) {
+            <button type="button"
+                    mat-stroked-button
+                    (click)="openAdmissionFormPrint()"
+                    matTooltip="Print Official Admission Form (प्रवेश पत्र)"
+                    style="border-color:#93c5fd;background:#ffffff;color:#1e40af;font-weight:700;height:36px;">
+              <mat-icon style="color:#2563eb;">print</mat-icon>
+              <span>Admission Form</span>
+            </button>
+          }
+          <button (click)="dialogRef.close()" class="close-btn" aria-label="Close" mat-icon-button>
+            <mat-icon>close</mat-icon>
+          </button>
+        </div>
       </div>
     
       <!-- Quick Metrics Ribbon -->
@@ -5601,6 +5614,23 @@ export class StudentProfile360DialogComponent implements OnInit {
   openSaleReturnsForStudent(): void {
     this.dialogRef.close();
     this.router.navigate(['/inventory/sale-returns']);
+  }
+
+  openAdmissionFormPrint(): void {
+    const stId = this.data360?.student?.id || this.data.studentId;
+    if (!stId) return;
+    this.dialog.open(StudentAdmissionFormDialogComponent, {
+      width: '900px',
+      maxWidth: '97vw',
+      maxHeight: '94vh',
+      panelClass: 'admission-form-modal-container',
+      disableClose: false,
+      data: {
+        studentId: stId,
+        student: this.data360?.student,
+        preloaded360: this.data360
+      }
+    });
   }
   formatCaptureSource(source?: string | null): string {
     if (!source) return '';

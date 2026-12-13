@@ -2608,6 +2608,21 @@ using (var scope = app.Services.CreateScope())
                     BEGIN
                         ALTER TABLE dbo.Rooms ADD SpeakerEndpointTemplate NVARCHAR(500) NULL;
                     END
+                    IF OBJECT_ID('dbo.StaffDepartments', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE dbo.StaffDepartments (
+                            [Id] UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            [TenantId] UNIQUEIDENTIFIER NOT NULL,
+                            [BranchId] UNIQUEIDENTIFIER NULL,
+                            [Name] NVARCHAR(120) NOT NULL,
+                            [Code] NVARCHAR(40) NULL,
+                            [Description] NVARCHAR(300) NULL,
+                            [IsActive] BIT NOT NULL DEFAULT 1,
+                            [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            [UpdatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_StaffDepartments_Tenant_Branch ON dbo.StaffDepartments ([TenantId], [BranchId]);
+                    END
                     IF OBJECT_ID('dbo.SmartBellSettings', 'U') IS NULL
                     BEGIN
                         CREATE TABLE dbo.SmartBellSettings (

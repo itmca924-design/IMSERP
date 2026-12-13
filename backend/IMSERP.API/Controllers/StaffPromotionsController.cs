@@ -209,15 +209,25 @@ public class StaffPromotionsController : ControllerBase
     [HttpGet("departments")]
     public async Task<IActionResult> GetDepartments()
     {
-        var dbDepts = await _context.Teachers
+        var masterDepts = await _context.StaffDepartments
+            .AsNoTracking()
+            .Where(d => d.IsActive && !string.IsNullOrWhiteSpace(d.Name))
+            .Select(d => d.Name.Trim())
+            .ToListAsync();
+
+        var teacherDepts = await _context.Teachers
             .AsNoTracking()
             .Where(t => t.IsActive && !string.IsNullOrWhiteSpace(t.Department))
             .Select(t => t.Department!.Trim())
-            .Distinct()
-            .OrderBy(d => d)
             .ToListAsync();
 
-        return Ok(dbDepts);
+        var merged = masterDepts
+            .Concat(teacherDepts)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(d => d)
+            .ToList();
+
+        return Ok(merged);
     }
 
     [HttpGet("policy")]

@@ -419,7 +419,7 @@ export interface BreadcrumbItem {
     
             <div class="header-search" [class.open]="headerSearchFocused" (click)="openAndFocusSearch()">
               <mat-icon class="search-icon" (click)="toggleSearch($event)">search</mat-icon>
-              <input #headerSearchInput type="search" placeholder="Search pages..." [value]="headerSearch" (input)="onHeaderSearch($event)" (focus)="onSearchFocus()" (blur)="closeHeaderSearch()" aria-label="Search pages">
+              <input #headerSearchInput type="text" placeholder="Search pages..." [value]="headerSearch" (input)="onHeaderSearch($event)" (focus)="onSearchFocus()" (blur)="closeHeaderSearch()" aria-label="Search pages">
               @if (headerSearchFocused) {
                 <button type="button" class="search-clear-btn" (mousedown)="$event.preventDefault()" (click)="closeHeaderSearchImmediate($event)" aria-label="Closesearch" mat-icon-button>
                   <mat-icon>close</mat-icon>
@@ -1907,7 +1907,8 @@ export interface BreadcrumbItem {
       }
     }
     .header-search.open {
-      width: 260px;
+      width: 240px;
+      flex: 0 1 240px;
       background: #ffffff;
       border-color: #3b82f6;
       box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
@@ -1965,26 +1966,55 @@ export interface BreadcrumbItem {
       position: absolute;
       top: 42px;
       left: 0;
-      right: 0;
+      right: auto;
+      min-width: 300px;
+      width: max-content;
+      max-width: min(400px, calc(100vw - 24px));
       z-index: 200;
-      padding: 6px;
+      padding: 8px;
       background: #ffffff;
       border: 1px solid #bfdbfe;
-      border-radius: 8px;
-      box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.15), 0 8px 10px -6px rgba(15, 23, 42, 0.08);
-      max-height: 340px;
+      border-radius: 12px;
+      box-shadow: 0 14px 32px -6px rgba(15, 23, 42, 0.18), 0 8px 16px -6px rgba(37, 99, 235, 0.1);
+      max-height: min(460px, 70vh);
       overflow-y: auto;
+      overflow-x: hidden;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+
+      &::-webkit-scrollbar {
+        display: none;
+        width: 0;
+        height: 0;
+      }
+
+      @media (max-width: 600px) {
+        right: 0;
+        min-width: 100%;
+        width: 100%;
+        max-width: 100%;
+      }
     }
     .search-results a {
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 8px 10px;
-      border-radius: 6px;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 8px;
       color: #334155;
       text-decoration: none;
-      font-size: 0.8rem;
-      transition: background 0.12s ease;
+      font-size: 0.83rem;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: background 0.14s ease, color 0.14s ease;
+
+      span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
     }
     .search-results a:hover { background:#eff6ff; color:#2563eb; }
     .search-results mat-icon { font-size:18px; width:18px; height:18px; color:#2563eb; flex-shrink: 0; }

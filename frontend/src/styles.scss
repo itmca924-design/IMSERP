@@ -2944,6 +2944,71 @@ mat-sidenav-container {
     }
   }
 
+  // 9B. Global Print Handler for Student Admission Form (A4)
+  body:has(#admission-form-print),
+  body.printing-admission-form {
+    @page {
+      size: A4 portrait;
+      margin: 8mm 10mm;
+    }
+
+    app-root,
+    .layout-container,
+    .sidebar,
+    .header-toolbar,
+    .page-container,
+    .modal-header,
+    .cdk-overlay-backdrop,
+    .no-print {
+      display: none !important;
+      visibility: hidden !important;
+    }
+
+    html, body {
+      background: #ffffff !important;
+      background-color: #ffffff !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      overflow: visible !important;
+    }
+
+    .cdk-overlay-container,
+    .cdk-global-overlay-wrapper,
+    .cdk-overlay-pane,
+    .mat-mdc-dialog-container,
+    .mat-mdc-dialog-surface,
+    .admission-form-modal-container,
+    .adm-dialog-wrap,
+    .adm-preview-area,
+    #admission-form-print {
+      display: block !important;
+      visibility: visible !important;
+      position: static !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      max-height: none !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      border: none !important;
+      box-shadow: none !important;
+      overflow: visible !important;
+      background: #ffffff !important;
+    }
+
+    #admission-form-print {
+      border: 2px solid #1e3a8a !important;
+      padding: 12px 16px !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+        visibility: visible !important;
+      }
+    }
+  }
+
   // Global Print Handler for Monthly Attendance Register Preview (A4)
   body:has(#printable-attendance-register),
   body.printing-attendance-register {

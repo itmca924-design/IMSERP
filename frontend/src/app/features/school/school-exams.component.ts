@@ -36,7 +36,17 @@ import {
   LockExamMarksDto
 } from '../../core/services/school.service';
 import { SubjectsService, SubjectDto, ClassSubjectDto } from '../../core/services/subjects.service';
+import { FeesService, ClassFeeStructureItem } from '../../core/services/fees.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
+
+export interface FeeMatrixExamOption {
+  examType: string;
+  feeHeadId: string;
+  applicableMonth: number | null;
+  monthLabel: string;
+  amount: number;
+  classId?: string;
+}
 import { AuthService } from '../../core/services/auth.service';
 import { SchoolReportCardDialogComponent } from './school-report-card-dialog.component';
 import { SchoolClassMarksMatrixDialogComponent, SchoolClassMarksMatrixDialogData } from './school-class-marks-matrix-dialog.component';
@@ -91,6 +101,11 @@ export class SchoolExamsComponent implements OnInit {
   exams: SchoolExamDto[] = [];
   loadingExams = false;
   private examsLoadSequence = 0;
+
+  // Dynamic Class-Wise Exam Fee Heads from Fee Matrix
+  allFeeStructures: ClassFeeStructureItem[] = [];
+  loadingFeeStructures = false;
+
   // Scheduler (Tab 2)
   scheduleForm: FormGroup;
   savingSchedule = false;
@@ -99,7 +114,7 @@ export class SchoolExamsComponent implements OnInit {
   resultClassId = '';
   resultSectionId = '';
   resultAcademicYear = '2025-2026';
-  resultExamType = 'Annual Exam';
+  resultExamType = '';
   consolidatedResult: ConsolidatedClassResultDto | null = null;
   loadingResults = false;
 
@@ -148,6 +163,7 @@ export class SchoolExamsComponent implements OnInit {
   constructor(
     private schoolService: SchoolService,
     private subjectsService: SubjectsService,
+    private feesService: FeesService,
     private confirmDialog: ConfirmDialogService,
     public authService: AuthService,
     private fb: FormBuilder,
@@ -159,7 +175,7 @@ export class SchoolExamsComponent implements OnInit {
       classId: ['', Validators.required],
       sectionId: [''],
       academicYear: ['2025-2026', Validators.required],
-      examType: ['Annual Exam', Validators.required],
+      examType: ['', Validators.required],
       startDate: [this.getDefaultExamStartDate(), Validators.required],
       examSpacing: ['daily', Validators.required],
       defaultMaxMarks: [100, [Validators.required, Validators.min(1)]],
@@ -217,16 +233,96 @@ export class SchoolExamsComponent implements OnInit {
     return this.classes;
   }
 
-  get availableExamTypes(): string[] {
+  private isExamFeeStructureItem(item: ClassFeeStructureItem): boolean {
+    if (!item || item.isActive === false || Number(item.amount || 0) <= 0) return false;
+    const text = `${item.feeHeadName || ''} ${item.feeHeadCode || ''} ${item.category || ''}`;
+    return /\b(exam|examination|term|unit\s*test|pre\s*-?\s*board|quarterly\s*exam|half\s*-?\s*yearly\s*exam|assessment)\b/i.test(text);
+  }
+
+  private getAcademicMonthSortOrder(month?: number | null): number {
+    if (!month || month < 1 || month > 12) return 99;
+    return month >= 4 ? month - 3 : month + 9; // Apr=1..Dec=9, Jan=10..Mar=12
+  }
+
+  getMonthName(month?: number | null): string {
+    if (!month || month < 1 || month > 12) return '';
+    const months = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December'
+    ];
+    return months[month - 1];
+  }
+
+  private buildFeeMatrixExamOptionsForClass(classId?: string | null): FeeMatrixExamOption[] {
+    const items = (this.allFeeStructures || []).filter(item => {
+      if (!this.isExamFeeStructureItem(item)) return false;
+      if (classId) {
+        return (item.classId || '').toLowerCase() === classId.toLowerCase();
+      }
+      return true;
+    });
+
+    const deduped = new Map<string, FeeMatrixExamOption>();
+    for (const item of items) {
+      const name = (item.feeHeadName || '').trim();
+      if (!name) continue;
+      const m = item.applicableMonth && item.applicableMonth >= 1 && item.applicableMonth <= 12
+        ? item.applicableMonth
+        : null;
+      const monthLabel = m ? this.getMonthName(m) : (item.frequency || 'Session Exam');
+      const key = `${name.toLowerCase()}__${m ?? 0}`;
+      if (!deduped.has(key)) {
+        deduped.set(key, {
+          examType: name,
+          feeHeadId: item.feeHeadId,
+          applicableMonth: m,
+          monthLabel,
+          amount: Number(item.amount || 0),
+          classId: item.classId
+        });
+      }
+    }
+
+    return Array.from(deduped.values()).sort((a, b) => {
+      const orderDiff = this.getAcademicMonthSortOrder(a.applicableMonth) - this.getAcademicMonthSortOrder(b.applicableMonth);
+      return orderDiff !== 0 ? orderDiff : a.examType.localeCompare(b.examType);
+    });
+  }
+
+  get scheduleExamOptions(): FeeMatrixExamOption[] {
+    const selectedClassId = this.scheduleForm?.get('classId')?.value || '';
+    return this.buildFeeMatrixExamOptionsForClass(selectedClassId || null);
+  }
+
+  get selectedScheduleExamOption(): FeeMatrixExamOption | undefined {
+    const selectedType = (this.scheduleForm?.get('examType')?.value || '').trim().toLowerCase();
+    if (!selectedType) return undefined;
+    return this.scheduleExamOptions.find(o => o.examType.toLowerCase() === selectedType);
+  }
+
+  get filterExamTypeOptions(): string[] {
     if (this.isTeacher) {
-      const types = Array.from(new Set(this.assignedTeacherExams.map(e => e.examType).filter(Boolean)));
-      if (types.length > 0) return types;
+      return Array.from(new Set(this.assignedTeacherExams.map(e => (e.examType || '').trim()).filter(Boolean)));
     }
-    if (this.examSettings?.availableExamTypes) {
-      const types = this.examSettings.availableExamTypes.split(',').map(t => t.trim()).filter(Boolean);
-      if (types.length > 0) return types;
-    }
-    return ['Annual Exam', 'Half-Yearly Exam', 'Unit Test 1', 'Unit Test 2', 'Quarterly Exam', 'Pre-Board'];
+    const fromMatrix = this.buildFeeMatrixExamOptionsForClass(this.filterClassId || null).map(o => o.examType);
+    const fromExisting = this.exams
+      .filter(e => !this.filterClassId || e.classId.toLowerCase() === this.filterClassId.toLowerCase())
+      .map(e => (e.examType || '').trim())
+      .filter(Boolean);
+    return Array.from(new Set([...fromMatrix, ...fromExisting]));
+  }
+
+  get resultExamTypeOptions(): string[] {
+    const fromMatrix = this.buildFeeMatrixExamOptionsForClass(this.resultClassId || null).map(o => o.examType);
+    const fromExisting = this.exams
+      .filter(e => !this.resultClassId || e.classId.toLowerCase() === this.resultClassId.toLowerCase())
+      .map(e => (e.examType || '').trim())
+      .filter(Boolean);
+    return Array.from(new Set([...fromMatrix, ...fromExisting]));
+  }
+
+  get availableExamTypes(): string[] {
+    return this.filterExamTypeOptions;
   }
 
   getWorkflowStatus(exam: SchoolExamDto): 'Locked' | 'MarksEntered' | 'CopiesEvaluated' | 'CopyChecking' | 'Conducted' | 'Scheduled' {
@@ -258,9 +354,84 @@ export class SchoolExamsComponent implements OnInit {
       }
     });
     this.loadClasses();
+    this.loadFeeStructures();
     this.loadTeachers();
     this.loadSubjects();
     this.loadExamSettings();
+  }
+
+  loadFeeStructures(): void {
+    this.loadingFeeStructures = true;
+    this.feesService.getClassFeeStructures().subscribe({
+      next: (structures) => {
+        this.allFeeStructures = structures || [];
+        this.loadingFeeStructures = false;
+        this.syncScheduleExamSelectionForClass();
+      },
+      error: () => {
+        this.allFeeStructures = [];
+        this.loadingFeeStructures = false;
+      }
+    });
+  }
+
+  private syncScheduleExamSelectionForClass(): void {
+    const opts = this.scheduleExamOptions;
+    const ctrl = this.scheduleForm.get('examType');
+    const currentVal = (ctrl?.value || '').trim();
+    const stillValid = opts.some(o => o.examType.toLowerCase() === currentVal.toLowerCase());
+
+    if (opts.length > 0) {
+      if (!stillValid) {
+        ctrl?.setValue(opts[0].examType);
+      }
+      this.syncStartDateToSelectedExamMonth();
+      this.updateScheduleRowTitlesForExamType();
+    } else {
+      ctrl?.setValue('');
+    }
+  }
+
+  onScheduleExamTypeChange(): void {
+    this.syncStartDateToSelectedExamMonth();
+    this.updateScheduleRowTitlesForExamType();
+  }
+
+  private syncStartDateToSelectedExamMonth(): void {
+    const opt = this.selectedScheduleExamOption;
+    if (!opt?.applicableMonth) return;
+
+    const sessionStr = (this.scheduleForm.get('academicYear')?.value || '').trim();
+    const m = sessionStr.match(/^(\d{4})/);
+    const now = new Date();
+    const baseYear = m ? parseInt(m[1], 10) : (now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1);
+    const targetMonth = opt.applicableMonth; // 1-12
+    const targetYear = targetMonth >= 4 ? baseYear : baseYear + 1;
+
+    let candidate: Date;
+    if (now.getFullYear() === targetYear && (now.getMonth() + 1) === targetMonth) {
+      candidate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    } else {
+      candidate = new Date(targetYear, targetMonth - 1, 1);
+    }
+
+    if (candidate.getDay() === 0) {
+      candidate.setDate(candidate.getDate() + 1);
+    }
+    this.scheduleForm.get('startDate')?.setValue(this.formatDateToYMD(candidate));
+    this.autoSequenceExamDates();
+  }
+
+  private updateScheduleRowTitlesForExamType(): void {
+    const examType = (this.scheduleForm.get('examType')?.value || '').trim();
+    if (!examType || this.examRows.length === 0) return;
+
+    this.examRows.controls.forEach(row => {
+      const sub = (row.get('subject')?.value || '').trim();
+      if (sub) {
+        row.get('title')?.setValue(`${examType} - ${sub}`);
+      }
+    });
   }
 
 
@@ -421,6 +592,7 @@ export class SchoolExamsComponent implements OnInit {
     this.examRows.clear();
     this.loadingClassSubjects = false;
     this.scheduleForm.get('sectionId')?.setValue('');
+    this.syncScheduleExamSelectionForClass();
     if (!classId) return;
 
     this.schoolService.getSections(classId).subscribe({
@@ -531,7 +703,7 @@ export class SchoolExamsComponent implements OnInit {
   populateFromClassCurriculum(): void {
     if (!this.scheduleForm.get('classId')?.value || this.loadingClassSubjects) return;
 
-    const examType = this.scheduleForm.get('examType')?.value || 'Annual Exam';
+    const examType = this.scheduleForm.get('examType')?.value || 'Exam';
     const formMaxMarks = this.scheduleForm.get('defaultMaxMarks')?.value || 100;
     const formPassMarks = this.scheduleForm.get('defaultPassingMarks')?.value || 33;
 
@@ -572,7 +744,7 @@ export class SchoolExamsComponent implements OnInit {
 
     const maxMarks = this.scheduleForm.get('defaultMaxMarks')?.value || 100;
     const passMarks = this.scheduleForm.get('defaultPassingMarks')?.value || 33;
-    const examType = this.scheduleForm.get('examType')?.value || 'Annual Exam';
+    const examType = this.scheduleForm.get('examType')?.value || 'Exam';
 
     let nextDate = this.getDefaultExamStartDate();
     if (this.examRows.length > 0) {
@@ -600,7 +772,7 @@ export class SchoolExamsComponent implements OnInit {
   }
 
   onSubjectChange(index: number, subName: string): void {
-    const examType = this.scheduleForm.get('examType')?.value || 'Annual Exam';
+    const examType = this.scheduleForm.get('examType')?.value || 'Exam';
     const row = this.examRows.at(index);
     if (row && subName) {
       row.get('title')?.setValue(`${examType} - ${subName}`);
@@ -1408,7 +1580,7 @@ export class SchoolExamsComponent implements OnInit {
 
     this.resultClassId = targetClassId;
     this.resultAcademicYear = this.filterAcademicYear || '2025-2026';
-    this.resultExamType = this.filterExamType || 'Annual Exam';
+    this.resultExamType = this.filterExamType || this.resultExamTypeOptions[0] || '';
     this.loadingResults = true;
     this.schoolService.getConsolidatedResults(targetClassId, this.resultAcademicYear, this.resultExamType).subscribe({
       next: (res) => {

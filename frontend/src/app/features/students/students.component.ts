@@ -37,6 +37,7 @@ import { FeeCollectionDialogComponent } from '../fees/fee-collection-dialog.comp
 import { GenerateInvoicesDialogComponent } from '../fees/generate-invoices-dialog.component';
 import { StudentIdCardDialogComponent } from './student-id-card-dialog.component';
 import { StudentBonafideDialogComponent } from './student-bonafide-dialog.component';
+import { StudentAdmissionFormDialogComponent } from './student-admission-form-dialog.component';
 import { StudentProfile360DialogComponent } from './student-profile-360-dialog.component';
 import { StudentRollSequencerDialogComponent } from './student-roll-sequencer-dialog.component';
 import { StudentPortalLoginDialogComponent } from './student-portal-login-dialog.component';
@@ -1670,6 +1671,13 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                                   (click)="editStudent(s)">
                                   <mat-icon style="color: #2563eb;">edit</mat-icon>
                                   <span>Edit Student Details</span>
+                                </button>
+                                <!-- Print Official Admission Form (All Streams) -->
+                                <button
+                                  mat-menu-item
+                                  (click)="openAdmissionFormDialog(s)">
+                                  <mat-icon style="color: #1d4ed8;">assignment_ind</mat-icon>
+                                  <span>Print Admission Form</span>
                                 </button>
                                 <!-- Open in Fee Collection (Pre-filtered for this exact student) -->
                                 <button
@@ -6579,6 +6587,18 @@ export class StudentsComponent implements OnInit, OnDestroy {
   }
 
   // ── Bonafide / Character Certificate Generator ─────────────
+
+  openAdmissionFormDialog(student: any): void {
+    if (!student?.id) return;
+    this.dialog.open(StudentAdmissionFormDialogComponent, {
+      width: '900px',
+      maxWidth: '97vw',
+      maxHeight: '94vh',
+      panelClass: 'admission-form-modal-container',
+      disableClose: false,
+      data: { studentId: student.id, student }
+    });
+  }
 
   openBonafideDialog(student: any): void {
     this.dialog.open(StudentBonafideDialogComponent, {
