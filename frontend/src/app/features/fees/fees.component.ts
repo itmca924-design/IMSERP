@@ -5495,6 +5495,12 @@ export class FeesComponent implements OnInit, OnDestroy {
         invoice: {
           id: inv.id,
           studentId: inv.studentId,
+          classId: this.schoolClasses.find(c => c.name === (inv.currentClassName || inv.className))?.id || this.selectedClassFilter || '',
+          batchId: this.batches.find(b => b.name === inv.batchName)?.id || this.selectedBatchFilter || '',
+          primaryStudentName: inv.studentName,
+          primaryStudentDueAmount: inv.dueAmount,
+          primaryStudentPaidAmount: inv.paidAmount || 0,
+          primaryStudentTotalAmount: inv.totalAmount,
           studentName: useCombinedFamily && familyMembers ? familyMembers.map(m => m.studentName).join(' + ') : inv.studentName,
           parentName: inv.parentName,
           rollNumber: inv.rollNumber,

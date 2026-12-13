@@ -177,6 +177,29 @@ export interface StudentInvoiceLedgerGroup {
   payments: LedgerPaymentDetail[];
 }
 
+export interface ClassDueSummaryItem {
+  studentId: string;
+  studentName: string;
+  rollNumber: string;
+  parentName?: string | null;
+  parentWhatsAppPhone: string;
+  classId?: string | null;
+  className?: string | null;
+  sectionName?: string | null;
+  batchId?: string | null;
+  batchName?: string | null;
+  totalBilled: number;
+  totalPaid: number;
+  totalDue: number;
+  unpaidInvoicesCount: number;
+  oldestDueDate: string;
+  overdueDays: number;
+  periodLabelEn?: string | null;
+  periodLabelHi?: string | null;
+  isSchoolStudent: boolean;
+  isCoachingStudent: boolean;
+}
+
 export interface AllInvoicesKpi {
   totalStudents: number;
   totalInvoices: number;
@@ -555,6 +578,22 @@ export class FeesService {
 
   getStudentLedger(studentId: string): Observable<StudentLedger> {
     return this.http.get<StudentLedger>(`${this.apiUrl}/student-ledger/${studentId}`);
+  }
+
+  getClassDuesSummary(filters: {
+    classId?: string | null;
+    batchId?: string | null;
+    branchId?: string | null;
+    academicScope?: string | null;
+    onlyOverdue?: boolean;
+  }): Observable<ClassDueSummaryItem[]> {
+    let params = new HttpParams();
+    if (filters.classId) params = params.set('classId', filters.classId);
+    if (filters.batchId) params = params.set('batchId', filters.batchId);
+    if (filters.branchId) params = params.set('branchId', filters.branchId);
+    if (filters.academicScope) params = params.set('academicScope', filters.academicScope);
+    if (filters.onlyOverdue !== undefined) params = params.set('onlyOverdue', String(filters.onlyOverdue));
+    return this.http.get<ClassDueSummaryItem[]>(`${this.apiUrl}/class-dues-summary`, { params });
   }
 
   searchLedgerStudents(filters: {

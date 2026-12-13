@@ -1905,6 +1905,29 @@ public record LedgerStudentSearchItemDto(
     List<SiblingFeeSummaryDto> SiblingsInfo
 );
 
+public record ClassDueSummaryItemDto(
+    Guid StudentId,
+    string StudentName,
+    string RollNumber,
+    string? ParentName,
+    string ParentWhatsAppPhone,
+    Guid? ClassId,
+    string? ClassName,
+    string? SectionName,
+    Guid? BatchId,
+    string? BatchName,
+    decimal TotalBilled,
+    decimal TotalPaid,
+    decimal TotalDue,
+    int UnpaidInvoicesCount,
+    DateTime OldestDueDate,
+    int OverdueDays,
+    string? PeriodLabelEn,
+    string? PeriodLabelHi,
+    bool IsSchoolStudent,
+    bool IsCoachingStudent
+);
+
 public record FeeCardMonthEntryDto(
     int MonthIndex,
     string MonthName,

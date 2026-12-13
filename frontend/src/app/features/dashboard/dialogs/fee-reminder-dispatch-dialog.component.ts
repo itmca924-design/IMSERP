@@ -1,14 +1,22 @@
 import { Component, Inject, OnInit, OnDestroy, Optional, ChangeDetectionStrategy, ChangeDetectorRef, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
+import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup } from '@angular/forms';
 import { MatDialogRef, MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatCheckboxModule } from '@angular/material/checkbox';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatSelectModule } from '@angular/material/select';
+import { MatInputModule } from '@angular/material/input';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
+import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { CoachingService } from '../../../core/services/coaching.service';
 import { ConfirmDialogService } from '../../../core/services/confirm-dialog.service';
 import { FeeRecoveryAgentService } from '../../../core/services/fee-recovery-agent.service';
+import { FeesService, StudentLedger, ClassDueSummaryItem } from '../../../core/services/fees.service';
+import { SchoolService, SchoolClassDto } from '../../../core/services/school.service';
+import { BatchesService, BatchDto } from '../../../core/services/batches.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { TenantService } from '../../../core/services/tenant.service';
 import { HindiTypingDirective } from '../../../shared/directives/hindi-typing.directive';
@@ -59,6 +67,12 @@ export interface FeeReminderDispatchItem {
   billingPeriodLabel?: string;
   isCombinedFamily?: boolean;
   familyMembers?: FeeReminderSiblingBreakdown[];
+  classId?: string;
+  batchId?: string;
+  primaryStudentName?: string;
+  primaryStudentDueAmount?: number;
+  primaryStudentPaidAmount?: number;
+  primaryStudentTotalAmount?: number;
 }
 
 export interface FeeReminderDispatchDialogData {
@@ -74,11 +88,17 @@ export interface FeeReminderDispatchDialogData {
   imports: [
     CommonModule,
     FormsModule,
+    ReactiveFormsModule,
     MatDialogModule,
     MatButtonModule,
     MatIconModule,
     MatTooltipModule,
     MatCheckboxModule,
+    MatFormFieldModule,
+    MatSelectModule,
+    MatInputModule,
+    MatSlideToggleModule,
+    MatProgressBarModule,
     HindiTypingDirective
   ],
   template: `
@@ -87,15 +107,15 @@ export interface FeeReminderDispatchDialogData {
       <div class="modal-header">
         <div class="header-left">
           <div class="header-icon-box">
-            <mat-icon>{{ isBulkMode ? 'campaign' : 'chat' }}</mat-icon>
+            <mat-icon>{{ isGroupDispatchMode ? 'groups' : (isBulkMode ? 'campaign' : 'chat') }}</mat-icon>
           </div>
           <div>
             <h2 class="modal-title">
-              {{ isBulkMode ? 'Bulk WhatsApp Fee Reminders' : (isPaidSingle ? 'Send WhatsApp Payment Receipt' : 'Send WhatsApp Fee Reminder') }}
+              {{ isGroupDispatchMode ? 'Class-Wise WhatsApp Group Dispatch' : (isBulkMode ? 'Bulk WhatsApp Fee Reminders' : (isPaidSingle ? 'Send WhatsApp Payment Receipt' : 'Send WhatsApp Fee Reminder')) }}
             </h2>
             <p class="modal-subtitle">
-              <strong style="color: #1e40af">{{ data.instituteName }}</strong>
-              <span> &bull; {{ isBulkMode ? 'Manual Multi-Student Dispatch' : (isPaidSingle ? 'Paid Receipt Dispatch' : 'Personalized Student Dispatch') }}</span>
+              <strong style="color: #1e40af">{{ activeInstituteName }}</strong>
+              <span> &bull; {{ isGroupDispatchMode ? 'Manual Class Group Consolidated Summary' : (isBulkMode ? 'Manual Multi-Student Dispatch' : (isPaidSingle ? 'Paid Receipt Dispatch' : 'Personalized Student Dispatch')) }}</span>
             </p>
           </div>
         </div>
@@ -104,8 +124,36 @@ export interface FeeReminderDispatchDialogData {
         </button>
       </div>
 
+      <!-- Mode Tabs Pinned Below Header -->
+      @if (!isBulkMode) {
+        <div class="dispatch-mode-tabs-strip">
+          <div class="dispatch-mode-tabs" role="tablist" aria-label="WhatsApp Dispatch Mode">
+            <button
+              type="button"
+              role="tab"
+              class="dmode-tab-btn"
+              [class.active]="dispatchMode === 'individual'"
+              (click)="switchDispatchMode('individual')">
+              <mat-icon>person</mat-icon>
+              <span>Individual Parent (1-to-1)</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="dmode-tab-btn"
+              [class.active]="dispatchMode === 'group'"
+              (click)="switchDispatchMode('group')">
+              <mat-icon>groups</mat-icon>
+              <span>Class Group Message (Manual)</span>
+              <span class="new-pill-tag">Class Total</span>
+            </button>
+          </div>
+        </div>
+      }
+
       <!-- Dialog Body -->
       <div class="modal-body">
+        @if (!isGroupDispatchMode) {
         <!-- Message Type Selector (Agentic AI Toggle) -->
         <div class="msg-type-card">
           <div class="msg-type-header">
@@ -154,6 +202,53 @@ export interface FeeReminderDispatchDialogData {
         <!-- ─── SINGLE MODE VIEW ─── -->
         @if (!isBulkMode && targetSingle) {
           <div class="single-card-wrap">
+            @if (!isPaidSingle && (hasMultipleUnpaidBills || hasLedgerSiblingDues || loadingSingleLedger)) {
+              <!-- Clear Due Scope Switcher: Current Month Bill vs All-Months Student Total Dues vs Family -->
+              <div class="due-scope-bar">
+                <div class="due-scope-label">
+                  <mat-icon>account_balance_wallet</mat-icon>
+                  <span>Dues Amount in Message:</span>
+                </div>
+                @if (loadingSingleLedger) {
+                  <span class="scope-loading-chip">Checking all pending months...</span>
+                } @else {
+                  <div class="due-scope-pills">
+                    <button
+                      type="button"
+                      class="due-scope-pill"
+                      [class.active]="dueScope === 'student_total'"
+                      (click)="selectDueScope('student_total')"
+                      matTooltip="Send total pending fees across all unpaid months for this student">
+                      <span>Student Total Dues</span>
+                      <strong>₹{{ studentLedgerTotalDue | number:'1.0-0' }}</strong>
+                      @if (studentUnpaidCount > 1) {
+                        <span class="bills-mini-tag">{{ studentUnpaidCount }} Bills</span>
+                      }
+                    </button>
+                    <button
+                      type="button"
+                      class="due-scope-pill"
+                      [class.active]="dueScope === 'current'"
+                      (click)="selectDueScope('current')"
+                      matTooltip="Send reminder for only this single invoice row">
+                      <span>This Bill Only</span>
+                      <strong>₹{{ currentInvoiceDueAmount | number:'1.0-0' }}</strong>
+                    </button>
+                    @if (hasLedgerSiblingDues) {
+                      <button
+                        type="button"
+                        class="due-scope-pill family-pill"
+                        [class.active]="dueScope === 'family_total'"
+                        (click)="selectDueScope('family_total')"
+                        matTooltip="Include siblings' pending dues on same parent family ledger">
+                        <span>👨‍👩‍👧‍👦 Family Combined</span>
+                        <strong>₹{{ familyLedgerTotalDue | number:'1.0-0' }}</strong>
+                      </button>
+                    }
+                  </div>
+                }
+              </div>
+            }
             <div class="student-meta-banner">
               <div class="stu-badge">
                 <span class="avatar">{{ (targetSingle.studentName || 'S').charAt(0).toUpperCase() }}</span>
@@ -202,9 +297,12 @@ export interface FeeReminderDispatchDialogData {
                   <mat-icon class="due-pod-icon">{{ isPaidSingle ? 'verified' : 'pending_actions' }}</mat-icon>
                   <span class="due-label">{{ isPaidSingle ? 'Payment Status' : (hasFamilySiblings(targetSingle) ? 'Family Total Due' : 'Pending Dues') }}</span>
                 </div>
-                <div class="due-amount-display">
+                    <div class="due-amount-display">
                   {{ isPaidSingle ? 'PAID / ₹0' : ('₹' + (targetSingle.dueAmount | number:'1.0-0')) }}
                 </div>
+                @if (!isPaidSingle && targetSingle.billingPeriodLabel) {
+                  <span class="period-tag">{{ targetSingle.billingPeriodLabel }}{{ (targetSingle.unpaidInvoicesCount || 0) > 1 ? (' (' + targetSingle.unpaidInvoicesCount + ' Bills)') : '' }}</span>
+                }
                 @if (!isPaidSingle && (targetSingle.paidAmount || 0) > 0) {
                   <span class="partial-tag">{{ hasFamilySiblings(targetSingle) ? 'Family Paid' : 'Total Paid' }}: ₹{{ targetSingle.paidAmount | number:'1.0-0' }}</span>
                 }
@@ -505,6 +603,184 @@ export interface FeeReminderDispatchDialogData {
             </div>
           </div>
         }
+        } <!-- End !isGroupDispatchMode -->
+
+        <!-- ─── CLASS GROUP MESSAGE MODE (MANUAL) ─── -->
+        @if (isGroupDispatchMode) {
+          <div class="group-dispatch-wrap" [formGroup]="groupForm">
+            <!-- Step 1: Class / Batch / Scope Filters -->
+            <div class="group-filter-deck">
+              <div class="group-filter-row">
+                @if (hasSchoolModule && hasCoachingModule) {
+                  <mat-form-field appearance="outline" class="grp-field grp-scope-field" subscriptSizing="dynamic">
+                    <mat-label>Division Scope</mat-label>
+                    <mat-select formControlName="academicScope">
+                      <mat-option value="All">All Divisions (Hybrid)</mat-option>
+                      <mat-option value="School">School Division</mat-option>
+                      <mat-option value="Coaching">Coaching Division</mat-option>
+                    </mat-select>
+                  </mat-form-field>
+                }
+
+                <mat-form-field appearance="outline" class="grp-field grp-class-field" subscriptSizing="dynamic">
+                  <mat-label>Academic Class</mat-label>
+                  <mat-select formControlName="classId">
+                    <mat-option value="">All Classes</mat-option>
+                    @for (cls of schoolClasses; track cls.id) {
+                      <mat-option [value]="cls.id">{{ cls.name }}</mat-option>
+                    }
+                  </mat-select>
+                </mat-form-field>
+
+                @if (hasCoachingModule && groupForm.get('academicScope')?.value !== 'School' && filteredGroupBatches.length > 0) {
+                  <mat-form-field appearance="outline" class="grp-field grp-batch-field" subscriptSizing="dynamic">
+                    <mat-label>Coaching Batch</mat-label>
+                    <mat-select formControlName="batchId">
+                      <mat-option value="">All Batches</mat-option>
+                      @for (b of filteredGroupBatches; track b.id) {
+                        <mat-option [value]="b.id">{{ b.name }}</mat-option>
+                      }
+                    </mat-select>
+                  </mat-form-field>
+                }
+              </div>
+
+              <div class="group-options-strip">
+                <mat-slide-toggle formControlName="showAmount" color="primary">
+                  <span class="opt-toggle-text">Show Exact Dues (₹) in Group</span>
+                </mat-slide-toggle>
+
+                <mat-slide-toggle formControlName="onlyOverdue" color="warn">
+                  <span class="opt-toggle-text">Only Overdue Dues</span>
+                </mat-slide-toggle>
+
+                <div class="group-summary-badge">
+                  <span>Selected: <strong>{{ selectedGroupCount }} / {{ groupStudents.length }}</strong></span>
+                  @if (groupForm.get('showAmount')?.value) {
+                    <span class="grp-tot-due">• Total: <strong>₹{{ selectedGroupTotalDue | number:'1.0-0' }}</strong></span>
+                  }
+                </div>
+              </div>
+            </div>
+
+            @if (loadingGroupDues) {
+              <mat-progress-bar mode="indeterminate" color="primary" class="group-loader-bar"></mat-progress-bar>
+            }
+
+            <!-- Step 2: Select / Exclude Class Students with Total Pending Dues -->
+            @if (!loadingGroupDues) {
+              @if (groupStudents.length === 0) {
+                <div class="group-empty-state">
+                  <mat-icon>check_circle_outline</mat-icon>
+                  <div>
+                    <strong>No pending dues found for this class/filter.</strong>
+                    <p>Try selecting another class or disabling "Only Overdue Dues".</p>
+                  </div>
+                </div>
+              } @else {
+                <div class="group-roster-card">
+                  <div class="table-responsive group-table-scroll">
+                    <table class="group-dues-table">
+                      <thead>
+                        <tr>
+                          <th class="cb-col">
+                            <mat-checkbox
+                              [checked]="isAllGroupSelected"
+                              [indeterminate]="isPartiallyGroupSelected"
+                              (change)="toggleSelectAllGroup($event.checked)">
+                            </mat-checkbox>
+                          </th>
+                          <th>Student (Roll No)</th>
+                          <th>Pending Months</th>
+                          <th class="text-right">Total Dues (₹)</th>
+                          <th class="text-center">Personal Send</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (st of groupStudents; track st.studentId) {
+                          <tr [class.unchecked-row]="!groupSelectedIds.has(st.studentId)" [class.personal-sent-row]="groupPersonalSentIds.has(st.studentId)">
+                            <td class="cb-col">
+                              <mat-checkbox
+                                [checked]="groupSelectedIds.has(st.studentId)"
+                                (change)="toggleGroupStudent(st.studentId, $event.checked)">
+                              </mat-checkbox>
+                            </td>
+                            <td>
+                              <div class="gst-name-wrap">
+                                <strong>{{ st.studentName }}</strong>
+                                <span class="gst-meta">Roll: {{ st.rollNumber || 'N/A' }}{{ st.className ? (' • ' + cleanClassLabel(st.className)) : '' }}</span>
+                              </div>
+                            </td>
+                            <td>
+                              <span class="gst-period-chip">
+                                {{ st.periodLabelEn || 'Pending' }} ({{ st.unpaidInvoicesCount }} {{ st.unpaidInvoicesCount > 1 ? 'Bills' : 'Bill' }})
+                              </span>
+                            </td>
+                            <td class="text-right">
+                              <strong class="gst-due-amt">₹{{ st.totalDue | number:'1.0-0' }}</strong>
+                            </td>
+                            <td class="text-center">
+                              @if (st.parentWhatsAppPhone) {
+                                <button
+                                  type="button"
+                                  class="grp-personal-send-btn"
+                                  [class.is-sent]="groupPersonalSentIds.has(st.studentId)"
+                                  (click)="sendPersonalFromGroup(st)"
+                                  [matTooltip]="'Send personal Total Dues (₹' + (st.totalDue | number:'1.0-0') + ') directly to ' + (st.parentName || 'Parent') + ' (' + st.parentWhatsAppPhone + ')'">
+                                  <mat-icon>{{ groupPersonalSentIds.has(st.studentId) ? 'done_all' : 'chat' }}</mat-icon>
+                                  <span>{{ groupPersonalSentIds.has(st.studentId) ? 'Sent ✓' : 'Send' }}</span>
+                                </button>
+                              } @else {
+                                <span class="grp-no-phone">No Phone</span>
+                              }
+                            </td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              }
+            }
+
+            <!-- Step 3: Ready-to-Share WhatsApp Group Message Preview (Editable) -->
+            <div class="wa-preview-box group-preview-box">
+              <div class="wa-preview-header">
+                <div class="wa-brand">
+                  <mat-icon style="color: #25d366;">groups</mat-icon>
+                  <span>Class Group Message Preview (Editable)</span>
+                </div>
+                <div class="header-action-tools">
+                  <div class="lang-toggle-pill" [class.is-hindi]="groupForm.get('lang')?.value === 'hi'" role="group" aria-label="Group Message Language">
+                    <button
+                      type="button"
+                      class="lang-pill-btn lang-eng"
+                      [class.active]="groupForm.get('lang')?.value === 'en'"
+                      (click)="groupForm.patchValue({ lang: 'en' })">
+                      ENG
+                    </button>
+                    <button
+                      type="button"
+                      class="lang-pill-btn lang-hin"
+                      [class.active]="groupForm.get('lang')?.value === 'hi'"
+                      (click)="groupForm.patchValue({ lang: 'hi' })">
+                      <span>🇮🇳 HIN</span>
+                    </button>
+                  </div>
+                  <button type="button" class="copy-text-btn" (click)="copyGroupMessage()" [disabled]="selectedGroupCount === 0" matTooltip="Copy Group Message">
+                    <mat-icon>content_copy</mat-icon> Copy
+                  </button>
+                </div>
+              </div>
+              <textarea
+                class="wa-message-textarea"
+                rows="6"
+                formControlName="messageText"
+                placeholder="Select a class to generate the consolidated WhatsApp group message...">
+              </textarea>
+            </div>
+          </div>
+        }
       </div>
 
       <!-- Dialog Footer Actions -->
@@ -513,7 +789,7 @@ export interface FeeReminderDispatchDialogData {
           Close
         </button>
 
-        @if (!isBulkMode && targetSingle) {
+        @if (!isGroupDispatchMode && !isBulkMode && targetSingle) {
           <button
             type="button"
             class="open-wa-btn"
@@ -526,7 +802,7 @@ export interface FeeReminderDispatchDialogData {
           </button>
         }
 
-        @if (isBulkMode) {
+        @if (!isGroupDispatchMode && isBulkMode) {
           <button
             type="button"
             class="open-wa-btn"
@@ -536,6 +812,28 @@ export interface FeeReminderDispatchDialogData {
             matButton="filled">
             <mat-icon>send</mat-icon>
             <span>Start Dispatch ({{ selectedCount }})</span>
+          </button>
+        }
+
+        @if (isGroupDispatchMode) {
+          <button
+            type="button"
+            class="copy-footer-btn"
+            (click)="copyGroupMessage()"
+            [disabled]="selectedGroupCount === 0"
+            matButton="outlined">
+            <mat-icon>content_copy</mat-icon>
+            <span>Copy Group Message</span>
+          </button>
+          <button
+            type="button"
+            class="open-wa-btn"
+            (click)="shareGroupOnWhatsApp()"
+            [disabled]="selectedGroupCount === 0 || !groupForm.get('messageText')?.value?.trim()"
+            matTooltip="Opens WhatsApp where you can pick your Class Group and hit Send"
+            matButton="filled">
+            <mat-icon>groups</mat-icon>
+            <span>Choose Group &amp; Send ({{ selectedGroupCount }})</span>
           </button>
         }
       </div>
@@ -1221,20 +1519,26 @@ export interface FeeReminderDispatchDialogData {
         0% { height: 3px; opacity: 0.5; }
         100% { height: 14px; opacity: 1; }
       }
+    }
 
-      .wa-preview-box {
-        background: #ffffff;
-        border: 1px solid #cbd5e1;
-        border-radius: 10px;
-        padding: 12px 14px;
+    /* Shared WhatsApp Message Preview Box (used in both Individual & Class Group modes) */
+    .wa-preview-box {
+      width: 100%;
+      box-sizing: border-box;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+
+      .wa-preview-header {
         display: flex;
-        flex-direction: column;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
         gap: 8px;
-
-        .wa-preview-header {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
 
           .wa-brand {
             display: flex;
@@ -1429,7 +1733,7 @@ export interface FeeReminderDispatchDialogData {
             .ph-icon { font-size: 16px; width: 16px; height: 16px; color: #16a34a; }
           }
 
-          .hindi-typing-status-pill {
+            .hindi-typing-status-pill {
             display: inline-flex;
             align-items: center;
             gap: 5px;
@@ -1451,7 +1755,6 @@ export interface FeeReminderDispatchDialogData {
           }
         }
       }
-    }
 
     /* Bulk Mode Wrap */
     .bulk-card-wrap {
@@ -1963,16 +2266,372 @@ export interface FeeReminderDispatchDialogData {
           justify-content: center !important;
         }
       }
+
+      .dispatch-mode-tabs {
+        grid-template-columns: 1fr;
+      }
+
+      .group-filter-deck .group-filter-row {
+        flex-direction: column;
+        .grp-field { width: 100%; min-width: 100%; }
+      }
+    }
+
+    .dispatch-mode-tabs-strip {
+      padding: 12px 22px 0;
+      flex-shrink: 0;
+      background: #ffffff;
+      @media (max-width: 640px) {
+        padding: 10px 14px 0;
+      }
+    }
+
+    /* Mode Switcher Tabs (Individual Parent vs Class Group Message) */
+    .dispatch-mode-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      padding: 4px;
+      background: #f1f5f9;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+
+      .dmode-tab-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 8px 12px;
+        border: none;
+        border-radius: 8px;
+        background: transparent;
+        color: #475569;
+        font-size: 0.82rem;
+        font-weight: 700;
+        font-family: inherit;
+        cursor: pointer;
+        transition: all 0.16s ease;
+
+        mat-icon { font-size: 18px; width: 18px; height: 18px; }
+
+        .new-pill-tag {
+          font-size: 0.64rem;
+          font-weight: 700;
+          padding: 1px 6px;
+          border-radius: 999px;
+          background: #dcfce7;
+          color: #15803d;
+          border: 1px solid #86efac;
+        }
+
+        &:hover:not(.active) {
+          background: rgba(255, 255, 255, 0.7);
+          color: #1e293b;
+        }
+
+        &.active {
+          background: #ffffff;
+          color: #1d4ed8;
+          box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1);
+        }
+      }
+    }
+
+    /* Due Scope Selector (Current Bill vs Student Total Dues vs Family) */
+    .due-scope-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 8px 12px;
+      margin-bottom: 10px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      border-radius: 10px;
+
+      .due-scope-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.78rem;
+        font-weight: 700;
+        color: #1e3a8a;
+        mat-icon { font-size: 17px; width: 17px; height: 17px; color: #2563eb; }
+      }
+
+      .scope-loading-chip {
+        font-size: 0.74rem;
+        font-weight: 600;
+        color: #2563eb;
+      }
+
+      .due-scope-pills {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .due-scope-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border: 1px solid #cbd5e1;
+        border-radius: 999px;
+        background: #ffffff;
+        color: #334155;
+        font-size: 0.74rem;
+        font-weight: 600;
+        font-family: inherit;
+        cursor: pointer;
+        transition: all 0.15s ease;
+
+        strong { font-weight: 800; color: #0f172a; }
+
+        .bills-mini-tag {
+          font-size: 0.65rem;
+          padding: 1px 6px;
+          border-radius: 999px;
+          background: #dbeafe;
+          color: #1e40af;
+          font-weight: 700;
+        }
+
+        &:hover:not(.active) {
+          border-color: #93c5fd;
+          background: #f8fafc;
+        }
+
+        &.active {
+          background: #2563eb;
+          border-color: #2563eb;
+          color: #ffffff;
+          box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+
+          strong { color: #ffffff; }
+          .bills-mini-tag { background: rgba(255, 255, 255, 0.22); color: #ffffff; }
+        }
+      }
+    }
+
+    .period-tag {
+      display: block;
+      margin-top: 2px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      color: #b45309;
+    }
+
+    /* Class Group Message (Manual) Section */
+    .group-dispatch-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .group-filter-deck {
+      background: #f8fafc;
+      border: 1px solid #dbeafe;
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+
+      .group-filter-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+
+        .grp-field {
+          flex: 1 1 180px;
+          min-width: 160px;
+          --mat-form-field-container-height: 44px;
+          --mat-form-field-container-vertical-padding: 10px;
+        }
+      }
+
+      .group-options-strip {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px;
+        padding-top: 4px;
+        border-top: 1px dashed #cbd5e1;
+
+        .opt-toggle-text {
+          font-size: 0.78rem;
+          font-weight: 600;
+          color: #1e293b;
+        }
+
+        .group-summary-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 4px 10px;
+          background: #eff6ff;
+          border: 1px solid #bfdbfe;
+          border-radius: 999px;
+          font-size: 0.76rem;
+          color: #1e3a8a;
+
+          .grp-tot-due strong { color: #b91c1c; }
+        }
+      }
+    }
+
+    .group-loader-bar {
+      height: 4px;
+      border-radius: 4px;
+    }
+
+    .group-empty-state {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px;
+      background: #f0fdf4;
+      border: 1px solid #bbf7d0;
+      border-radius: 10px;
+      color: #166534;
+
+      mat-icon { font-size: 24px; width: 24px; height: 24px; color: #16a34a; }
+      strong { font-size: 0.85rem; }
+      p { margin: 2px 0 0; font-size: 0.76rem; color: #15803d; }
+    }
+
+    .group-roster-card {
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #ffffff;
+
+      .group-table-scroll {
+        max-height: 155px;
+        overflow: auto;
+      }
+
+      .group-dues-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.78rem;
+
+        th, td {
+          padding: 6px 10px;
+          border-bottom: 1px solid #f1f5f9;
+          text-align: left;
+          white-space: nowrap;
+        }
+
+        thead th {
+          position: sticky;
+          top: 0;
+          z-index: 2;
+          background: #f8fafc;
+          color: #475569;
+          font-weight: 700;
+          border-bottom: 1px solid #e2e8f0;
+        }
+
+        .cb-col { width: 42px; text-align: center; }
+        .text-right { text-align: right; }
+        .text-center { text-align: center; }
+
+        .unchecked-row { opacity: 0.5; background: #fafafa; }
+        .personal-sent-row { background: #f0fdf4; }
+
+        .gst-name-wrap {
+          display: flex;
+          flex-direction: column;
+          strong { color: #0f172a; font-size: 0.8rem; }
+          .gst-meta { color: #64748b; font-size: 0.7rem; }
+        }
+
+        .gst-period-chip {
+          display: inline-block;
+          padding: 2px 7px;
+          border-radius: 6px;
+          background: #fffbeb;
+          border: 1px solid #fde68a;
+          color: #92400e;
+          font-size: 0.7rem;
+          font-weight: 600;
+        }
+
+        .gst-due-amt {
+          color: #dc2626;
+          font-weight: 800;
+        }
+
+        .grp-personal-send-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 3px 9px;
+          border-radius: 999px;
+          border: 1px solid #16a34a;
+          background: #16a34a;
+          color: #ffffff;
+          font-size: 0.72rem;
+          font-weight: 700;
+          font-family: inherit;
+          cursor: pointer;
+          transition: all 0.15s ease;
+
+          mat-icon { font-size: 13px; width: 13px; height: 13px; }
+          &:hover { background: #15803d; border-color: #15803d; }
+
+          &.is-sent {
+            background: #dcfce7;
+            color: #15803d;
+            border-color: #86efac;
+            &:hover { background: #bbf7d0; }
+          }
+        }
+
+        .grp-no-phone {
+          font-size: 0.68rem;
+          color: #94a3b8;
+          font-weight: 600;
+        }
+      }
+    }
+
+    .copy-footer-btn {
+      color: #1e40af !important;
+      border-color: #93c5fd !important;
     }
   `],
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
   isBulkMode = false;
+  dispatchMode: 'individual' | 'group' = 'individual';
   messageType: 'invoice' | 'normal' | 'voice' = 'invoice';
   targetSingle: FeeReminderDispatchItem | null = null;
   studentList: FeeReminderDispatchItem[] = [];
   activeMessageText = '';
+
+  // Individual mode Due Scope state (This Bill vs All Pending Months vs Family)
+  dueScope: 'current' | 'student_total' | 'family_total' = 'current';
+  loadingSingleLedger = false;
+  loadedLedger: StudentLedger | null = null;
+  private initialSingleSnapshot: FeeReminderDispatchItem | null = null;
+
+  // Class Group Message (Manual) state & Reactive Form
+  groupForm: FormGroup;
+  schoolClasses: SchoolClassDto[] = [];
+  batches: BatchDto[] = [];
+  groupStudents: ClassDueSummaryItem[] = [];
+  groupSelectedIds = new Set<string>();
+  groupPersonalSentIds = new Set<string>();
+  loadingGroupDues = false;
+  private groupDataLoaded = false;
+  private groupLoadSeq = 0;
 
   selectedVoiceGender: 'Female' | 'Male' = 'Male';
   speechRate = 1.0;
@@ -1985,6 +2644,10 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
   private activeAudio: HTMLAudioElement | null = null;
   private voiceAudioCache = new Map<string, string>();
   private prewarmingKey: string | null = null;
+  private fb = inject(FormBuilder);
+  private feesService = inject(FeesService);
+  private schoolService = inject(SchoolService);
+  private batchesService = inject(BatchesService);
   private authService = inject(AuthService);
   private tenantService = inject(TenantService);
   private hindiTrans = inject(HindiTransliterationService);
@@ -2028,7 +2691,70 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
       }));
     } else if (data.invoice) {
       this.targetSingle = { ...data.invoice };
+      this.initialSingleSnapshot = { ...data.invoice };
+      this.dueScope = this.hasFamilySiblings(data.invoice) ? 'family_total' : 'current';
     }
+
+    this.groupForm = this.fb.group({
+      academicScope: ['All'],
+      classId: [data.invoice?.classId || ''],
+      batchId: [data.invoice?.batchId || ''],
+      onlyOverdue: [false],
+      showAmount: [true],
+      lang: ['hi'],
+      messageText: ['']
+    });
+  }
+
+  get isGroupDispatchMode(): boolean {
+    return !this.isBulkMode && this.dispatchMode === 'group';
+  }
+
+  get hasSchoolModule(): boolean {
+    return this.authService.hasSchoolModule();
+  }
+
+  get hasCoachingModule(): boolean {
+    return this.authService.hasCoachingModule();
+  }
+
+  get filteredGroupBatches(): BatchDto[] {
+    const classId = this.groupForm?.get('classId')?.value;
+    if (!classId) return this.batches;
+    return this.batches.filter(b => !b.classId || b.classId === classId);
+  }
+
+  get currentInvoiceDueAmount(): number {
+    if (!this.initialSingleSnapshot) return 0;
+    return Number(this.initialSingleSnapshot.primaryStudentDueAmount ?? this.initialSingleSnapshot.dueAmount ?? 0);
+  }
+
+  get studentLedgerTotalDue(): number {
+    if (this.loadedLedger) {
+      return Number(this.loadedLedger.totalOutstandingDue ?? 0);
+    }
+    return this.currentInvoiceDueAmount;
+  }
+
+  get studentUnpaidCount(): number {
+    if (!this.loadedLedger?.invoices) return 1;
+    return this.loadedLedger.invoices.filter(i => i.status !== 'Cancelled' && (i.dueAmount || 0) > 0).length || 1;
+  }
+
+  get hasMultipleUnpaidBills(): boolean {
+    return this.studentUnpaidCount > 1 || this.studentLedgerTotalDue > this.currentInvoiceDueAmount;
+  }
+
+  get hasLedgerSiblingDues(): boolean {
+    if (this.loadedLedger?.siblingsInfo?.some(s => (s.balanceDue || 0) > 0)) return true;
+    return this.hasFamilySiblings(this.initialSingleSnapshot);
+  }
+
+  get familyLedgerTotalDue(): number {
+    if (this.loadedLedger && this.loadedLedger.familyTotalDue != null) {
+      return Number(this.loadedLedger.familyTotalDue);
+    }
+    return Number(this.initialSingleSnapshot?.dueAmount ?? 0);
   }
 
   ngOnInit(): void {
@@ -2050,11 +2776,22 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
         if (phone && phone !== this.instituteContactPhone) {
           this.instituteContactPhone = phone;
           this.updateActiveMessage();
+          if (this.isGroupDispatchMode) {
+            this.rebuildGroupWhatsAppMessage();
+          }
           this.cdr.markForCheck();
         }
       },
       error: () => {}
     });
+
+    // Fetch live consolidated student ledger so user can send Total Student Dues (all unpaid months) without confusion
+    if (!this.isBulkMode && this.targetSingle?.studentId && !this.isPaidSingle) {
+      this.loadStudentConsolidatedDues(this.targetSingle.studentId);
+    }
+
+    this.setupGroupFormListeners();
+
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       this.loadVoices();
       if (window.speechSynthesis.onvoiceschanged !== undefined) {
@@ -3052,6 +3789,461 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
         this.confirmDialog.alert('All Sent', 'All selected students have either been dispatched or already reminded.', 'info');
       }
     }
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // CONSOLIDATED STUDENT TOTAL DUES & DUE SCOPE SWITCHING (INDIVIDUAL MODE)
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  private loadStudentConsolidatedDues(studentId: string): void {
+    this.loadingSingleLedger = true;
+    this.cdr.markForCheck();
+
+    this.feesService.getStudentLedger(studentId).subscribe({
+      next: (ledger) => {
+        this.loadedLedger = ledger;
+        this.loadingSingleLedger = false;
+
+        // Automatically default to 'student_total' when student has multiple unpaid months
+        // (unless siblings combined family dues was already explicitly prepared with >0 sibling balance)
+        const hasSibDues = !!(ledger.siblingsInfo?.some(s => (s.balanceDue || 0) > 0));
+        const unpaidBills = (ledger.invoices || []).filter(i => i.status !== 'Cancelled' && (i.dueAmount || 0) > 0);
+        if (unpaidBills.length > 1 || Number(ledger.totalOutstandingDue || 0) > this.currentInvoiceDueAmount) {
+          this.selectDueScope(hasSibDues && this.hasFamilySiblings(this.initialSingleSnapshot) ? 'family_total' : 'student_total');
+        } else {
+          this.selectDueScope(this.dueScope);
+        }
+        this.cdr.markForCheck();
+      },
+      error: () => {
+        this.loadingSingleLedger = false;
+        this.cdr.markForCheck();
+      }
+    });
+  }
+
+  selectDueScope(scope: 'current' | 'student_total' | 'family_total'): void {
+    if (!this.initialSingleSnapshot || !this.targetSingle) return;
+    this.dueScope = scope;
+
+    const base = this.initialSingleSnapshot;
+    const ledger = this.loadedLedger;
+    const pureName = base.primaryStudentName || base.studentName;
+
+    if (scope === 'current') {
+      this.targetSingle = {
+        ...base,
+        studentName: pureName,
+        dueAmount: this.currentInvoiceDueAmount,
+        paidAmount: Number(base.primaryStudentPaidAmount ?? base.paidAmount ?? 0),
+        totalAmount: Number(base.primaryStudentTotalAmount ?? base.totalAmount ?? this.currentInvoiceDueAmount),
+        isCombinedFamily: false,
+        familyMembers: undefined,
+        unpaidInvoicesCount: 1,
+        overdueMonthsCount: 1,
+        overdueFromEn: undefined,
+        overdueToEn: undefined,
+        overdueFromHi: undefined,
+        overdueToHi: undefined,
+        billingPeriodLabel: undefined
+      };
+    } else if (scope === 'student_total' && ledger) {
+      const unpaid = (ledger.invoices || [])
+        .filter(i => i.status !== 'Cancelled' && (i.dueAmount || 0) > 0)
+        .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
+
+      const totalBilled = unpaid.reduce((sum, i) => sum + (Number(i.totalAmount) || 0), 0);
+      const totalPaidOnUnpaid = unpaid.reduce((sum, i) => sum + (Number(i.paidAmount) || 0), 0);
+      const totalDue = Number(ledger.totalOutstandingDue ?? 0);
+      const firstDate = unpaid[0]?.dueDate || base.dueDate;
+      const lastDate = unpaid[unpaid.length - 1]?.dueDate || firstDate;
+
+      const fromEn = this.formatMonthEn(firstDate);
+      const toEn = this.formatMonthEn(lastDate);
+      const fromHi = this.formatMonthHi(firstDate);
+      const toHi = this.formatMonthHi(lastDate);
+      const periodEn = unpaid.length <= 1 || fromEn === toEn ? fromEn : `${fromEn} – ${toEn}`;
+
+      this.targetSingle = {
+        ...base,
+        studentName: pureName,
+        invoiceNumber: unpaid.length > 1
+          ? `${unpaid[0].invoiceNumber} (+${unpaid.length - 1} more)`
+          : (unpaid[0]?.invoiceNumber || base.invoiceNumber),
+        totalAmount: totalBilled > 0 ? totalBilled : (totalPaidOnUnpaid + totalDue),
+        paidAmount: totalPaidOnUnpaid,
+        dueAmount: totalDue,
+        dueDate: firstDate,
+        isCombinedFamily: false,
+        familyMembers: undefined,
+        unpaidInvoicesCount: unpaid.length || 1,
+        overdueMonthsCount: unpaid.length || 1,
+        overdueFromEn: fromEn,
+        overdueToEn: toEn,
+        overdueFromHi: fromHi,
+        overdueToHi: toHi,
+        billingPeriodLabel: periodEn
+      };
+    } else if (scope === 'family_total') {
+      if (ledger) {
+        const unpaid = (ledger.invoices || [])
+          .filter(i => i.status !== 'Cancelled' && (i.dueAmount || 0) > 0)
+          .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
+        const ownDue = Number(ledger.totalOutstandingDue ?? 0);
+        const activeSibs = (ledger.siblingsInfo || []).filter(s => (s.balanceDue || 0) > 0);
+        const members: FeeReminderSiblingBreakdown[] = [
+          {
+            studentId: ledger.studentId,
+            studentName: ledger.studentName,
+            className: ledger.className || ledger.batchName || base.className,
+            rollNumber: ledger.rollNumber,
+            dueAmount: ownDue,
+            unpaidCount: unpaid.length
+          },
+          ...activeSibs.map(s => ({
+            studentId: s.studentId,
+            studentName: s.studentName,
+            className: s.className || s.batchName || 'General',
+            dueAmount: s.balanceDue || 0
+          }))
+        ];
+        const famTotal = Number(ledger.familyTotalDue ?? (ownDue + activeSibs.reduce((a, b) => a + (b.balanceDue || 0), 0)));
+        const firstDate = unpaid[0]?.dueDate || base.dueDate;
+        const lastDate = unpaid[unpaid.length - 1]?.dueDate || firstDate;
+        const fromEn = this.formatMonthEn(firstDate);
+        const toEn = this.formatMonthEn(lastDate);
+
+        this.targetSingle = {
+          ...base,
+          studentName: members.map(m => m.studentName).join(' + '),
+          dueAmount: famTotal,
+          paidAmount: 0,
+          totalAmount: famTotal,
+          dueDate: firstDate,
+          isCombinedFamily: members.length > 1,
+          familyMembers: members.length > 1 ? members : undefined,
+          unpaidInvoicesCount: unpaid.length || 1,
+          overdueMonthsCount: unpaid.length || 1,
+          overdueFromEn: fromEn,
+          overdueToEn: toEn,
+          overdueFromHi: this.formatMonthHi(firstDate),
+          overdueToHi: this.formatMonthHi(lastDate),
+          billingPeriodLabel: unpaid.length <= 1 || fromEn === toEn ? fromEn : `${fromEn} – ${toEn}`
+        };
+      } else {
+        this.targetSingle = { ...base };
+      }
+    }
+
+    this.updateActiveMessage();
+    if (this.messageType === 'voice') {
+      this.prewarmVoiceAudio();
+    }
+    this.cdr.markForCheck();
+  }
+
+  private formatMonthEn(rawDate: string | Date): string {
+    const dt = new Date(rawDate);
+    if (isNaN(dt.getTime())) return '';
+    return dt.toLocaleDateString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      month: 'short',
+      year: 'numeric'
+    });
+  }
+
+  private formatMonthHi(rawDate: string | Date): string {
+    const dt = new Date(rawDate);
+    if (isNaN(dt.getTime())) return '';
+    const istParts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Kolkata',
+      month: 'numeric',
+      year: 'numeric'
+    }).formatToParts(dt);
+    const monthNum = Number(istParts.find(p => p.type === 'month')?.value || (dt.getMonth() + 1));
+    const yr = istParts.find(p => p.type === 'year')?.value || String(dt.getFullYear());
+    const hiMonths = ['', 'जनवरी', 'फ़रवरी', 'मार्च', 'अप्रैल', 'मई', 'जून', 'जुलाई', 'अगस्त', 'सितंबर', 'अक्टूबर', 'नवंबर', 'दिसंबर'];
+    return `${hiMonths[monthNum] || ''} ${yr}`.trim();
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // CLASS-WISE WHATSAPP GROUP MESSAGE DISPATCH (MANUAL)
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  switchDispatchMode(mode: 'individual' | 'group'): void {
+    if (this.dispatchMode === mode) return;
+    this.stopAudio();
+    this.dispatchMode = mode;
+    if (mode === 'group' && !this.groupDataLoaded) {
+      this.loadGroupFiltersAndDues();
+    }
+    this.cdr.markForCheck();
+  }
+
+  private setupGroupFormListeners(): void {
+    const scheduleGroupReload = () => {
+      if (!this.isGroupDispatchMode) return;
+      queueMicrotask(() => this.loadClassDuesSummary());
+    };
+
+    this.groupForm.get('academicScope')?.valueChanges.subscribe(scheduleGroupReload);
+    this.groupForm.get('classId')?.valueChanges.subscribe((clsId) => {
+      const validBatches = !clsId
+        ? this.batches
+        : this.batches.filter(b => !b.classId || b.classId === clsId);
+      const curBatchId = this.groupForm.get('batchId')?.value;
+      if (curBatchId && !validBatches.some(b => b.id === curBatchId)) {
+        this.groupForm.patchValue({ batchId: '' }, { emitEvent: false });
+      }
+      scheduleGroupReload();
+    });
+    this.groupForm.get('batchId')?.valueChanges.subscribe(scheduleGroupReload);
+    this.groupForm.get('onlyOverdue')?.valueChanges.subscribe(scheduleGroupReload);
+    this.groupForm.get('showAmount')?.valueChanges.subscribe(() => {
+      queueMicrotask(() => this.rebuildGroupWhatsAppMessage());
+    });
+    this.groupForm.get('lang')?.valueChanges.subscribe(() => {
+      queueMicrotask(() => this.rebuildGroupWhatsAppMessage());
+    });
+  }
+
+  private loadGroupFiltersAndDues(): void {
+    this.groupDataLoaded = true;
+    if (this.hasSchoolModule) {
+      this.schoolService.getClasses().subscribe({
+        next: (classes) => {
+          this.schoolClasses = classes || [];
+          const currentClsId = this.groupForm.get('classId')?.value;
+          if (!currentClsId && this.targetSingle?.className && this.schoolClasses.length > 0) {
+            const cleanTarget = this.cleanClassLabel(this.targetSingle.className).toLowerCase();
+            const matched = this.schoolClasses.find(c =>
+              this.cleanClassLabel(c.name).toLowerCase() === cleanTarget ||
+              c.name.toLowerCase().includes(cleanTarget)
+            );
+            if (matched) {
+              this.groupForm.patchValue({ classId: matched.id }, { emitEvent: false });
+            }
+          }
+          this.loadClassDuesSummary();
+          this.cdr.markForCheck();
+        },
+        error: () => this.loadClassDuesSummary()
+      });
+    } else {
+      this.loadClassDuesSummary();
+    }
+
+    if (this.hasCoachingModule) {
+      this.batchesService.getBatches().subscribe({
+        next: (list) => {
+          this.batches = list || [];
+          this.cdr.markForCheck();
+        },
+        error: () => {}
+      });
+    }
+  }
+
+  loadClassDuesSummary(): void {
+    const reqSeq = ++this.groupLoadSeq;
+    this.loadingGroupDues = true;
+    this.cdr.markForCheck();
+
+    const v = this.groupForm.getRawValue();
+    const branchId = this.authService.selectedBranchId() || undefined;
+
+    this.feesService.getClassDuesSummary({
+      classId: v.classId || undefined,
+      batchId: v.batchId || undefined,
+      branchId,
+      academicScope: v.academicScope || 'All',
+      onlyOverdue: !!v.onlyOverdue
+    }).subscribe({
+      next: (rows) => {
+        if (reqSeq !== this.groupLoadSeq) return;
+        this.groupStudents = rows || [];
+        this.groupSelectedIds = new Set(this.groupStudents.map(r => r.studentId));
+        this.loadingGroupDues = false;
+        this.rebuildGroupWhatsAppMessage();
+        this.cdr.markForCheck();
+      },
+      error: () => {
+        if (reqSeq !== this.groupLoadSeq) return;
+        this.groupStudents = [];
+        this.groupSelectedIds.clear();
+        this.loadingGroupDues = false;
+        this.rebuildGroupWhatsAppMessage();
+        this.cdr.markForCheck();
+      }
+    });
+  }
+
+  get selectedGroupCount(): number {
+    return this.groupStudents.filter(s => this.groupSelectedIds.has(s.studentId)).length;
+  }
+
+  get selectedGroupTotalDue(): number {
+    return this.groupStudents
+      .filter(s => this.groupSelectedIds.has(s.studentId))
+      .reduce((sum, s) => sum + (Number(s.totalDue) || 0), 0);
+  }
+
+  get isAllGroupSelected(): boolean {
+    return this.groupStudents.length > 0 && this.selectedGroupCount === this.groupStudents.length;
+  }
+
+  get isPartiallyGroupSelected(): boolean {
+    const c = this.selectedGroupCount;
+    return c > 0 && c < this.groupStudents.length;
+  }
+
+  toggleSelectAllGroup(checked: boolean): void {
+    if (checked) {
+      this.groupSelectedIds = new Set(this.groupStudents.map(s => s.studentId));
+    } else {
+      this.groupSelectedIds.clear();
+    }
+    this.rebuildGroupWhatsAppMessage();
+    this.cdr.markForCheck();
+  }
+
+  toggleGroupStudent(studentId: string, checked: boolean): void {
+    if (checked) {
+      this.groupSelectedIds.add(studentId);
+    } else {
+      this.groupSelectedIds.delete(studentId);
+    }
+    this.rebuildGroupWhatsAppMessage();
+    this.cdr.markForCheck();
+  }
+
+  rebuildGroupWhatsAppMessage(): void {
+    const selected = this.groupStudents.filter(s => this.groupSelectedIds.has(s.studentId));
+    if (selected.length === 0) {
+      this.groupForm.patchValue({ messageText: '' }, { emitEvent: false });
+      return;
+    }
+
+    const inst = this.activeInstituteName;
+    const v = this.groupForm.value;
+    const isHi = v.lang === 'hi';
+    const showAmt = !!v.showAmount;
+
+    const selectedClassObj = this.schoolClasses.find(c => c.id === v.classId);
+    const selectedBatchObj = this.batches.find(b => b.id === v.batchId);
+    const targetParts: string[] = [];
+    if (selectedClassObj) targetParts.push(`Class ${this.cleanClassLabel(selectedClassObj.name)}`);
+    if (selectedBatchObj) targetParts.push(selectedBatchObj.name);
+    const groupTargetLabel = targetParts.length > 0
+      ? targetParts.join(' • ')
+      : (isHi ? 'सभी कक्षाएं' : 'All Classes');
+
+    const lines = selected.map((st, idx) => {
+      const rollTxt = st.rollNumber ? ` (Roll: ${st.rollNumber})` : '';
+      const periodTxt = isHi
+        ? (st.periodLabelHi || '')
+        : (st.periodLabelEn || '');
+      const billsTag = st.unpaidInvoicesCount > 1
+        ? (isHi ? `${st.unpaidInvoicesCount} माह` : `${st.unpaidInvoicesCount} Bills`)
+        : (periodTxt || (isHi ? '1 बिल' : '1 Bill'));
+
+      if (showAmt) {
+        return `${idx + 1}. *${st.studentName}*${rollTxt} — *₹${this.fmtInr(st.totalDue)}* _(${billsTag}${periodTxt && st.unpaidInvoicesCount > 1 ? `: ${periodTxt}` : ''})_`;
+      }
+      return `${idx + 1}. *${st.studentName}*${rollTxt} — _(${billsTag} ${isHi ? 'बकाया' : 'Pending'})_`;
+    }).join('\n');
+
+    const totalClassDue = selected.reduce((sum, s) => sum + (Number(s.totalDue) || 0), 0);
+    const summaryLine = showAmt
+      ? (isHi
+        ? `📊 *कुल चयनित छात्र:* ${selected.length} | *कुल बकाया राशि:* ₹${this.fmtInr(totalClassDue)}`
+        : `📊 *Total Students:* ${selected.length} | *Class Total Due:* ₹${this.fmtInr(totalClassDue)}`)
+      : (isHi
+        ? `📊 *कुल लंबित छात्र:* ${selected.length} _(कृपया अपनी कुल बकाया राशि हेतु अकाउंट्स ऑफिस/व्यक्तिगत लिंक देखें)_`
+        : `📊 *Total Pending Students:* ${selected.length} _(Please check personal link or Accounts Office for exact amount)_`);
+
+    const msg = isHi
+      ? `📢 *CLASS FEE DUE REMINDER — ${groupTargetLabel}*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\nआदरणीय अभिभावकगण,\nसादर सूचित किया जाता है कि संस्थान रिकॉर्ड के अनुसार निम्नलिखित विद्यार्थियों की कुल बकाया फीस लंबित है:\n\n${lines}\n\n━━━━━━━━━━━━━━━━━━━━━━\n${summaryLine}\n\n💳 कृपया बच्चों की नियमित पढ़ाई एवं परीक्षा में सुगमता हेतु बकाया शुल्क शीघ्र ऑनलाइन UPI अथवा स्कूल कार्यालय में जमा करने का कष्ट करें।\nसधन्यवाद,\n*Accounts Department, ${inst}*${this.contactFooterHi}`
+      : `📢 *CLASS FEE DUE REMINDER — ${groupTargetLabel}*\n🏛️ *${inst}*\n━━━━━━━━━━━━━━━━━━━━━━\nDear Parents,\nKindly note that total pending fee dues as per institute records are due for the following students:\n\n${lines}\n\n━━━━━━━━━━━━━━━━━━━━━━\n${summaryLine}\n\n💳 Kindly clear the pending fee dues at your earliest convenience via Online UPI or at the Campus Accounts Desk.\nThank you!\n*Accounts Department, ${inst}*${this.contactFooterEn}`;
+
+    this.groupForm.patchValue({ messageText: msg }, { emitEvent: false });
+  }
+
+  copyGroupMessage(): void {
+    const msg = this.groupForm.get('messageText')?.value || '';
+    if (!msg.trim()) return;
+    navigator.clipboard.writeText(msg).then(() => {
+      this.confirmDialog.alert('Copied!', 'Class WhatsApp Group message copied to clipboard. You can paste it directly into your Class Group.', 'success');
+    });
+  }
+
+  shareGroupOnWhatsApp(): void {
+    const msg = (this.groupForm.get('messageText')?.value || '').trim();
+    if (!msg) return;
+    // Standard manual WhatsApp share intent without target phone: opens chat/group picker directly
+    const waUrl = `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    window.open(waUrl, '_blank');
+  }
+
+  sendPersonalFromGroup(st: ClassDueSummaryItem): void {
+    if (!st.parentWhatsAppPhone) {
+      this.confirmDialog.alert('No Phone', `Parent WhatsApp phone number is not available for ${st.studentName}.`, 'warning');
+      return;
+    }
+
+    const splitRange = (raw?: string | null): [string | undefined, string | undefined] => {
+      if (!raw) return [undefined, undefined];
+      const parts = raw.split(/\s*[–-]\s*/).map(p => p.trim()).filter(Boolean);
+      if (parts.length >= 2) return [parts[0], parts[parts.length - 1]];
+      return [parts[0], parts[0]];
+    };
+
+    const [fromEn, toEn] = splitRange(st.periodLabelEn);
+    const [fromHi, toHi] = splitRange(st.periodLabelHi);
+
+    const item: FeeReminderDispatchItem = {
+      id: st.studentId,
+      studentId: st.studentId,
+      studentName: st.studentName,
+      parentName: st.parentName || undefined,
+      rollNumber: st.rollNumber,
+      className: st.className || st.batchName || 'General',
+      invoiceNumber: st.unpaidInvoicesCount > 1
+        ? `Consolidated (${st.unpaidInvoicesCount} Unpaid Bills)`
+        : 'Consolidated Due',
+      totalAmount: st.totalBilled,
+      paidAmount: st.totalPaid,
+      dueAmount: st.totalDue,
+      dueDate: st.oldestDueDate,
+      parentWhatsAppPhone: st.parentWhatsAppPhone,
+      isSchoolStudent: st.isSchoolStudent,
+      isCoachingStudent: st.isCoachingStudent,
+      unpaidInvoicesCount: st.unpaidInvoicesCount,
+      overdueMonthsCount: st.unpaidInvoicesCount,
+      overdueFromEn: fromEn,
+      overdueToEn: toEn,
+      overdueFromHi: fromHi,
+      overdueToHi: toHi,
+      billingPeriodLabel: st.periodLabelEn || undefined
+    };
+
+    const isHi = this.groupForm.get('lang')?.value === 'hi';
+    const msg = isHi ? this.buildNormalMessage(item) : this.buildInvoiceMessage(item);
+
+    const rawPhone = st.parentWhatsAppPhone.replace(/\D/g, '');
+    const formattedPhone = rawPhone.length === 10 ? '91' + rawPhone : rawPhone;
+    const waUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(msg)}`;
+
+    this.coachingService.logReminderDispatched({
+      studentId: st.studentId,
+      studentName: st.studentName,
+      recipientPhone: st.parentWhatsAppPhone,
+      reminderType: 'WhatsApp'
+    }).subscribe({ error: () => {} });
+
+    window.open(waUrl, '_blank');
+    this.groupPersonalSentIds.add(st.studentId);
+    this.cdr.markForCheck();
   }
 }
 

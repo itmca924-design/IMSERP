@@ -837,6 +837,177 @@ public class FeesController : ControllerBase
         return Ok(dtos);
     }
 
+    /// <summary>
+    /// Returns class/batch-wise consolidated pending dues per active student across all unpaid invoices,
+    /// partitioned strictly by TenantId and active BranchId, for manual WhatsApp Class Group dispatches.
+    /// </summary>
+    [HttpGet("class-dues-summary")]
+    public async Task<ActionResult<IEnumerable<ClassDueSummaryItemDto>>> GetClassDuesSummary(
+        [FromQuery] Guid? classId = null,
+        [FromQuery] Guid? batchId = null,
+        [FromQuery] Guid? branchId = null,
+        [FromQuery] string? academicScope = "All",
+        [FromQuery] bool onlyOverdue = false)
+    {
+        bool canViewFees = await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View)
+            || await _menuPermissions.HasPermissionAsync("/dashboard", MenuPermissionOperation.View);
+        if (!canViewFees)
+            return Forbid();
+
+        var tenantId = _currentUser.TenantId;
+        var effectiveBranchId = branchId ?? _currentUser.BranchId;
+
+        var studentsQuery = _dbContext.Students
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Include(s => s.Class)
+            .Include(s => s.Section)
+            .Include(s => s.Batch)
+            .Where(s => s.TenantId == tenantId && s.IsActive);
+
+        if (effectiveBranchId.HasValue && effectiveBranchId.Value != Guid.Empty)
+        {
+            studentsQuery = studentsQuery.Where(s => s.BranchId == effectiveBranchId.Value);
+        }
+
+        if (classId.HasValue && classId.Value != Guid.Empty)
+        {
+            studentsQuery = studentsQuery.Where(s => s.ClassId == classId.Value);
+        }
+
+        if (batchId.HasValue && batchId.Value != Guid.Empty)
+        {
+            studentsQuery = studentsQuery.Where(s => s.BatchId == batchId.Value);
+        }
+
+        var scopeNorm = (academicScope ?? "All").Trim();
+        if (string.Equals(scopeNorm, "School", StringComparison.OrdinalIgnoreCase))
+        {
+            studentsQuery = studentsQuery.Where(s => s.IsSchoolStudent);
+        }
+        else if (string.Equals(scopeNorm, "Coaching", StringComparison.OrdinalIgnoreCase))
+        {
+            studentsQuery = studentsQuery.Where(s => s.IsCoachingStudent);
+        }
+
+        var students = await studentsQuery.ToListAsync();
+        if (students.Count == 0)
+            return Ok(Array.Empty<ClassDueSummaryItemDto>());
+
+        var studentIds = students.Select(s => s.Id).ToList();
+
+        var unpaidQuery = _dbContext.FeeInvoices
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(i => i.TenantId == tenantId
+                     && studentIds.Contains(i.StudentId)
+                     && i.Status != InvoiceStatus.Cancelled
+                     && i.Status != InvoiceStatus.Paid
+                     && (i.TotalAmount - i.PaidAmount) > 0);
+
+        if (effectiveBranchId.HasValue && effectiveBranchId.Value != Guid.Empty)
+        {
+            unpaidQuery = unpaidQuery.Where(i => i.BranchId == effectiveBranchId.Value);
+        }
+
+        var unpaidInvoices = await unpaidQuery
+            .Select(i => new
+            {
+                i.StudentId,
+                i.TotalAmount,
+                i.PaidAmount,
+                i.DueDate
+            })
+            .ToListAsync();
+
+        if (unpaidInvoices.Count == 0)
+            return Ok(Array.Empty<ClassDueSummaryItemDto>());
+
+        var istOffset = TimeSpan.FromMinutes(330);
+        var todayIstDate = DateTime.UtcNow.Add(istOffset).Date;
+        var hindiMonths = new[]
+        {
+            "", "जनवरी", "फरवरी", "मार्च", "अप्रैल", "मई", "जून",
+            "जुलाई", "अगस्त", "सितंबर", "अक्टूबर", "नवंबर", "दिसंबर"
+        };
+
+        static string FormatEnMonth(DateTime utcOrUnspecified, TimeSpan offset)
+        {
+            var dt = utcOrUnspecified.Kind == DateTimeKind.Utc
+                ? utcOrUnspecified.Add(offset)
+                : utcOrUnspecified;
+            return dt.ToString("MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        static string FormatHiMonth(DateTime utcOrUnspecified, TimeSpan offset, string[] hiMonths)
+        {
+            var dt = utcOrUnspecified.Kind == DateTimeKind.Utc
+                ? utcOrUnspecified.Add(offset)
+                : utcOrUnspecified;
+            return $"{hiMonths[dt.Month]} {dt.Year}";
+        }
+
+        var studentMap = students.ToDictionary(s => s.Id);
+        var grouped = unpaidInvoices
+            .GroupBy(i => i.StudentId)
+            .Select(g =>
+            {
+                var st = studentMap[g.Key];
+                var ordered = g.OrderBy(x => x.DueDate).ToList();
+                var oldestDue = ordered.First().DueDate;
+                var newestDue = ordered.Last().DueDate;
+                var oldestIst = (oldestDue.Kind == DateTimeKind.Utc ? oldestDue.Add(istOffset) : oldestDue).Date;
+                int overdueDays = Math.Max(0, (int)(todayIstDate - oldestIst).TotalDays);
+
+                var totalBilled = ordered.Sum(x => x.TotalAmount);
+                var totalPaid = ordered.Sum(x => x.PaidAmount);
+                var totalDue = Math.Max(0m, totalBilled - totalPaid);
+
+                var fromEn = FormatEnMonth(oldestDue, istOffset);
+                var toEn = FormatEnMonth(newestDue, istOffset);
+                var fromHi = FormatHiMonth(oldestDue, istOffset, hindiMonths);
+                var toHi = FormatHiMonth(newestDue, istOffset, hindiMonths);
+
+                string periodEn = ordered.Count == 1 || fromEn == toEn ? fromEn : $"{fromEn} – {toEn}";
+                string periodHi = ordered.Count == 1 || fromHi == toHi ? fromHi : $"{fromHi} – {toHi}";
+
+                var roll = !string.IsNullOrWhiteSpace(st.SchoolRollNumber)
+                    ? st.SchoolRollNumber!
+                    : (!string.IsNullOrWhiteSpace(st.CoachingRollNumber) ? st.CoachingRollNumber! : st.RollNumber);
+
+                return new ClassDueSummaryItemDto(
+                    st.Id,
+                    st.StudentName,
+                    roll,
+                    st.ParentName,
+                    st.ParentWhatsAppPhone,
+                    st.ClassId,
+                    st.Class?.Name,
+                    st.Section?.Name,
+                    st.BatchId,
+                    st.Batch?.Name,
+                    totalBilled,
+                    totalPaid,
+                    totalDue,
+                    ordered.Count,
+                    DateTime.SpecifyKind(oldestDue, DateTimeKind.Utc),
+                    overdueDays,
+                    periodEn,
+                    periodHi,
+                    st.IsSchoolStudent,
+                    st.IsCoachingStudent
+                );
+            })
+            .Where(x => x.TotalDue > 0m && (!onlyOverdue || x.OverdueDays > 0))
+            .OrderBy(x => int.TryParse(x.RollNumber, out var n) ? 0 : 1)
+            .ThenBy(x => int.TryParse(x.RollNumber, out var n) ? n : int.MaxValue)
+            .ThenBy(x => x.RollNumber)
+            .ThenBy(x => x.StudentName)
+            .ToList();
+
+        return Ok(grouped);
+    }
+
     private static string NormalizePhone10Digits(string? rawPhone)
     {
         if (string.IsNullOrWhiteSpace(rawPhone)) return string.Empty;
