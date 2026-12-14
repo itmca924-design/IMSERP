@@ -22,6 +22,7 @@ import {
   PublicClass,
   PublicBatch
 } from '../../core/services/public-admissions.service';
+import { UppercaseAutocorrectDirective } from '../../shared/directives/uppercase-autocorrect.directive';
 
 @Component({
   selector: 'app-public-admission-portal',
@@ -40,7 +41,8 @@ import {
     MatDividerModule,
     MatTooltipModule,
     MatDatepickerModule,
-    MatNativeDateModule
+    MatNativeDateModule,
+    UppercaseAutocorrectDirective
   ],
   template: `
     <div class="portal-root">
@@ -288,7 +290,7 @@ import {
                 <div class="form-grid">
                   <mat-form-field appearance="outline" class="col-span-2">
                     <mat-label>Student Full Name <span class="req">*</span></mat-label>
-                    <input matInput formControlName="studentName" placeholder="e.g. Aarav Sharma" />
+                    <input matInput formControlName="studentName" [appUppercaseAutocorrect]="'title-name'" placeholder="e.g. Aarav Sharma" />
                     <mat-icon matSuffix>person</mat-icon>
                     @if (admissionForm.get('studentName')?.hasError('required')) {
                       <mat-error>Student name is required</mat-error>
@@ -350,7 +352,7 @@ import {
                 <div class="form-grid">
                   <mat-form-field appearance="outline" class="col-span-1">
                     <mat-label>Father's / Guardian's Name <span class="req">*</span></mat-label>
-                    <input matInput formControlName="parentName" placeholder="Full name of Father / Guardian" />
+                    <input matInput formControlName="parentName" [appUppercaseAutocorrect]="'title-name'" placeholder="Full name of Father / Guardian" />
                     <mat-icon matSuffix>supervisor_account</mat-icon>
                     @if (admissionForm.get('parentName')?.hasError('required')) {
                       <mat-error>Parent name is required</mat-error>
@@ -358,11 +360,11 @@ import {
                   </mat-form-field>
                   <mat-form-field appearance="outline" class="col-span-1">
                     <mat-label>Mother's Name</mat-label>
-                    <input matInput formControlName="motherName" placeholder="Full name of Mother" />
+                    <input matInput formControlName="motherName" [appUppercaseAutocorrect]="'title-name'" placeholder="Full name of Mother" />
                   </mat-form-field>
                   <mat-form-field appearance="outline" class="col-span-1">
                     <mat-label>Father's / Guardian's Occupation</mat-label>
-                    <input matInput formControlName="fatherOccupation" placeholder="e.g. Business, Govt Service, Engineer" />
+                    <input matInput formControlName="fatherOccupation" [appUppercaseAutocorrect]="'english-text'" placeholder="e.g. Business, Govt Service, Engineer" />
                   </mat-form-field>
                   <mat-form-field appearance="outline" class="col-span-1">
                     <mat-label>Primary WhatsApp / Mobile <span class="req">*</span></mat-label>
@@ -382,7 +384,7 @@ import {
                   </mat-form-field>
                   <mat-form-field appearance="outline" class="col-span-1">
                     <mat-label>Email Address</mat-label>
-                    <input matInput formControlName="email" type="email" placeholder="parent@example.com" />
+                    <input matInput formControlName="email" type="email" [appUppercaseAutocorrect]="'email'" placeholder="parent@example.com" />
                     <mat-icon matSuffix>email</mat-icon>
                     @if (admissionForm.get('email')?.hasError('email')) {
                       <mat-error>Invalid email address</mat-error>
@@ -390,16 +392,16 @@ import {
                   </mat-form-field>
                   <mat-form-field appearance="outline" class="col-span-3">
                     <mat-label>Full Residential Address</mat-label>
-                    <input matInput formControlName="address" placeholder="House/Flat No., Street, Landmark, Area" />
+                    <input matInput formControlName="address" [appUppercaseAutocorrect]="'english-text'" placeholder="House/Flat No., Street, Landmark, Area" />
                     <mat-icon matSuffix>home</mat-icon>
                   </mat-form-field>
                   <mat-form-field appearance="outline" class="col-span-1">
                     <mat-label>City / Town</mat-label>
-                    <input matInput formControlName="city" placeholder="e.g. Delhi, Patna, Lucknow" />
+                    <input matInput formControlName="city" [appUppercaseAutocorrect]="'english-text'" placeholder="e.g. Delhi, Patna, Lucknow" />
                   </mat-form-field>
                   <mat-form-field appearance="outline" class="col-span-1">
                     <mat-label>State</mat-label>
-                    <input matInput formControlName="state" placeholder="e.g. Uttar Pradesh, Delhi" />
+                    <input matInput formControlName="state" [appUppercaseAutocorrect]="'english-text'" placeholder="e.g. Uttar Pradesh, Delhi" />
                   </mat-form-field>
                   <mat-form-field appearance="outline" class="col-span-1">
                     <mat-label>PIN Code</mat-label>
@@ -419,7 +421,7 @@ import {
                 <div class="form-grid">
                   <mat-form-field appearance="outline" class="col-span-2">
                     <mat-label>Previous School / Institute Attended</mat-label>
-                    <input matInput formControlName="previousSchoolName" placeholder="Name of last attended school" />
+                    <input matInput formControlName="previousSchoolName" [appUppercaseAutocorrect]="'english-text'" placeholder="Name of last attended school" />
                   </mat-form-field>
                   <mat-form-field appearance="outline" class="col-span-1">
                     <mat-label>Last Exam Marks / Percentage</mat-label>
@@ -441,7 +443,7 @@ import {
                   </div>
                   <mat-form-field appearance="outline" class="col-span-3">
                     <mat-label>Special Remarks / Queries / Concession Request</mat-label>
-                    <textarea matInput formControlName="remarks" rows="2" placeholder="Any sibling currently enrolled, medical conditions, or specific questions for the admission desk..."></textarea>
+                    <textarea matInput formControlName="remarks" [appUppercaseAutocorrect]="'english-text'" rows="2" placeholder="Any sibling currently enrolled, medical conditions, or specific questions for the admission desk..."></textarea>
                   </mat-form-field>
                 </div>
               </mat-card>

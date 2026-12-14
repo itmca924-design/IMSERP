@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace IMSERP.Application.DTOs;
 
-public record LoginRequestDto(string TenantCode, string Username, string Password);
+public record LoginRequestDto(string TenantCode, string Username, string Password, bool RememberMe = false);
 
 public record LoginResponseDto(
     string Token,
@@ -36,7 +36,9 @@ public record LoginResponseDto(
     string? OfficialSeal = null,
     string? DigitalSignature = null,
     string? OfficialSealsJson = null,
-    string? DigitalSignaturesJson = null
+    string? DigitalSignaturesJson = null,
+    bool RememberMe = false,
+    int IdleTimeoutMinutes = 60
 );
 
 public record BranchDto(
@@ -120,7 +122,7 @@ public record UpdateRoomDto(
     string? SpeakerEndpointTemplate = null
 );
 
-public record RefreshTokenRequestDto(string Token, string RefreshToken);
+public record RefreshTokenRequestDto(string Token, string RefreshToken, bool RememberMe = false);
 
 public record RegisterInstituteDto(
     string InstituteName,
@@ -179,7 +181,9 @@ public record TenantDto(
     string? OfficialSeal = null,
     string? DigitalSignature = null,
     string? OfficialSealsJson = null,
-    string? DigitalSignaturesJson = null
+    string? DigitalSignaturesJson = null,
+    bool RememberMe = false,
+    int IdleTimeoutMinutes = 60
 );
 
 public record CreateTenantDto(
@@ -272,7 +276,9 @@ public record UpdateTenantDto(
     string? OfficialSeal = null,
     string? DigitalSignature = null,
     string? OfficialSealsJson = null,
-    string? DigitalSignaturesJson = null
+    string? DigitalSignaturesJson = null,
+    bool RememberMe = false,
+    int IdleTimeoutMinutes = 60
 );
 
 public record TenantAssetItemDto(

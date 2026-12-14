@@ -45,7 +45,7 @@ public class MenuController : ControllerBase
             })
             .FirstOrDefaultAsync();
 
-        // 2. Lightweight projection: fetch only module flags and tenant code
+        // 2. Lightweight projection: fetch only module flags, licensed modules CSV, and tenant code
         var tenantModules = await _dbContext.Tenants
             .IgnoreQueryFilters()
             .AsNoTracking()
@@ -57,7 +57,8 @@ public class MenuController : ControllerBase
                 t.HasCoachingModule,
                 t.HasHostelModule,
                 t.HasLibraryModule,
-                t.HasTransportModule
+                t.HasTransportModule,
+                t.LicensedModules
             })
             .FirstOrDefaultAsync();
 
@@ -94,45 +95,14 @@ public class MenuController : ControllerBase
 
         if (tenantModules != null)
         {
-            if (!tenantModules.HasSchoolModule)
-            {
-                disabledModules.Add("School");
-                disabledRoutes.Add("/school/classes");
-                disabledRoutes.Add("/school/exams");
-                disabledRoutes.Add("/tests");
-                disabledRoutes.Add("/students/promotion");
-                disabledRoutes.Add("/fee-heads");
-            }
-            if (!tenantModules.HasCoachingModule)
-            {
-                disabledModules.Add("Coaching");
-                disabledRoutes.Add("/batches");
-                disabledRoutes.Add("/coaching/batch-allocation");
-                disabledRoutes.Add("/coaching/attendance");
-                disabledRoutes.Add("/coaching/tests");
-                disabledRoutes.Add("/coaching/timetable");
-                disabledRoutes.Add("/coaching/id-cards");
-                disabledRoutes.Add("/coaching/fee-vouchers");
-                disabledRoutes.Add("/coaching/analytics");
-                disabledRoutes.Add("/study-materials");
-            }
-            if (!tenantModules.HasHostelModule)
-            {
-                disabledModules.Add("Hostel");
-                disabledRoutes.Add("/hostel");
-            }
-            if (!tenantModules.HasLibraryModule)
-            {
-                disabledModules.Add("Library");
-                disabledRoutes.Add("/library/books");
-                disabledRoutes.Add("/library/circulation");
-                disabledRoutes.Add("/library/plans");
-            }
-            if (!tenantModules.HasTransportModule)
-            {
-                disabledModules.Add("Transport");
-                disabledRoutes.Add("/transport");
-            }
+            var entitlements = ResolveTenantModuleEntitlements(
+                tenantModules.HasSchoolModule,
+                tenantModules.HasCoachingModule,
+                tenantModules.HasHostelModule,
+                tenantModules.HasLibraryModule,
+                tenantModules.HasTransportModule,
+                tenantModules.LicensedModules);
+            ApplyDisabledModuleFilters(entitlements, disabledModules, disabledRoutes);
         }
 
         // 3. Fast index scan on MenuItems using IX_MenuItems_IsActive_SortOrder
@@ -141,9 +111,16 @@ public class MenuController : ControllerBase
             .OrderBy(m => m.SortOrder)
             .ToListAsync();
 
+        // Exclude any parent folder belonging to a disabled module so all its descendants are also excluded dynamically
+        var disabledModuleParentIds = allActiveMenuItems
+            .Where(m => m.ParentId == null && !string.IsNullOrEmpty(m.Module) && disabledModules.Contains(m.Module))
+            .Select(m => m.Id)
+            .ToHashSet();
+
         // Filter out permission-only routes, module-disabled routes, and disabled tenant modules in memory
         var allMenuItems = allActiveMenuItems
             .Where(m => (string.IsNullOrEmpty(m.Module) || !disabledModules.Contains(m.Module)) &&
+                        (!m.ParentId.HasValue || !disabledModuleParentIds.Contains(m.ParentId.Value)) &&
                         (m.RouteUrl == null || (!permissionOnlyRoutes.Contains(m.RouteUrl) && !disabledRoutes.Contains(m.RouteUrl))))
             .ToList();
         HashSet<Guid> allowedMenuIds;
@@ -777,6 +754,90 @@ public class MenuController : ControllerBase
         }
 
         return level;
+    }
+
+    /// <summary>
+    /// Resolves effective tenant module entitlements by combining boolean flags with the LicensedModules CSV string.
+    /// </summary>
+    public static (bool HasSchool, bool HasCoaching, bool HasHostel, bool HasLibrary, bool HasTransport) ResolveTenantModuleEntitlements(
+        bool hasSchoolFlag,
+        bool hasCoachingFlag,
+        bool hasHostelFlag,
+        bool hasLibraryFlag,
+        bool hasTransportFlag,
+        string? licensedModules)
+    {
+        if (!string.IsNullOrWhiteSpace(licensedModules))
+        {
+            var parts = licensedModules
+                .Split(',', StringSplitOptions.RemoveEmptyEntries)
+                .Select(p => p.Trim().ToLowerInvariant())
+                .Where(p => p.Length > 0)
+                .ToHashSet();
+
+            if (parts.Count > 0)
+            {
+                return (
+                    hasSchoolFlag && parts.Contains("school"),
+                    hasCoachingFlag && parts.Contains("coaching"),
+                    hasHostelFlag && parts.Contains("hostel"),
+                    hasLibraryFlag && parts.Contains("library"),
+                    hasTransportFlag && parts.Contains("transport")
+                );
+            }
+        }
+
+        return (hasSchoolFlag, hasCoachingFlag, hasHostelFlag, hasLibraryFlag, hasTransportFlag);
+    }
+
+    /// <summary>
+    /// Populates disabled module names and routes based on resolved tenant entitlements.
+    /// </summary>
+    public static void ApplyDisabledModuleFilters(
+        (bool HasSchool, bool HasCoaching, bool HasHostel, bool HasLibrary, bool HasTransport) entitlements,
+        ISet<string> disabledModules,
+        ISet<string> disabledRoutes)
+    {
+        if (!entitlements.HasSchool)
+        {
+            disabledModules.Add("School");
+            disabledRoutes.Add("/school/classes");
+            disabledRoutes.Add("/school/exams");
+            disabledRoutes.Add("/tests");
+            disabledRoutes.Add("/students/promotion");
+            disabledRoutes.Add("/fee-heads");
+        }
+        if (!entitlements.HasCoaching)
+        {
+            disabledModules.Add("Coaching");
+            disabledRoutes.Add("/batches");
+            disabledRoutes.Add("/coaching/batch-allocation");
+            disabledRoutes.Add("/coaching/attendance");
+            disabledRoutes.Add("/coaching/tests");
+            disabledRoutes.Add("/coaching/timetable");
+            disabledRoutes.Add("/coaching/id-cards");
+            disabledRoutes.Add("/coaching/fee-vouchers");
+            disabledRoutes.Add("/coaching/all-invoices");
+            disabledRoutes.Add("/coaching/analytics");
+            disabledRoutes.Add("/study-materials");
+        }
+        if (!entitlements.HasHostel)
+        {
+            disabledModules.Add("Hostel");
+            disabledRoutes.Add("/hostel");
+        }
+        if (!entitlements.HasLibrary)
+        {
+            disabledModules.Add("Library");
+            disabledRoutes.Add("/library/books");
+            disabledRoutes.Add("/library/circulation");
+            disabledRoutes.Add("/library/plans");
+        }
+        if (!entitlements.HasTransport)
+        {
+            disabledModules.Add("Transport");
+            disabledRoutes.Add("/transport");
+        }
     }
 
     private MenuItemDto MapMenuItemToDto(MenuItem item, List<MenuItem> allList)

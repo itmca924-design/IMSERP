@@ -611,6 +611,27 @@ export interface FeeReminderDispatchDialogData {
             <!-- Step 1: Class / Batch / Scope Filters -->
             <div class="group-filter-deck">
               <div class="group-filter-row">
+                <mat-form-field appearance="outline" class="grp-field grp-class-field" subscriptSizing="dynamic">
+                  <mat-label>Academic Class</mat-label>
+                  <mat-select formControlName="classId">
+                    <mat-option value="">All Classes</mat-option>
+                    @for (cls of schoolClasses; track cls.id) {
+                      <mat-option [value]="cls.id">{{ cls.name }}</mat-option>
+                    }
+                  </mat-select>
+                </mat-form-field>
+
+                <mat-form-field appearance="outline" class="grp-field grp-search-field" subscriptSizing="dynamic">
+                  <mat-label>Search Student (Name, Roll, Phone)</mat-label>
+                  <mat-icon matPrefix color="primary">search</mat-icon>
+                  <input matInput formControlName="searchTerm" placeholder="Type name, roll no or phone..." />
+                  @if (groupForm.get('searchTerm')?.value) {
+                    <button type="button" mat-icon-button matSuffix (click)="clearGroupSearch()" aria-label="Clear search">
+                      <mat-icon>close</mat-icon>
+                    </button>
+                  }
+                </mat-form-field>
+
                 @if (hasSchoolModule && hasCoachingModule) {
                   <mat-form-field appearance="outline" class="grp-field grp-scope-field" subscriptSizing="dynamic">
                     <mat-label>Division Scope</mat-label>
@@ -621,16 +642,6 @@ export interface FeeReminderDispatchDialogData {
                     </mat-select>
                   </mat-form-field>
                 }
-
-                <mat-form-field appearance="outline" class="grp-field grp-class-field" subscriptSizing="dynamic">
-                  <mat-label>Academic Class</mat-label>
-                  <mat-select formControlName="classId">
-                    <mat-option value="">All Classes</mat-option>
-                    @for (cls of schoolClasses; track cls.id) {
-                      <mat-option [value]="cls.id">{{ cls.name }}</mat-option>
-                    }
-                  </mat-select>
-                </mat-form-field>
 
                 @if (hasCoachingModule && groupForm.get('academicScope')?.value !== 'School' && filteredGroupBatches.length > 0) {
                   <mat-form-field appearance="outline" class="grp-field grp-batch-field" subscriptSizing="dynamic">
@@ -697,7 +708,7 @@ export interface FeeReminderDispatchDialogData {
                         </tr>
                       </thead>
                       <tbody>
-                        @for (st of groupStudents; track st.studentId) {
+                        @for (st of filteredGroupStudents; track st.studentId) {
                           <tr [class.unchecked-row]="!groupSelectedIds.has(st.studentId)" [class.personal-sent-row]="groupPersonalSentIds.has(st.studentId)">
                             <td class="cb-col">
                               <mat-checkbox
@@ -733,6 +744,14 @@ export interface FeeReminderDispatchDialogData {
                               } @else {
                                 <span class="grp-no-phone">No Phone</span>
                               }
+                            </td>
+                          </tr>
+                        }
+                        @if (filteredGroupStudents.length === 0) {
+                          <tr>
+                            <td colspan="5" class="grp-empty-filter-cell">
+                              No students match "<strong>{{ groupForm.get('searchTerm')?.value }}</strong>".
+                              <button type="button" class="grp-clear-inline-btn" (click)="clearGroupSearch()">Clear Search</button>
                             </td>
                           </tr>
                         }
@@ -2272,7 +2291,7 @@ export interface FeeReminderDispatchDialogData {
       }
 
       .group-filter-deck .group-filter-row {
-        flex-direction: column;
+        grid-template-columns: 1fr;
         .grp-field { width: 100%; min-width: 100%; }
       }
     }
@@ -2441,13 +2460,13 @@ export interface FeeReminderDispatchDialogData {
       gap: 10px;
 
       .group-filter-row {
-        display: flex;
-        flex-wrap: wrap;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 10px;
 
         .grp-field {
-          flex: 1 1 180px;
-          min-width: 160px;
+          width: 100%;
+          min-width: 0;
           --mat-form-field-container-height: 44px;
           --mat-form-field-container-vertical-padding: 10px;
         }
@@ -2598,6 +2617,24 @@ export interface FeeReminderDispatchDialogData {
           color: #94a3b8;
           font-weight: 600;
         }
+
+        .grp-empty-filter-cell {
+          text-align: center;
+          padding: 16px 10px;
+          color: #64748b;
+          font-size: 0.78rem;
+        }
+
+        .grp-clear-inline-btn {
+          margin-left: 8px;
+          border: none;
+          background: transparent;
+          color: #2563eb;
+          font-weight: 700;
+          font-size: 0.76rem;
+          cursor: pointer;
+          text-decoration: underline;
+        }
       }
     }
 
@@ -2699,6 +2736,7 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
       academicScope: ['All'],
       classId: [data.invoice?.classId || ''],
       batchId: [data.invoice?.batchId || ''],
+      searchTerm: [''],
       onlyOverdue: [false],
       showAmount: [true],
       lang: ['hi'],
@@ -4005,11 +4043,14 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
     this.groupForm.get('lang')?.valueChanges.subscribe(() => {
       queueMicrotask(() => this.rebuildGroupWhatsAppMessage());
     });
+    this.groupForm.get('searchTerm')?.valueChanges.subscribe(() => {
+      this.cdr.markForCheck();
+    });
   }
 
   private loadGroupFiltersAndDues(): void {
     this.groupDataLoaded = true;
-    if (this.hasSchoolModule) {
+    if (this.hasSchoolModule || !this.hasCoachingModule) {
       this.schoolService.getClasses().subscribe({
         next: (classes) => {
           this.schoolClasses = classes || [];
@@ -4078,6 +4119,25 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
     });
   }
 
+  get filteredGroupStudents(): ClassDueSummaryItem[] {
+    const q = (this.groupForm?.get('searchTerm')?.value || '').trim().toLowerCase();
+    if (!q) return this.groupStudents;
+    const digits = q.replace(/\D/g, '');
+    return this.groupStudents.filter(st =>
+      (st.studentName || '').toLowerCase().includes(q) ||
+      (st.rollNumber || '').toLowerCase().includes(q) ||
+      (st.parentName || '').toLowerCase().includes(q) ||
+      (st.className || '').toLowerCase().includes(q) ||
+      (digits.length >= 3 && (st.parentWhatsAppPhone || '').replace(/\D/g, '').includes(digits)) ||
+      (st.parentWhatsAppPhone || '').toLowerCase().includes(q)
+    );
+  }
+
+  clearGroupSearch(): void {
+    this.groupForm.patchValue({ searchTerm: '' });
+    this.cdr.markForCheck();
+  }
+
   get selectedGroupCount(): number {
     return this.groupStudents.filter(s => this.groupSelectedIds.has(s.studentId)).length;
   }
@@ -4089,19 +4149,23 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
   }
 
   get isAllGroupSelected(): boolean {
-    return this.groupStudents.length > 0 && this.selectedGroupCount === this.groupStudents.length;
+    const visible = this.filteredGroupStudents;
+    return visible.length > 0 && visible.every(s => this.groupSelectedIds.has(s.studentId));
   }
 
   get isPartiallyGroupSelected(): boolean {
-    const c = this.selectedGroupCount;
-    return c > 0 && c < this.groupStudents.length;
+    const visible = this.filteredGroupStudents;
+    const selVisible = visible.filter(s => this.groupSelectedIds.has(s.studentId)).length;
+    return selVisible > 0 && selVisible < visible.length;
   }
 
   toggleSelectAllGroup(checked: boolean): void {
-    if (checked) {
-      this.groupSelectedIds = new Set(this.groupStudents.map(s => s.studentId));
-    } else {
-      this.groupSelectedIds.clear();
+    for (const st of this.filteredGroupStudents) {
+      if (checked) {
+        this.groupSelectedIds.add(st.studentId);
+      } else {
+        this.groupSelectedIds.delete(st.studentId);
+      }
     }
     this.rebuildGroupWhatsAppMessage();
     this.cdr.markForCheck();

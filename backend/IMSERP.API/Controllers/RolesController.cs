@@ -69,13 +69,20 @@ public class RolesController : ControllerBase
                 .Select(g => new { RoleId = g.Key, Count = g.Count() })
                 .ToDictionaryAsync(x => x.RoleId, x => x.Count);
 
+            var targetTenantId = (isSuperAdmin && tenantId.HasValue && tenantId.Value != Guid.Empty)
+                ? tenantId.Value
+                : _currentUser.TenantId;
+            var tenantFilter = await GetTenantMenuVisibilityFilterAsync(targetTenantId);
+
             var result = roles.Select(r => new RoleDto(
                 r.Id,
                 r.Name,
                 r.Description,
                 r.IsActive,
                 userCounts.TryGetValue(r.Id, out var count) ? count : 0,
-                r.RolePermissions.Select(rp => new RolePermissionDto(
+                r.RolePermissions
+                    .Where(rp => rp.MenuItem == null || IsMenuItemVisibleForTenant(rp.MenuItem, tenantFilter))
+                    .Select(rp => new RolePermissionDto(
                     rp.Id,
                     rp.RoleId,
                     rp.MenuItemId,
@@ -130,11 +137,22 @@ public class RolesController : ControllerBase
 
             await MenuController.EnsureCoachingMenuItemsSeededAsync(_dbContext);
 
-            var allMenuItems = await _dbContext.MenuItems
+            var tenantFilter = await GetTenantMenuVisibilityFilterAsync(role.TenantId);
+            var activeMenuItems = await _dbContext.MenuItems
                 .AsNoTracking()
                 .Where(m => m.IsActive)
                 .OrderBy(m => m.SortOrder)
                 .ToListAsync();
+
+            var disabledParentIds = activeMenuItems
+                .Where(m => m.ParentId == null && !string.IsNullOrEmpty(m.Module) && tenantFilter.DisabledModules.Contains(m.Module))
+                .Select(m => m.Id)
+                .ToHashSet();
+
+            var allMenuItems = activeMenuItems
+                .Where(m => IsMenuItemVisibleForTenant(m, tenantFilter) &&
+                            (!m.ParentId.HasValue || !disabledParentIds.Contains(m.ParentId.Value)))
+                .ToList();
 
             var rolePermissions = await rolePermissionsQuery
                 .AsNoTracking()
@@ -297,12 +315,14 @@ public class RolesController : ControllerBase
             role.Description = dto.Description;
             role.IsActive = dto.IsActive;
 
-            // Cleanly remove existing permissions for this role
+            // Cleanly replace submitted permissions while preserving any existing hidden/unsubscribed-module permissions
             var permsQuery = isSuperAdmin ? _dbContext.RolePermissions.IgnoreQueryFilters() : _dbContext.RolePermissions;
             var existingPerms = await permsQuery.Where(rp => rp.RoleId == id).ToListAsync();
-            if (existingPerms.Count > 0)
+            var submittedMenuIds = dto.Permissions?.Select(p => p.MenuItemId).ToHashSet() ?? new HashSet<Guid>();
+            var permsToReplace = existingPerms.Where(ep => submittedMenuIds.Contains(ep.MenuItemId)).ToList();
+            if (permsToReplace.Count > 0)
             {
-                _dbContext.RolePermissions.RemoveRange(existingPerms);
+                _dbContext.RolePermissions.RemoveRange(permsToReplace);
             }
 
             if (dto.Permissions != null && dto.Permissions.Count > 0)
@@ -487,6 +507,61 @@ public class RolesController : ControllerBase
             _logger.LogError(ex, "Error fetching user permissions");
             return StatusCode(500, new { message = "Failed to load permissions" });
         }
+    }
+
+    private sealed record TenantMenuVisibilityFilter(
+        HashSet<string> DisabledModules,
+        HashSet<string> DisabledRoutes);
+
+    private async Task<TenantMenuVisibilityFilter> GetTenantMenuVisibilityFilterAsync(Guid tenantId)
+    {
+        var disabledModules = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var disabledRoutes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        var tenant = await _dbContext.Tenants
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(t => t.Id == tenantId)
+            .Select(t => new
+            {
+                t.Code,
+                t.HasSchoolModule,
+                t.HasCoachingModule,
+                t.HasHostelModule,
+                t.HasLibraryModule,
+                t.HasTransportModule,
+                t.LicensedModules
+            })
+            .FirstOrDefaultAsync();
+
+        if (!string.Equals(tenant?.Code, "SYSTEM", StringComparison.OrdinalIgnoreCase))
+        {
+            disabledRoutes.Add("/subscription");
+            disabledRoutes.Add("/admin/menu-management");
+        }
+
+        if (tenant == null)
+            return new TenantMenuVisibilityFilter(disabledModules, disabledRoutes);
+
+        var entitlements = MenuController.ResolveTenantModuleEntitlements(
+            tenant.HasSchoolModule,
+            tenant.HasCoachingModule,
+            tenant.HasHostelModule,
+            tenant.HasLibraryModule,
+            tenant.HasTransportModule,
+            tenant.LicensedModules);
+
+        MenuController.ApplyDisabledModuleFilters(entitlements, disabledModules, disabledRoutes);
+        return new TenantMenuVisibilityFilter(disabledModules, disabledRoutes);
+    }
+
+    private static bool IsMenuItemVisibleForTenant(MenuItem item, TenantMenuVisibilityFilter filter)
+    {
+        if (!string.IsNullOrEmpty(item.Module) && filter.DisabledModules.Contains(item.Module))
+            return false;
+        if (!string.IsNullOrEmpty(item.RouteUrl) && filter.DisabledRoutes.Contains(item.RouteUrl))
+            return false;
+        return true;
     }
 
     private static string NormalizeRoleName(string? roleName) =>

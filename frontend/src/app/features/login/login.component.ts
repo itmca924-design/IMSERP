@@ -6,6 +6,7 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
+import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatDialog } from '@angular/material/dialog';
 import { AuthService } from '../../core/services/auth.service';
 import { TenantService, SubscriptionPricingConfig } from '../../core/services/tenant.service';
@@ -22,7 +23,8 @@ import { RegisterTrialDialogComponent } from './register-trial-dialog.component'
     MatFormFieldModule,
     MatInputModule,
     MatButtonModule,
-    MatIconModule
+    MatIconModule,
+    MatCheckboxModule
   ],
   template: `
     <div class="login-wrapper">
@@ -389,6 +391,16 @@ import { RegisterTrialDialogComponent } from './register-trial-dialog.component'
                     <mat-error>Password is required</mat-error>
                   }
                 </mat-form-field>
+
+                <!-- Session Persistence Toggle (Reactive Form Control - Default OFF for PC Restart Security) -->
+                <div class="remember-me-row">
+                  <mat-checkbox formControlName="rememberMe" color="primary">
+                    <span class="rm-label">Keep me signed in</span>
+                  </mat-checkbox>
+                  <span class="rm-hint" [class.is-persistent]="loginForm.get('rememberMe')?.value">
+                    {{ loginForm.get('rememberMe')?.value ? 'Persistent device' : 'Signs out on restart' }}
+                  </span>
+                </div>
 
                 <!-- Session Notice or Error Banner -->
                 @if (sessionNotice) {
@@ -1266,6 +1278,41 @@ import { RegisterTrialDialogComponent } from './register-trial-dialog.component'
       height: 18px !important;
     }
 
+    .remember-me-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: -2px 0 6px;
+
+      ::ng-deep .mdc-form-field {
+        align-items: center;
+      }
+
+      .rm-label {
+        font-size: 0.76rem;
+        font-weight: 600;
+        color: #334155;
+      }
+
+      .rm-hint {
+        font-size: 0.68rem;
+        font-weight: 700;
+        color: #0369a1;
+        background: #f0f9ff;
+        border: 1px solid #bae6fd;
+        padding: 1px 7px;
+        border-radius: 999px;
+
+        &.is-persistent {
+          color: #b45309;
+          background: #fffbeb;
+          border-color: #fde68a;
+        }
+      }
+    }
+
     /* High-Impact Macho Sign-In Button */
     .macho-submit-btn {
       width: 100%;
@@ -1895,7 +1942,8 @@ export class LoginComponent implements OnInit, OnDestroy {
     this.loginForm = this.fb.group({
       tenantCode: [defaultCode, [Validators.required]],
       username: ['admin', [Validators.required]],
-      password: ['admin123', [Validators.required]]
+      password: ['admin123', [Validators.required]],
+      rememberMe: [false]
     });
   }
 
@@ -1985,7 +2033,7 @@ export class LoginComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const rememberMe = true;
+    const rememberMe = !!val.rememberMe;
 
     this.authService.login(credentials, rememberMe).subscribe({
       next: () => {

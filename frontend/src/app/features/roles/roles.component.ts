@@ -17,6 +17,7 @@ import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { RolesService, RoleDto, RolePermissionDto, CreateRoleDto } from '../../core/services/roles.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { AuthService } from '../../core/services/auth.service';
+import { MenuService } from '../../core/services/menu.service';
 import { TenantService, TenantDto } from '../../core/services/tenant.service';
 import { RoleEditDialogComponent } from './role-edit-dialog.component';
 
@@ -913,6 +914,7 @@ export class RolesComponent implements OnInit {
     private rolesService: RolesService,
     private confirmDialog: ConfirmDialogService,
     readonly authService: AuthService,
+    private menuService: MenuService,
     private tenantService: TenantService,
     private dialog: MatDialog
   ) {}
@@ -1311,6 +1313,7 @@ export class RolesComponent implements OnInit {
       this.rolesService.createRole(payload).subscribe({
         next: (created) => {
           this.saving = false;
+          this.menuService.clearCache(true);
           this.loadRoles(this.selectedTenantId);
           this.selectRole(created);
           this.confirmDialog.alert(
@@ -1332,6 +1335,7 @@ export class RolesComponent implements OnInit {
       this.rolesService.updateRole(formVal.id, formVal).subscribe({
         next: () => {
           this.saving = false;
+          this.menuService.clearCache(true);
           this.loadRoles(this.selectedTenantId);
           this.confirmDialog.alert(
             'Permissions Saved Successfully!',

@@ -1,7 +1,7 @@
 import { Directive, ElementRef, HostListener, Input, OnInit, Optional } from '@angular/core';
 import { NgControl } from '@angular/forms';
 
-export type AutocorrectMode = 'name' | 'text' | 'code' | 'aadhaar' | 'phone' | '';
+export type AutocorrectMode = 'name' | 'title-name' | 'english-text' | 'email' | 'text' | 'code' | 'aadhaar' | 'phone' | '';
 
 @Directive({
   selector: '[appUppercaseAutocorrect]',
@@ -17,12 +17,14 @@ export class UppercaseAutocorrectDirective implements OnInit {
 
   ngOnInit(): void {
     const native = this.el.nativeElement;
-    if (this.mode === 'text' || this.mode === '') {
+    if (this.mode === 'text' || this.mode === '' || this.mode === 'english-text') {
       native.setAttribute('autocorrect', 'on');
       native.setAttribute('spellcheck', 'true');
+      native.setAttribute('autocapitalize', 'sentences');
     } else {
       native.setAttribute('autocorrect', 'off');
       native.setAttribute('spellcheck', 'false');
+      native.setAttribute('autocapitalize', this.mode === 'title-name' ? 'words' : 'none');
     }
     if (this.mode === 'name' || this.mode === 'text' || this.mode === 'code' || this.mode === '') {
       native.style.textTransform = 'uppercase';
@@ -66,6 +68,33 @@ export class UppercaseAutocorrectDirective implements OnInit {
   private transform(val: string, isBlur: boolean): string {
     const activeMode = this.mode || 'text';
 
+    if (activeMode === 'title-name') {
+      let out = val
+        .replace(/[^a-zA-Z\s.'-]/g, '')
+        .replace(/\s{2,}/g, ' ')
+        .toLowerCase()
+        .replace(/(^|[\s.'-])([a-z])/g, (_m, sep: string, ch: string) => sep + ch.toUpperCase());
+      if (isBlur) out = out.trim();
+      return out;
+    }
+
+    if (activeMode === 'english-text') {
+      let out = val.replace(/\s{2,}/g, ' ');
+      if (isBlur) {
+        out = out.trim();
+        if (out.length > 0 && /^[a-z]/.test(out)) {
+          out = out[0].toUpperCase() + out.slice(1);
+        }
+      }
+      return out;
+    }
+
+    if (activeMode === 'email') {
+      let out = val.replace(/\s+/g, '').toLowerCase();
+      if (isBlur) out = out.trim();
+      return out;
+    }
+
     if (activeMode === 'name') {
       let out = val.toUpperCase().replace(/[^A-Z\s.'-]/g, '');
       out = out.replace(/\s{2,}/g, ' ');
@@ -107,6 +136,10 @@ export class UppercaseAutocorrectDirective implements OnInit {
   private syncControl(val: string): void {
     if (this.ngControl?.control) {
       this.ngControl.control.setValue(val, { emitEvent: true, emitModelToViewChange: false });
+    }
+    const ngModelLike = this.ngControl as unknown as { viewToModelUpdate?: (v: unknown) => void };
+    if (typeof ngModelLike?.viewToModelUpdate === 'function') {
+      ngModelLike.viewToModelUpdate(val);
     }
   }
 }

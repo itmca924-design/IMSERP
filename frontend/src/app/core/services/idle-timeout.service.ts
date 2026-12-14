@@ -8,10 +8,13 @@ import { fromEvent, merge, Subscription, debounceTime } from 'rxjs';
   providedIn: 'root'
 })
 export class IdleTimeoutService implements OnDestroy {
-  // Inactivity threshold: 59 minutes before 60-second warning popup (total 60 minutes)
-  private readonly IDLE_TIMEOUT_MS = 59 * 60 * 1000;
-  // Warning countdown duration: 60 seconds
+  // Warning countdown duration: 60 seconds before idle limit
   private readonly WARNING_SECONDS = 60;
+
+  private getWarningThresholdMs(): number {
+    const totalIdleMs = this.authService.getIdleTimeoutMinutes() * 60 * 1000;
+    return Math.max(60_000, totalIdleMs - this.WARNING_SECONDS * 1000);
+  }
 
   private idleTimer: any;
   private heartbeatTimer: any;
@@ -33,11 +36,12 @@ export class IdleTimeoutService implements OnDestroy {
     const lastActiveStr = localStorage.getItem('imserp_last_activity');
     if (lastActiveStr && !this.authService.isRememberMe()) {
       const elapsed = Date.now() - parseInt(lastActiveStr, 10);
-      if (elapsed >= (this.IDLE_TIMEOUT_MS + this.WARNING_SECONDS * 1000)) {
+      const warnMs = this.getWarningThresholdMs();
+      if (elapsed >= (warnMs + this.WARNING_SECONDS * 1000)) {
         this.stopMonitoring();
         this.authService.logout('idle_timeout');
         return;
-      } else if (elapsed >= this.IDLE_TIMEOUT_MS) {
+      } else if (elapsed >= warnMs) {
         this.showWarningDialog();
       }
     }
@@ -98,12 +102,13 @@ export class IdleTimeoutService implements OnDestroy {
     if (!lastActiveStr) return;
 
     const elapsed = Date.now() - parseInt(lastActiveStr, 10);
-    if (elapsed >= (this.IDLE_TIMEOUT_MS + this.WARNING_SECONDS * 1000) && !this.dialogRef) {
+    const warnMs = this.getWarningThresholdMs();
+    if (elapsed >= (warnMs + this.WARNING_SECONDS * 1000) && !this.dialogRef) {
       this.ngZone.run(() => {
         this.stopMonitoring();
         this.authService.logout('idle_timeout');
       });
-    } else if (elapsed >= this.IDLE_TIMEOUT_MS && !this.dialogRef) {
+    } else if (elapsed >= warnMs && !this.dialogRef) {
       this.ngZone.run(() => {
         this.showWarningDialog();
       });
@@ -142,7 +147,7 @@ export class IdleTimeoutService implements OnDestroy {
       this.ngZone.run(() => {
         this.showWarningDialog();
       });
-    }, this.IDLE_TIMEOUT_MS);
+    }, this.getWarningThresholdMs());
   }
 
   private clearTimer(): void {

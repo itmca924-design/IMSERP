@@ -3531,6 +3531,7 @@ export class LayoutComponent implements OnInit {
   readonly router = inject(Router);
   @ViewChild('assistantDrawer') assistantDrawer!: MatSidenav;
   private routerSub?: Subscription;
+  private menuSub?: Subscription;
   breadcrumbs = signal<Array<{ label: string; url?: string; icon?: string }>>([]);
 
   readonly translationService = inject(TranslationService);
@@ -4266,7 +4267,12 @@ export class LayoutComponent implements OnInit {
     this.branchService.branchesChanged.subscribe(() => {
       this.loadHeaderBranches();
     });
-    this.loadMenu(false);
+    this.menuSub = this.menuService.menuChanged.subscribe(() => {
+      if (this.authService.currentUser()?.userId) {
+        this.loadMenu(true);
+      }
+    });
+    this.loadMenu(true);
     this.loadCalendarHolidays();
     this.idleTimeout.startMonitoring();
     this.presenceService.init();
@@ -4408,6 +4414,7 @@ export class LayoutComponent implements OnInit {
       window.removeEventListener('offline', this.onWindowOffline);
     }
     this.routerSub?.unsubscribe();
+    this.menuSub?.unsubscribe();
     this.idleTimeout.stopMonitoring();
     this.presenceService.stopConnection();
     this.chatService.stopHub();
@@ -4558,7 +4565,23 @@ export class LayoutComponent implements OnInit {
     const hasLibrary = this.authService.hasLibraryModule();
     const hasTransport = this.authService.hasTransportModule();
 
-    const isRouteAllowed = (url?: string): boolean => {
+    const moduleEntitlements: Record<string, boolean> = {
+      'quick settings': false,
+      school: hasSchool,
+      coaching: hasCoaching,
+      hostel: hasHostel,
+      library: hasLibrary,
+      transport: hasTransport
+    };
+
+    const isModuleAllowed = (moduleName?: string): boolean => {
+      const key = (moduleName || '').trim().toLowerCase();
+      if (!key) return true;
+      return key in moduleEntitlements ? moduleEntitlements[key] : true;
+    };
+
+    const isRouteAllowed = (url?: string, moduleName?: string): boolean => {
+      if (!isModuleAllowed(moduleName)) return false;
       if (!url) return true;
       const lower = url.toLowerCase();
 
@@ -4583,7 +4606,7 @@ export class LayoutComponent implements OnInit {
       if (!hasSchool && (lower.includes('/school/classes') || lower.includes('/school/exams') || lower.includes('/students/promotion') || lower.includes('/school/notices'))) {
         return false;
       }
-      if (!hasCoaching && (lower === '/batches' || lower.includes('/coaching/'))) {
+      if (!hasCoaching && (lower === '/batches' || lower === '/coaching' || lower.includes('/coaching/') || lower.startsWith('/study-materials'))) {
         return false;
       }
       if (!hasSchool && lower === '/tests') {
@@ -4602,17 +4625,17 @@ export class LayoutComponent implements OnInit {
     };
 
     return (menu || [])
-      .filter(item => item.module !== 'Quick Settings' && (!item.routeUrl || !item.routeUrl.toLowerCase().startsWith('/settings/quick')))
+      .filter(item => isModuleAllowed(item.module) && (!item.routeUrl || !item.routeUrl.toLowerCase().startsWith('/settings/quick')))
       .map(item => {
         if (item.children && item.children.length > 0) {
-          const children = item.children.filter(c => isRouteAllowed(c.routeUrl));
+          const children = item.children.filter(c => isRouteAllowed(c.routeUrl, c.module));
           return { ...item, children };
         }
         return item;
       })
       .filter(item => {
         if (!item.children || item.children.length === 0) {
-          return isRouteAllowed(item.routeUrl);
+          return isRouteAllowed(item.routeUrl, item.module);
         }
         return item.children.length > 0;
       });

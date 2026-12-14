@@ -16,6 +16,7 @@ import { MatDividerModule } from '@angular/material/divider';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { AiErpCopilotService } from '../../core/services/ai-erp-copilot.service';
 import { AiAdmissionNurtureDialogComponent } from './ai-admission-nurture-dialog.component';
+import { UppercaseAutocorrectDirective } from '../../shared/directives/uppercase-autocorrect.directive';
 import { environment } from '../../../environments/environment';
 
 const API_BASE = environment.apiUrl;
@@ -1048,7 +1049,7 @@ export class AdmissionEnquiriesComponent implements OnInit {
   standalone: true,
   imports: [
     CommonModule, FormsModule, MatDialogModule, MatButtonModule, MatIconModule,
-    MatFormFieldModule, MatInputModule, MatSelectModule
+    MatFormFieldModule, MatInputModule, MatSelectModule, UppercaseAutocorrectDirective
   ],
   template: `
     <div class="enq-dialog-wrap">
@@ -1168,12 +1169,12 @@ export class AdmissionEnquiriesComponent implements OnInit {
         <div class="form-row">
           <mat-form-field appearance="outline" class="form-field">
             <mat-label>Student Name (विद्यार्थी का नाम)</mat-label>
-            <input matInput [(ngModel)]="model.studentName" placeholder="Full Name" required />
+            <input matInput [(ngModel)]="model.studentName" [appUppercaseAutocorrect]="'title-name'" placeholder="Full Name" required />
           </mat-form-field>
     
           <mat-form-field appearance="outline" class="form-field">
             <mat-label>Parent / Guardian Name</mat-label>
-            <input matInput [(ngModel)]="model.parentName" placeholder="Father/Mother Name" />
+            <input matInput [(ngModel)]="model.parentName" [appUppercaseAutocorrect]="'title-name'" placeholder="Father/Mother Name" />
           </mat-form-field>
         </div>
     
@@ -1258,7 +1259,7 @@ export class AdmissionEnquiriesComponent implements OnInit {
     
         <mat-form-field appearance="outline" class="full-field">
           <mat-label>Enquiry Remarks / Notes (टिप्पणी)</mat-label>
-          <textarea matInput [(ngModel)]="model.remarks" rows="3" placeholder="Student previous marks, specific requirements, parent expectations..."></textarea>
+          <textarea matInput [(ngModel)]="model.remarks" [appUppercaseAutocorrect]="'english-text'" rows="3" placeholder="Student previous marks, specific requirements, parent expectations..."></textarea>
         </mat-form-field>
       </div>
     

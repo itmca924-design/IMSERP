@@ -1,8 +1,10 @@
-import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { RouterModule, ActivatedRoute } from '@angular/router';
+import { Subscription } from 'rxjs';
+import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -21,6 +23,9 @@ import { TeacherDocumentsDialogComponent } from './teacher-documents-dialog.comp
 import { DepartmentMasterDialogComponent, DepartmentMasterDialogResult } from './department-master-dialog.component';
 import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { AuthService } from '../../core/services/auth.service';
+import { LocationService, PostOfficeItem } from '../../core/services/location.service';
+import { MapAddressPickerDialogComponent, MapPickedAddress } from '../../shared/components/smart-address/map-address-picker-dialog.component';
+import { UppercaseAutocorrectDirective } from '../../shared/directives/uppercase-autocorrect.directive';
 import { environment } from '../../../environments/environment';
 
 @Component({
@@ -30,7 +35,8 @@ import { environment } from '../../../environments/environment';
     CommonModule, FormsModule, ReactiveFormsModule, RouterModule,
     MatCardModule, MatButtonModule, MatIconModule, MatInputModule,
     MatFormFieldModule, MatSelectModule, MatAutocompleteModule, MatProgressBarModule,
-    MatProgressSpinnerModule, MatTooltipModule, MatDividerModule, MatDialogModule
+    MatProgressSpinnerModule, MatTooltipModule, MatDividerModule, MatDialogModule,
+    UppercaseAutocorrectDirective
   ],
   template: `
 <div class="page-container">
@@ -122,12 +128,12 @@ import { environment } from '../../../environments/environment';
         <!-- Full Name -->
         <mat-form-field appearance="outline">
           <mat-label>Full Name *</mat-label>
-          <input matInput formControlName="fullName" placeholder="e.g. Ramesh Kumar Sharma">
+          <input matInput formControlName="fullName" [appUppercaseAutocorrect]="'title-name'" placeholder="e.g. Ramesh Kumar Sharma">
         </mat-form-field>
         <!-- Department (dynamically populated from Department Master DB) -->
         <mat-form-field appearance="outline">
           <mat-label>Department *</mat-label>
-          <input matInput formControlName="department" [matAutocomplete]="deptAuto" placeholder="Select or enter department">
+          <input matInput formControlName="department" [appUppercaseAutocorrect]="'english-text'" [matAutocomplete]="deptAuto" placeholder="Select or enter department">
           <button type="button" mat-icon-button matSuffix
                   (click)="openDepartmentMasterDialog($event)"
                   matTooltip="Manage Departments (Add / Edit / Delete)"
@@ -145,7 +151,7 @@ import { environment } from '../../../environments/environment';
         <!-- Designation (with smooth Material autocomplete) -->
         <mat-form-field appearance="outline">
           <mat-label>Designation *</mat-label>
-          <input matInput formControlName="designation" [matAutocomplete]="desigAuto" placeholder="e.g. PGT Physics, Accountant, HR Manager">
+          <input matInput formControlName="designation" [appUppercaseAutocorrect]="'english-text'" [matAutocomplete]="desigAuto" placeholder="e.g. PGT Physics, Accountant, HR Manager">
           <mat-icon matSuffix style="color:#64748b;font-size:18px">work_outline</mat-icon>
           <mat-autocomplete #desigAuto="matAutocomplete">
             @for (des of filteredDesignations; track des) {
@@ -191,7 +197,7 @@ import { environment } from '../../../environments/environment';
         </div>
         <mat-form-field appearance="outline">
           <mat-label>Father's / Spouse's Name</mat-label>
-          <input matInput formControlName="fatherName">
+          <input matInput formControlName="fatherName" [appUppercaseAutocorrect]="'title-name'">
         </mat-form-field>
         <mat-form-field appearance="outline">
           <mat-label>Gender *</mat-label>
@@ -284,7 +290,7 @@ import { environment } from '../../../environments/environment';
         <div class="field-with-hint">
           <mat-form-field appearance="outline" style="width:100%">
             <mat-label>Email Address</mat-label>
-            <input matInput type="email" formControlName="email" (blur)="checkDuplicate('email')">
+            <input matInput type="email" formControlName="email" [appUppercaseAutocorrect]="'email'" (blur)="checkDuplicate('email')">
             @if (emailDupChecking) {
               <mat-icon matSuffix style="font-size:16px">hourglass_empty</mat-icon>
             }
@@ -305,7 +311,7 @@ import { environment } from '../../../environments/environment';
         </div>
         <mat-form-field appearance="outline">
           <mat-label>Emergency Contact Person</mat-label>
-          <input matInput formControlName="emergencyContactName" placeholder="e.g. Suman Sharma (Spouse)">
+          <input matInput formControlName="emergencyContactName" [appUppercaseAutocorrect]="'title-name'" placeholder="e.g. Suman Sharma (Spouse)">
         </mat-form-field>
         <mat-form-field appearance="outline">
           <mat-label>Emergency Contact Phone</mat-label>
@@ -313,20 +319,54 @@ import { environment } from '../../../environments/environment';
         </mat-form-field>
         <mat-form-field appearance="outline">
           <mat-label>Qualification</mat-label>
-          <input matInput formControlName="qualification" placeholder="e.g. M.Sc, B.Ed, M.Tech, MBA, Graduate">
+          <input matInput formControlName="qualification" [appUppercaseAutocorrect]="'english-text'" placeholder="e.g. M.Sc, B.Ed, M.Tech, MBA, Graduate">
         </mat-form-field>
         <mat-form-field appearance="outline">
           <mat-label>Subject Specialization</mat-label>
-          <input matInput formControlName="specialization" placeholder="Physics, Mathematics, Accounts...">
+          <input matInput formControlName="specialization" [appUppercaseAutocorrect]="'english-text'" placeholder="Physics, Mathematics, Accounts...">
         </mat-form-field>
         <mat-form-field appearance="outline">
           <mat-label>Total Experience (Years)</mat-label>
           <input matInput type="number" formControlName="experienceYears" min="0">
         </mat-form-field>
-        <mat-form-field appearance="outline" class="full-width">
-          <mat-label>Residential Address</mat-label>
-          <input matInput formControlName="address" placeholder="Full residential / permanent address">
-        </mat-form-field>
+        <div class="address-picker-field-wrap full-width">
+          <mat-form-field appearance="outline" class="full-width">
+            <mat-label>Residential Address</mat-label>
+            <input matInput formControlName="address" [appUppercaseAutocorrect]="'english-text'" placeholder="Enter address or 6-digit PIN code (or pick on Google Map)">
+            <button
+              matSuffix
+              type="button"
+              class="map-pin-inline-btn"
+              (click)="openAddressMapPicker($event)"
+              matTooltip="Open interactive Google Map & PIN Code Address Picker">
+              <mat-icon>add_location_alt</mat-icon>
+              <span>Map / PIN</span>
+            </button>
+            <mat-hint>Type a 6-digit PIN code for quick village fill, or click <strong>Map / PIN</strong> to pick on map</mat-hint>
+          </mat-form-field>
+
+          @if (pinQuickVillages.length > 0 && activeQuickPin) {
+            <div class="pin-quick-bar">
+              <div class="pq-head">
+                <div class="pq-title-left">
+                  <mat-icon>local_post_office</mat-icon>
+                  <span>PIN <strong>{{ activeQuickPin }}</strong> ({{ pinQuickMeta }}) — Click village/area to auto-fill:</span>
+                </div>
+                <button type="button" class="pq-clear-btn" (click)="clearPinQuickBar()" aria-label="Hide PIN suggestions">
+                  <mat-icon>close</mat-icon>
+                </button>
+              </div>
+              <div class="pq-chips">
+                @for (po of pinQuickVillages; track po.name) {
+                  <button type="button" class="pq-chip" (click)="applyQuickPinVillage(po)">
+                    <mat-icon>location_on</mat-icon>
+                    <span>{{ po.name }}</span>
+                  </button>
+                }
+              </div>
+            </div>
+          }
+        </div>
         <!-- ── SECTION 3: BANK DETAILS & TAX / PAYROLL IDENTIFIERS ── -->
         <div class="form-section-title">
           <mat-icon>account_balance</mat-icon>
@@ -335,7 +375,7 @@ import { environment } from '../../../environments/environment';
         <!-- Bank Name with smooth Material autocomplete -->
         <mat-form-field appearance="outline">
           <mat-label>Bank Name</mat-label>
-          <input matInput formControlName="bankName" [matAutocomplete]="bankAuto" placeholder="e.g. State Bank of India, HDFC Bank">
+          <input matInput formControlName="bankName" [appUppercaseAutocorrect]="'english-text'" [matAutocomplete]="bankAuto" placeholder="e.g. State Bank of India, HDFC Bank">
           <mat-icon matSuffix style="color:#64748b;font-size:18px">account_balance</mat-icon>
           <mat-autocomplete #bankAuto="matAutocomplete">
             @for (b of filteredBanks; track b) {
@@ -351,16 +391,16 @@ import { environment } from '../../../environments/environment';
         </mat-form-field>
         <mat-form-field appearance="outline">
           <mat-label>Bank IFSC Code</mat-label>
-          <input matInput formControlName="bankIfscCode" placeholder="e.g. SBIN0001234" maxlength="11" style="text-transform:uppercase">
+          <input matInput formControlName="bankIfscCode" [appUppercaseAutocorrect]="'code'" placeholder="e.g. SBIN0001234" maxlength="11">
           <mat-hint>11-character IFSC</mat-hint>
         </mat-form-field>
         <mat-form-field appearance="outline">
           <mat-label>Bank Account Holder Name</mat-label>
-          <input matInput formControlName="bankAccountHolder" placeholder="Name as per bank passbook">
+          <input matInput formControlName="bankAccountHolder" [appUppercaseAutocorrect]="'title-name'" placeholder="Name as per bank passbook">
         </mat-form-field>
         <mat-form-field appearance="outline">
           <mat-label>PAN Card Number</mat-label>
-          <input matInput formControlName="panNumber" placeholder="e.g. ABCDE1234F" maxlength="10" style="text-transform:uppercase">
+          <input matInput formControlName="panNumber" [appUppercaseAutocorrect]="'code'" placeholder="e.g. ABCDE1234F" maxlength="10">
           <mat-hint>Required for TDS tax deduction</mat-hint>
           @if (teacherForm.get('panNumber')?.hasError('pattern')) {
             <mat-error>Invalid PAN format (e.g. ABCDE1234F)</mat-error>
@@ -2093,9 +2133,119 @@ import { environment } from '../../../environments/environment';
         color: #2e7d32 !important;
       }
     }
+
+    .address-picker-field-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .map-pin-inline-btn {
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 4px !important;
+      height: 30px;
+      padding: 0 10px !important;
+      margin-right: 4px;
+      border-radius: 8px;
+      border: 1px solid #bfdbfe;
+      background: #eff6ff;
+      color: #1d4ed8;
+      font-size: 0.76rem;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.16s ease;
+
+      mat-icon {
+        font-size: 16px !important;
+        width: 16px !important;
+        height: 16px !important;
+        line-height: 16px !important;
+      }
+
+      &:hover {
+        background: #2563eb;
+        border-color: #2563eb;
+        color: #ffffff;
+      }
+    }
+
+    .pin-quick-bar {
+      background: #f0f9ff;
+      border: 1px solid #bae6fd;
+      border-radius: 10px;
+      padding: 8px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+
+      .pq-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+
+        .pq-title-left {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 0.76rem;
+          color: #0369a1;
+          mat-icon { font-size: 16px; width: 16px; height: 16px; color: #0284c7; flex-shrink: 0; }
+        }
+
+        .pq-clear-btn {
+          width: 24px;
+          height: 24px;
+          border: none;
+          border-radius: 50%;
+          background: transparent;
+          color: #64748b;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          padding: 0;
+          mat-icon { font-size: 15px; width: 15px; height: 15px; }
+          &:hover { background: #e0f2fe; color: #0f172a; }
+        }
+      }
+
+      .pq-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+
+        .pq-chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 4px 10px;
+          border-radius: 999px;
+          border: 1px solid #93c5fd;
+          background: #ffffff;
+          color: #1e40af;
+          font-size: 0.74rem;
+          font-weight: 600;
+          font-family: inherit;
+          cursor: pointer;
+          transition: all 0.14s ease;
+
+          mat-icon { font-size: 14px; width: 14px; height: 14px; color: #2563eb; }
+          &:hover {
+            background: #2563eb;
+            border-color: #2563eb;
+            color: #ffffff;
+            mat-icon { color: #ffffff; }
+          }
+        }
+      }
+    }
   `]
 })
-export class TeacherProfilesComponent implements OnInit {
+export class TeacherProfilesComponent implements OnInit, OnDestroy {
   private api = API_BASE;
   teachers: TeacherDto[] = [];
   selectedTeacher: TeacherDto | null = null;
@@ -2152,6 +2302,13 @@ export class TeacherProfilesComponent implements OnInit {
   emailDuplicate = false; emailDupChecking = false;
   systemRoles: any[] = [];
 
+  // Address PIN / Map picker helper state
+  pinQuickVillages: PostOfficeItem[] = [];
+  activeQuickPin = '';
+  pinQuickMeta = '';
+  private skipNextPinLookupPin = '';
+  private addressPinSub?: Subscription;
+
   get totalPages() { return Math.ceil(this.totalCount / this.pageSize); }
   get hasDuplicates() { return this.phoneDuplicate || this.whatsAppDuplicate || this.emailDuplicate; }
 
@@ -2190,6 +2347,7 @@ export class TeacherProfilesComponent implements OnInit {
     private confirmDialog: ConfirmDialogService,
     private dialog: MatDialog,
     public authService: AuthService,
+    private locationService: LocationService,
     private route: ActivatedRoute
   ) { }
 
@@ -2231,6 +2389,7 @@ export class TeacherProfilesComponent implements OnInit {
 
   ngOnInit() {
     this.initForm();
+    this.setupAddressPinListener();
     this.loadTeachers();
     this.loadRoles();
     this.loadDepartments();
@@ -2242,6 +2401,102 @@ export class TeacherProfilesComponent implements OnInit {
           this.viewTeacherProfile(found);
         }
       }
+    });
+  }
+
+  ngOnDestroy() {
+    this.addressPinSub?.unsubscribe();
+  }
+
+  private setupAddressPinListener(): void {
+    const addrCtrl = this.teacherForm?.get('address');
+    if (!addrCtrl) return;
+    this.addressPinSub = addrCtrl.valueChanges
+      .pipe(debounceTime(380), distinctUntilChanged())
+      .subscribe((val: string) => {
+        const raw = (val || '').trim();
+        const match = raw.match(/\b(\d{6})\b/);
+        if (!match) {
+          this.clearPinQuickBar();
+          return;
+        }
+        const pin = match[1];
+        if (this.skipNextPinLookupPin && this.skipNextPinLookupPin === pin) {
+          this.skipNextPinLookupPin = '';
+          return;
+        }
+        if (pin === this.activeQuickPin && this.pinQuickVillages.length > 0) return;
+
+        this.locationService.lookupPinCode(pin).subscribe({
+          next: (res) => {
+            if (res?.found && (res.postOffices?.length || 0) > 0) {
+              this.activeQuickPin = pin;
+              this.pinQuickVillages = res.postOffices;
+              this.pinQuickMeta = [res.block, res.district, res.state].filter(Boolean).join(', ');
+            } else {
+              this.clearPinQuickBar();
+            }
+          },
+          error: () => this.clearPinQuickBar()
+        });
+      });
+  }
+
+  clearPinQuickBar(): void {
+    this.pinQuickVillages = [];
+    this.activeQuickPin = '';
+    this.pinQuickMeta = '';
+  }
+
+  applyQuickPinVillage(po: PostOfficeItem): void {
+    const pin = po.pinCode || this.activeQuickPin;
+    const rawParts = [
+      po.name,
+      po.block && po.block.toLowerCase() !== 'na' && po.block.toLowerCase() !== (po.name || '').toLowerCase() ? po.block : '',
+      po.district && po.district.toLowerCase() !== (po.name || '').toLowerCase() ? po.district : '',
+      po.state,
+      pin ? `PIN - ${pin}` : ''
+    ];
+    const seen = new Set<string>();
+    const cleanParts: string[] = [];
+    for (const part of rawParts) {
+      const p = (part || '').trim();
+      if (!p) continue;
+      const key = p.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        cleanParts.push(p);
+      }
+    }
+    this.skipNextPinLookupPin = pin;
+    this.teacherForm.patchValue({ address: cleanParts.join(', ') });
+    this.clearPinQuickBar();
+  }
+
+  openAddressMapPicker(event?: Event): void {
+    event?.stopPropagation();
+    const curVal = (this.teacherForm?.get('address')?.value || '').trim();
+    const pinMatch = curVal.match(/\b(\d{6})\b/);
+    const initialPinCode = pinMatch ? pinMatch[1] : undefined;
+    const initialQuery = !initialPinCode && curVal ? curVal : undefined;
+
+    const ref = this.dialog.open(MapAddressPickerDialogComponent, {
+      width: '840px',
+      maxWidth: '96vw',
+      autoFocus: false,
+      panelClass: 'map-address-picker-panel',
+      data: { initialPinCode, initialQuery }
+    });
+
+    ref.afterClosed().subscribe((res: MapPickedAddress | null) => {
+      if (!res) return;
+      const addr = (res.fullAddress || '').trim();
+      if (!addr) return;
+      if (res.pinCode) {
+        this.skipNextPinLookupPin = res.pinCode;
+      }
+      this.teacherForm.patchValue({ address: addr });
+      this.clearPinQuickBar();
     });
   }
 
@@ -2609,6 +2864,7 @@ export class TeacherProfilesComponent implements OnInit {
     this.phoneDuplicate = false; this.whatsAppDuplicate = false; this.emailDuplicate = false;
     this.previewImgError = false;
     this.allowManualCode = false;
+    this.clearPinQuickBar();
     this.teacherForm.reset({
       staffType: 1,
       gender: 'Male',
@@ -2626,6 +2882,9 @@ export class TeacherProfilesComponent implements OnInit {
     this.phoneDuplicate = false; this.whatsAppDuplicate = false; this.emailDuplicate = false;
     this.previewImgError = false;
     this.allowManualCode = false;
+    const existingPin = (t.address || '').match(/\b(\d{6})\b/)?.[1];
+    if (existingPin) this.skipNextPinLookupPin = existingPin;
+    this.clearPinQuickBar();
     this.teacherForm.patchValue({
       ...t,
       staffType: (t.staffType === 'NonTeaching' || t.staffType === 2) ? 2 : 1,
@@ -2657,6 +2916,7 @@ export class TeacherProfilesComponent implements OnInit {
     this.whatsAppDuplicate = false;
     this.emailDuplicate = false;
     this.previewImgError = false;
+    this.clearPinQuickBar();
   }
 
   /** Called on blur of phone, whatsApp, or email fields */

@@ -77,7 +77,7 @@ export interface MapPickerDialogData {
                 matInput
                 [formControl]="searchCtrl"
                 (keyup.enter)="searchLocation()"
-                placeholder="e.g. 841219 or Anjani, Parsa" />
+                placeholder="Enter 6-digit PIN code, village, city or landmark" />
               <mat-icon matPrefix>search</mat-icon>
             </mat-form-field>
             <button mat-flat-button color="primary" type="button" (click)="searchLocation()" [disabled]="loading || !searchCtrl.value?.trim()">
@@ -109,11 +109,11 @@ export interface MapPickerDialogData {
           </div>
         }
 
-        <!-- Interactive Map Container + Street/Satellite Toggle -->
+        <!-- Interactive Map Container + Google Map / Satellite Toggle -->
         <div class="map-wrap">
           <div #mapContainer class="leaflet-canvas"></div>
           <div class="map-layer-toggle">
-            <button type="button" [class.active]="mapLayerMode === 'street'" (click)="setMapLayer('street')">Map</button>
+            <button type="button" [class.active]="mapLayerMode === 'street'" (click)="setMapLayer('street')">Google Map</button>
             <button type="button" [class.active]="mapLayerMode === 'satellite'" (click)="setMapLayer('satellite')">Satellite</button>
           </div>
           <div class="map-hint-pill">
@@ -524,13 +524,15 @@ export class MapAddressPickerDialogComponent implements AfterViewInit, OnDestroy
       this.searchCtrl.setValue(initial, { emitEvent: false });
     }
 
-    // Live type-ahead suggestions
+    // Live type-ahead suggestions + instant 6-digit PIN code village lookup
     this.subs.add(
       this.searchCtrl.valueChanges
         .pipe(debounceTime(450), distinctUntilChanged())
         .subscribe(val => {
           const q = (val || '').trim();
-          if (q.length >= 3) {
+          if (/^\d{6}$/.test(q)) {
+            this.searchLocation();
+          } else if (q.length >= 3) {
             this.fetchSuggestions(q);
           } else {
             this.suggestions = [];
@@ -564,13 +566,13 @@ export class MapAddressPickerDialogComponent implements AfterViewInit, OnDestroy
       zoom: 5
     });
 
-    this.streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap'
+    this.streetLayer = L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
+      maxZoom: 20,
+      attribution: '&copy; Google Maps'
     });
-    this.satelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-      maxZoom: 19,
-      attribution: '&copy; Esri Satellite'
+    this.satelliteLayer = L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+      maxZoom: 20,
+      attribution: '&copy; Google Satellite'
     });
 
     this.streetLayer.addTo(this.map);
@@ -658,7 +660,9 @@ export class MapAddressPickerDialogComponent implements AfterViewInit, OnDestroy
             return;
           }
         }
-        this.errorMsg = `Location "${q}" not found on map. Try searching 6-digit PIN code or click directly on the map.`;
+        if (this.pinVillages.length === 0) {
+          this.errorMsg = `Location "${q}" not found on map. Try another 6-digit PIN code or click directly on the map.`;
+        }
         this.loading = false;
         return;
       }
@@ -752,10 +756,30 @@ export class MapAddressPickerDialogComponent implements AfterViewInit, OnDestroy
             district: first.district || undefined,
             block: first.block || undefined
           };
+          // If map pin has not been placed yet (e.g. Nominatim missed a rural PIN), fly to District/State
+          if (!this.marker && (first.district || first.state)) {
+            this.flyMapByIndiaPostMeta(first.block, first.district, first.state);
+          }
+          this.errorMsg = '';
         }
         this.autoMatchVillageFromHint(searchQueryHint);
       })
     );
+  }
+
+  private async flyMapByIndiaPostMeta(block?: string | null, district?: string | null, state?: string | null): Promise<void> {
+    const q = [block, district, state, 'India'].filter(Boolean).join(', ');
+    if (!q) return;
+    try {
+      const resp = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&q=${encodeURIComponent(q)}&limit=1`,
+        { headers: { 'Accept-Language': 'en' } }
+      );
+      const results = await resp.json();
+      if (Array.isArray(results) && results.length > 0 && !this.marker) {
+        this.movePin(parseFloat(results[0].lat), parseFloat(results[0].lon), 12);
+      }
+    } catch {}
   }
 
   private autoMatchVillageFromHint(hint?: string): void {
@@ -839,7 +863,7 @@ export class MapAddressPickerDialogComponent implements AfterViewInit, OnDestroy
     const block = (a.subdistrict || a.county || a.town || '').replace(/\s+district$/i, '').trim();
     let cityOrVillage = (a.village || a.hamlet || a.town || a.city || a.suburb || item?.name || '').trim();
 
-    // If OSM returned only a PIN or district name, fall back to the first non-numeric token from user's search query (e.g. "Anjani" from "Anjani, Parsa, 841219")
+    // If geocoder returned only a PIN or district name, fall back to the first non-numeric token from user's search query
     if ((!cityOrVillage || /^\d{6}$/.test(cityOrVillage) || cityOrVillage.toLowerCase() === district.toLowerCase()) && rawQuery) {
       const firstToken = rawQuery.split(',')[0].trim();
       if (firstToken && !/^\d{6}$/.test(firstToken) && firstToken.toLowerCase() !== district.toLowerCase()) {
@@ -870,10 +894,41 @@ export class MapAddressPickerDialogComponent implements AfterViewInit, OnDestroy
     if (!this.pickedAddress) return;
     const finalVillage = (this.villageCtrl.value || '').trim() || this.pickedAddress.cityOrVillage;
     const finalStreet = (this.streetCtrl.value || '').trim() || this.pickedAddress.houseStreet;
+    const blockVal = (this.pickedAddress.block || '').trim();
+    const distVal = (this.pickedAddress.district || '').trim();
+    const stateVal = (this.pickedAddress.state || '').trim();
+    const pinVal = (this.pickedAddress.pinCode || '').trim();
+
+    const rawParts = [
+      finalStreet,
+      finalVillage,
+      blockVal && blockVal.toLowerCase() !== (finalVillage || '').toLowerCase() ? blockVal : '',
+      distVal && distVal.toLowerCase() !== (finalVillage || '').toLowerCase() ? distVal : '',
+      stateVal,
+      pinVal ? `PIN - ${pinVal}` : ''
+    ];
+
+    const seen = new Set<string>();
+    const cleanParts: string[] = [];
+    for (const part of rawParts) {
+      const p = (part || '').trim();
+      if (!p) continue;
+      const key = p.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        cleanParts.push(p);
+      }
+    }
+
+    const formattedFullAddress = cleanParts.length > 0
+      ? cleanParts.join(', ')
+      : (this.pickedAddress.fullAddress || '');
+
     this.dialogRef.close({
       ...this.pickedAddress,
       cityOrVillage: finalVillage || undefined,
-      houseStreet: finalStreet || undefined
+      houseStreet: finalStreet || undefined,
+      fullAddress: formattedFullAddress || undefined
     });
   }
 

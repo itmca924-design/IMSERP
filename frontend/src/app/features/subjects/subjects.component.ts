@@ -1,6 +1,6 @@
 import { Component, OnInit, OnDestroy, ViewChild, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
+import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { HttpClient } from '@angular/common/http';
 import { Subject, Subscription } from 'rxjs';
@@ -54,6 +54,7 @@ interface ClassSubjectRowState {
   imports: [
     CommonModule,
     FormsModule,
+    ReactiveFormsModule,
     MatTableModule,
     MatPaginatorModule,
     MatSortModule,
@@ -320,6 +321,33 @@ interface ClassSubjectRowState {
                     </div>
                     <div class="meta-pill text-blue">
                       <strong>{{ compulsorySubjectsCount }}</strong> Compulsory Subjects
+                    </div>
+                    <!-- Header Bulk Pass Marks Auto-Fill (Reactive Form) -->
+                    <div class="bulk-pass-deck" [formGroup]="bulkMarksForm">
+                      <span class="bp-label">
+                        <mat-icon>auto_fix_high</mat-icon>
+                        <span>Pass Marks:</span>
+                      </span>
+                      <input
+                        type="number"
+                        formControlName="bulkPassMarks"
+                        class="bp-input"
+                        min="1"
+                        (keydown.enter)="$event.preventDefault(); applyBulkPassMarks()"
+                        placeholder="e.g. 33"
+                        aria-label="Bulk Pass Marks" />
+                      <button
+                        type="button"
+                        class="bp-apply-btn"
+                        (click)="applyBulkPassMarks()"
+                        [disabled]="selectedSubjectsCount === 0"
+                        matTooltip="Auto-fill this Pass Marks value across all active subjects in this class">
+                        <mat-icon>done_all</mat-icon>
+                        <span>Fill All ({{ selectedSubjectsCount }})</span>
+                      </button>
+                      @if (bulkPassAppliedMsg) {
+                        <span class="bp-applied-badge">✓ {{ bulkPassAppliedMsg }}</span>
+                      }
                     </div>
                     <div class="meta-actions">
                       <button type="button" class="quick-link-btn" (click)="selectAllSubjects(true)" matButton="filled">Select All</button>
@@ -768,9 +796,79 @@ interface ClassSubjectRowState {
       padding: 10px 20px;
       display: flex;
       align-items: center;
-      gap: 14px;
+      flex-wrap: wrap;
+      gap: 10px 14px;
       font-size: 12px;
       color: #475569;
+    }
+    .bulk-pass-deck {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 3px 8px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+
+      .bp-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 11.5px;
+        font-weight: 700;
+        color: #1e3a8a;
+        mat-icon { font-size: 15px; width: 15px; height: 15px; color: #2563eb; }
+      }
+
+      .bp-input {
+        width: 58px;
+        height: 26px;
+        border: 1px solid #93c5fd;
+        border-radius: 6px;
+        padding: 0 6px;
+        font-size: 12px;
+        font-weight: 700;
+        text-align: center;
+        color: #0f172a;
+        background: #f8fafc;
+        &:focus {
+          outline: none;
+          border-color: #2563eb;
+          background: #ffffff;
+        }
+      }
+
+      .bp-apply-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 26px;
+        padding: 0 10px;
+        border: none;
+        border-radius: 6px;
+        background: #2563eb;
+        color: #ffffff;
+        font-size: 11.5px;
+        font-weight: 700;
+        font-family: inherit;
+        cursor: pointer;
+        transition: background 0.15s ease;
+        mat-icon { font-size: 14px; width: 14px; height: 14px; }
+        &:hover:not(:disabled) { background: #1d4ed8; }
+        &:disabled { background: #cbd5e1; color: #64748b; cursor: not-allowed; }
+      }
+
+      .bp-applied-badge {
+        font-size: 11px;
+        font-weight: 700;
+        color: #15803d;
+        background: #dcfce7;
+        border: 1px solid #86efac;
+        padding: 1px 7px;
+        border-radius: 999px;
+      }
     }
     .meta-pill {
       background: #fff;
@@ -982,6 +1080,9 @@ export class SubjectsComponent implements OnInit, OnDestroy {
   loadingAllocation = false;
   savingAllocation = false;
   targetAutoSelectClassId: string | null = null;
+  bulkMarksForm: FormGroup;
+  bulkPassAppliedMsg = '';
+  private bulkPassTimer: any;
 
   constructor(
     private subjectsService: SubjectsService,
@@ -989,8 +1090,13 @@ export class SubjectsComponent implements OnInit, OnDestroy {
     private confirmDialog: ConfirmDialogService,
     private dialog: MatDialog,
     private http: HttpClient,
-    private route: ActivatedRoute
-  ) { }
+    private route: ActivatedRoute,
+    private fb: FormBuilder
+  ) {
+    this.bulkMarksForm = this.fb.group({
+      bulkPassMarks: [null, [Validators.min(1)]]
+    });
+  }
 
   ngOnInit(): void {
     this.searchSub = this.searchSubject.pipe(
@@ -1023,6 +1129,7 @@ export class SubjectsComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.searchSub?.unsubscribe();
+    if (this.bulkPassTimer) clearTimeout(this.bulkPassTimer);
   }
 
   onTabChange(index: number): void {
@@ -1284,6 +1391,12 @@ export class SubjectsComponent implements OnInit, OnDestroy {
         return a.subjectName.localeCompare(b.subjectName);
       });
 
+      const firstSelected = this.subjectRows.find(r => r.isSelected);
+      this.bulkPassAppliedMsg = '';
+      this.bulkMarksForm.patchValue({
+        bulkPassMarks: firstSelected ? firstSelected.passingMarks : null
+      });
+
       this.loadingAllocation = false;
     };
 
@@ -1319,6 +1432,36 @@ export class SubjectsComponent implements OnInit, OnDestroy {
 
   selectAllSubjects(select: boolean): void {
     this.subjectRows.forEach(r => r.isSelected = select);
+  }
+
+  applyBulkPassMarks(): void {
+    const rawVal = Number(this.bulkMarksForm.get('bulkPassMarks')?.value);
+    if (!Number.isFinite(rawVal) || rawVal < 1) {
+      this.confirmDialog.alert('Invalid Pass Marks', 'Please enter a valid passing marks number (1 or higher).', 'warning');
+      return;
+    }
+
+    const activeRows = this.subjectRows.filter(r => r.isSelected);
+    if (activeRows.length === 0) {
+      this.confirmDialog.alert('No Active Subjects', 'Please select at least one subject to auto-fill Pass Marks.', 'info');
+      return;
+    }
+
+    const rounded = Math.round(rawVal);
+    let clampedCount = 0;
+    for (const row of activeRows) {
+      const maxAllowed = row.totalMarks > 0 ? row.totalMarks : rounded;
+      if (rounded > maxAllowed) clampedCount++;
+      row.passingMarks = Math.min(rounded, maxAllowed);
+    }
+
+    if (this.bulkPassTimer) clearTimeout(this.bulkPassTimer);
+    this.bulkPassAppliedMsg = clampedCount > 0
+      ? `Applied (${clampedCount} capped to Max)`
+      : `Filled ${activeRows.length} rows`;
+    this.bulkPassTimer = setTimeout(() => {
+      this.bulkPassAppliedMsg = '';
+    }, 3000);
   }
 
   get selectedSubjectsCount(): number {

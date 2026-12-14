@@ -739,6 +739,18 @@ public class TenantsController : ControllerBase
             if (dto.HasLibraryModule.HasValue) tenant.HasLibraryModule = dto.HasLibraryModule.Value;
             if (dto.HasTransportModule.HasValue) tenant.HasTransportModule = dto.HasTransportModule.Value;
 
+            if (dto.HasSchoolModule.HasValue || dto.HasCoachingModule.HasValue ||
+                dto.HasHostelModule.HasValue || dto.HasLibraryModule.HasValue ||
+                dto.HasTransportModule.HasValue)
+            {
+                tenant.LicensedModules = BuildLicensedModulesCsv(
+                    tenant.HasSchoolModule,
+                    tenant.HasCoachingModule,
+                    tenant.HasHostelModule,
+                    tenant.HasLibraryModule,
+                    tenant.HasTransportModule);
+            }
+
             if (!string.IsNullOrWhiteSpace(dto.SubscriptionPlan)) tenant.SubscriptionPlan = dto.SubscriptionPlan;
             if (!string.IsNullOrWhiteSpace(dto.SubscriptionStatus)) tenant.SubscriptionStatus = dto.SubscriptionStatus;
             if (dto.TrialEndDate.HasValue) tenant.TrialEndDate = dto.TrialEndDate.Value;
@@ -838,14 +850,12 @@ public class TenantsController : ControllerBase
             tenant.HasHostelModule = dto.HasHostelModule;
             tenant.HasLibraryModule = dto.HasLibraryModule;
             tenant.HasTransportModule = dto.HasTransportModule;
-
-            var activeList = new List<string>();
-            if (dto.HasSchoolModule) activeList.Add("School");
-            if (dto.HasCoachingModule) activeList.Add("Coaching");
-            if (dto.HasHostelModule) activeList.Add("Hostel");
-            if (dto.HasLibraryModule) activeList.Add("Library");
-            if (dto.HasTransportModule) activeList.Add("Transport");
-            tenant.LicensedModules = string.Join(",", activeList);
+            tenant.LicensedModules = BuildLicensedModulesCsv(
+                dto.HasSchoolModule,
+                dto.HasCoachingModule,
+                dto.HasHostelModule,
+                dto.HasLibraryModule,
+                dto.HasTransportModule);
         }
 
         await _dbContext.SaveChangesAsync();
@@ -1285,5 +1295,21 @@ public class TenantsController : ControllerBase
             FeeDueReminderEndTime: !string.IsNullOrWhiteSpace(settings.FeeDueReminderEndTime) ? settings.FeeDueReminderEndTime : "11:00",
             FeeDueReminderFrequencyMode: !string.IsNullOrWhiteSpace(settings.FeeDueReminderFrequencyMode) ? settings.FeeDueReminderFrequencyMode : "OncePerWindow"
         ));
+    }
+
+    private static string BuildLicensedModulesCsv(
+        bool hasSchool,
+        bool hasCoaching,
+        bool hasHostel,
+        bool hasLibrary,
+        bool hasTransport)
+    {
+        var activeList = new List<string>(5);
+        if (hasSchool) activeList.Add("School");
+        if (hasCoaching) activeList.Add("Coaching");
+        if (hasHostel) activeList.Add("Hostel");
+        if (hasLibrary) activeList.Add("Library");
+        if (hasTransport) activeList.Add("Transport");
+        return string.Join(",", activeList);
     }
 }

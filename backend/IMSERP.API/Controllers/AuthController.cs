@@ -253,12 +253,12 @@ public class AuthController : ControllerBase
         user.LastActiveAt = DateTime.UtcNow;
         _presenceTracker.SetActiveSession(user.Id, newSessionId);
 
-        // 3. Generate Access Token (8 hours) + Refresh Token (30 days)
+        // 3. Generate Access Token + Refresh Token (session vs persistent lifetime driven by RememberMe & config)
         var accessToken = GenerateJwtToken(user, tenant.Name, tenant.Code, effectiveRole);
         var refreshToken = GenerateRefreshToken();
 
         user.RefreshToken = refreshToken;
-        user.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(30);
+        user.RefreshTokenExpiryTime = ComputeRefreshTokenExpiryUtc(request.RememberMe);
         await _dbContext.SaveChangesAsync();
 
         int? trialDaysLeft = null;
@@ -310,7 +310,9 @@ public class AuthController : ControllerBase
             OfficialSeal: tenant.OfficialSeal,
             DigitalSignature: tenant.DigitalSignature,
             OfficialSealsJson: tenant.OfficialSealsJson,
-            DigitalSignaturesJson: tenant.DigitalSignaturesJson
+            DigitalSignaturesJson: tenant.DigitalSignaturesJson,
+            RememberMe: request.RememberMe,
+            IdleTimeoutMinutes: GetIdleTimeoutMinutes()
         ));
     }
 
@@ -415,13 +417,13 @@ public class AuthController : ControllerBase
                 }
             }
 
-            // Token Rotation: issue brand new access token (8h) and refresh token (30d)
+            // Token Rotation: issue brand new access token and refresh token preserving RememberMe lifetime
             var previousRefreshToken = request.RefreshToken;
             var newAccessToken = GenerateJwtToken(user, tenant?.Name ?? "Coaching Institute", tenant?.Code ?? "", effectiveRole);
             var newRefreshToken = GenerateRefreshToken();
 
             user.RefreshToken = newRefreshToken;
-            user.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(30);
+            user.RefreshTokenExpiryTime = ComputeRefreshTokenExpiryUtc(request.RememberMe);
             await _dbContext.SaveChangesAsync();
 
             int? trialDaysLeft = null;
@@ -473,7 +475,9 @@ public class AuthController : ControllerBase
                 OfficialSeal: tenant?.OfficialSeal,
                 DigitalSignature: tenant?.DigitalSignature,
                 OfficialSealsJson: tenant?.OfficialSealsJson,
-                DigitalSignaturesJson: tenant?.DigitalSignaturesJson
+                DigitalSignaturesJson: tenant?.DigitalSignaturesJson,
+                RememberMe: request.RememberMe,
+                IdleTimeoutMinutes: GetIdleTimeoutMinutes()
             );
 
             _recentRefreshCache[userId] = (previousRefreshToken, responseDto, DateTime.UtcNow.AddSeconds(60));
@@ -1016,7 +1020,7 @@ public class AuthController : ControllerBase
         var accessToken = GenerateJwtToken(adminUser, tenant.Name, tenant.Code);
         var refreshToken = GenerateRefreshToken();
         adminUser.RefreshToken = refreshToken;
-        adminUser.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(7);
+        adminUser.RefreshTokenExpiryTime = ComputeRefreshTokenExpiryUtc(true);
         await _dbContext.SaveChangesAsync();
 
         var branchesList = new List<BranchDto>
@@ -1055,7 +1059,9 @@ public class AuthController : ControllerBase
             OfficialSeal: tenant.OfficialSeal,
             DigitalSignature: tenant.DigitalSignature,
             OfficialSealsJson: tenant.OfficialSealsJson,
-            DigitalSignaturesJson: tenant.DigitalSignaturesJson
+            DigitalSignaturesJson: tenant.DigitalSignaturesJson,
+            RememberMe: true,
+            IdleTimeoutMinutes: GetIdleTimeoutMinutes()
         ));
     }
 
@@ -1119,15 +1125,30 @@ public class AuthController : ControllerBase
             }
         }
 
+        var accessTokenHours = Math.Clamp(_config.GetValue<int?>("Jwt:AccessTokenHours") ?? 8, 1, 24);
         var token = new JwtSecurityToken(
             issuer: _config["Jwt:Issuer"] ?? throw new InvalidOperationException("JWT issuer is not configured."),
             audience: _config["Jwt:Audience"] ?? throw new InvalidOperationException("JWT audience is not configured."),
             claims: claims,
-            expires: DateTime.UtcNow.AddHours(8),
+            expires: DateTime.UtcNow.AddHours(accessTokenHours),
             signingCredentials: creds
         );
 
         return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+
+    private int GetIdleTimeoutMinutes() =>
+        Math.Clamp(_config.GetValue<int?>("Jwt:IdleTimeoutMinutes") ?? 60, 5, 1440);
+
+    private DateTime ComputeRefreshTokenExpiryUtc(bool rememberMe)
+    {
+        if (rememberMe)
+        {
+            var rememberDays = Math.Clamp(_config.GetValue<int?>("Jwt:RememberMeRefreshTokenDays") ?? 30, 1, 90);
+            return DateTime.UtcNow.AddDays(rememberDays);
+        }
+        var sessionHours = Math.Clamp(_config.GetValue<int?>("Jwt:SessionRefreshTokenHours") ?? 12, 1, 48);
+        return DateTime.UtcNow.AddHours(sessionHours);
     }
 
     private static string GenerateRefreshToken()

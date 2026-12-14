@@ -842,7 +842,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
               </div>
               <mat-form-field appearance="outline">
                 <mat-label>Student Full Name</mat-label>
-                <input matInput formControlName="studentName" [appUppercaseAutocorrect]="'name'" placeholder="e.g. RAHUL SHARMA" />
+                <input matInput formControlName="studentName" [appUppercaseAutocorrect]="'title-name'" placeholder="e.g. Rahul Sharma" />
                 @if (studentForm.get('studentName')?.hasError('required')) {
                   <mat-error>Student name is required</mat-error>
                 }
@@ -908,14 +908,14 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                 </mat-form-field>
                 <mat-form-field appearance="outline">
                   <mat-label>Father / Guardian Name</mat-label>
-                  <input matInput formControlName="parentName" [appUppercaseAutocorrect]="'name'" placeholder="e.g. SURESH SHARMA" />
+                  <input matInput formControlName="parentName" [appUppercaseAutocorrect]="'title-name'" placeholder="e.g. Suresh Sharma" />
                   @if (studentForm.get('parentName')?.hasError('required')) {
                     <mat-error>Father/Guardian name is required</mat-error>
                   }
                 </mat-form-field>
                 <mat-form-field appearance="outline">
                   <mat-label>Mother Name (Optional)</mat-label>
-                  <input matInput formControlName="motherName" [appUppercaseAutocorrect]="'name'" placeholder="e.g. SUNITA SHARMA" />
+                  <input matInput formControlName="motherName" [appUppercaseAutocorrect]="'title-name'" placeholder="e.g. Sunita Sharma" />
                 </mat-form-field>
                 <div class="phone-address-row full-span">
                   <div class="phone-field-wrap">
@@ -1062,7 +1062,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                                         </mat-form-field>
                                         <mat-form-field appearance="outline" class="sibling-notes-field">
                                           <mat-label>Approval Notes (Optional)</mat-label>
-                                          <input matInput formControlName="siblingDiscountNotes" />
+                                          <input matInput formControlName="siblingDiscountNotes" [appUppercaseAutocorrect]="'english-text'" />
                                         </mat-form-field>
                                       </div>
                                     }
@@ -1157,7 +1157,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                       <div class="enrollment-panel-fields">
                     <mat-form-field appearance="outline">
                       <mat-label>Previous School Name</mat-label>
-                      <input matInput formControlName="previousSchoolName" placeholder="e.g. St. Xavier High School" />
+                      <input matInput formControlName="previousSchoolName" [appUppercaseAutocorrect]="'english-text'" placeholder="e.g. St. Xavier High School" />
                       <mat-icon matSuffix style="color:#64748b">school</mat-icon>
                       <mat-hint>If transfer or migrated student</mat-hint>
                     </mat-form-field>
@@ -1174,7 +1174,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                     </mat-form-field>
                     <mat-form-field appearance="outline">
                       <mat-label>Emergency Contact Person</mat-label>
-                      <input matInput formControlName="emergencyContactName" placeholder="e.g. Uncle, Grandparent, Doctor" />
+                      <input matInput formControlName="emergencyContactName" [appUppercaseAutocorrect]="'title-name'" placeholder="e.g. Uncle, Grandparent, Doctor" />
                       <mat-icon matSuffix style="color:#64748b">contact_emergency</mat-icon>
                     </mat-form-field>
                     <mat-form-field appearance="outline">
@@ -1213,7 +1213,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                             @if (cf.dataType === 'Textarea') {
                               <mat-form-field appearance="outline" class="full-span">
                                 <mat-label>{{ cf.fieldLabel }}@if (cf.isRequired) { * }</mat-label>
-                                <textarea matInput rows="2" [formControlName]="cf.fieldKey" [placeholder]="cf.placeholder || ('Enter ' + cf.fieldLabel)"></textarea>
+                                <textarea matInput rows="2" [formControlName]="cf.fieldKey" [appUppercaseAutocorrect]="'english-text'" [placeholder]="cf.placeholder || ('Enter ' + cf.fieldLabel)"></textarea>
                                 @if (customFieldsForm.get(cf.fieldKey)?.hasError('required')) {
                                   <mat-error>{{ cf.fieldLabel }} is required</mat-error>
                                 }
@@ -1256,7 +1256,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                             } @else {
                               <mat-form-field appearance="outline">
                                 <mat-label>{{ cf.fieldLabel }}@if (cf.isRequired) { * }</mat-label>
-                                <input matInput type="text" [formControlName]="cf.fieldKey" [placeholder]="cf.placeholder || ('Enter ' + cf.fieldLabel)" />
+                                <input matInput type="text" [formControlName]="cf.fieldKey" [appUppercaseAutocorrect]="'english-text'" [placeholder]="cf.placeholder || ('Enter ' + cf.fieldLabel)" />
                                 @if (customFieldsForm.get(cf.fieldKey)?.hasError('required')) {
                                   <mat-error>{{ cf.fieldLabel }} is required</mat-error>
                                 }

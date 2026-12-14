@@ -48,6 +48,8 @@ export interface LoginResponse {
   officialSealsJson?: string | null;
   digitalSignaturesJson?: string | null;
   userProfilePhoto?: string | null;
+  rememberMe?: boolean;
+  idleTimeoutMinutes?: number;
   branchId?: string | null;
   branchName?: string | null;
   branches?: BranchInfo[] | null;
@@ -86,6 +88,7 @@ export interface RegisterTrialTenantDto {
 })
 export class AuthService {
   private readonly API_URL = `${environment.apiUrl}/auth`;
+  private readonly SESSION_COOKIE_NAME = 'imserp_session_alive';
   
   currentUser = signal<LoginResponse | null>(this.getUserFromStorage());
   selectedBranchId = signal<string | null>(this.getStoredBranchId());
@@ -243,26 +246,95 @@ export class AuthService {
   private dialog = inject(MatDialog, { optional: true });
   private menuService = inject(MenuService, { optional: true });
   private loadingService = inject(LoadingService, { optional: true });
+  private authChannel: BroadcastChannel | null = null;
 
   constructor(private http: HttpClient, private router: Router) {
     this.syncStorageAuth();
+    if (!this.currentUser() && this.isLoggedIn()) {
+      this.currentUser.set(this.getUserFromStorage());
+    }
+    this.initAuthBroadcastChannel();
+  }
+
+  private setSessionAliveCookie(): void {
+    try {
+      const secureFlag = typeof window !== 'undefined' && window.location?.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = `${this.SESSION_COOKIE_NAME}=1; path=/; SameSite=Lax${secureFlag}`;
+    } catch {}
+  }
+
+  private clearSessionAliveCookie(): void {
+    try {
+      const secureFlag = typeof window !== 'undefined' && window.location?.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = `${this.SESSION_COOKIE_NAME}=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax${secureFlag}`;
+    } catch {}
+  }
+
+  private hasSessionAliveCookie(): boolean {
+    try {
+      return typeof document !== 'undefined' && document.cookie.split(';').some(c => c.trim().startsWith(`${this.SESSION_COOKIE_NAME}=`));
+    } catch {
+      return true;
+    }
+  }
+
+  private initAuthBroadcastChannel(): void {
+    try {
+      if (typeof BroadcastChannel === 'undefined') return;
+      this.authChannel = new BroadcastChannel('imserp_auth_sync');
+      this.authChannel.onmessage = (ev: MessageEvent) => {
+        const msg = ev?.data;
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'AUTH_REFRESHED' && msg.payload) {
+          const isRem = !!msg.rememberMe;
+          if (isRem || this.sessionHasToken()) {
+            this.writeAuthToStorages(msg.payload, isRem);
+            this.currentUser.set(msg.payload);
+          }
+        } else if (msg.type === 'AUTH_LOGOUT') {
+          this.clearStorageAuth(localStorage);
+          this.clearStorageAuth(sessionStorage);
+          this.clearSessionAliveCookie();
+          this.currentUser.set(null);
+          this.router.navigate(['/login'], msg.reason ? { queryParams: { reason: msg.reason } } : undefined);
+        }
+      };
+    } catch {}
+  }
+
+  private sessionHasToken(): boolean {
+    try {
+      return !!sessionStorage.getItem('auth_token');
+    } catch {
+      return false;
+    }
   }
 
   private syncStorageAuth(): void {
     try {
-      const sessionToken = sessionStorage.getItem('auth_token');
-      const localToken = localStorage.getItem('auth_token');
-      const keys = ['auth_token', 'refresh_token', 'user_info', 'selected_branch_id', 'userId', 'userName', 'fullName', 'role', 'tenantId', 'instituteName', 'branchId', 'branchName', 'profilePhoto'];
+      const keys = ['auth_token', 'refresh_token', 'user_info', 'selected_branch_id', 'userId', 'userName', 'fullName', 'role', 'tenantId', 'instituteName', 'branchId', 'branchName', 'profilePhoto', 'officialSeal', 'digitalSignature', 'officialSealsJson', 'digitalSignaturesJson'];
 
-      if (sessionToken && !localToken) {
-        for (const k of keys) {
-          const val = sessionStorage.getItem(k);
-          if (val) localStorage.setItem(k, val);
+      if (this.isRememberMe()) {
+        const sessionToken = sessionStorage.getItem('auth_token');
+        const localToken = localStorage.getItem('auth_token');
+
+        if (sessionToken && !localToken) {
+          for (const k of keys) {
+            const val = sessionStorage.getItem(k);
+            if (val) localStorage.setItem(k, val);
+          }
+        } else if (localToken && !sessionToken) {
+          for (const k of keys) {
+            const val = localStorage.getItem(k);
+            if (val) sessionStorage.setItem(k, val);
+          }
         }
-      } else if (localToken && !sessionToken) {
-        for (const k of keys) {
-          const val = localStorage.getItem(k);
-          if (val) sessionStorage.setItem(k, val);
+      } else {
+        // Non-remembered sessions NEVER persist auth tokens in localStorage across browser/PC restarts
+        this.clearStorageAuth(localStorage);
+        // Also clear restored sessionStorage if the ephemeral browser-session cookie vanished on browser/PC restart
+        if (sessionStorage.getItem('auth_token') && !this.hasSessionAliveCookie()) {
+          this.clearStorageAuth(sessionStorage);
         }
       }
     } catch (e) {
@@ -274,19 +346,28 @@ export class AuthService {
     return localStorage.getItem('remember_me') === 'true';
   }
 
+  getIdleTimeoutMinutes(): number {
+    const mins = this.currentUser()?.idleTimeoutMinutes;
+    return mins && mins > 0 ? mins : 60;
+  }
+
   getActiveStorage(): Storage {
-    if (sessionStorage.getItem('auth_token')) {
-      return sessionStorage;
+    if (this.isRememberMe()) {
+      return localStorage;
     }
-    return localStorage;
+    return sessionStorage;
+  }
+
+  private getTargetStorages(): Storage[] {
+    return this.isRememberMe() ? [sessionStorage, localStorage] : [sessionStorage];
   }
 
   private getStoredBranchId(): string | null {
-    return sessionStorage.getItem('selected_branch_id') || localStorage.getItem('selected_branch_id');
+    return sessionStorage.getItem('selected_branch_id') || (this.isRememberMe() ? localStorage.getItem('selected_branch_id') : null);
   }
 
   private getStoredTenantId(): string | null {
-    return sessionStorage.getItem('selected_tenant_id') || localStorage.getItem('selected_tenant_id');
+    return sessionStorage.getItem('selected_tenant_id') || (this.isRememberMe() ? localStorage.getItem('selected_tenant_id') : null);
   }
 
   /**
@@ -388,7 +469,7 @@ export class AuthService {
   }
 
   login(credentials: { tenantCode: string; username: string; password: string }, rememberMe: boolean = false): Observable<LoginResponse> {
-    return this.http.post<LoginResponse>(`${this.API_URL}/login`, credentials).pipe(
+    return this.http.post<LoginResponse>(`${this.API_URL}/login`, { ...credentials, rememberMe }).pipe(
       tap(res => {
         this.saveAuthData(res, rememberMe);
       })
@@ -406,10 +487,13 @@ export class AuthService {
     const token = this.getToken();
     const refreshToken = this.getRefreshToken();
     const rememberMe = this.isRememberMe();
-    this.inFlightRefresh$ = this.http.post<LoginResponse>(`${this.API_URL}/refresh-token`, { token, refreshToken }).pipe(
+    this.inFlightRefresh$ = this.http.post<LoginResponse>(`${this.API_URL}/refresh-token`, { token, refreshToken, rememberMe }).pipe(
       tap(res => {
         this.saveAuthData(res, rememberMe);
         this.updateLastActivity();
+        try {
+          this.authChannel?.postMessage({ type: 'AUTH_REFRESHED', payload: res, rememberMe });
+        } catch {}
       }),
       shareReplay(1),
       finalize(() => {
@@ -462,10 +546,13 @@ export class AuthService {
   }
 
   private saveAuthData(res: LoginResponse, rememberMe: boolean = false): void {
-    if (rememberMe) {
+    const effectiveRemember = res.rememberMe !== undefined ? !!res.rememberMe : rememberMe;
+    if (effectiveRemember) {
       localStorage.setItem('remember_me', 'true');
     } else {
       localStorage.removeItem('remember_me');
+      this.clearStorageAuth(localStorage);
+      this.setSessionAliveCookie();
     }
 
     // Always keep last tenant code in localStorage for convenience
@@ -473,8 +560,18 @@ export class AuthService {
       localStorage.setItem('last_tenant_code', res.tenantCode);
     }
 
-    // Store auth session in both localStorage and sessionStorage so all tabs, target="_blank" links, and popups remain authenticated
-    const storages = [sessionStorage, localStorage];
+    this.writeAuthToStorages(res, effectiveRemember);
+
+    // Update last activity timestamp
+    localStorage.setItem('imserp_last_activity', Date.now().toString());
+
+    this.currentUser.set(res);
+    this.menuService?.clearCache();
+  }
+
+  private writeAuthToStorages(res: LoginResponse, rememberMe: boolean): void {
+    // Store in localStorage ONLY when Remember Me is explicitly checked; otherwise strictly sessionStorage
+    const storages: Storage[] = rememberMe ? [sessionStorage, localStorage] : [sessionStorage];
     for (const storage of storages) {
       storage.setItem('auth_token', res.token);
       if (res.refreshToken) {
@@ -534,12 +631,6 @@ export class AuthService {
       }
       storage.setItem('user_info', JSON.stringify(res));
     }
-
-    // Update last activity timestamp
-    localStorage.setItem('imserp_last_activity', Date.now().toString());
-
-    this.currentUser.set(res);
-    this.menuService?.clearCache();
   }
 
   updateLastActivity(): void {
@@ -560,20 +651,20 @@ export class AuthService {
     const token = this.getToken();
     if (!token) return true;
 
-    // Check last activity timestamp
+    // Non-remembered browser session must end on browser/PC restart
+    if (!this.isRememberMe() && !this.hasSessionAliveCookie()) {
+      return true;
+    }
+
+    // Check last activity timestamp driven by backend-configured idle timeout
     const lastActiveStr = localStorage.getItem('imserp_last_activity');
     if (lastActiveStr) {
       const lastActive = parseInt(lastActiveStr, 10);
       const elapsed = Date.now() - lastActive;
 
-      // If Remember Me is OFF: 60 minutes of inactivity means session is expired
       if (!this.isRememberMe()) {
-        if (elapsed > 60 * 60 * 1000) {
-          return true;
-        }
-      } else {
-        // If Remember Me is ON: 30 days of inactivity (matching refresh token)
-        if (elapsed > 30 * 24 * 60 * 60 * 1000) {
+        const idleLimitMs = this.getIdleTimeoutMinutes() * 60 * 1000;
+        if (elapsed > idleLimitMs) {
           return true;
         }
       }
@@ -625,7 +716,7 @@ export class AuthService {
       instituteName: instituteName || current.instituteName,
       tenantCode: tenantCode || current.tenantCode
     };
-    for (const storage of [sessionStorage, localStorage]) {
+    for (const storage of this.getTargetStorages()) {
       if (updated.profilePhoto) storage.setItem('profilePhoto', updated.profilePhoto);
       else storage.removeItem('profilePhoto');
       if (updated.officialSeal) storage.setItem('officialSeal', updated.officialSeal);
@@ -662,7 +753,7 @@ export class AuthService {
       hasTransportModule: modules.hasTransportModule !== undefined ? modules.hasTransportModule : current.hasTransportModule,
       licensedModules: modules.licensedModules !== undefined ? modules.licensedModules : current.licensedModules
     };
-    for (const storage of [sessionStorage, localStorage]) {
+    for (const storage of this.getTargetStorages()) {
       storage.setItem('user_info', JSON.stringify(updated));
     }
     this.currentUser.set(updated);
@@ -685,7 +776,7 @@ export class AuthService {
       maxStudentsLimit: sub.maxStudentsLimit ?? current.maxStudentsLimit,
       maxBranchesLimit: sub.maxBranchesLimit ?? current.maxBranchesLimit
     };
-    for (const storage of [sessionStorage, localStorage]) {
+    for (const storage of this.getTargetStorages()) {
       storage.setItem('user_info', JSON.stringify(updated));
     }
     this.currentUser.set(updated);
@@ -698,7 +789,7 @@ export class AuthService {
         tenantId = b.tenantId;
       }
     }
-    for (const storage of [sessionStorage, localStorage]) {
+    for (const storage of this.getTargetStorages()) {
       if (branchId) {
         storage.setItem('selected_branch_id', branchId);
       } else {
@@ -742,7 +833,7 @@ export class AuthService {
       ...current,
       branches
     };
-    for (const storage of [sessionStorage, localStorage]) {
+    for (const storage of this.getTargetStorages()) {
       storage.setItem('user_info', JSON.stringify(updated));
     }
     this.currentUser.set(updated);
@@ -753,6 +844,7 @@ export class AuthService {
     storage.removeItem('refresh_token');
     storage.removeItem('user_info');
     storage.removeItem('selected_branch_id');
+    storage.removeItem('selected_tenant_id');
     storage.removeItem('userId');
     storage.removeItem('userName');
     storage.removeItem('fullName');
@@ -761,6 +853,11 @@ export class AuthService {
     storage.removeItem('instituteName');
     storage.removeItem('branchId');
     storage.removeItem('branchName');
+    storage.removeItem('profilePhoto');
+    storage.removeItem('officialSeal');
+    storage.removeItem('digitalSignature');
+    storage.removeItem('officialSealsJson');
+    storage.removeItem('digitalSignaturesJson');
     storage.removeItem('accessToken');
     storage.removeItem('roles');
     storage.removeItem('email');
@@ -788,6 +885,7 @@ export class AuthService {
 
     this.clearStorageAuth(localStorage);
     this.clearStorageAuth(sessionStorage);
+    this.clearSessionAliveCookie();
     localStorage.removeItem('remember_me');
     localStorage.removeItem('imserp_last_activity');
 
@@ -800,6 +898,10 @@ export class AuthService {
     this.currentUser.set(null);
     this.menuService?.clearCache();
 
+    try {
+      this.authChannel?.postMessage({ type: 'AUTH_LOGOUT', reason });
+    } catch {}
+
     if (reason) {
       this.router.navigate(['/login'], { queryParams: { reason } });
     } else {
@@ -808,11 +910,15 @@ export class AuthService {
   }
 
   getToken(): string | null {
-    return localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+    const sessionTok = sessionStorage.getItem('auth_token');
+    if (sessionTok) return sessionTok;
+    return this.isRememberMe() ? localStorage.getItem('auth_token') : null;
   }
 
   getRefreshToken(): string | null {
-    return localStorage.getItem('refresh_token') || sessionStorage.getItem('refresh_token');
+    const sessionRef = sessionStorage.getItem('refresh_token');
+    if (sessionRef) return sessionRef;
+    return this.isRememberMe() ? localStorage.getItem('refresh_token') : null;
   }
 
   getLastTenantCode(): string {
@@ -820,11 +926,17 @@ export class AuthService {
   }
 
   isLoggedIn(): boolean {
+    if (!this.isRememberMe() && !this.hasSessionAliveCookie()) {
+      return false;
+    }
     return !!this.getToken();
   }
 
   private getUserFromStorage(): LoginResponse | null {
-    const data = sessionStorage.getItem('user_info') || localStorage.getItem('user_info');
+    if (!this.isRememberMe() && !this.hasSessionAliveCookie()) {
+      return null;
+    }
+    const data = sessionStorage.getItem('user_info') || (this.isRememberMe() ? localStorage.getItem('user_info') : null);
     if (!data) return null;
     try {
       const user: LoginResponse = JSON.parse(data);
@@ -835,8 +947,9 @@ export class AuthService {
           const id = payload['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier'] || payload['nameid'] || payload['sub'];
           if (id) {
             user.userId = id;
-            sessionStorage.setItem('user_info', JSON.stringify(user));
-            localStorage.setItem('user_info', JSON.stringify(user));
+            for (const storage of this.getTargetStorages()) {
+              storage.setItem('user_info', JSON.stringify(user));
+            }
           }
         }
       }

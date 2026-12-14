@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { Observable, of, tap } from 'rxjs';
+import { Observable, Subject, of, tap } from 'rxjs';
 import { HolidayDto } from '../../features/teachers/teacher.models';
 import { environment } from '../../../environments/environment';
 
@@ -73,8 +73,11 @@ export class MenuService {
 
   constructor(private http: HttpClient) {}
 
+  readonly menuChanged = new Subject<void>();
+
   private cachedMyMenu: MenuItem[] | null = null;
   private cachedUserId: string | null = null;
+  private cachedTenantId: string | null = null;
   private cachedToken: string | null = null;
 
   private getStorageKey(): string {
@@ -109,9 +112,10 @@ export class MenuService {
     return null;
   }
 
-  clearCache(): void {
+  clearCache(notify: boolean = false): void {
     this.cachedMyMenu = null;
     this.cachedUserId = null;
+    this.cachedTenantId = null;
     this.cachedToken = null;
     try {
       const keysToRemove: string[] = [];
@@ -123,13 +127,17 @@ export class MenuService {
       }
       keysToRemove.forEach(k => localStorage.removeItem(k));
     } catch (_) {}
+    if (notify) {
+      this.menuChanged.next();
+    }
   }
 
   getMyMenu(forceRefresh: boolean = false): Observable<MenuItem[]> {
     const currentToken = sessionStorage.getItem('auth_token') || localStorage.getItem('auth_token') || null;
     const currentUserId = sessionStorage.getItem('userId') || localStorage.getItem('userId') || null;
+    const currentTenantId = sessionStorage.getItem('tenantId') || localStorage.getItem('tenantId') || null;
 
-    if (!forceRefresh && this.cachedMyMenu && this.cachedToken === currentToken && this.cachedUserId === currentUserId) {
+    if (!forceRefresh && this.cachedMyMenu && this.cachedToken === currentToken && this.cachedUserId === currentUserId && this.cachedTenantId === currentTenantId) {
       return of(this.cachedMyMenu);
     }
     return this.http.get<MenuItem[]>(`${this.BASE_URL}/my-menu`).pipe(
@@ -137,6 +145,7 @@ export class MenuService {
         this.cachedMyMenu = menu;
         this.cachedToken = currentToken;
         this.cachedUserId = currentUserId;
+        this.cachedTenantId = currentTenantId;
       })
     );
   }
