@@ -323,13 +323,13 @@ export interface FeeReceiptDialogData {
             }
 
             <!-- Fees Breakdown Table -->
-            <div class="table-section">
+            <div class="table-section table-responsive">
               <table class="receipt-table">
                 <thead>
                   <tr>
-                    <th class="text-center" style="width: 36px;">#</th>
+                    <th class="text-center col-idx">#</th>
                     <th>Fee Head / Particulars</th>
-                    <th class="text-right" style="width: 160px;">Amount Received (₹)</th>
+                    <th class="text-right col-amt">Amount Received (₹)</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1223,6 +1223,11 @@ export interface FeeReceiptDialogData {
       position: relative;
       z-index: 1;
     }
+    .table-responsive {
+      width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
     .receipt-table {
       width: 100%;
       border-collapse: collapse;
@@ -1238,6 +1243,8 @@ export interface FeeReceiptDialogData {
         text-align: left;
         -webkit-print-color-adjust: exact;
         print-color-adjust: exact;
+        &.col-idx { width: 36px; }
+        &.col-amt { width: 160px; white-space: nowrap; }
       }
       td {
         padding: 3px 6px;
@@ -1560,6 +1567,243 @@ export interface FeeReceiptDialogData {
       margin-top: 2px;
       white-space: nowrap;
       text-align: center;
+    }
+
+    @media (max-width: 768px) {
+      .modal-actions {
+        padding: 10px 14px;
+        gap: 8px;
+        flex-wrap: wrap;
+        .modal-title {
+          flex: 1 1 240px;
+          min-width: 0;
+        }
+        .btn-group {
+          flex-shrink: 0;
+          margin-left: auto;
+        }
+      }
+      .receipt-paper {
+        padding: 10px;
+        max-height: calc(90vh - 70px);
+      }
+      .receipt-slip {
+        padding: 10px 12px;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .modal-actions {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+        padding: 10px 12px;
+
+        .modal-title {
+          width: 100%;
+          flex: none;
+          min-width: 0;
+          gap: 8px;
+
+          .title-badge {
+            width: 32px;
+            height: 32px;
+            min-width: 32px;
+            mat-icon { font-size: 16px; width: 16px; height: 16px; }
+          }
+
+          .title-text-group {
+            min-width: 0;
+            flex: 1;
+            .main-title { font-size: 0.9rem; line-height: 1.2; }
+            .sub-title { font-size: 0.65rem; }
+          }
+        }
+
+        .btn-group {
+          width: 100%;
+          margin-left: 0;
+          flex-wrap: wrap;
+          gap: 6px;
+          justify-content: flex-start;
+
+          .header-action-btn {
+            flex: 1 1 auto;
+            min-width: 0;
+            height: 32px !important;
+            padding: 0 10px !important;
+            font-size: 0.74rem !important;
+            justify-content: center;
+            white-space: nowrap;
+          }
+
+          .header-close-btn {
+            margin-left: auto;
+            flex-shrink: 0;
+          }
+        }
+      }
+
+      .family-mode-switcher-bar {
+        padding: 8px 12px;
+        gap: 6px;
+        .mode-switch-pill {
+          width: 100%;
+          justify-content: flex-start;
+          white-space: normal;
+          text-align: left;
+          line-height: 1.25;
+        }
+      }
+
+      .receipt-paper {
+        padding: 8px;
+        max-height: calc(92vh - 104px);
+      }
+
+      .receipt-slip {
+        padding: 10px;
+        min-width: 0;
+        width: 100%;
+        box-sizing: border-box;
+      }
+
+      .paper-header {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
+        padding-bottom: 8px;
+
+        .inst-info {
+          width: 100%;
+          align-items: flex-start;
+          .inst-text {
+            min-width: 0;
+            flex: 1;
+            .inst-name { font-size: 0.96rem; }
+            .inst-branch {
+              flex-wrap: wrap;
+              gap: 3px 6px;
+              .branch-pill { white-space: normal; }
+            }
+          }
+        }
+
+        .receipt-badge {
+          width: 100%;
+          flex-direction: row;
+          flex-wrap: wrap;
+          justify-content: space-between;
+          align-items: center;
+          gap: 4px 8px;
+          padding-top: 6px;
+          border-top: 1px dashed #cbd5e1;
+
+          .badge-title-wrap {
+            text-align: left;
+          }
+        }
+      }
+
+      .meta-strip {
+        gap: 5px 10px;
+        padding: 6px 8px;
+        .meta-item {
+          flex-wrap: wrap;
+        }
+      }
+
+      .student-profile-card {
+        grid-template-columns: 1fr;
+        gap: 4px;
+        padding: 8px;
+
+        .prof-row {
+          flex-wrap: wrap;
+          gap: 2px 6px;
+          .k {
+            min-width: 112px;
+          }
+          .v {
+            word-break: break-word;
+          }
+        }
+      }
+
+      .receipt-table {
+        th.col-amt {
+          width: auto;
+          min-width: 86px;
+        }
+        td.amount-col {
+          white-space: nowrap;
+        }
+      }
+
+      .sibling-group-header-row {
+        .sib-group-subtotal-cell {
+          white-space: normal;
+        }
+      }
+
+      .amount-words-strip {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 6px;
+        padding: 6px 8px;
+
+        .words-left {
+          flex-wrap: wrap;
+        }
+        .words-right {
+          width: 100%;
+          flex-wrap: wrap;
+          justify-content: flex-start;
+        }
+      }
+
+      .compact-due-notice {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 3px;
+        padding: 5px 8px;
+      }
+
+      .signatures-row {
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: flex-end;
+        gap: 14px 12px;
+        padding-top: 12px;
+
+        .sig-col {
+          flex: 1 1 130px;
+          width: auto;
+          min-width: 120px;
+          &.text-right {
+            text-align: center;
+            .digital-sign-wrapper {
+              justify-content: center;
+            }
+          }
+        }
+
+        .sig-col-qr {
+          width: 100px;
+        }
+      }
+
+      .tear-divider {
+        gap: 6px;
+        margin: 12px 0;
+        .tear-badge {
+          flex-wrap: wrap;
+          justify-content: center;
+          text-align: center;
+          padding: 3px 8px;
+          font-size: 0.62rem;
+        }
+      }
     }
 
     @media print {

@@ -40,4 +40,37 @@ public interface IAiVoiceService
         int dueDay,
         string instituteName
     );
+
+    /// <summary>
+    /// Constructs natural Hindi speech script detailing previous dues, current month fee, and total payable till current month.
+    /// </summary>
+    string BuildDuesBreakdownHindiScript(
+        string parentName,
+        string studentName,
+        string className,
+        decimal previousDueAmount,
+        decimal currentMonthDueAmount,
+        string? previousPeriodLabel,
+        string? currentPeriodLabel,
+        DateTime dueDate,
+        string instituteName
+    );
+
+    /// <summary>
+    /// Generates dynamic Hindi speech audio bytes detailing previous dues, current month fee, and total payable.
+    /// </summary>
+    Task<byte[]> GenerateDuesBreakdownVoiceAsync(
+        string parentName,
+        string studentName,
+        string className,
+        decimal previousDueAmount,
+        decimal currentMonthDueAmount,
+        string? previousPeriodLabel,
+        string? currentPeriodLabel,
+        DateTime dueDate,
+        string instituteName,
+        string voiceGender = "Female",
+        string outputFormat = "audio-24khz-48kbitrate-mono-mp3",
+        CancellationToken cancellationToken = default
+    );
 }

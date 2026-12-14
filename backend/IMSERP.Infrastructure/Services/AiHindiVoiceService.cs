@@ -69,6 +69,83 @@ public class AiHindiVoiceService : IAiVoiceService
         return await SynthesizeSpeechAsync(script, voiceName, outputFormat, cancellationToken);
     }
 
+    public async Task<byte[]> GenerateDuesBreakdownVoiceAsync(
+        string parentName,
+        string studentName,
+        string className,
+        decimal previousDueAmount,
+        decimal currentMonthDueAmount,
+        string? previousPeriodLabel,
+        string? currentPeriodLabel,
+        DateTime dueDate,
+        string instituteName,
+        string voiceGender = "Female",
+        string outputFormat = "audio-24khz-48kbitrate-mono-mp3",
+        CancellationToken cancellationToken = default)
+    {
+        var script = BuildDuesBreakdownHindiScript(
+            parentName,
+            studentName,
+            className,
+            previousDueAmount,
+            currentMonthDueAmount,
+            previousPeriodLabel,
+            currentPeriodLabel,
+            dueDate,
+            instituteName);
+        var voiceName = voiceGender?.Equals("Male", StringComparison.OrdinalIgnoreCase) == true
+            ? "hi-IN-MadhurNeural"
+            : "hi-IN-SwaraNeural";
+
+        return await SynthesizeSpeechAsync(script, voiceName, outputFormat, cancellationToken);
+    }
+
+    public string BuildDuesBreakdownHindiScript(
+        string parentName,
+        string studentName,
+        string className,
+        decimal previousDueAmount,
+        decimal currentMonthDueAmount,
+        string? previousPeriodLabel,
+        string? currentPeriodLabel,
+        DateTime dueDate,
+        string instituteName)
+    {
+        var cleanParent = !string.IsNullOrWhiteSpace(parentName) ? parentName.Trim() : "अभिभावक";
+        var cleanStudent = !string.IsNullOrWhiteSpace(studentName) ? studentName.Trim() : "आपके बच्चे";
+        var cleanInst = PhoneticNormalize(instituteName);
+        var cleanClass = FormatClassForHindiSpeech(className);
+        var classPhrase = !string.IsNullOrWhiteSpace(cleanClass) ? $", {cleanClass}," : "";
+
+        var prevRounded = Math.Max(0m, Math.Round(previousDueAmount));
+        var currRounded = Math.Max(0m, Math.Round(currentMonthDueAmount));
+        var totalRounded = prevRounded + currRounded;
+
+        var prevHindi = FormatPeriodRangeToHindi(previousPeriodLabel);
+        var currHindi = FormatPeriodRangeToHindi(currentPeriodLabel);
+        if (string.IsNullOrWhiteSpace(currHindi))
+        {
+            var (m, y) = ParseHindiMonthAndYear(dueDate.ToString("MMMM yyyy"));
+            currHindi = $"{m} {y}";
+        }
+
+        var (dueMonthHindi, dueYearStr) = ParseHindiMonthAndYear(dueDate.ToString("MMMM yyyy"));
+
+        if (prevRounded > 0 && currRounded > 0)
+        {
+            var prevLabelPart = !string.IsNullOrWhiteSpace(prevHindi) ? $" ({prevHindi})" : "";
+            return $"नमस्ते {cleanParent} जी! {cleanInst} से सादर अनुरोध है। आपके सुपुत्र या सुपुत्री {cleanStudent}{classPhrase} का पिछला बकाया{prevLabelPart} {prevRounded:N0} रुपए, और वर्तमान माह ({currHindi}) की फीस {currRounded:N0} रुपए है — इस प्रकार कुल देय बकाया राशि {totalRounded:N0} रुपए देय है। कृपया समय पर फीस जमा कराकर सहयोग प्रदान करें। धन्यवाद!";
+        }
+
+        if (prevRounded > 0 && currRounded <= 0)
+        {
+            var prevLabelPart = !string.IsNullOrWhiteSpace(prevHindi) ? $" ({prevHindi})" : "";
+            return $"नमस्ते {cleanParent} जी! {cleanInst} से सादर अनुरोध है। आपके सुपुत्र या सुपुत्री {cleanStudent}{classPhrase} का पिछला बकाया{prevLabelPart} {prevRounded:N0} रुपए देय है, जबकि वर्तमान माह ({currHindi}) की फीस जमा हो चुकी है। कुल देय राशि {totalRounded:N0} रुपए देय है। कृपया समय पर बकाया फीस जमा कराकर सहयोग प्रदान करें। धन्यवाद!";
+        }
+
+        return $"नमस्ते {cleanParent} जी! {cleanInst} से सादर अनुरोध है। आपके सुपुत्र या सुपुत्री {cleanStudent}{classPhrase} का पिछले महीनों का कोई बकाया नहीं है, और वर्तमान माह ({currHindi}) की फीस {currRounded:N0} रुपए है — कुल देय राशि {totalRounded:N0} रुपए देय है। फीस जमा करने की नियत तारीख {dueDate.Day} {dueMonthHindi} {dueYearStr} है। कृपया समय पर फीस जमा कराकर सहयोग प्रदान करें। धन्यवाद!";
+    }
+
     public string BuildHindiScript(
         string parentName,
         string studentName,
@@ -91,18 +168,39 @@ public class AiHindiVoiceService : IAiVoiceService
         return $"नमस्ते {cleanParent} जी! {cleanInst} से सादर अनुरोध है। आपके सुपुत्र या सुपुत्री {cleanStudent}{classPhrase} की फीस {amountText} देय है। फीस जमा करने की नियत तारीख {dueDay} {hindiMonth} {yearStr} है। कृपया समय पर फीस जमा कराकर सहयोग प्रदान करें। धन्यवाद!";
     }
 
-    private static (string MonthHindi, string Year) ParseHindiMonthAndYear(string? rawMonth)
+    public static string FormatPeriodRangeToHindi(string? rawPeriod)
     {
-        var currentYear = DateTime.UtcNow.AddHours(5.5).Year.ToString();
-        if (string.IsNullOrWhiteSpace(rawMonth))
-            return ("वर्तमान", currentYear);
+        if (string.IsNullOrWhiteSpace(rawPeriod)) return string.Empty;
+        var clean = Regex.Replace(rawPeriod, @"\([^)]*\)", "").Trim();
+        if (clean.Equals("Previous Months", StringComparison.OrdinalIgnoreCase))
+            return "पिछले महीने";
 
-        var text = rawMonth.Trim();
-        var yearMatch = Regex.Match(text, @"\b(20\d{2})\b");
-        var year = yearMatch.Success ? yearMatch.Groups[1].Value : currentYear;
-        var monthPart = Regex.Replace(text, @"\b20\d{2}\b", "").Trim('-', ' ', ',');
+        var rangeParts = clean.Split(new[] { '–', '—', '-' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (rangeParts.Length >= 2)
+        {
+            var leftTokens = rangeParts[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var rightTokens = rangeParts[^1].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var leftMonth = leftTokens.Length > 0 ? TranslateMonthToHindi(leftTokens[0]) : "";
+            var leftYear = leftTokens.Length > 1 ? leftTokens[1] : "";
+            var rightMonth = rightTokens.Length > 0 ? TranslateMonthToHindi(rightTokens[0]) : "";
+            var rightYear = rightTokens.Length > 1 ? rightTokens[1] : "";
 
-        var monthHindi = monthPart.ToLowerInvariant() switch
+            if (!string.IsNullOrWhiteSpace(leftMonth) && !string.IsNullOrWhiteSpace(rightMonth))
+            {
+                var leftStr = !string.IsNullOrWhiteSpace(leftYear) ? $"{leftMonth} {leftYear}" : leftMonth;
+                var rightStr = !string.IsNullOrWhiteSpace(rightYear) ? $"{rightMonth} {rightYear}" : rightMonth;
+                return $"{leftStr} से {rightStr}";
+            }
+        }
+
+        var (m, y) = ParseHindiMonthAndYear(clean);
+        return !string.IsNullOrWhiteSpace(y) ? $"{m} {y}" : m;
+    }
+
+    private static string TranslateMonthToHindi(string? monthToken)
+    {
+        if (string.IsNullOrWhiteSpace(monthToken)) return string.Empty;
+        return monthToken.Trim().ToLowerInvariant() switch
         {
             "january" or "jan" => "जनवरी",
             "february" or "feb" => "फ़रवरी",
@@ -116,10 +214,30 @@ public class AiHindiVoiceService : IAiVoiceService
             "october" or "oct" => "अक्टूबर",
             "november" or "nov" => "नवंबर",
             "december" or "dec" => "दिसंबर",
-            _ => !string.IsNullOrWhiteSpace(monthPart) ? monthPart : "वर्तमान"
+            _ => monthToken.Trim()
         };
+    }
 
-        return (monthHindi, year);
+    private static (string MonthHindi, string Year) ParseHindiMonthAndYear(string? rawMonth)
+    {
+        var currentYear = DateTime.UtcNow.AddHours(5.5).Year.ToString();
+        if (string.IsNullOrWhiteSpace(rawMonth))
+            return ("वर्तमान", currentYear);
+
+        var text = Regex.Replace(rawMonth.Trim(), @"\([^)]*\)", "").Trim();
+        var yearMatch = Regex.Match(text, @"\b(20\d{2})\b");
+        var year = yearMatch.Success ? yearMatch.Groups[1].Value : currentYear;
+        var monthPart = Regex.Replace(text, @"\b20\d{2}\b", "").Trim('-', '–', '—', ' ', ',');
+
+        if (monthPart.Contains('–') || monthPart.Contains('-') || monthPart.Contains('—'))
+        {
+            var lastSeg = monthPart.Split(new[] { '–', '—', '-' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault();
+            var translated = TranslateMonthToHindi(lastSeg);
+            return (!string.IsNullOrWhiteSpace(translated) ? translated : "वर्तमान", year);
+        }
+
+        var monthHindi = TranslateMonthToHindi(monthPart);
+        return (!string.IsNullOrWhiteSpace(monthHindi) ? monthHindi : "वर्तमान", year);
     }
 
     public static string PhoneticNormalize(string? text)

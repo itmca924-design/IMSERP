@@ -25,6 +25,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.directive';
 import { LocalDatetimePipe } from '../../shared/pipes/local-datetime.pipe';
+import { environment } from '../../../environments/environment';
 
 interface ClassBreakdownItem {
   classId: string | null;
@@ -359,7 +360,65 @@ interface ClassOption {
               <ng-container matColumnDef="content">
                 <th mat-header-cell *matHeaderCellDef>Message Content</th>
                 <td mat-cell *matCellDef="let log" class="content-cell">
-                  <div class="msg-content">{{ log.content }}</div>
+                  <div class="msg-content">{{ log.hasVoiceAttachment ? getCleanMessageBody(log.content) : log.content }}</div>
+                  @if (log.hasVoiceAttachment) {
+                    <div class="voice-attachment-box">
+                      <div class="voice-att-header">
+                        <div class="voice-att-meta">
+                          <mat-icon class="voice-att-icon">record_voice_over</mat-icon>
+                          <span class="voice-att-title">AI Voice Note</span>
+                          @if (log.voiceGender) {
+                            <span class="voice-pill-tag">{{ log.voiceGender }}</span>
+                          }
+                          @if (log.voiceSizeLabel) {
+                            <span class="voice-size-tag">{{ log.voiceSizeLabel }}</span>
+                          }
+                        </div>
+                        @if (log.voiceAudioUrl || log.voicePlayerUrl) {
+                          <div class="voice-att-actions">
+                            @if (log.voiceAudioUrl) {
+                              <button
+                                type="button"
+                                mat-stroked-button
+                                class="voice-btn play-btn"
+                                (click)="toggleVoicePlayer(log.id)">
+                                <mat-icon>{{ activeVoiceLogId === log.id ? 'stop_circle' : 'play_circle' }}</mat-icon>
+                                <span>{{ activeVoiceLogId === log.id ? 'Hide Player' : 'Play Voice' }}</span>
+                              </button>
+                            }
+                            @if (log.voicePlayerUrl) {
+                              <a
+                                [href]="resolveVoiceUrl(log.voicePlayerUrl)"
+                                target="_blank"
+                                rel="noopener"
+                                class="voice-link-btn"
+                                matTooltip="Open Parent AI Voice Player Page">
+                                <mat-icon>open_in_new</mat-icon>
+                                <span>Open Link</span>
+                              </a>
+                            }
+                            @if (log.voiceAudioUrl) {
+                              <a
+                                [href]="resolveVoiceUrl(log.voiceAudioUrl)"
+                                download="fee_reminder_voice.mp3"
+                                class="voice-link-btn download-mp3"
+                                matTooltip="Download MP3 Voice Note">
+                                <mat-icon>download</mat-icon>
+                                <span>MP3</span>
+                              </a>
+                            }
+                          </div>
+                        } @else {
+                          <span class="voice-archived-hint">Student record unmatched for live stream</span>
+                        }
+                      </div>
+                      @if (activeVoiceLogId === log.id && log.voiceAudioUrl) {
+                        <div class="voice-player-wrap">
+                          <audio controls autoplay preload="none" [src]="resolveVoiceUrl(log.voiceAudioUrl)" class="inline-voice-audio"></audio>
+                        </div>
+                      }
+                    </div>
+                  }
                 </td>
               </ng-container>
 
@@ -1032,6 +1091,103 @@ interface ClassOption {
       color: #1e293b;
       line-height: 1.45;
     }
+    .voice-attachment-box {
+      margin-top: 8px;
+      max-width: 560px;
+      background: linear-gradient(135deg, #eff6ff 0%, #f0f9ff 100%);
+      border: 1px solid #bfdbfe;
+      border-radius: 8px;
+      padding: 8px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .voice-att-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .voice-att-meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      .voice-att-icon { font-size: 18px; width: 18px; height: 18px; color: #2563eb; }
+      .voice-att-title { font-size: 0.78rem; font-weight: 700; color: #1e3a8a; }
+      .voice-pill-tag {
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: #dbeafe;
+        color: #1d4ed8;
+        border: 1px solid #93c5fd;
+      }
+      .voice-size-tag {
+        font-size: 0.68rem;
+        font-weight: 600;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: #ffffff;
+        color: #475569;
+        border: 1px solid #cbd5e1;
+      }
+    }
+    .voice-att-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .voice-btn.play-btn {
+      height: 28px !important;
+      line-height: 28px !important;
+      padding: 0 10px !important;
+      font-size: 0.74rem !important;
+      font-weight: 700 !important;
+      background: #2563eb !important;
+      color: #ffffff !important;
+      border-color: #1d4ed8 !important;
+      border-radius: 6px !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 4px !important;
+      mat-icon { font-size: 16px; width: 16px; height: 16px; margin: 0; }
+    }
+    .voice-link-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 6px;
+      font-size: 0.73rem;
+      font-weight: 600;
+      text-decoration: none;
+      color: #1e40af;
+      background: #ffffff;
+      border: 1px solid #bfdbfe;
+      transition: background 0.15s ease;
+      mat-icon { font-size: 15px; width: 15px; height: 15px; }
+      &:hover { background: #dbeafe; }
+      &.download-mp3 { color: #0f766e; border-color: #99f6e4; &:hover { background: #ccfbf1; } }
+    }
+    .voice-archived-hint {
+      font-size: 0.72rem;
+      color: #64748b;
+      font-style: italic;
+    }
+    .voice-player-wrap {
+      padding-top: 4px;
+    }
+    .inline-voice-audio {
+      width: 100%;
+      height: 36px;
+      border-radius: 8px;
+      outline: none;
+    }
 
     .status-cell {
       vertical-align: top;
@@ -1216,6 +1372,7 @@ export class WhatsAppLogsComponent implements OnInit, OnDestroy {
   sortDescending = true;
 
   activeDatePreset: 'all' | 'today' | 'yesterday' | 'last7' | 'thisMonth' | 'custom' = 'all';
+  activeVoiceLogId: string | null = null;
 
   private subscriptions = new Subscription();
   private suppressFormChanges = false;
@@ -1529,6 +1686,22 @@ export class WhatsAppLogsComponent implements OnInit, OnDestroy {
       case 'TestMarks': return 'type-badge marks';
       default: return 'type-badge general';
     }
+  }
+
+  toggleVoicePlayer(logId: string): void {
+    this.activeVoiceLogId = this.activeVoiceLogId === logId ? null : logId;
+  }
+
+  resolveVoiceUrl(path?: string | null): string {
+    if (!path) return '';
+    if (path.startsWith('http://') || path.startsWith('https://')) return path;
+    const base = (environment.apiBaseUrl || '').replace(/\/+$/, '');
+    return `${base}${path.startsWith('/') ? '' : '/'}${path}`;
+  }
+
+  getCleanMessageBody(content?: string): string {
+    if (!content) return '';
+    return content.replace(/\n?\[AI Voice Note Attached:[^\]]*\]/gi, '').trim();
   }
 
   private getIstTodayDate(): Date {

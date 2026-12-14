@@ -402,7 +402,7 @@ public class WhatsAppService : IWhatsAppService
                 $"• पिछला बकाया ({prevLabel}): *₹{prevDue:N0}*\n" +
                 $"• वर्तमान माह ({currLabel}): *₹{currDue:N0}*\n" +
                 $"━━━━━━━━━━━━━━━━━━\n" +
-                $"💰 *कुल देय राशि (Total Payable): ₹{amountDue:N0}*";
+                $"💰 *कुल देय राशि (Total Due till {currLabel}): ₹{amountDue:N0}*";
         }
         else if (prevDue > 0 && currDue <= 0)
         {
@@ -410,13 +410,19 @@ public class WhatsAppService : IWhatsAppService
                 $"आपके सुपुत्र/सुपुत्री *{studentName}* ({cName}) की बकाया फीस का विवरण नीचे दिया गया है:\n\n" +
                 $"📊 *बकाया फीस विवरण (Dues Breakdown):*\n" +
                 $"• पिछला बकाया ({prevLabel}): *₹{prevDue:N0}*\n" +
+                $"• वर्तमान माह ({currLabel}): *₹0 (जमा)*\n" +
                 $"━━━━━━━━━━━━━━━━━━\n" +
-                $"💰 *कुल देय राशि (Total Payable): ₹{amountDue:N0}*";
+                $"💰 *कुल देय राशि (Total Due till {currLabel}): ₹{amountDue:N0}*";
         }
         else
         {
             duesSection =
-                $"आपके सुपुत्र/सुपुत्री *{studentName}* ({cName}) की *{currLabel}* माह की फीस *₹{amountDue:N0}* देय है।";
+                $"आपके सुपुत्र/सुपुत्री *{studentName}* ({cName}) की *{currLabel}* तक देय फीस का विवरण नीचे दिया गया है:\n\n" +
+                $"📊 *बकाया फीस विवरण (Dues Breakdown):*\n" +
+                $"• पिछला बकाया: *₹0 (कोई पिछला बकाया नहीं)*\n" +
+                $"• वर्तमान माह ({currLabel}): *₹{currDue:N0}*\n" +
+                $"━━━━━━━━━━━━━━━━━━\n" +
+                $"💰 *कुल देय राशि (Total Due till {currLabel}): ₹{amountDue:N0}*";
         }
 
         var content = $"🔔 *फीस भुगतान अनुस्मारक | FEE PAYMENT NOTICE*\n\n" +
@@ -429,25 +435,45 @@ public class WhatsAppService : IWhatsAppService
 
         var templateAmountText = !string.IsNullOrWhiteSpace(customTemplateAmountText)
             ? customTemplateAmountText
-            : ((prevDue > 0 && currDue > 0)
-                ? $"₹{amountDue:N0} (Previous: ₹{prevDue:N0} + Current: ₹{currDue:N0})"
-                : $"₹{amountDue:N0}");
+            : (prevDue > 0 && currDue > 0
+                ? $"₹{amountDue:N0} (Prev {prevLabel}: ₹{prevDue:N0} + Curr {currLabel}: ₹{currDue:N0})"
+                : (prevDue > 0
+                    ? $"₹{amountDue:N0} (Prev {prevLabel}: ₹{prevDue:N0} + Curr {currLabel}: ₹0)"
+                    : $"₹{amountDue:N0} (Prev: ₹0 + Curr {currLabel}: ₹{currDue:N0})"));
 
         byte[]? audioBytes = null;
         if (includeVoiceNote)
         {
             try
             {
-                audioBytes = await _voiceService.GenerateDuesReminderVoiceAsync(
-                    pName,
-                    studentName,
-                    cName,
-                    amountDue,
-                    monthName,
-                    dueDay,
-                    instName,
-                    voiceGender
-                );
+                if (!isFamilyCombined && (previousDueAmount.HasValue || currentMonthDueAmount.HasValue))
+                {
+                    audioBytes = await _voiceService.GenerateDuesBreakdownVoiceAsync(
+                        pName,
+                        studentName,
+                        cName,
+                        prevDue,
+                        currDue,
+                        prevLabel,
+                        currLabel,
+                        dueDate,
+                        instName,
+                        voiceGender
+                    );
+                }
+                else
+                {
+                    audioBytes = await _voiceService.GenerateDuesReminderVoiceAsync(
+                        pName,
+                        studentName,
+                        cName,
+                        amountDue,
+                        monthName,
+                        dueDay,
+                        instName,
+                        voiceGender
+                    );
+                }
             }
             catch (Exception ex)
             {
@@ -601,7 +627,12 @@ public class WhatsAppService : IWhatsAppService
             }
         }
 
-        var logContent = content + (audioBytes != null ? $"\n[AI Voice Note Attached: {audioBytes.Length / 1024} KB, Voice: {voiceGender}]" : "");
+        var voiceLogSuffix = audioBytes != null
+            ? $"\n[AI Voice Note Attached: {audioBytes.Length / 1024} KB, Voice: {voiceGender}]"
+            : (deliveryStatus.Contains("Voice", StringComparison.OrdinalIgnoreCase)
+                ? $"\n[AI Voice Note Attached: Voice Link, Voice: {voiceGender}]"
+                : "");
+        var logContent = content + voiceLogSuffix;
 
         var log = new WhatsAppLog
         {

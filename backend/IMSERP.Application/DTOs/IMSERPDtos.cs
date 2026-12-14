@@ -2210,7 +2210,12 @@ public record WhatsAppLogPagedItemDto(
     string DeliveryState = "Accepted",
     string? FailureReason = null,
     string? MetaMessageId = null,
-    string? ParentName = null
+    string? ParentName = null,
+    bool HasVoiceAttachment = false,
+    string? VoicePlayerUrl = null,
+    string? VoiceAudioUrl = null,
+    string? VoiceGender = null,
+    string? VoiceSizeLabel = null
 );
 
 public record WhatsAppMobileIssueStudentDto(

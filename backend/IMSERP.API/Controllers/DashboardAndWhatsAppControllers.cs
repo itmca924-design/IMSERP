@@ -2523,6 +2523,7 @@ public class WhatsAppController : ControllerBase
             .Where(s => !s.IsDeleted)
             .Select(s => new
             {
+                s.Id,
                 NameNorm = (s.StudentName ?? "").Trim().ToLower(),
                 Phone = s.ParentWhatsAppPhone ?? "",
                 s.ParentName,
@@ -2539,14 +2540,14 @@ public class WhatsAppController : ControllerBase
             return d.Length > 10 ? d[^10..] : d;
         }
 
-        var studentByNameAndPhone = new Dictionary<string, (Guid? ClassId, string? ClassName, Guid? BranchId, string? ParentName)>();
-        var studentByName = new Dictionary<string, (Guid? ClassId, string? ClassName, Guid? BranchId, string? ParentName)>();
-        var studentByPhone = new Dictionary<string, (Guid? ClassId, string? ClassName, Guid? BranchId, string? ParentName)>();
+        var studentByNameAndPhone = new Dictionary<string, (Guid StudentId, Guid? ClassId, string? ClassName, Guid? BranchId, string? ParentName)>();
+        var studentByName = new Dictionary<string, (Guid StudentId, Guid? ClassId, string? ClassName, Guid? BranchId, string? ParentName)>();
+        var studentByPhone = new Dictionary<string, (Guid StudentId, Guid? ClassId, string? ClassName, Guid? BranchId, string? ParentName)>();
 
         foreach (var s in studentsLookup)
         {
             var phone10 = NormLast10(s.Phone);
-            var info = (s.ClassId, s.ClassName, s.BranchId, s.ParentName);
+            var info = (s.Id, s.ClassId, s.ClassName, s.BranchId, s.ParentName);
             if (!string.IsNullOrEmpty(s.NameNorm))
             {
                 if (!string.IsNullOrEmpty(phone10))
@@ -2573,7 +2574,7 @@ public class WhatsAppController : ControllerBase
             })
             .ToListAsync();
 
-        var enriched = new List<(Guid Id, string RecipientPhone, string StudentName, string MessageType, string Content, string Status, DateTime SentUtc, Guid? ClassId, string? ClassName, Guid? BranchId, string DeliveryState, string? FailureReason, string? MetaMessageId, string? ParentName)>(rawLogs.Count);
+        var enriched = new List<(Guid Id, string RecipientPhone, string StudentName, string MessageType, string Content, string Status, DateTime SentUtc, Guid? ClassId, string? ClassName, Guid? BranchId, string DeliveryState, string? FailureReason, string? MetaMessageId, string? ParentName, bool HasVoiceAttachment, string? VoicePlayerUrl, string? VoiceAudioUrl, string? VoiceGender, string? VoiceSizeLabel)>(rawLogs.Count);
 
         foreach (var l in rawLogs)
         {
@@ -2585,7 +2586,7 @@ public class WhatsAppController : ControllerBase
             var rawNameNorm = (l.StudentName ?? "").Trim().ToLower();
             var primaryNameNorm = rawNameNorm.Split(new[] { " & ", " + ", "," }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? rawNameNorm;
 
-            (Guid? ClassId, string? ClassName, Guid? BranchId, string? ParentName) match = default;
+            (Guid StudentId, Guid? ClassId, string? ClassName, Guid? BranchId, string? ParentName) match = default;
             bool matched =
                 (!string.IsNullOrEmpty(rawNameNorm) && !string.IsNullOrEmpty(phone10) && studentByNameAndPhone.TryGetValue($"{rawNameNorm}|{phone10}", out match)) ||
                 (!string.IsNullOrEmpty(primaryNameNorm) && !string.IsNullOrEmpty(phone10) && studentByNameAndPhone.TryGetValue($"{primaryNameNorm}|{phone10}", out match)) ||
@@ -2593,6 +2594,7 @@ public class WhatsAppController : ControllerBase
                 (!string.IsNullOrEmpty(primaryNameNorm) && studentByName.TryGetValue(primaryNameNorm, out match)) ||
                 (!string.IsNullOrEmpty(phone10) && studentByPhone.TryGetValue(phone10, out match));
 
+            Guid? resolvedStudentId = matched ? match.StudentId : null;
             Guid? resolvedClassId = matched ? match.ClassId : null;
             string? resolvedClassName = matched ? match.ClassName : null;
             Guid? resolvedBranchId = matched ? match.BranchId : null;
@@ -2617,7 +2619,48 @@ public class WhatsAppController : ControllerBase
                 continue;
             }
 
-            enriched.Add((l.Id, l.RecipientPhone, l.StudentName ?? "", l.MessageType, l.Content, l.Status, sentUtc, resolvedClassId, resolvedClassName, resolvedBranchId, l.DeliveryState ?? "Accepted", l.FailureReason, l.MetaMessageId, resolvedParentName));
+            bool hasVoiceAttachment =
+                (!string.IsNullOrWhiteSpace(l.Content) && l.Content.Contains("[AI Voice Note Attached", StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrWhiteSpace(l.Status) && l.Status.Contains("Voice", StringComparison.OrdinalIgnoreCase));
+
+            string? voicePlayerUrl = null;
+            string? voiceAudioUrl = null;
+            string? voiceGender = null;
+            string? voiceSizeLabel = null;
+
+            if (hasVoiceAttachment)
+            {
+                var voiceMetaMatch = System.Text.RegularExpressions.Regex.Match(
+                    l.Content ?? string.Empty,
+                    @"\[AI Voice Note Attached:\s*([^,\]]+?)(?:,\s*Voice:\s*([^\]]+))?\]",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (voiceMetaMatch.Success)
+                {
+                    voiceSizeLabel = voiceMetaMatch.Groups[1].Value.Trim();
+                    voiceGender = voiceMetaMatch.Groups[2].Success && !string.IsNullOrWhiteSpace(voiceMetaMatch.Groups[2].Value)
+                        ? voiceMetaMatch.Groups[2].Value.Trim()
+                        : "Female";
+                }
+                else
+                {
+                    voiceGender = "Female";
+                }
+
+                if (resolvedStudentId.HasValue)
+                {
+                    bool isFamily = (l.StudentName ?? "").Contains(" & ") ||
+                                    (l.StudentName ?? "").Contains(" + ") ||
+                                    (!string.IsNullOrWhiteSpace(l.Content) &&
+                                     (l.Content.Contains("संयुक्त पारिवारिक", StringComparison.Ordinal) ||
+                                      l.Content.Contains("family invoices", StringComparison.OrdinalIgnoreCase)));
+                    var familyQs = isFamily ? "&family=true" : string.Empty;
+                    var encodedGender = Uri.EscapeDataString(voiceGender);
+                    voicePlayerUrl = $"/api/finance/fee-recovery-agent/listen/{resolvedStudentId.Value}?gender={encodedGender}{familyQs}";
+                    voiceAudioUrl = $"/api/finance/fee-recovery-agent/listen/{resolvedStudentId.Value}?gender={encodedGender}{familyQs}&format=audio";
+                }
+            }
+
+            enriched.Add((l.Id, l.RecipientPhone, l.StudentName ?? "", l.MessageType, l.Content, l.Status, sentUtc, resolvedClassId, resolvedClassName, resolvedBranchId, l.DeliveryState ?? "Accepted", l.FailureReason, l.MetaMessageId, resolvedParentName, hasVoiceAttachment, voicePlayerUrl, voiceAudioUrl, voiceGender, voiceSizeLabel));
         }
 
         // 6. Compute Class-Wise Breakdown BEFORE applying classId filter (so user can 1-click switch classes)
@@ -2649,7 +2692,7 @@ public class WhatsAppController : ControllerBase
             .Count();
 
         // 8. Sort & Paginate
-        IEnumerable<(Guid Id, string RecipientPhone, string StudentName, string MessageType, string Content, string Status, DateTime SentUtc, Guid? ClassId, string? ClassName, Guid? BranchId, string DeliveryState, string? FailureReason, string? MetaMessageId, string? ParentName)> sorted = sortBy?.ToLower() switch
+        var sorted = sortBy?.ToLower() switch
         {
             "studentname" => sortDescending ? filtered.OrderByDescending(l => l.StudentName) : filtered.OrderBy(l => l.StudentName),
             "recipientphone" => sortDescending ? filtered.OrderByDescending(l => l.RecipientPhone) : filtered.OrderBy(l => l.RecipientPhone),
@@ -2682,7 +2725,12 @@ public class WhatsAppController : ControllerBase
                     l.DeliveryState,
                     l.FailureReason,
                     l.MetaMessageId,
-                    l.ParentName
+                    l.ParentName,
+                    l.HasVoiceAttachment,
+                    l.VoicePlayerUrl,
+                    l.VoiceAudioUrl,
+                    l.VoiceGender,
+                    l.VoiceSizeLabel
                 );
             })
             .ToList();

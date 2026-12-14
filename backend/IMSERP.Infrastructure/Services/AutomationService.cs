@@ -406,7 +406,12 @@ public class AutomationService : IAutomationService
             var dedupCutoffUtc = TimeZoneInfo.ConvertTimeToUtc(dedupCutoffIst, istZone);
             var cycleStartUtc = TimeZoneInfo.ConvertTimeToUtc(cycleStartIst, istZone);
 
-            // Find unpaid / partially paid invoices due on or before thresholdDate
+            var currentMonthStart = new DateTime(today.Year, today.Month, 1);
+            var currentMonthEnd = currentMonthStart.AddMonths(1).AddDays(-1);
+            var effectiveCutoffDate = currentMonthEnd;
+
+            // Find all unpaid / partially paid invoices due up to the end of the current month
+            // so Previous Dues + Current Month Fees = Total Payable till Current Month (never leaking future months)
             var invoices = await _db.FeeInvoices
                 .Include(i => i.Student)
                 .Include(i => i.Class)
@@ -414,7 +419,7 @@ public class AutomationService : IAutomationService
                             i.Status != InvoiceStatus.Paid &&
                             i.Status != InvoiceStatus.Cancelled &&
                             (i.TotalAmount - i.PaidAmount) > 0 &&
-                            i.DueDate.Date <= thresholdDate)
+                            i.DueDate.Date <= effectiveCutoffDate)
                 .ToListAsync(cancellationToken);
 
             var dispatched = new List<string>();
@@ -424,7 +429,6 @@ public class AutomationService : IAutomationService
             int apiCallAttempts = 0;
             bool abortedByKillSwitch = false;
             string? killSwitchReason = null;
-            var currentMonthStart = new DateTime(today.Year, today.Month, 1);
 
             // Group pending invoices by normalized 10-digit parent WhatsApp phone so siblings get 1 clean combined family breakdown
             static string NormalizeLast10(string? raw)
@@ -549,7 +553,7 @@ public class AutomationService : IAutomationService
                     var student = primaryInv.Student!;
 
                     var previousInvoices = studentInvoices.Where(i => i.DueDate.Date < currentMonthStart).ToList();
-                    var currentInvoices = studentInvoices.Where(i => i.DueDate.Date >= currentMonthStart).ToList();
+                    var currentInvoices = studentInvoices.Where(i => i.DueDate.Date >= currentMonthStart && i.DueDate.Date <= currentMonthEnd).ToList();
 
                     var previousDue = previousInvoices.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
                     var currentMonthDue = currentInvoices.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
@@ -614,7 +618,7 @@ public class AutomationService : IAutomationService
                         var pInv = sInvs.Last();
                         var stu = pInv.Student!;
                         var pInvs = sInvs.Where(i => i.DueDate.Date < currentMonthStart).ToList();
-                        var cInvs = sInvs.Where(i => i.DueDate.Date >= currentMonthStart).ToList();
+                        var cInvs = sInvs.Where(i => i.DueDate.Date >= currentMonthStart && i.DueDate.Date <= currentMonthEnd).ToList();
                         var pDue = pInvs.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
                         var cDue = cInvs.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
                         var tot = pDue + cDue;
@@ -647,13 +651,16 @@ public class AutomationService : IAutomationService
                         if (x.PrevDue > 0 && x.CurrDue > 0)
                             return $"{idx + 1}. *{x.Name}* ({x.ClassName})\n   • पिछला बकाया ({x.PrevPeriod}): *₹{x.PrevDue:N0}* | वर्तमान ({x.CurrPeriod}): *₹{x.CurrDue:N0}* → कुल: *₹{x.Total:N0}*";
                         if (x.PrevDue > 0)
-                            return $"{idx + 1}. *{x.Name}* ({x.ClassName})\n   • पिछला बकाया ({x.PrevPeriod}): *₹{x.PrevDue:N0}*";
-                        return $"{idx + 1}. *{x.Name}* ({x.ClassName})\n   • वर्तमान माह ({x.CurrPeriod}): *₹{x.CurrDue:N0}*";
+                            return $"{idx + 1}. *{x.Name}* ({x.ClassName})\n   • पिछला बकाया ({x.PrevPeriod}): *₹{x.PrevDue:N0}* | वर्तमान ({x.CurrPeriod}): *₹0 (जमा)* → कुल: *₹{x.Total:N0}*";
+                        return $"{idx + 1}. *{x.Name}* ({x.ClassName})\n   • पिछला बकाया: *₹0* | वर्तमान माह ({x.CurrPeriod}): *₹{x.CurrDue:N0}* → कुल: *₹{x.Total:N0}*";
                     });
 
-                    var famSummaryFooter = famPrevTotal > 0 && famCurrTotal > 0
-                        ? $"• कुल पिछला बकाया: *₹{famPrevTotal:N0}*\n• कुल वर्तमान माह: *₹{famCurrTotal:N0}*\n━━━━━━━━━━━━━━━━━━\n💰 *कुल पारिवारिक देय राशि (Grand Total): ₹{famGrandTotal:N0}*"
-                        : $"━━━━━━━━━━━━━━━━━━\n💰 *कुल पारिवारिक देय राशि (Grand Total): ₹{famGrandTotal:N0}*";
+                    var famPrevDisplay = famPrevTotal > 0 ? $"*₹{famPrevTotal:N0}*" : "*₹0 (कोई पिछला बकाया नहीं)*";
+                    var famSummaryFooter =
+                        $"• कुल पिछला बकाया (Previous Dues): {famPrevDisplay}\n" +
+                        $"• कुल वर्तमान माह ({today:MMMM yyyy}): *₹{famCurrTotal:N0}*\n" +
+                        $"━━━━━━━━━━━━━━━━━━\n" +
+                        $"💰 *कुल पारिवारिक देय राशि (Total Due till {today:MMM yyyy}): ₹{famGrandTotal:N0}*";
 
                     var customDuesSection =
                         $"आपके बच्चों की संयुक्त देय फीस का विवरण नीचे दिया गया है:\n\n" +

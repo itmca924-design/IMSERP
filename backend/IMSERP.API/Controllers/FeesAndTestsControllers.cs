@@ -4925,6 +4925,7 @@ public class FeesController : ControllerBase
 
         var invoice = await _dbContext.FeeInvoices
             .Include(i => i.Student)
+                .ThenInclude(s => s!.Class)
             .FirstOrDefaultAsync(i => i.Id == invoiceId);
 
         if (invoice == null || invoice.Student == null) return NotFound("Invoice or Student not found");
@@ -4949,13 +4950,67 @@ public class FeesController : ControllerBase
             return BadRequest(new { message = "Fee reminder has already been dispatched to this student today. Per-day single message limit enforced." });
         }
 
-        await _whatsAppService.SendFeeReminderAsync(
+        var istNow = DateTime.UtcNow.AddHours(5.5);
+        var currentMonthStart = new DateTime(istNow.Year, istNow.Month, 1);
+        var currentMonthEnd = currentMonthStart.AddMonths(1).AddDays(-1);
+        var unpaidStudentInvoices = await _dbContext.FeeInvoices
+            .AsNoTracking()
+            .Where(i => i.TenantId == _currentUser.TenantId &&
+                        i.StudentId == invoice.StudentId &&
+                        i.Status != InvoiceStatus.Paid &&
+                        i.Status != InvoiceStatus.Cancelled &&
+                        (i.TotalAmount - i.PaidAmount) > 0 &&
+                        i.DueDate.Date <= currentMonthEnd)
+            .OrderBy(i => i.DueDate)
+            .ToListAsync();
+
+        var prevInvs = unpaidStudentInvoices.Where(i => i.DueDate.Date < currentMonthStart).ToList();
+        var currInvs = unpaidStudentInvoices.Where(i => i.DueDate.Date >= currentMonthStart && i.DueDate.Date <= currentMonthEnd).ToList();
+        var prevDue = prevInvs.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
+        var currDue = currInvs.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
+        var totalDue = prevDue + currDue > 0 ? prevDue + currDue : invoice.DueAmount;
+
+        static string FormatRangeLabel(List<FeeInvoice> list)
+        {
+            if (list.Count == 0) return string.Empty;
+            var first = list.First().DueDate;
+            var last = list.Last().DueDate;
+            if (first.Year == last.Year && first.Month == last.Month)
+                return first.ToString("MMMM yyyy");
+            return first.Year == last.Year ? $"{first:MMM}–{last:MMM yyyy}" : $"{first:MMM yyyy}–{last:MMM yyyy}";
+        }
+
+        var prevLabel = FormatRangeLabel(prevInvs);
+        var currLabel = currInvs.Count > 0 ? FormatRangeLabel(currInvs) : istNow.ToString("MMMM yyyy");
+        var fullLabel = unpaidStudentInvoices.Count > 0 ? FormatRangeLabel(unpaidStudentInvoices) : invoice.DueDate.ToString("MMMM yyyy");
+        var invSummary = unpaidStudentInvoices.Count > 1
+            ? $"{unpaidStudentInvoices.Last().InvoiceNumber} (+{unpaidStudentInvoices.Count - 1} previous)"
+            : invoice.InvoiceNumber;
+
+        var autoSettings = await _dbContext.AutomationSettings
+            .AsNoTracking()
+            .Where(s => s.TenantId == _currentUser.TenantId)
+            .OrderByDescending(s => s.UpdatedAt)
+            .FirstOrDefaultAsync();
+
+        await _whatsAppService.SendFeeDueWithVoiceAsync(
             _currentUser.TenantId,
-            invoice.Student.ParentWhatsAppPhone,
+            invoice.Student.ParentWhatsAppPhone!,
             invoice.Student.StudentName,
-            invoice.InvoiceNumber,
-            invoice.DueAmount,
-            invoice.DueDate
+            invoice.Student.ParentName,
+            invoice.Student.Class?.Name ?? invoice.ClassName,
+            invSummary,
+            totalDue,
+            invoice.DueDate,
+            null,
+            autoSettings?.FeeDueVoiceNoteEnabled ?? false,
+            autoSettings?.FeeDueVoiceGender ?? "Female",
+            invoice.StudentId,
+            previousDueAmount: prevDue,
+            currentMonthDueAmount: currDue,
+            previousPeriodLabel: prevLabel,
+            currentPeriodLabel: currLabel,
+            fullPeriodLabel: fullLabel
         );
 
         return Ok(new { message = "WhatsApp Fee Reminder dispatched successfully!" });

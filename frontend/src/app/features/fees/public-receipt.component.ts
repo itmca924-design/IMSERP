@@ -196,13 +196,13 @@ import * as QRCode from '../../shared/utils/qr-code';
               </div>
             </div>
             <!-- Fee Particulars Breakdown Table -->
-            <div class="table-section">
+            <div class="table-section table-responsive">
               <table class="receipt-table">
                 <thead>
                   <tr>
-                    <th class="text-center" style="width: 48px;">#</th>
+                    <th class="text-center col-idx">#</th>
                     <th>Fee Head / Particulars</th>
-                    <th class="text-right" style="width: 180px;">Amount Received (₹)</th>
+                    <th class="text-right col-amt">Amount Received (₹)</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -708,6 +708,8 @@ import * as QRCode from '../../shared/utils/qr-code';
             font-size: 0.82rem;
             font-weight: 700;
             text-align: left;
+            &.col-idx { width: 48px; }
+            &.col-amt { width: 180px; white-space: nowrap; }
           }
 
           td {
@@ -972,9 +974,33 @@ import * as QRCode from '../../shared/utils/qr-code';
       :host { padding: 12px 8px; }
       .bottom-actions-bar .download-btn { width: 100%; justify-content: center !important; }
       .receipt-paper {
-        padding: 16px 14px;
-        .paper-header { flex-direction: column; gap: 12px; .receipt-badge { text-align: left; } }
-        .student-profile-card { grid-template-columns: 1fr; gap: 10px; }
+        padding: 14px 12px;
+        .paper-header {
+          flex-direction: column;
+          gap: 10px;
+          .inst-info { align-items: flex-start; }
+          .inst-text { min-width: 0; flex: 1; }
+          .receipt-badge { text-align: left; }
+        }
+        .student-profile-card { grid-template-columns: 1fr; gap: 8px; }
+        .table-responsive { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .receipt-table {
+          th.col-idx { width: 32px; }
+          th.col-amt { width: auto; min-width: 96px; white-space: nowrap; }
+          td.amount-col { white-space: nowrap; }
+        }
+        .amount-words-strip {
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 8px;
+        }
+        .due-status-strip {
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 10px;
+          .due-amount-box { text-align: left; }
+          .due-actions-box { margin-left: 0; width: 100%; .pay-now-action-btn { width: 100%; justify-content: center !important; } }
+        }
         .signatures-row { flex-direction: column; gap: 16px; align-items: center; .sig-col { width: 100%; text-align: center; .digital-sign-wrapper { justify-content: center; } } }
       }
     }

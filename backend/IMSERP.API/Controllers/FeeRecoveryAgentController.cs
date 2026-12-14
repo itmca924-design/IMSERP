@@ -1,6 +1,7 @@
 using IMSERP.Application.DTOs;
 using IMSERP.Application.Interfaces;
 using IMSERP.Domain.Enums;
+using IMSERP.Infrastructure.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -218,8 +219,8 @@ public class FeeRecoveryAgentController : ControllerBase
     private record FeeVoiceSiblingInfo(
         string StudentName,
         string ClassName,
-        decimal TotalBilled,
-        decimal TotalPaid,
+        decimal PreviousDue,
+        decimal CurrentMonthDue,
         decimal DueAmount
     );
 
@@ -230,38 +231,71 @@ public class FeeRecoveryAgentController : ControllerBase
         string StudentName,
         string ParentName,
         string ClassName,
-        decimal TotalBilled,
-        decimal TotalPaid,
+        decimal PreviousDue,
+        decimal CurrentMonthDue,
         decimal DueAmount,
+        string PrevPeriodLabel,
+        string CurrPeriodLabel,
         DateTime DueDate,
         string? ContactPhone,
         List<FeeVoiceSiblingInfo>? FamilySiblings = null,
         string? CustomHindiScript = null
     );
 
-    private async Task<(decimal TotalBilled, decimal TotalPaid, decimal DueAmount, DateTime? OldestDueDate)> GetStudentFeeSummaryAsync(Guid studentId, decimal fallbackDue)
+    private static string FormatInvoiceRangeLabel(IReadOnlyList<DateTime> dueDates)
     {
-        if (studentId == Guid.Empty) return (fallbackDue, 0m, fallbackDue, null);
+        if (dueDates.Count == 0) return string.Empty;
+        var first = dueDates[0];
+        var last = dueDates[^1];
+        if (first.Year == last.Year && first.Month == last.Month)
+            return first.ToString("MMMM yyyy");
+        if (first.Year == last.Year)
+            return $"{first:MMM}–{last:MMM yyyy}";
+        return $"{first:MMM yyyy}–{last:MMM yyyy}";
+    }
 
-        var invoices = await _dbContext.FeeInvoices
+    private async Task<(decimal PreviousDue, decimal CurrentMonthDue, decimal DueAmount, string PrevPeriodLabel, string CurrPeriodLabel, DateTime? OldestDueDate, DateTime CurrentDueDate)> GetStudentFeeSummaryAsync(Guid studentId, decimal fallbackDue)
+    {
+        var istToday = DateTime.UtcNow.AddHours(5.5).Date;
+        var currentMonthStart = new DateTime(istToday.Year, istToday.Month, 1);
+        var currentMonthEnd = currentMonthStart.AddMonths(1).AddDays(-1);
+        var fallbackCurrLabel = istToday.ToString("MMMM yyyy");
+
+        if (studentId == Guid.Empty)
+            return (0m, fallbackDue, fallbackDue, string.Empty, fallbackCurrLabel, null, istToday);
+
+        var unpaid = await _dbContext.FeeInvoices
             .IgnoreQueryFilters()
             .AsNoTracking()
-            .Where(i => i.StudentId == studentId && i.Status != Domain.Enums.InvoiceStatus.Cancelled)
-            .Select(i => new { i.TotalAmount, i.PaidAmount, i.DueDate, i.Status })
+            .Where(i => i.StudentId == studentId &&
+                        i.Status != InvoiceStatus.Paid &&
+                        i.Status != InvoiceStatus.Cancelled &&
+                        (i.TotalAmount - i.PaidAmount) > 0 &&
+                        i.DueDate.Date <= currentMonthEnd)
+            .OrderBy(i => i.DueDate)
+            .Select(i => new { i.TotalAmount, i.PaidAmount, i.DueDate })
             .ToListAsync();
 
-        if (invoices.Count == 0) return (fallbackDue, 0m, fallbackDue, null);
+        if (unpaid.Count == 0)
+            return (0m, fallbackDue, fallbackDue, string.Empty, fallbackCurrLabel, null, istToday);
 
-        var totalBilled = invoices.Sum(i => i.TotalAmount);
-        var totalPaid = invoices.Sum(i => i.PaidAmount);
-        var unpaid = invoices
-            .Where(i => i.Status != Domain.Enums.InvoiceStatus.Paid && (i.TotalAmount - i.PaidAmount) > 0)
-            .OrderBy(i => i.DueDate)
-            .ToList();
-        var totalDue = unpaid.Sum(i => i.TotalAmount - i.PaidAmount);
+        var prevUnpaid = unpaid.Where(i => i.DueDate.Date < currentMonthStart).ToList();
+        var currUnpaid = unpaid.Where(i => i.DueDate.Date >= currentMonthStart && i.DueDate.Date <= currentMonthEnd).ToList();
+
+        var previousDue = prevUnpaid.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
+        var currentDue = currUnpaid.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
+        var totalDue = previousDue + currentDue;
+
+        var prevLabel = FormatInvoiceRangeLabel(prevUnpaid.Select(x => x.DueDate).ToList());
+        var currLabel = currUnpaid.Count > 0
+            ? FormatInvoiceRangeLabel(currUnpaid.Select(x => x.DueDate).ToList())
+            : fallbackCurrLabel;
         var oldestDueDate = unpaid.FirstOrDefault()?.DueDate;
+        var currentDueDate = currUnpaid.LastOrDefault()?.DueDate ?? unpaid.LastOrDefault()?.DueDate ?? istToday;
 
-        return (totalBilled, totalPaid, totalDue > 0 ? totalDue : fallbackDue, oldestDueDate);
+        return totalDue > 0
+            ? (previousDue, currentDue, totalDue, prevLabel, currLabel, oldestDueDate, currentDueDate)
+            : (0m, fallbackDue, fallbackDue, string.Empty, fallbackCurrLabel, null, istToday);
     }
 
     private static string NormalizeLast10Digits(string? phone)
@@ -351,6 +385,7 @@ public class FeeRecoveryAgentController : ControllerBase
 
         var primarySummary = await GetStudentFeeSummaryAsync(student.Id, fallbackDue);
         var primaryDueDate = primarySummary.OldestDueDate ?? fallbackDueDate;
+        var currHindiLabel = AiHindiVoiceService.FormatPeriodRangeToHindi(primarySummary.CurrPeriodLabel);
 
         if (includeFamily)
         {
@@ -371,7 +406,7 @@ public class FeeRecoveryAgentController : ControllerBase
 
                 var familyList = new List<FeeVoiceSiblingInfo>
                 {
-                    new(student.StudentName ?? "छात्र", primaryCls, primarySummary.TotalBilled, primarySummary.TotalPaid, primarySummary.DueAmount)
+                    new(student.StudentName ?? "छात्र", primaryCls, primarySummary.PreviousDue, primarySummary.CurrentMonthDue, primarySummary.DueAmount)
                 };
 
                 DateTime earliestFamilyDue = primaryDueDate;
@@ -382,7 +417,7 @@ public class FeeRecoveryAgentController : ControllerBase
                     var sibCls = CleanClassLabelForVoice(sib.Class != null
                         ? (sib.Section != null ? $"{sib.Class.Name}-{sib.Section.Name}" : sib.Class.Name)
                         : "General");
-                    familyList.Add(new FeeVoiceSiblingInfo(sib.StudentName ?? "छात्र", sibCls, sibSummary.TotalBilled, sibSummary.TotalPaid, sibSummary.DueAmount));
+                    familyList.Add(new FeeVoiceSiblingInfo(sib.StudentName ?? "छात्र", sibCls, sibSummary.PreviousDue, sibSummary.CurrentMonthDue, sibSummary.DueAmount));
                     if (sibSummary.OldestDueDate.HasValue && sibSummary.OldestDueDate.Value < earliestFamilyDue)
                     {
                         earliestFamilyDue = sibSummary.OldestDueDate.Value;
@@ -391,23 +426,35 @@ public class FeeRecoveryAgentController : ControllerBase
 
                 if (familyList.Count > 1)
                 {
-                    var famTotalBilled = familyList.Sum(x => x.TotalBilled);
-                    var famTotalPaid = familyList.Sum(x => x.TotalPaid);
-                    var famTotalDue = familyList.Sum(x => x.DueAmount);
+                    var famPrevTotal = Math.Round(familyList.Sum(x => x.PreviousDue));
+                    var famCurrTotal = Math.Round(familyList.Sum(x => x.CurrentMonthDue));
+                    var famTotalDue = Math.Round(familyList.Sum(x => x.DueAmount));
                     var parts = familyList.Select(m =>
                     {
                         var cStr = !string.IsNullOrWhiteSpace(m.ClassName) ? $", कक्षा {m.ClassName}," : "";
-                        return m.TotalPaid > 0
-                            ? $"{m.StudentName}{cStr} जिनका कुल शुल्क {Math.Round(m.TotalBilled)} रुपए में से {Math.Round(m.TotalPaid)} रुपए जमा और {Math.Round(m.DueAmount)} रुपए बकाया है"
-                            : $"{m.StudentName}{cStr} जिनका बकाया {Math.Round(m.DueAmount)} रुपए है";
+                        var pAmt = Math.Round(m.PreviousDue);
+                        var cAmt = Math.Round(m.CurrentMonthDue);
+                        var tAmt = Math.Round(m.DueAmount);
+                        if (pAmt > 0 && cAmt > 0)
+                            return $"{m.StudentName}{cStr} जिनका पिछला बकाया {pAmt:N0} रुपए और वर्तमान माह की फीस {cAmt:N0} रुपए, कुल {tAmt:N0} रुपए है";
+                        if (pAmt > 0)
+                            return $"{m.StudentName}{cStr} जिनका पिछला बकाया {pAmt:N0} रुपए है";
+                        return $"{m.StudentName}{cStr} जिनकी वर्तमान माह ({currHindiLabel}) की फीस {cAmt:N0} रुपए है";
                     }).ToList();
                     var spokenMembers = parts.Count > 1
                         ? $"{string.Join(", ", parts.Take(parts.Count - 1))} और {parts[^1]}"
                         : parts[0];
-                    var totalClause = famTotalPaid > 0
-                        ? $"इस प्रकार कुल पारिवारिक शुल्क {Math.Round(famTotalBilled)} रुपए में से {Math.Round(famTotalPaid)} रुपए जमा हो चुके हैं तथा कुल संयुक्त बकाया राशि {Math.Round(famTotalDue)} रुपए देय है।"
-                        : $"इस प्रकार कुल संयुक्त पारिवारिक बकाया राशि {Math.Round(famTotalDue)} रुपए देय है।";
-                    var familyScript = $"नमस्ते {parentName} जी! {instName} से सादर अनुरोध है। संस्थान रिकॉर्ड के अनुसार, आपके बच्चों — {spokenMembers} — {totalClause} कृपया बच्चों की नियमित पढ़ाई और परीक्षा की निरंतरता के लिए बकाया फीस समय पर संस्थान काउंटर पर या ऑनलाइन यू पी आई के माध्यम से जमा कराने का कष्ट करें। धन्यवाद!";
+
+                    string totalClause;
+                    if (famPrevTotal > 0 && famCurrTotal > 0)
+                        totalClause = $"इस प्रकार सभी बच्चों का कुल पिछला बकाया {famPrevTotal:N0} रुपए और वर्तमान माह ({currHindiLabel}) की फीस {famCurrTotal:N0} रुपए मिलाकर कुल संयुक्त देय बकाया राशि {famTotalDue:N0} रुपए देय है।";
+                    else if (famPrevTotal > 0)
+                        totalClause = $"इस प्रकार सभी बच्चों का कुल पिछला बकाया {famPrevTotal:N0} रुपए देय है।";
+                    else
+                        totalClause = $"पिछले महीनों का कोई बकाया नहीं है, और वर्तमान माह ({currHindiLabel}) की कुल संयुक्त पारिवारिक देय राशि {famTotalDue:N0} रुपए देय है।";
+
+                    var cleanInstName = AiHindiVoiceService.PhoneticNormalize(instName);
+                    var familyScript = $"नमस्ते {parentName} जी! {cleanInstName} से सादर अनुरोध है। संस्थान रिकॉर्ड के अनुसार, आपके बच्चों — {spokenMembers}। {totalClause} कृपया बच्चों की नियमित पढ़ाई के लिए बकाया फीस समय पर संस्थान काउंटर पर या ऑनलाइन यू पी आई के माध्यम से जमा कराने का कष्ट करें। धन्यवाद!";
 
                     return new FeeVoiceTargetDetails(
                         TenantId: tenantId,
@@ -416,9 +463,11 @@ public class FeeRecoveryAgentController : ControllerBase
                         StudentName: string.Join(" + ", familyList.Select(x => x.StudentName)),
                         ParentName: parentName,
                         ClassName: $"{familyList.Count} Siblings Combined",
-                        TotalBilled: famTotalBilled,
-                        TotalPaid: famTotalPaid,
+                        PreviousDue: famPrevTotal,
+                        CurrentMonthDue: famCurrTotal,
                         DueAmount: famTotalDue,
+                        PrevPeriodLabel: famPrevTotal > 0 ? "Previous Months" : string.Empty,
+                        CurrPeriodLabel: primarySummary.CurrPeriodLabel,
                         DueDate: earliestFamilyDue,
                         ContactPhone: tenantObj?.ContactPhone,
                         FamilySiblings: familyList,
@@ -428,12 +477,17 @@ public class FeeRecoveryAgentController : ControllerBase
             }
         }
 
-        string? singleCustomScript = null;
-        if (primarySummary.TotalPaid > 0 && primarySummary.DueAmount > 0)
-        {
-            var clsPhrase = !string.IsNullOrWhiteSpace(primaryCls) ? $", कक्षा {primaryCls}," : "";
-            singleCustomScript = $"नमस्ते {parentName} जी! {instName} से सादर अनुरोध है। संस्थान रिकॉर्ड के अनुसार, आपके बच्चे {student.StudentName ?? "प्रिय छात्र"}{clsPhrase} की कुल फीस {Math.Round(primarySummary.TotalBilled)} रुपए में से {Math.Round(primarySummary.TotalPaid)} रुपए जमा हो चुके हैं तथा शेष बकाया राशि {Math.Round(primarySummary.DueAmount)} रुपए देय है। कृपया बच्चे की नियमित पढ़ाई और परीक्षा की निरंतरता के लिए शेष बकाया फीस समय पर संस्थान काउंटर पर या ऑनलाइन यू पी आई के माध्यम से जमा कराने का कष्ट करें। धन्यवाद!";
-        }
+        var singleCustomScript = _voiceService.BuildDuesBreakdownHindiScript(
+            parentName,
+            student.StudentName ?? "प्रिय छात्र",
+            primaryCls,
+            primarySummary.PreviousDue,
+            primarySummary.CurrentMonthDue,
+            primarySummary.PrevPeriodLabel,
+            primarySummary.CurrPeriodLabel,
+            primarySummary.CurrentDueDate,
+            instName
+        );
 
         return new FeeVoiceTargetDetails(
             TenantId: tenantId,
@@ -442,10 +496,12 @@ public class FeeRecoveryAgentController : ControllerBase
             StudentName: student.StudentName ?? "प्रिय छात्र",
             ParentName: parentName,
             ClassName: string.IsNullOrWhiteSpace(primaryCls) ? "General" : primaryCls,
-            TotalBilled: primarySummary.TotalBilled,
-            TotalPaid: primarySummary.TotalPaid,
+            PreviousDue: primarySummary.PreviousDue,
+            CurrentMonthDue: primarySummary.CurrentMonthDue,
             DueAmount: primarySummary.DueAmount,
-            DueDate: primaryDueDate,
+            PrevPeriodLabel: primarySummary.PrevPeriodLabel,
+            CurrPeriodLabel: primarySummary.CurrPeriodLabel,
+            DueDate: primarySummary.CurrentDueDate,
             ContactPhone: tenantObj?.ContactPhone,
             FamilySiblings: null,
             CustomHindiScript: singleCustomScript
@@ -558,23 +614,27 @@ public class FeeRecoveryAgentController : ControllerBase
         var studentName = target.StudentName;
         var className = target.ClassName;
         var dueAmount = target.DueAmount;
-        var totalPaid = target.TotalPaid;
-        var totalBilled = target.TotalBilled;
-        var dueFormatted = target.DueDate.ToString("dd-MMM-yyyy");
+        var prevDue = target.PreviousDue;
+        var currDue = target.CurrentMonthDue;
+        var prevLabel = string.IsNullOrWhiteSpace(target.PrevPeriodLabel) ? "Previous" : target.PrevPeriodLabel;
+        var currLabel = string.IsNullOrWhiteSpace(target.CurrPeriodLabel) ? DateTime.UtcNow.AddHours(5.5).ToString("MMMM yyyy") : target.CurrPeriodLabel;
         var femaleActive = gender == "Female" ? "active" : "";
         var maleActive = gender == "Male" ? "active" : "";
         var familyQuery = family ? "&family=true" : "";
         var phoneHtml = !string.IsNullOrWhiteSpace(target.ContactPhone)
             ? $"<a href=\"tel:{target.ContactPhone}\" class=\"btn phone-btn\">📞 संस्थान से संपर्क करें ({target.ContactPhone})</a>"
             : "";
-        var paidItemHtml = totalPaid > 0
-            ? $@"<div class=""detail-item"">
-          <span class=""detail-label"">कुल जमा (Paid)</span>
-          <span class=""detail-val"" style=""color:#16a34a;"">₹{totalPaid:N0} <small style=""color:#64748b;font-weight:500;"">/ ₹{totalBilled:N0}</small></span>
-        </div>"
-            : $@"<div class=""detail-item"">
-          <span class=""detail-label"">देय तिथि (Since)</span>
-          <span class=""detail-val"">{dueFormatted}</span>
+        var breakdownGridHtml = $@"<div class=""detail-item"">
+          <span class=""detail-label"">पिछला बकाया ({prevLabel})</span>
+          <span class=""detail-val"">₹{prevDue:N0}</span>
+        </div>
+        <div class=""detail-item"">
+          <span class=""detail-label"">वर्तमान माह ({currLabel})</span>
+          <span class=""detail-val"">₹{currDue:N0}</span>
+        </div>
+        <div class=""detail-item"" style=""grid-column: span 2; border-top: 1px dashed #cbd5e1; padding-top: 8px;"">
+          <span class=""detail-label"">कुल देय बकाया ({currLabel} तक)</span>
+          <span class=""detail-val due-amount"">₹{dueAmount:N0}</span>
         </div>";
 
         return $@"<!DOCTYPE html>
@@ -780,11 +840,7 @@ public class FeeRecoveryAgentController : ControllerBase
           <span class=""detail-label"">कक्षा / क्लास</span>
           <span class=""detail-val"">{className}</span>
         </div>
-        <div class=""detail-item"">
-          <span class=""detail-label"">बकाया फीस (Net Due)</span>
-          <span class=""detail-val due-amount"">₹{dueAmount:N0}</span>
-        </div>
-        {paidItemHtml}
+        {breakdownGridHtml}
       </div>
 
       <div class=""audio-wrapper"">
