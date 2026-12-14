@@ -1198,7 +1198,9 @@ public record FeePaymentReceiptDto(
     DateTime? AdmissionDate = null,
     string? AdmissionNumber = null,
     bool IsFamilyReceipt = false,
-    List<SiblingReceiptSummaryDto>? SiblingBreakdowns = null
+    List<SiblingReceiptSummaryDto>? SiblingBreakdowns = null,
+    string? PayeeUpiId = null,
+    string? PayeeMerchantName = null
 );
 
 public record StudentPendingFineItemDto(

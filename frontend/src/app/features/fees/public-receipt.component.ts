@@ -8,6 +8,7 @@ import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { FeesService, FeePaymentReceipt } from '../../core/services/fees.service';
 import { AuthService } from '../../core/services/auth.service';
 import { UpiPaymentDialogComponent, UpiPaymentDialogData } from './upi-payment-dialog.component';
+import * as QRCode from '../../shared/utils/qr-code';
 
 @Component({
   selector: 'app-public-receipt',
@@ -41,34 +42,6 @@ import { UpiPaymentDialogComponent, UpiPaymentDialogData } from './upi-payment-d
       <!-- Receipt Content -->
       @if (!loading && receipt) {
         <div class="receipt-wrapper">
-          <!-- Floating Action Header (Hidden in Print) -->
-          <header class="public-actions-bar no-print">
-            <div class="bar-left">
-              <div class="verified-chip">
-                <mat-icon class="verified-icon">verified</mat-icon>
-                <span>Verified Official E-Receipt</span>
-              </div>
-              <span class="receipt-id">#{{ receipt.receiptNumber }}</span>
-            </div>
-            <div class="bar-actions">
-              @if (receipt.remainingDue > 0) {
-                <button class="action-btn upi-pay-btn" (click)="openUpiPayment()" matButton="filled">
-                  <mat-icon>qr_code_2</mat-icon>
-                  <span>Pay Due via UPI</span>
-                </button>
-              }
-              <button color="primary" class="action-btn download-btn" (click)="printReceipt()" matButton="filled">
-                <mat-icon>download</mat-icon>
-                <span>Download PDF / Print</span>
-              </button>
-              @if (receipt.parentPhone) {
-                <button class="action-btn wa-share-btn" (click)="shareWhatsApp()" matButton="filled">
-                  <mat-icon class="wa-icon">chat</mat-icon>
-                  <span>WhatsApp</span>
-                </button>
-              }
-            </div>
-          </header>
           <!-- Printable Official Receipt Paper -->
           <div class="receipt-paper" id="public-receipt-paper">
             <!-- Institute Header -->
@@ -336,6 +309,15 @@ import { UpiPaymentDialogComponent, UpiPaymentDialogData } from './upi-payment-d
                   </div>
                 }
               </div>
+              @if (qrDataUrl) {
+                <div class="sig-col-qr text-center">
+                  <img [src]="qrDataUrl" alt="QR Code" class="receipt-mini-qr" />
+                  <span class="qr-label">{{ receipt.remainingDue > 0 ? 'Scan to Pay UPI' : 'Verified Official Receipt' }}</span>
+                  @if (receipt.remainingDue > 0 && effectivePayeeUpiId) {
+                    <small class="qr-upi-id">{{ effectivePayeeUpiId }}</small>
+                  }
+                </div>
+              }
               <div class="sig-col text-right">
                 @if (digitalSignatureUrl) {
                   <div class="digital-sign-wrapper">
@@ -350,6 +332,14 @@ import { UpiPaymentDialogComponent, UpiPaymentDialogData } from './upi-payment-d
             <div class="paper-footer">
               <span>This is an official computer-generated receipt from IMSERP Education ERP Suite.</span>
             </div>
+          </div>
+
+          <!-- Bottom PDF Download & Print Action (Hidden in Print) -->
+          <div class="bottom-actions-bar no-print">
+            <button color="primary" class="action-btn download-btn" (click)="printReceipt()" matButton="filled">
+              <mat-icon>download</mat-icon>
+              <span>Download PDF / Print</span>
+            </button>
           </div>
         </div>
       }
@@ -401,85 +391,27 @@ import { UpiPaymentDialogComponent, UpiPaymentDialogData } from './upi-payment-d
       }
     }
 
-    .public-actions-bar {
+    .bottom-actions-bar {
       display: flex;
-      justify-content: space-between;
+      justify-content: center;
       align-items: center;
-      background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
-      border: 1px solid #bfdbfe;
-      border-radius: 12px;
-      padding: 12px 18px;
-      margin-bottom: 16px;
-      box-shadow: 0 2px 4px rgba(37, 99, 235, 0.08);
+      margin-top: 16px;
+      padding: 4px 0;
 
-      .bar-left {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-
-        .verified-chip {
-          display: inline-flex;
-          align-items: center;
-          gap: 5px;
-          background: #2563eb;
-          color: #ffffff;
-          padding: 4px 12px;
-          border-radius: 20px;
-          font-size: 0.78rem;
-          font-weight: 700;
-          letter-spacing: 0.02em;
-
-          .verified-icon {
-            font-size: 16px;
-            width: 16px;
-            height: 16px;
-          }
-        }
-
-        .receipt-id {
-          font-weight: 700;
-          color: #1e3a8a;
-          font-size: 0.95rem;
-        }
-      }
-
-      .bar-actions {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-
-        .action-btn {
-          height: 38px !important;
-          border-radius: 8px !important;
-          font-weight: 700 !important;
-          font-size: 0.85rem !important;
-          display: inline-flex !important;
-          align-items: center !important;
-          gap: 6px !important;
-          box-shadow: 0 2px 4px rgba(0, 0, 0, 0.06);
-
-          mat-icon { font-size: 19px; width: 19px; height: 19px; }
-        }
-
-        .download-btn {
-          background: #2563eb !important;
-          color: #ffffff !important;
-          &:hover { background: #1d4ed8 !important; }
-        }
-
-        .upi-pay-btn {
-          background: linear-gradient(135deg, #059669 0%, #10b981 100%) !important;
-          color: #ffffff !important;
-          &:hover { background: #047857 !important; }
-        }
-
-        .wa-share-btn {
-          color: #15803d !important;
-          border-color: #86efac !important;
-          background: #f0fdf4 !important;
-          .wa-icon { color: #16a34a; }
-          &:hover { background: #dcfce7 !important; }
-        }
+      .download-btn {
+        height: 42px !important;
+        padding: 0 24px !important;
+        border-radius: 10px !important;
+        font-weight: 700 !important;
+        font-size: 0.92rem !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 8px !important;
+        background: #2563eb !important;
+        color: #ffffff !important;
+        box-shadow: 0 4px 10px -2px rgba(37, 99, 235, 0.28) !important;
+        mat-icon { font-size: 20px; width: 20px; height: 20px; }
+        &:hover { background: #1d4ed8 !important; }
       }
     }
 
@@ -968,6 +900,45 @@ import { UpiPaymentDialogComponent, UpiPaymentDialogData } from './upi-payment-d
           }
         }
 
+        .sig-col-qr {
+          width: 120px;
+          flex-shrink: 0;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: flex-end;
+          gap: 4px;
+
+          .receipt-mini-qr {
+            width: 96px;
+            height: 96px;
+            object-fit: contain;
+            background: #ffffff;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            padding: 4px;
+            display: block;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+
+          .qr-label {
+            font-size: 0.68rem;
+            font-weight: 700;
+            color: #1e3a8a;
+            white-space: nowrap;
+            text-align: center;
+          }
+
+          .qr-upi-id {
+            font-size: 0.62rem;
+            font-weight: 600;
+            color: #475569;
+            word-break: break-all;
+            text-align: center;
+          }
+        }
+
         .digital-seal {
           border: 1.5px dashed #0284c7;
           border-radius: 8px;
@@ -999,17 +970,12 @@ import { UpiPaymentDialogComponent, UpiPaymentDialogData } from './upi-payment-d
 
     @media (max-width: 640px) {
       :host { padding: 12px 8px; }
-      .public-actions-bar {
-        flex-direction: column;
-        gap: 10px;
-        align-items: stretch;
-        .bar-actions { justify-content: stretch; .action-btn { flex: 1; } }
-      }
+      .bottom-actions-bar .download-btn { width: 100%; justify-content: center !important; }
       .receipt-paper {
         padding: 16px 14px;
         .paper-header { flex-direction: column; gap: 12px; .receipt-badge { text-align: left; } }
         .student-profile-card { grid-template-columns: 1fr; gap: 10px; }
-        .signatures-row { flex-direction: column; gap: 16px; align-items: flex-start; .sig-col { width: 100%; } }
+        .signatures-row { flex-direction: column; gap: 16px; align-items: center; .sig-col { width: 100%; text-align: center; .digital-sign-wrapper { justify-content: center; } } }
       }
     }
 
@@ -1036,6 +1002,8 @@ export class PublicReceiptComponent implements OnInit {
   loading: boolean = true;
   error: string | null = null;
   logoFailed = false;
+  qrDataUrl: string | null = null;
+  effectivePayeeUpiId: string | null = null;
 
   constructor(
     private route: ActivatedRoute,
@@ -1067,16 +1035,59 @@ export class PublicReceiptComponent implements OnInit {
   fetchReceipt(): void {
     this.loading = true;
     this.error = null;
+    this.qrDataUrl = null;
+    this.effectivePayeeUpiId = null;
     this.feesService.getPublicReceiptByNumber(this.receiptNumber).subscribe({
       next: (res) => {
         this.receipt = res;
         this.loading = false;
+        this.generateStaticQrCode(res);
       },
       error: (err) => {
         this.loading = false;
         this.error = err?.error?.message || err?.message || 'Could not load official receipt details.';
       }
     });
+  }
+
+  private async generateStaticQrCode(rcpt: FeePaymentReceipt): Promise<void> {
+    try {
+      if (rcpt.remainingDue > 0) {
+        let payee = (rcpt.payeeUpiId || '').trim();
+        let merchantName = (rcpt.payeeMerchantName || rcpt.instituteName || 'Institute').trim();
+
+        if (!payee && rcpt.invoiceId) {
+          this.feesService.getInvoiceUpiIntent(rcpt.invoiceId).subscribe({
+            next: async (intent) => {
+              const fallbackPayee = (intent?.payeeUpiId || '').trim();
+              if (!fallbackPayee) return;
+              this.effectivePayeeUpiId = fallbackPayee;
+              const name = (intent.payeeName || merchantName).trim();
+              const shortRef = (rcpt.receiptNumber || '').replace(/[^a-zA-Z0-9]/g, '').slice(-12);
+              const cleanNote = shortRef ? `Fee Receipt ${shortRef}` : 'Fee Payment';
+              const upiUri = `upi://pay?pa=${fallbackPayee}&pn=${encodeURIComponent(name)}&am=${rcpt.remainingDue.toFixed(2)}&cu=INR&tn=${encodeURIComponent(cleanNote)}`;
+              this.qrDataUrl = await QRCode.toDataURL(upiUri, { width: 280, margin: 2, errorCorrectionLevel: 'M' });
+            },
+            error: () => {}
+          });
+          return;
+        }
+
+        if (payee) {
+          this.effectivePayeeUpiId = payee;
+          const shortRef = (rcpt.receiptNumber || '').replace(/[^a-zA-Z0-9]/g, '').slice(-12);
+          const cleanNote = shortRef ? `Fee Receipt ${shortRef}` : 'Fee Payment';
+          const upiUri = `upi://pay?pa=${payee}&pn=${encodeURIComponent(merchantName)}&am=${rcpt.remainingDue.toFixed(2)}&cu=INR&tn=${encodeURIComponent(cleanNote)}`;
+          this.qrDataUrl = await QRCode.toDataURL(upiUri, { width: 280, margin: 2, errorCorrectionLevel: 'M' });
+          return;
+        }
+      }
+
+      const verifyPayload = `IMSERP_FEE_VERIFIED|${rcpt.receiptNumber}|${rcpt.studentName}|Roll:${rcpt.rollNumber || 'NA'}|Paid:INR_${rcpt.amountPaid}|Date:${rcpt.paymentDate}|Status:${rcpt.remainingDue > 0 ? 'PARTIAL' : 'CLEARED'}`;
+      this.qrDataUrl = await QRCode.toDataURL(verifyPayload, { width: 260, margin: 2, errorCorrectionLevel: 'M' });
+    } catch {
+      this.qrDataUrl = null;
+    }
   }
 
   printReceipt(): void {

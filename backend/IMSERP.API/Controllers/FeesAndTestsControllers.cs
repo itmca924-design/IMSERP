@@ -3319,6 +3319,24 @@ public class FeesController : ControllerBase
             }
         }
 
+        var receiptBranch = firstPayment?.Branch ?? firstPayment?.Invoice?.Branch ?? student?.Branch ?? student?.Batch?.Branch;
+        if (receiptBranch == null)
+        {
+            var branchQuery = _dbContext.Branches.AsNoTracking();
+            if (ignoreQueryFilters) branchQuery = branchQuery.IgnoreQueryFilters();
+            var branchTenantId = student != null ? student.TenantId : _currentUser.TenantId;
+            receiptBranch = await branchQuery
+                .Where(b => b.TenantId == branchTenantId && b.IsActive)
+                .OrderByDescending(b => b.IsMainBranch)
+                .FirstOrDefaultAsync();
+        }
+        string? effectivePayeeUpiId = !string.IsNullOrWhiteSpace(receiptBranch?.UpiId)
+            ? receiptBranch.UpiId.Trim()
+            : (!string.IsNullOrWhiteSpace(tenant?.UpiId) ? tenant.UpiId.Trim() : null);
+        string? effectivePayeeMerchant = !string.IsNullOrWhiteSpace(receiptBranch?.UpiMerchantName)
+            ? receiptBranch.UpiMerchantName.Trim()
+            : (!string.IsNullOrWhiteSpace(tenant?.UpiMerchantName) ? tenant.UpiMerchantName.Trim() : tenant?.Name);
+
         return Ok(new FeePaymentReceiptDto(
             firstPayment?.Id ?? (circulations.FirstOrDefault()?.Id ?? Guid.NewGuid()),
             receiptNumber,
@@ -3342,7 +3360,7 @@ public class FeesController : ControllerBase
             remainingLibFine,
             lineItems,
             receiptHostelInfo,
-            firstPayment?.Branch?.Name ?? firstPayment?.Invoice?.Branch?.Name ?? student?.Branch?.Name ?? student?.Batch?.Branch?.Name ?? (await _dbContext.Branches.AsNoTracking().Where(b => b.TenantId == (student != null ? student.TenantId : _currentUser.TenantId) && b.IsActive).OrderByDescending(b => b.IsMainBranch).FirstOrDefaultAsync())?.Name,
+            receiptBranch?.Name,
             student?.Class?.Name,
             student?.Section?.Name,
             tenant?.Name,
@@ -3366,7 +3384,9 @@ public class FeesController : ControllerBase
             student?.JoiningDate,
             student?.AdmissionNumber,
             isFamilyReceiptRec,
-            siblingBreakdownsRec
+            siblingBreakdownsRec,
+            effectivePayeeUpiId,
+            effectivePayeeMerchant
         ));
     }
 

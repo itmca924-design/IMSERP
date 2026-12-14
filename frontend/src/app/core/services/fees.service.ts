@@ -474,6 +474,8 @@ export interface FeePaymentReceipt {
   admissionNumber?: string;
   isFamilyReceipt?: boolean;
   siblingBreakdowns?: SiblingReceiptSummary[];
+  payeeUpiId?: string;
+  payeeMerchantName?: string;
 }
 
 export interface StudentPendingFineItem {

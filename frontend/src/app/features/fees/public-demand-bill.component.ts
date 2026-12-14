@@ -38,25 +38,6 @@ import * as QRCode from '../../shared/utils/qr-code';
 
       @if (!loading && bill) {
         <div class="bill-wrapper">
-          <header class="public-actions-bar no-print">
-            <div class="bar-left">
-              <div class="verified-chip">
-                <mat-icon class="verified-icon">verified</mat-icon>
-                <span>Official Fee Demand Bill</span>
-              </div>
-              <span class="period-pill">{{ bill.periodLabel }}</span>
-              @if (bill.isCombinedFamily) {
-                <span class="family-pill">👨‍👩‍👧‍👦 Combined Siblings Bill</span>
-              }
-            </div>
-            <div class="bar-actions">
-              <button mat-flat-button color="primary" (click)="printBill()">
-                <mat-icon>print</mat-icon>
-                <span>Print / Save PDF</span>
-              </button>
-            </div>
-          </header>
-
           <article class="bill-card">
             <div class="bill-header">
               <div class="inst-left">
@@ -161,6 +142,13 @@ import * as QRCode from '../../shared/utils/qr-code';
               }
             </div>
           </article>
+
+          <div class="bottom-actions-bar no-print">
+            <button mat-flat-button color="primary" class="download-btn" (click)="printBill()">
+              <mat-icon>download</mat-icon>
+              <span>Download PDF / Print</span>
+            </button>
+          </div>
         </div>
       }
     </div>
@@ -171,12 +159,9 @@ import * as QRCode from '../../shared/utils/qr-code';
     .state-container { max-width: 480px; margin: 80px auto; background: #fff; border-radius: 14px; padding: 36px 24px; text-align: center; box-shadow: 0 4px 20px rgba(15,23,42,0.08); display: flex; flex-direction: column; align-items: center; gap: 12px; }
     .err-icon { font-size: 48px; width: 48px; height: 48px; color: #dc2626; }
     .bill-wrapper { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
-    .public-actions-bar { background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%); border: 1px solid #bfdbfe; border-radius: 12px; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
-    .bar-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .verified-chip { display: inline-flex; align-items: center; gap: 5px; background: #2563eb; color: #fff; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
-    .verified-icon { font-size: 16px; width: 16px; height: 16px; }
-    .period-pill { background: #fff; color: #1e3a8a; border: 1px solid #bfdbfe; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
-    .family-pill { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+    .bottom-actions-bar { display: flex; justify-content: center; align-items: center; padding: 4px 0; }
+    .download-btn { height: 42px; padding: 0 24px; border-radius: 10px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; }
+    @media (max-width: 640px) { .download-btn { width: 100%; justify-content: center; } }
     .bill-card { background: #fff; border: 1px solid #cbd5e1; border-radius: 12px; padding: 20px; box-shadow: 0 4px 16px rgba(15,23,42,0.06); display: flex; flex-direction: column; gap: 16px; }
     .bill-header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 14px; border-bottom: 2px solid #e2e8f0; padding-bottom: 14px; }
     .inst-left { display: flex; align-items: center; gap: 12px; }
