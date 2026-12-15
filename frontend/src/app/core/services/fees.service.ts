@@ -126,6 +126,7 @@ export interface FeeInvoicePagedItem {
   siblingsInfo?: BulkSiblingDueInfo[];
   familyTotalDue?: number;
   studentAdvanceBalance?: number;
+  studentTotalDue?: number;
 }
 
 export interface LedgerInvoiceDetail {

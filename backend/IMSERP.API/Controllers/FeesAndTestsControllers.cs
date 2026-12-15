@@ -417,7 +417,8 @@ public class FeesController : ControllerBase
                     HasSiblings = siblingsInfoList.Count > 0,
                     SiblingsInfo = siblingsInfoList,
                     FamilyTotalDue = familyTotalDue,
-                    StudentAdvanceBalance = activeStudentById.TryGetValue(it.StudentId, out var stAdvObj) ? stAdvObj.AdvanceBalance : 0m
+                    StudentAdvanceBalance = activeStudentById.TryGetValue(it.StudentId, out var stAdvObj) ? stAdvObj.AdvanceBalance : 0m,
+                    StudentTotalDue = stTotalDue
                 };
             }
         }

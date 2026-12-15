@@ -6581,13 +6581,129 @@ public class TeachersController : ControllerBase
         return Ok(new { upiId = teacher.UpiId, message = "UPI ID updated successfully." });
     }
 
+    private sealed record BankNeftExportRow(
+        string EmployeeCode,
+        string EmployeeName,
+        string AccountHolderName,
+        string BankAccountNumber,
+        string IFSCCode,
+        string BankName,
+        string Email,
+        string PhoneNumber,
+        decimal NetSalaryAmount,
+        string PaymentDate,
+        string PaymentMode,
+        string TransactionRef,
+        string Narration
+    );
+
+    private static string SanitizeBankText(string? raw, int maxLen = 40, bool alphaNumSpaceOnly = false)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var s = raw.Replace(",", " ").Replace("|", " ").Replace("\"", " ").Replace("\r", " ").Replace("\n", " ");
+        if (alphaNumSpaceOnly)
+        {
+            s = new string(s.Select(c => char.IsLetterOrDigit(c) || c == ' ' ? c : ' ').ToArray());
+        }
+        s = System.Text.RegularExpressions.Regex.Replace(s.Trim(), @"\s+", " ");
+        return s.Length > maxLen ? s[..maxLen].Trim() : s;
+    }
+
+    private IActionResult BuildBankNeftCsvResult(
+        List<BankNeftExportRow> rows,
+        string bankFormat,
+        string debitAccountNo,
+        string debitIfsc,
+        string corporateLabel,
+        int month,
+        int year,
+        string monthLabel,
+        bool isPending)
+    {
+        var fmt = (bankFormat ?? "universal").Trim().ToLowerInvariant();
+        var monthShort = new DateTime(year, month, 1).ToString("MMMyyyy").ToUpperInvariant();
+        var prefixTag = isPending ? "Pending_" : "";
+        var sb = new System.Text.StringBuilder();
+
+        if (fmt == "sbi")
+        {
+            sb.AppendLine($"FILEHDR,{corporateLabel},{year}{month:D2}01,N,SALARY_{monthShort}");
+            sb.AppendLine("PaymentType,PayeeIFSC,DebitAccountNo,ReceiverIFSC,BeneficiaryAccountNo,Currency,Amount,Remarks,BeneficiaryName,Email,Mobile");
+            foreach (var r in rows)
+            {
+                string payType = r.IFSCCode.StartsWith("SBIN", StringComparison.OrdinalIgnoreCase) ? "FT" : "NEFT";
+                string rem = SanitizeBankText($"SAL {monthShort} {r.EmployeeCode} {r.EmployeeName}", 40, true);
+                string benName = SanitizeBankText(r.AccountHolderName, 40, true);
+                string email = SanitizeBankText(r.Email, 80);
+                string mob = SanitizeBankText(r.PhoneNumber, 20);
+                sb.AppendLine($"{payType},{r.IFSCCode},{debitAccountNo},{r.IFSCCode},{r.BankAccountNumber},INR,{r.NetSalaryAmount:F2},{rem},{benName},{email},{mob}");
+            }
+            var bytes = System.Text.Encoding.UTF8.GetBytes(sb.ToString());
+            return File(bytes, "text/csv", $"IMSERP_{prefixTag}SBI_CMP_Salary_{year}_{month:D2}.csv");
+        }
+
+        if (fmt == "hdfc")
+        {
+            decimal totalNet = rows.Sum(r => r.NetSalaryAmount);
+            string hdfcDebitIfsc = !string.IsNullOrWhiteSpace(debitIfsc) ? debitIfsc : "HDFC0000001";
+            sb.AppendLine($"FILEHDR|{corporateLabel}|{year}{month:D2}01");
+            sb.AppendLine($"{hdfcDebitIfsc}|{debitAccountNo}|INR|DR|{totalNet:F2}|SALARY {monthShort}");
+            foreach (var r in rows)
+            {
+                string part = SanitizeBankText($"SAL {monthShort} {r.EmployeeCode} {r.AccountHolderName}", 30, true);
+                sb.AppendLine($"{r.IFSCCode}|{r.BankAccountNumber}|INR|CR|{r.NetSalaryAmount:F2}|{part}");
+            }
+            var bytes = System.Text.Encoding.UTF8.GetBytes(sb.ToString());
+            return File(bytes, "text/plain", $"IMSERP_{prefixTag}HDFC_ENet_Salary_{year}_{month:D2}.txt");
+        }
+
+        if (fmt == "icici")
+        {
+            sb.AppendLine("TransactionType,DebitAccountNo,BeneficiaryName,BeneficiaryAccountNo,IFSCCode,Amount,EmailOrMobile,Remarks");
+            foreach (var r in rows)
+            {
+                string netType = r.IFSCCode.StartsWith("ICIC", StringComparison.OrdinalIgnoreCase) ? "WIB" : "NFT";
+                string benName = SanitizeBankText(r.AccountHolderName, 32, true);
+                string contact = !string.IsNullOrWhiteSpace(r.Email) ? SanitizeBankText(r.Email, 60) : SanitizeBankText(r.PhoneNumber, 20);
+                string rem = SanitizeBankText($"SAL {monthShort} {r.EmployeeCode}", 30, true);
+                sb.AppendLine($"{netType},{debitAccountNo},{benName},{r.BankAccountNumber},{r.IFSCCode},{r.NetSalaryAmount:F2},{contact},{rem}");
+            }
+            var bytes = System.Text.Encoding.UTF8.GetBytes(sb.ToString());
+            return File(bytes, "text/csv", $"IMSERP_{prefixTag}ICICI_CIB_Salary_{year}_{month:D2}.csv");
+        }
+
+        if (isPending)
+        {
+            sb.AppendLine("SrNo,EmployeeCode,EmployeeName,AccountHolderName,BankAccountNumber,IFSCCode,BankName,NetSalaryAmount,PaymentMonthYear,Status,Narration");
+            int sr = 1;
+            foreach (var r in rows)
+            {
+                sb.AppendLine($"{sr},{r.EmployeeCode},{r.EmployeeName},{r.AccountHolderName},{r.BankAccountNumber},{r.IFSCCode},{r.BankName},{r.NetSalaryAmount:F2},{monthLabel},Pending_For_NEFT,{r.Narration}");
+                sr++;
+            }
+            var bytes = System.Text.Encoding.UTF8.GetBytes(sb.ToString());
+            return File(bytes, "text/csv", $"IMSERP_Pending_Salary_NEFT_{year}_{month:D2}.csv");
+        }
+
+        sb.AppendLine("SrNo,EmployeeCode,EmployeeName,BankAccountNumber,IFSCCode,BankName,NetSalaryAmount,PaymentMonthYear,PaymentDate,PaymentMode,TransactionRef,Narration");
+        int srNo = 1;
+        foreach (var r in rows)
+        {
+            sb.AppendLine($"{srNo},{r.EmployeeCode},{r.EmployeeName},{r.BankAccountNumber},{r.IFSCCode},{r.BankName},{r.NetSalaryAmount:F2},{monthLabel},{r.PaymentDate},{r.PaymentMode},{r.TransactionRef},{r.Narration}");
+            srNo++;
+        }
+        var paidBytes = System.Text.Encoding.UTF8.GetBytes(sb.ToString());
+        return File(paidBytes, "text/csv", $"IMSERP_Salary_NEFT_{year}_{month:D2}.csv");
+    }
+
     [HttpGet("salary-payments/bank-export")]
     public async Task<IActionResult> ExportBankNeftAdvice(
         [FromQuery] int month,
         [FromQuery] int year,
         [FromQuery] Guid? branchId = null,
         [FromQuery] string mode = "paid",
-        [FromQuery] string? teacherIds = null)
+        [FromQuery] string? teacherIds = null,
+        [FromQuery] string bankFormat = "universal")
     {
         var tenantId = _currentUser.TenantId;
         if (month == 0) month = DateTime.UtcNow.Month;
@@ -6595,6 +6711,20 @@ public class TeachersController : ControllerBase
 
         var exportMode = (mode ?? "paid").Trim().ToLowerInvariant();
         string monthLabel = new DateTime(year, month, 1).ToString("MMMM yyyy");
+
+        var effectiveBranchId = (branchId.HasValue && branchId.Value != Guid.Empty) ? branchId : _currentUser.BranchId;
+        var activeBranch = effectiveBranchId.HasValue
+            ? await _db.Branches.AsNoTracking().FirstOrDefaultAsync(b => b.Id == effectiveBranchId.Value && b.TenantId == tenantId)
+            : null;
+        var activeTenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId);
+
+        string debitAccountNo = !string.IsNullOrWhiteSpace(activeBranch?.BankAccountNumber)
+            ? activeBranch.BankAccountNumber.Trim()
+            : (!string.IsNullOrWhiteSpace(activeTenant?.BankAccountNumber) ? activeTenant.BankAccountNumber.Trim() : "SCHOOL_DEBIT_AC_MISSING");
+        string debitIfsc = !string.IsNullOrWhiteSpace(activeBranch?.BankIfscCode)
+            ? activeBranch.BankIfscCode.Trim().ToUpperInvariant()
+            : (!string.IsNullOrWhiteSpace(activeTenant?.BankIfscCode) ? activeTenant.BankIfscCode.Trim().ToUpperInvariant() : "");
+        string corporateLabel = SanitizeBankText(!string.IsNullOrWhiteSpace(activeTenant?.Code) ? activeTenant.Code : (activeTenant?.Name ?? "SCHOOL"), 20, true);
 
         if (exportMode == "pending")
         {
@@ -6646,10 +6776,7 @@ public class TeachersController : ControllerBase
                 .Where(h => h.IsActive && h.StartDate.Date <= monthEnd && h.EndDate.Date >= monthStart)
                 .ToListAsync();
 
-            var pendingCsv = new System.Text.StringBuilder();
-            pendingCsv.AppendLine("SrNo,EmployeeCode,EmployeeName,AccountHolderName,BankAccountNumber,IFSCCode,BankName,NetSalaryAmount,PaymentMonthYear,Status,Narration");
-
-            int sr = 1;
+            var pendingRows = new List<BankNeftExportRow>();
             foreach (var t in activeTeachers)
             {
                 if (paidTeacherIds.Contains(t.Id)) continue;
@@ -6657,19 +6784,20 @@ public class TeachersController : ControllerBase
                 if (preview == null || preview.GrossSalary <= 0 || preview.RecommendedNetPaid <= 0) continue;
 
                 string empCode = t.EmployeeCode ?? "—";
-                string empName = (t.FullName ?? "Unknown").Replace(",", " ");
-                string holderName = (!string.IsNullOrWhiteSpace(t.BankAccountHolder) ? t.BankAccountHolder : t.FullName ?? "Unknown").Replace(",", " ");
+                string empName = SanitizeBankText(t.FullName ?? "Unknown", 60);
+                string holderName = SanitizeBankText(!string.IsNullOrWhiteSpace(t.BankAccountHolder) ? t.BankAccountHolder : (t.FullName ?? "Unknown"), 60);
                 string bankAcc = !string.IsNullOrWhiteSpace(t.BankAccountNumber) ? t.BankAccountNumber.Trim() : "NOT_CONFIGURED";
                 string ifsc = !string.IsNullOrWhiteSpace(t.BankIfscCode) ? t.BankIfscCode.Trim().ToUpperInvariant() : "NOT_CONFIGURED";
-                string bankName = !string.IsNullOrWhiteSpace(t.BankName) ? t.BankName.Replace(",", " ") : "NOT_CONFIGURED";
-                string narration = $"Salary {monthLabel} - {empCode} {empName}".Replace(",", " ");
+                string bankName = SanitizeBankText(!string.IsNullOrWhiteSpace(t.BankName) ? t.BankName : "NOT_CONFIGURED", 50);
+                string narration = SanitizeBankText($"Salary {monthLabel} - {empCode} {empName}", 80);
 
-                pendingCsv.AppendLine($"{sr},{empCode},{empName},{holderName},{bankAcc},{ifsc},{bankName},{preview.RecommendedNetPaid:F2},{monthLabel},Pending_For_NEFT,{narration}");
-                sr++;
+                pendingRows.Add(new BankNeftExportRow(
+                    empCode, empName, holderName, bankAcc, ifsc, bankName,
+                    t.Email ?? "", t.PhoneNumber ?? "", preview.RecommendedNetPaid,
+                    "", "Pending_For_NEFT", "", narration));
             }
 
-            byte[] pendingBytes = System.Text.Encoding.UTF8.GetBytes(pendingCsv.ToString());
-            return File(pendingBytes, "text/csv", $"IMSERP_Pending_Salary_NEFT_{year}_{month:D2}.csv");
+            return BuildBankNeftCsvResult(pendingRows, bankFormat, debitAccountNo, debitIfsc, corporateLabel, month, year, monthLabel, true);
         }
 
         var paymentsQuery = _db.TeacherSalaryPayments
@@ -6684,30 +6812,28 @@ public class TeachersController : ControllerBase
 
         var payments = await paymentsQuery.OrderBy(p => p.Teacher != null ? p.Teacher.FullName : "").ToListAsync();
 
-        var csvBuilder = new System.Text.StringBuilder();
-        csvBuilder.AppendLine("SrNo,EmployeeCode,EmployeeName,BankAccountNumber,IFSCCode,BankName,NetSalaryAmount,PaymentMonthYear,PaymentDate,PaymentMode,TransactionRef,Narration");
-
-        int srNo = 1;
+        var paidRows = new List<BankNeftExportRow>();
         foreach (var p in payments)
         {
             var t = p.Teacher;
             string empCode = t?.EmployeeCode ?? "—";
-            string empName = (t?.FullName ?? "Unknown").Replace(",", " ");
-            string bankAcc = !string.IsNullOrWhiteSpace(t?.BankAccountNumber) ? t.BankAccountNumber : "NOT_CONFIGURED";
-            string ifsc = !string.IsNullOrWhiteSpace(t?.BankIfscCode) ? t.BankIfscCode : "NOT_CONFIGURED";
-            string bankName = !string.IsNullOrWhiteSpace(t?.BankName) ? t.BankName.Replace(",", " ") : "NOT_CONFIGURED";
-            decimal net = p.NetPaid;
+            string empName = SanitizeBankText(t?.FullName ?? "Unknown", 60);
+            string holderName = SanitizeBankText(!string.IsNullOrWhiteSpace(t?.BankAccountHolder) ? t!.BankAccountHolder : (t?.FullName ?? "Unknown"), 60);
+            string bankAcc = !string.IsNullOrWhiteSpace(t?.BankAccountNumber) ? t!.BankAccountNumber.Trim() : "NOT_CONFIGURED";
+            string ifsc = !string.IsNullOrWhiteSpace(t?.BankIfscCode) ? t!.BankIfscCode.Trim().ToUpperInvariant() : "NOT_CONFIGURED";
+            string bankName = SanitizeBankText(!string.IsNullOrWhiteSpace(t?.BankName) ? t!.BankName : "NOT_CONFIGURED", 50);
             string payDate = p.PaymentDate.ToString("yyyy-MM-dd");
             string payMode = p.PaymentMode.ToString();
-            string txnRef = p.TransactionRef ?? p.ReceiptNumber;
-            string narration = $"Salary for {monthLabel} - {empName}";
+            string txnRef = SanitizeBankText(p.TransactionRef ?? p.ReceiptNumber, 50);
+            string narration = SanitizeBankText($"Salary for {monthLabel} - {empName}", 80);
 
-            csvBuilder.AppendLine($"{srNo},{empCode},{empName},{bankAcc},{ifsc},{bankName},{net:F2},{monthLabel},{payDate},{payMode},{txnRef},{narration}");
-            srNo++;
+            paidRows.Add(new BankNeftExportRow(
+                empCode, empName, holderName, bankAcc, ifsc, bankName,
+                t?.Email ?? "", t?.PhoneNumber ?? "", p.NetPaid,
+                payDate, payMode, txnRef, narration));
         }
 
-        byte[] bytes = System.Text.Encoding.UTF8.GetBytes(csvBuilder.ToString());
-        return File(bytes, "text/csv", $"IMSERP_Salary_NEFT_{year}_{month:D2}.csv");
+        return BuildBankNeftCsvResult(paidRows, bankFormat, debitAccountNo, debitIfsc, corporateLabel, month, year, monthLabel, false);
     }
 
     [HttpPost("leaves/accrue-monthly")]

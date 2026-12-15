@@ -784,7 +784,39 @@ export interface UpcomingBillingCycleInfo {
                   }
                   @if (!inv.cancellationReason || !inv.cancellationReason.includes('[BALANCE WAIVED & SETTLED]')) {
                     @if (inv.status !== 'Cancelled') {
-                      <strong class="amount-due">₹{{ inv.dueAmount | number:'1.2-2' }}</strong>
+                      <div class="balance-due-stack">
+                        @if (inv.dueAmount > 0 || (inv.studentTotalDue || 0) > 0 || (inv.familyTotalDue || 0) > 0) {
+                          <button
+                            type="button"
+                            class="balance-due-link"
+                            [class.is-zero]="inv.dueAmount <= 0"
+                            (click)="openDueBalanceSummary(inv); $event.stopPropagation()"
+                            matTooltip="Click to view full arrears (Previous + Current) &amp; Sibling Combined Dues">
+                            <span>₹{{ inv.dueAmount | number:'1.2-2' }}</span>
+                            <mat-icon class="due-link-ic">open_in_new</mat-icon>
+                          </button>
+                        } @else {
+                          <strong class="amount-due is-zero">₹0.00</strong>
+                        }
+                        @if (hasPreviousMonthsArrears(inv)) {
+                          <button
+                            type="button"
+                            class="due-combo-pill all-months-pill"
+                            (click)="openDueReceiptModal(inv); $event.stopPropagation()"
+                            matTooltip="Includes previous pending months + current month for this student. Click for full breakdown">
+                            Arrear Dues: ₹{{ inv.studentTotalDue | number:'1.0-0' }}
+                          </button>
+                        }
+                        @if (hasExtraFamilyDue(inv)) {
+                          <button
+                            type="button"
+                            class="due-combo-pill family-pill"
+                            (click)="openCombinedFamilyDemandBill(inv); $event.stopPropagation()"
+                            matTooltip="Combined dues of student + siblings. Click for Family Demand Bill">
+                            👨‍👩‍👧‍👦 Family: ₹{{ inv.familyTotalDue | number:'1.0-0' }}
+                          </button>
+                        }
+                      </div>
                     }
                     @if (inv.status === 'Cancelled') {
                       <span class="cancelled-due" matTooltip="Invoice cancelled (no dues payable)">₹0.00</span>
@@ -2942,7 +2974,72 @@ export interface UpcomingBillingCycleInfo {
       .st-roll-text { color: #64748b; font-size: 0.78rem; }
     }
     .amount-paid { color: #16a34a; font-weight: 600; }
-    .amount-due { color: #dc2626; }
+    .amount-due { color: #dc2626; &.is-zero { color: #16a34a; } }
+    .balance-due-stack {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+    .balance-due-link {
+      background: transparent;
+      border: none;
+      padding: 2px 6px;
+      border-radius: 6px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-weight: 700;
+      font-size: 0.92rem;
+      color: #dc2626;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      text-decoration-style: dashed;
+      transition: background 0.15s ease, color 0.15s ease;
+      .due-link-ic {
+        font-size: 14px;
+        width: 14px;
+        height: 14px;
+        opacity: 0.85;
+      }
+      &.is-zero {
+        color: #16a34a;
+      }
+      &:hover {
+        background: #fef2f2;
+        color: #b91c1c;
+        text-decoration-style: solid;
+      }
+      &.is-zero:hover {
+        background: #f0fdf4;
+        color: #15803d;
+      }
+    }
+    .due-combo-pill {
+      border: 1px solid transparent;
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+      &:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 2px 4px rgba(15, 23, 42, 0.1);
+      }
+      &.all-months-pill {
+        background: #fffbeb;
+        color: #b45309;
+        border-color: #fde68a;
+      }
+      &.family-pill {
+        background: #eff6ff;
+        color: #1d4ed8;
+        border-color: #bfdbfe;
+      }
+    }
     .text-left { text-align: left !important; }
     .text-right { text-align: right; }
     .text-center { text-align: center; }
@@ -5162,6 +5259,23 @@ export class FeesComponent implements OnInit, OnDestroy {
     });
   }
 
+  hasPreviousMonthsArrears(inv: FeeInvoicePagedItem): boolean {
+    return (inv.studentTotalDue || 0) > (inv.dueAmount || 0) + 0.01;
+  }
+
+  hasExtraFamilyDue(inv: FeeInvoicePagedItem): boolean {
+    return !!inv.hasSiblings && (inv.familyTotalDue || 0) > Math.max(inv.studentTotalDue || 0, inv.dueAmount || 0) + 0.01;
+  }
+
+  openDueBalanceSummary(inv: FeeInvoicePagedItem): void {
+    const hasSiblingDues = !!inv.hasSiblings && (inv.siblingsInfo || []).some(s => (s.balanceDue || 0) > 0);
+    if (hasSiblingDues) {
+      this.openCombinedFamilyDemandBill(inv);
+      return;
+    }
+    this.openDueReceiptModal(inv);
+  }
+
   openDueReceiptModal(inv: FeeInvoicePagedItem, autoShareWhatsApp = false): void {
     const dialogRef = this.dialog.open(FeeDueReceiptDialogComponent, {
       width: '840px',
@@ -5177,7 +5291,8 @@ export class FeesComponent implements OnInit, OnDestroy {
         invoice: inv,
         instituteName: this.authService.getInstituteName(),
         branchName: inv.branchName || this.authService.getCurrentBranchName(),
-        autoShareWhatsApp
+        autoShareWhatsApp,
+        includeAllStudentInvoices: true
       }
     });
 
@@ -5206,7 +5321,8 @@ export class FeesComponent implements OnInit, OnDestroy {
         invoice: inv,
         instituteName: this.authService.getInstituteName(),
         branchName: inv.branchName || this.authService.getCurrentBranchName(),
-        initialCombinedFamilyMode: true
+        initialCombinedFamilyMode: true,
+        includeAllStudentInvoices: true
       }
     });
 

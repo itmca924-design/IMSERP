@@ -1762,7 +1762,8 @@ public record FeeInvoicePagedItemDto(
     bool HasSiblings = false,
     List<SiblingFeeSummaryDto>? SiblingsInfo = null,
     decimal FamilyTotalDue = 0m,
-    decimal StudentAdvanceBalance = 0m
+    decimal StudentAdvanceBalance = 0m,
+    decimal StudentTotalDue = 0m
 );
 
 public record LedgerInvoiceDetailDto(

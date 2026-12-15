@@ -41,6 +41,7 @@ export interface FeeDueReceiptDialogData {
   isSchoolStudent?: boolean;
   isCoachingStudent?: boolean;
   initialCombinedFamilyMode?: boolean;
+  includeAllStudentInvoices?: boolean;
 }
 
 @Component({
@@ -95,8 +96,8 @@ export interface FeeDueReceiptDialogData {
         </div>
       </div>
 
-      <!-- Dual-Mode Sibling / Family Demand Bill Switcher Bar (hidden in print) -->
-      @if (!loading && dueSlip && siblingDuesList.length > 0) {
+      <!-- Multi-Combination Demand Bill Switcher Bar: All Months / This Invoice / Combined Family (hidden in print) -->
+      @if (!loading && dueSlip && showDemandModeSwitcher) {
         <div class="family-due-mode-bar no-print">
           <div class="f-mode-label">
             <mat-icon>family_restroom</mat-icon>
@@ -106,19 +107,31 @@ export interface FeeDueReceiptDialogData {
             <button
               type="button"
               class="f-mode-pill"
-              [class.active]="!isCombinedFamilyDueMode"
-              (click)="toggleFamilyDueMode(false)">
-              <mat-icon>person</mat-icon>
-              <span>{{ dueSlip.studentName }} Only (₹{{ dueSlip.totalOutstandingDue | number:'1.2-2' }})</span>
+              [class.active]="dueScopeMode === 'all_months'"
+              (click)="setDueScopeMode('all_months')">
+              <mat-icon>date_range</mat-icon>
+              <span>Arrear Dues Total (₹{{ primaryFamilyDue | number:'1.2-2' }})</span>
             </button>
-            <button
-              type="button"
-              class="f-mode-pill combined"
-              [class.active]="isCombinedFamilyDueMode"
-              (click)="toggleFamilyDueMode(true)">
-              <mat-icon>groups</mat-icon>
-              <span>Combined Family Demand Bill ({{ siblingDuesList.length + 1 }} Siblings • Total ₹{{ combinedFamilyTotalDue | number:'1.2-2' }})</span>
-            </button>
+            @if (hasDistinctSingleInvoice) {
+              <button
+                type="button"
+                class="f-mode-pill"
+                [class.active]="dueScopeMode === 'single_invoice'"
+                (click)="setDueScopeMode('single_invoice')">
+                <mat-icon>receipt</mat-icon>
+                <span>This Invoice Only (₹{{ (singleInvoiceDueSlip?.totalOutstandingDue || 0) | number:'1.2-2' }})</span>
+              </button>
+            }
+            @if (siblingDuesList.length > 0) {
+              <button
+                type="button"
+                class="f-mode-pill combined"
+                [class.active]="dueScopeMode === 'combined_family'"
+                (click)="setDueScopeMode('combined_family')">
+                <mat-icon>groups</mat-icon>
+                <span>Combined Family Demand Bill ({{ siblingDuesList.length + 1 }} Siblings • Total ₹{{ combinedFamilyTotalDue | number:'1.2-2' }})</span>
+              </button>
+            }
           </div>
         </div>
       }
@@ -1650,14 +1663,43 @@ export class FeeDueReceiptDialogComponent implements OnInit {
   bankAccountDisplay = '';
   qrDataUrl: string | null = null;
   primaryFullDueSlip: ExtendedFeeDueSlip | null = null;
+  singleInvoiceDueSlip: ExtendedFeeDueSlip | null = null;
   siblingDuesList: SiblingPendingDue[] = [];
   familyLedgerStats: Record<string, { totalCharged: number; totalPaid: number; netDue: number }> = {};
   isCombinedFamilyDueMode = false;
+  dueScopeMode: 'all_months' | 'single_invoice' | 'combined_family' = 'all_months';
 
-  toggleFamilyDueMode(combined: boolean): void {
-    this.isCombinedFamilyDueMode = combined;
+  get hasDistinctSingleInvoice(): boolean {
+    if (!this.singleInvoiceDueSlip || !this.primaryFullDueSlip) return false;
+    const singleCount = this.singleInvoiceDueSlip.dueItems?.length || 0;
+    const fullCount = this.primaryFullDueSlip.dueItems?.length || 0;
+    return fullCount > singleCount ||
+      Math.abs((this.primaryFullDueSlip.totalOutstandingDue || 0) - (this.singleInvoiceDueSlip.totalOutstandingDue || 0)) > 0.01;
+  }
+
+  get showDemandModeSwitcher(): boolean {
+    return this.siblingDuesList.length > 0 || this.hasDistinctSingleInvoice;
+  }
+
+  setDueScopeMode(mode: 'all_months' | 'single_invoice' | 'combined_family'): void {
+    this.dueScopeMode = mode;
+    if (mode === 'combined_family' && this.siblingDuesList.length > 0) {
+      this.isCombinedFamilyDueMode = true;
+      if (this.primaryFullDueSlip) this.dueSlip = this.primaryFullDueSlip;
+    } else if (mode === 'single_invoice' && this.singleInvoiceDueSlip) {
+      this.isCombinedFamilyDueMode = false;
+      this.dueSlip = this.singleInvoiceDueSlip;
+    } else {
+      this.dueScopeMode = 'all_months';
+      this.isCombinedFamilyDueMode = false;
+      if (this.primaryFullDueSlip) this.dueSlip = this.primaryFullDueSlip;
+    }
     this.generateQrCode();
     this.cdr.markForCheck();
+  }
+
+  toggleFamilyDueMode(combined: boolean): void {
+    this.setDueScopeMode(combined ? 'combined_family' : 'all_months');
   }
 
   formatClassLabel(className?: string | null, sectionName?: string | null, batchName?: string | null): string {
@@ -2088,25 +2130,40 @@ export class FeeDueReceiptDialogComponent implements OnInit {
       }
     });
 
+    const preferAllMonths = this.data?.includeAllStudentInvoices !== false || !this.data?.invoiceId;
     if (this.data?.initialCombinedFamilyMode) {
       this.isCombinedFamilyDueMode = true;
+      this.dueScopeMode = 'combined_family';
+    } else {
+      this.dueScopeMode = preferAllMonths ? 'all_months' : 'single_invoice';
     }
 
     if (this.data?.studentId) {
       this.loadStudentLedgerStat(this.data.studentId);
 
-      // Always fetch primary student's COMPLETE unpaid due slip (without invoiceId) so Combined Family Mode
-      // includes ALL unpaid invoices of the primary student, never just the single clicked invoice!
-      if (this.data.invoiceId) {
-        this.feesService.getStudentDueSlip(this.data.studentId).subscribe({
-          next: (fullSlip) => {
-            this.primaryFullDueSlip = fullSlip;
-            this.generateQrCode();
-            this.cdr.markForCheck();
-          },
-          error: () => {}
-        });
-      }
+      // Load student's COMPLETE unpaid due slip (all pending/partial months)
+      this.feesService.getStudentDueSlip(this.data.studentId).subscribe({
+        next: (fullSlip) => {
+          this.primaryFullDueSlip = fullSlip;
+          if (this.dueScopeMode !== 'single_invoice' || !this.singleInvoiceDueSlip) {
+            this.dueSlip = fullSlip;
+            this.loading = false;
+          }
+          this.generateQrCode();
+          if (this.data?.autoShareWhatsApp && !this.loading) {
+            setTimeout(() => this.openMessageReminder(), 350);
+          }
+          this.cdr.markForCheck();
+        },
+        error: () => {
+          if (this.singleInvoiceDueSlip) {
+            this.dueSlip = this.singleInvoiceDueSlip;
+          }
+          this.loading = false;
+          this.generateQrCode();
+          this.cdr.markForCheck();
+        }
+      });
 
       this.feesService.getStudentSiblingDues(this.data.studentId).subscribe({
         next: (sibs) => {
@@ -2116,6 +2173,9 @@ export class FeeDueReceiptDialogComponent implements OnInit {
           }
           if (this.siblingDuesList.length === 0) {
             this.isCombinedFamilyDueMode = false;
+            if (this.dueScopeMode === 'combined_family') {
+              this.dueScopeMode = preferAllMonths ? 'all_months' : 'single_invoice';
+            }
           }
           this.generateQrCode();
           this.cdr.markForCheck();
@@ -2126,51 +2186,58 @@ export class FeeDueReceiptDialogComponent implements OnInit {
       });
     }
 
-    this.feesService.getStudentDueSlip(this.data.studentId, this.data.invoiceId).subscribe({
-      next: (slip) => {
-        this.dueSlip = slip;
-        this.loading = false;
-        this.generateQrCode();
-        if (this.data?.autoShareWhatsApp) {
-          setTimeout(() => this.openMessageReminder(), 350);
+    if (this.data?.invoiceId) {
+      this.feesService.getStudentDueSlip(this.data.studentId, this.data.invoiceId).subscribe({
+        next: (slip) => {
+          this.singleInvoiceDueSlip = slip;
+          if (this.dueScopeMode === 'single_invoice') {
+            this.dueSlip = slip;
+            this.loading = false;
+          }
+          this.generateQrCode();
+          if (this.data?.autoShareWhatsApp && !this.loading) {
+            setTimeout(() => this.openMessageReminder(), 350);
+          }
+          this.cdr.markForCheck();
+        },
+        error: (err) => {
+          console.error('Error fetching due slip:', err);
+          if (this.data.invoice) {
+            this.singleInvoiceDueSlip = {
+              studentId: this.data.invoice.studentId,
+              studentName: this.data.invoice.studentName,
+              rollNumber: this.data.invoice.rollNumber,
+              batchName: this.data.invoice.batchName,
+              className: this.data.invoice.className || this.data.invoice.currentClassName,
+              sectionName: this.data.invoice.sectionName || this.data.invoice.currentSectionName,
+              isSchoolStudent: this.data.invoice.isSchoolStudent,
+              isCoachingStudent: this.data.invoice.isCoachingStudent,
+              parentName: this.data.studentName || 'Parent / Guardian',
+              parentPhone: this.data.invoice.parentWhatsAppPhone,
+              totalOutstandingDue: this.data.invoice.dueAmount,
+              generatedDate: new Date().toISOString(),
+              dueItems: [{
+                invoiceId: this.data.invoice.id,
+                invoiceNumber: this.data.invoice.invoiceNumber,
+                title: this.data.invoice.title,
+                dueDate: this.data.invoice.dueDate,
+                totalAmount: this.data.invoice.totalAmount,
+                paidAmount: this.data.invoice.paidAmount,
+                dueAmount: this.data.invoice.dueAmount,
+                breakdown: this.data.invoice.items
+              }]
+            };
+            if (this.dueScopeMode === 'single_invoice') {
+              this.dueSlip = this.singleInvoiceDueSlip;
+              this.loading = false;
+            }
+          } else if (this.dueScopeMode === 'single_invoice') {
+            this.loading = false;
+          }
+          this.generateQrCode();
         }
-      },
-      error: (err) => {
-        console.error('Error fetching due slip:', err);
-        // Fallback using passed invoice data if available
-        if (this.data.invoice) {
-          this.dueSlip = {
-            studentId: this.data.invoice.studentId,
-            studentName: this.data.invoice.studentName,
-            rollNumber: this.data.invoice.rollNumber,
-            batchName: this.data.invoice.batchName,
-            className: this.data.invoice.className || this.data.invoice.currentClassName,
-            sectionName: this.data.invoice.sectionName || this.data.invoice.currentSectionName,
-            isSchoolStudent: this.data.invoice.isSchoolStudent,
-            isCoachingStudent: this.data.invoice.isCoachingStudent,
-            parentName: this.data.studentName || 'Parent / Guardian',
-            parentPhone: this.data.invoice.parentWhatsAppPhone,
-            totalOutstandingDue: this.data.invoice.dueAmount,
-            generatedDate: new Date().toISOString(),
-            dueItems: [{
-              invoiceId: this.data.invoice.id,
-              invoiceNumber: this.data.invoice.invoiceNumber,
-              title: this.data.invoice.title,
-              dueDate: this.data.invoice.dueDate,
-              totalAmount: this.data.invoice.totalAmount,
-              paidAmount: this.data.invoice.paidAmount,
-              dueAmount: this.data.invoice.dueAmount,
-              breakdown: this.data.invoice.items
-            }]
-          };
-        }
-        this.loading = false;
-        this.generateQrCode();
-        if (this.data?.autoShareWhatsApp) {
-          setTimeout(() => this.openMessageReminder(), 350);
-        }
-      }
-    });
+      });
+    }
   }
 
   generateQrCode(): void {

@@ -1,6 +1,6 @@
 import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
+import { FormsModule, ReactiveFormsModule, FormBuilder, FormControl, FormGroup, Validators } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute, RouterModule, Router } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
@@ -621,6 +621,17 @@ import { SalaryUpiQrDialogComponent, SalaryUpiQrDialogData } from './salary-upi-
             <mat-icon [class.spin-anim]="aiAuditLoading">psychology</mat-icon>
             <span>AI Pre-Payroll Audit</span>
           </button>
+
+          <mat-form-field appearance="outline" class="bank-format-select" subscriptSizing="dynamic"
+            matTooltip="Choose your school's corporate netbanking upload template">
+            <mat-label>Bank CSV Format</mat-label>
+            <mat-select [formControl]="bankExportFormatControl">
+              <mat-option value="universal">Universal CSV (All Banks)</mat-option>
+              <mat-option value="sbi">SBI Corporate / YONO (CMP)</mat-option>
+              <mat-option value="hdfc">HDFC ENet / CMS (.txt)</mat-option>
+              <mat-option value="icici">ICICI Corporate (CIB)</mat-option>
+            </mat-select>
+          </mat-form-field>
 
           <button type="button" class="btn-pending-neft-export" (click)="exportPendingBankAdviceCsv()"
             [disabled]="bulkLoading || (isBulkMonthOngoing && !allowEarlyDisbursal) || isBulkMonthFuture"
@@ -2107,6 +2118,12 @@ import { SalaryUpiQrDialogComponent, SalaryUpiQrDialogData } from './salary-upi-
       }
     }
 
+    .bank-format-select {
+      width: 195px;
+      min-width: 170px;
+      font-size: 0.82rem;
+    }
+
     .btn-pending-neft-export {
       background: linear-gradient(135deg, #0284c7 0%, #2563eb 100%) !important;
       color: #ffffff !important;
@@ -2440,6 +2457,7 @@ export class TeacherPaymentsComponent implements OnInit {
   aiAuditLoading = false;
   allowEarlyDisbursal = false;
   bulkCashConfirmed = false;
+  bankExportFormatControl = new FormControl<'universal' | 'sbi' | 'hdfc' | 'icici'>('universal', { nonNullable: true });
 
   enableEarlyDisbursal(): void {
     this.allowEarlyDisbursal = true;
@@ -2870,15 +2888,16 @@ export class TeacherPaymentsComponent implements OnInit {
 
     const missingBank = pool.filter(i => !i.bankAccountNumber || !i.bankIfscCode);
     const monthName = this.months[this.bulkMonth - 1];
+    const fmt = this.bankExportFormatControl.value || 'universal';
     const teacherIdsParam = selected.length > 0 ? `&teacherIds=${encodeURIComponent(selected.map(s => s.teacherId).join(','))}` : '';
-    const url = `${this.api}/teachers/salary-payments/bank-export?month=${this.bulkMonth}&year=${this.bulkYear}&mode=pending${teacherIdsParam}`;
+    const url = `${this.api}/teachers/salary-payments/bank-export?month=${this.bulkMonth}&year=${this.bulkYear}&mode=pending&bankFormat=${fmt}${teacherIdsParam}`;
 
     this.http.get(url, { responseType: 'blob' }).subscribe({
       next: (blob: Blob) => {
         const downloadUrl = window.URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = downloadUrl;
-        a.download = `Pending_NEFT_Salary_${monthName}_${this.bulkYear}.csv`;
+        a.download = this.getBankExportFileName(fmt, monthName, this.bulkYear, true);
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -3026,17 +3045,26 @@ export class TeacherPaymentsComponent implements OnInit {
     });
   }
 
+  private getBankExportFileName(fmt: string, monthName: string, year: number, isPending: boolean): string {
+    const tag = isPending ? 'Pending_' : '';
+    if (fmt === 'sbi') return `${tag}SBI_CMP_Salary_${monthName}_${year}.csv`;
+    if (fmt === 'hdfc') return `${tag}HDFC_ENet_Salary_${monthName}_${year}.txt`;
+    if (fmt === 'icici') return `${tag}ICICI_CIB_Salary_${monthName}_${year}.csv`;
+    return `${tag}NEFT_Salary_${monthName}_${year}.csv`;
+  }
+
   exportBankAdviceCsv() {
     if (!this.bulkMonth || !this.bulkYear) return;
     const monthName = this.months[this.bulkMonth - 1];
-    const url = `${this.api}/teachers/salary-payments/bank-export?month=${this.bulkMonth}&year=${this.bulkYear}`;
+    const fmt = this.bankExportFormatControl.value || 'universal';
+    const url = `${this.api}/teachers/salary-payments/bank-export?month=${this.bulkMonth}&year=${this.bulkYear}&bankFormat=${fmt}`;
 
     this.http.get(url, { responseType: 'blob' }).subscribe({
       next: (blob: Blob) => {
         const downloadUrl = window.URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = downloadUrl;
-        a.download = `NEFT_Salary_Advice_${monthName}_${this.bulkYear}.csv`;
+        a.download = this.getBankExportFileName(fmt, monthName, this.bulkYear, false);
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
