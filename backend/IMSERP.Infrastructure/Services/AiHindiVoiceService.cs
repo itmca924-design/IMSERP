@@ -523,7 +523,7 @@ public class AiHindiVoiceService : IAiVoiceService
 
         var ssmlVoice = ResolveEdgeSsmlVoiceName(voiceName);
         var preparedText = PrepareScriptForHindiTts(text);
-        var cacheKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"v3|{ssmlVoice}|{outputFormat}|{preparedText}")));
+        var cacheKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"v4|{ssmlVoice}|{outputFormat}|{preparedText}")));
 
         if (AudioCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresAt > DateTime.UtcNow)
         {
@@ -987,7 +987,7 @@ public class AiHindiVoiceService : IAiVoiceService
                 StartInfo = new ProcessStartInfo
                 {
                     FileName = ffmpegBin,
-                    Arguments = $"-y -loglevel error -i \"{tempWav}\" -codec:a libmp3lame -b:a 64k -ar 24000 -ac 1 \"{tempMp3}\"",
+                    Arguments = $"-y -loglevel error -i \"{tempWav}\" -af \"highpass=f=85,equalizer=f=240:t=q:w=1.3:g=-1.5,equalizer=f=2800:t=q:w=1.2:g=3.5,acompressor=threshold=-16dB:ratio=2.2:attack=8:release=100,alimiter=limit=0.92\" -codec:a libmp3lame -b:a 128k -ar 44100 -ac 1 \"{tempMp3}\"",
                     RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true
@@ -1015,24 +1015,28 @@ public class AiHindiVoiceService : IAiVoiceService
         return null;
     }
 
-    private async Task<byte[]?> TryConvertFemaleMp3ToMaleAsync(byte[] femaleMp3, CancellationToken cancellationToken)
+    private async Task<byte[]?> TryPolishFallbackMp3Async(byte[] rawMp3, bool isMale, CancellationToken cancellationToken)
     {
         var ffmpegBin = FindExecutableOnSystem("/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "ffmpeg");
-        if (ffmpegBin == null || femaleMp3.Length == 0) return null;
+        if (ffmpegBin == null || rawMp3.Length == 0) return null;
 
         var tempIn = Path.Combine(Path.GetTempPath(), $"imserp_tts_in_{Guid.NewGuid():N}.mp3");
-        var tempOut = Path.Combine(Path.GetTempPath(), $"imserp_tts_male_{Guid.NewGuid():N}.mp3");
+        var tempOut = Path.Combine(Path.GetTempPath(), $"imserp_tts_out_{Guid.NewGuid():N}.mp3");
         try
         {
-            await File.WriteAllBytesAsync(tempIn, femaleMp3, cancellationToken);
+            await File.WriteAllBytesAsync(tempIn, rawMp3, cancellationToken);
 
-            // Natural Indian adult Male pitch & formant resonance while restoring original speech tempo
+            // Studio vocal clarity filter: upsample to 48kHz, natural male pitch/presence or crisp female polish, export seamless 44.1kHz 128kbps MP3
+            var audioFilter = isMale
+                ? "aresample=48000,asetrate=48000*0.855,aresample=48000,atempo=1.15,highpass=f=85,equalizer=f=240:t=q:w=1.3:g=-2,equalizer=f=2600:t=q:w=1.2:g=4.5,equalizer=f=4800:t=q:w=1.4:g=3.5,acompressor=threshold=-16dB:ratio=2.4:attack=8:release=100,alimiter=limit=0.92"
+                : "aresample=48000,highpass=f=90,equalizer=f=2900:t=q:w=1.3:g=2.5,acompressor=threshold=-16dB:ratio=2.0:attack=8:release=100,alimiter=limit=0.92";
+
             using var ffProc = new Process
             {
                 StartInfo = new ProcessStartInfo
                 {
                     FileName = ffmpegBin,
-                    Arguments = $"-y -loglevel error -i \"{tempIn}\" -af \"aresample=24000,asetrate=24000*0.79,aresample=24000,atempo=1.24,bass=g=3:f=110\" -codec:a libmp3lame -b:a 64k -ar 24000 -ac 1 \"{tempOut}\"",
+                    Arguments = $"-y -loglevel error -i \"{tempIn}\" -af \"{audioFilter}\" -codec:a libmp3lame -b:a 128k -ar 44100 -ac 1 \"{tempOut}\"",
                     RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true
@@ -1043,17 +1047,17 @@ public class AiHindiVoiceService : IAiVoiceService
 
             if (ffProc.ExitCode == 0 && File.Exists(tempOut))
             {
-                var maleBytes = await File.ReadAllBytesAsync(tempOut, cancellationToken);
-                if (maleBytes.Length > 0)
+                var polishedBytes = await File.ReadAllBytesAsync(tempOut, cancellationToken);
+                if (polishedBytes.Length > 0)
                 {
-                    _logger.LogInformation("🎙️ [AI Voice Engine] Converted fallback audio cleanly to Male voice ({Size} bytes).", maleBytes.Length);
-                    return maleBytes;
+                    _logger.LogInformation("🎙️ [AI Voice Engine] Generated studio-clarity fallback audio (Male={IsMale}, {Size} bytes).", isMale, polishedBytes.Length);
+                    return polishedBytes;
                 }
             }
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "⚠️ [AI Voice Engine] FFmpeg male pitch conversion skipped cleanly.");
+            _logger.LogWarning(ex, "⚠️ [AI Voice Engine] FFmpeg studio vocal clarity pass skipped cleanly.");
         }
         finally
         {
@@ -1083,13 +1087,10 @@ public class AiHindiVoiceService : IAiVoiceService
         var chunkBytes = await Task.WhenAll(audioTasks);
         var mergedBytes = StripId3AndCombineMp3Chunks(chunkBytes.ToList());
 
-        if (isMale)
+        var polished = await TryPolishFallbackMp3Async(mergedBytes, isMale, cancellationToken);
+        if (polished is { Length: > 0 })
         {
-            var maleBytes = await TryConvertFemaleMp3ToMaleAsync(mergedBytes, cancellationToken);
-            if (maleBytes is { Length: > 0 })
-            {
-                return maleBytes;
-            }
+            return polished;
         }
 
         _logger.LogInformation("✅ [AI Voice Engine] Full-script chunked fallback generated ({Chunks} chunks, {Size} bytes).", chunks.Count, mergedBytes.Length);
