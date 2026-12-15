@@ -623,7 +623,43 @@ export interface BreadcrumbItem {
             }
           </div>
           <span class="spacer"></span>
-    
+
+          <!-- Live IST Swiss Analog Watch (Desktop) -->
+          <div
+            class="header-analog-clock"
+            [matTooltip]="istClockTooltip()"
+            matTooltipPosition="below"
+            aria-label="Live Indian Standard Time Analog Watch">
+            <svg viewBox="0 0 100 100" class="analog-clock-svg">
+              <circle cx="50" cy="50" r="46" fill="#ffffff" stroke="#cbd5e1" stroke-width="3.5" />
+              <circle cx="50" cy="50" r="42" fill="none" stroke="#e2e8f0" stroke-width="0.9" />
+              @for (deg of clockHourTicks; track deg) {
+                <line
+                  x1="50"
+                  [attr.y1]="deg % 90 === 0 ? 11 : 12.5"
+                  x2="50"
+                  [attr.y2]="deg % 90 === 0 ? 19 : 17"
+                  [attr.stroke]="deg % 90 === 0 ? '#0f172a' : '#64748b'"
+                  [attr.stroke-width]="deg % 90 === 0 ? 3.4 : 2"
+                  stroke-linecap="round"
+                  [attr.transform]="'rotate(' + deg + ' 50 50)'" />
+              }
+              <line
+                x1="50" y1="53" x2="50" y2="27"
+                stroke="#0f172a" stroke-width="4.4" stroke-linecap="round"
+                [attr.transform]="'rotate(' + clockHourAngle() + ' 50 50)'" />
+              <line
+                x1="50" y1="54" x2="50" y2="19"
+                stroke="#1e293b" stroke-width="3" stroke-linecap="round"
+                [attr.transform]="'rotate(' + clockMinuteAngle() + ' 50 50)'" />
+              <line
+                x1="50" y1="59" x2="50" y2="15"
+                stroke="#ef4444" stroke-width="1.8" stroke-linecap="round"
+                [attr.transform]="'rotate(' + clockSecondAngle() + ' 50 50)'" />
+              <circle cx="50" cy="50" r="4" fill="#ef4444" stroke="#ffffff" stroke-width="1.2" />
+            </svg>
+          </div>
+
           <!-- Branch Switcher Dropdown Button (Only for Admins) -->
           @if ((branches.length > 0 || isSuperAdmin) && canSwitchBranches) {
             <button [matMenuTriggerFor]="branchMenu" class="branch-selector-button" [matTooltip]="'Branch: ' + getCurrentBranchLabel()" matButton="filled">
@@ -1794,7 +1830,35 @@ export interface BreadcrumbItem {
           min-width: 36px !important;
         }
 
-        .header-tool-button {
+        .header-analog-clock {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-right: 10px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28), 0 0 0 1.5px rgba(255, 255, 255, 0.22);
+      cursor: default;
+      transition: transform 0.18s ease, box-shadow 0.18s ease;
+
+      .analog-clock-svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      &:hover {
+        transform: scale(1.06);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35), 0 0 0 2px rgba(147, 197, 253, 0.55);
+      }
+
+      @media (max-width: 1160px) {
+        display: none;
+      }
+    }
+    .header-tool-button {
           width: 34px !important;
           height: 34px !important;
           line-height: 34px !important;
@@ -2059,6 +2123,34 @@ export interface BreadcrumbItem {
     }
     .search-results a:hover { background:#eff6ff; color:#2563eb; }
     .search-results mat-icon { font-size:18px; width:18px; height:18px; color:#2563eb; flex-shrink: 0; }
+    .header-analog-clock {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-right: 10px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28), 0 0 0 1.5px rgba(255, 255, 255, 0.22);
+      cursor: default;
+      transition: transform 0.18s ease, box-shadow 0.18s ease;
+
+      .analog-clock-svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      &:hover {
+        transform: scale(1.06);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35), 0 0 0 2px rgba(147, 197, 253, 0.55);
+      }
+
+      @media (max-width: 1160px) {
+        display: none;
+      }
+    }
     .header-tool-button {
       position: relative;
       color: #475569;
@@ -4375,6 +4467,10 @@ export class LayoutComponent implements OnInit {
     });
     this.loadMenu(true);
     this.loadCalendarHolidays();
+    this.updateAnalogClock();
+    this.clockTimer = setInterval(() => {
+      this.updateAnalogClock();
+    }, 1000);
     if (typeof window !== 'undefined') {
       window.addEventListener('imserp-holidays-updated', this.onHolidaysUpdated);
     }
@@ -4511,6 +4607,10 @@ export class LayoutComponent implements OnInit {
   }
 
   ngOnDestroy(): void {
+    if (this.clockTimer) {
+      clearInterval(this.clockTimer);
+      this.clockTimer = undefined;
+    }
     if (typeof window !== 'undefined') {
       window.removeEventListener('beforeinstallprompt', this.onBeforeInstallPrompt);
       window.removeEventListener('appinstalled', this.onAppInstalled);
@@ -4530,6 +4630,42 @@ export class LayoutComponent implements OnInit {
     this.calendarMonth = next.getMonth();
     this.calendarYear = next.getFullYear();
     this.loadCalendarHolidays();
+  }
+
+  readonly clockHourTicks = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330];
+  clockHourAngle = signal<number>(0);
+  clockMinuteAngle = signal<number>(0);
+  clockSecondAngle = signal<number>(0);
+  istClockTooltip = signal<string>('IST Live Clock');
+  private clockTimer: any;
+
+  private updateAnalogClock(): void {
+    const now = new Date();
+    const istMs = now.getTime() + 5.5 * 3600 * 1000;
+    const ist = new Date(istMs);
+    const hrs = ist.getUTCHours() % 12;
+    const mins = ist.getUTCMinutes();
+    const secs = ist.getUTCSeconds();
+
+    this.clockSecondAngle.set(secs * 6);
+    this.clockMinuteAngle.set(mins * 6 + secs * 0.1);
+    this.clockHourAngle.set(hrs * 30 + mins * 0.5);
+
+    const timeText = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true
+    }).format(now);
+    const dateText = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    }).format(now);
+    this.istClockTooltip.set(`${timeText} IST • ${dateText}`);
   }
 
   private onHolidaysUpdated = (): void => {

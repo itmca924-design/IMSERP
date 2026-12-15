@@ -914,6 +914,44 @@ import ApexCharts from 'apexcharts';
       @if (!authService.isStudentOrParent() && !authService.isTeacher()) {
         @if (summary(); as summary) {
 
+          <!-- Executive Greeting & 1-Click Action Strip -->
+          <div class="exec-hero-bar">
+            <div class="exec-hero-left">
+              <div class="exec-greeting-badge">
+                <mat-icon>wb_sunny</mat-icon>
+                <span>{{ executiveGreeting }}</span>
+              </div>
+              @if (activeCampusLabel) {
+                <span class="exec-meta-pill campus-pill">
+                  <mat-icon>apartment</mat-icon>
+                  <span>{{ activeCampusLabel }}</span>
+                </span>
+              }
+              <span class="exec-meta-pill date-pill">
+                <mat-icon>calendar_today</mat-icon>
+                <span>{{ istTodayLabel }}</span>
+              </span>
+            </div>
+            <div class="exec-quick-actions">
+              <a class="exec-action-chip primary-chip" routerLink="/fees" matTooltip="Open Fee Collection">
+                <mat-icon>payments</mat-icon>
+                <span>Collect Fee</span>
+              </a>
+              <a class="exec-action-chip" routerLink="/students" matTooltip="Manage Students & Admissions">
+                <mat-icon>person_add</mat-icon>
+                <span>Students</span>
+              </a>
+              <a class="exec-action-chip" routerLink="/students/attendance" matTooltip="Mark / View Attendance">
+                <mat-icon>fact_check</mat-icon>
+                <span>Attendance</span>
+              </a>
+              <button type="button" class="exec-action-chip warn-chip" (click)="openPendingDuesSnapshot()" matTooltip="Inspect Pending Receivables & Defaulters 360°">
+                <mat-icon>track_changes</mat-icon>
+                <span>Recovery 360°</span>
+              </button>
+            </div>
+          </div>
+
           <!-- Agentic AI Executive Director Voice Copilot -->
           @if (isAiDirectorOpen) {
             <div class="ai-copilot-card">
@@ -1245,6 +1283,15 @@ import ApexCharts from 'apexcharts';
                     <span class="item-lbl">Total Billed</span>
                     <strong class="item-val">₹{{ $safeNavigationMigration(summary.feeBreakdown?.totalBilled) | number:'1.0-0' }}</strong>
                   </div>
+                </div>
+                <div class="recovery-progress-block">
+                  <div class="recovery-bar-track" matTooltip="Settled {{ summary.feeBreakdown?.recoveryPercentage || 0 }}% vs Pending {{ 100 - (summary.feeBreakdown?.recoveryPercentage || 0) }}%">
+                    <div class="recovery-bar-fill" [style.width.%]="summary.feeBreakdown?.recoveryPercentage || 0"></div>
+                  </div>
+                  <button type="button" class="recovery-drill-btn" (click)="openPendingDuesSnapshot()">
+                    <span>Inspect Defaulters &amp; Arrear Slips</span>
+                    <mat-icon>arrow_forward</mat-icon>
+                  </button>
                 </div>
               </mat-card-content>
             </mat-card>
@@ -1878,13 +1925,15 @@ import ApexCharts from 'apexcharts';
     }
 
     .stat-card {
-      border-radius: 12px;
-      border: none;
-      color: #ffffff;
+      border-radius: 16px;
+      border: 1px solid #e2e8f0;
+      background: #ffffff;
+      color: #0f172a;
       overflow: hidden;
       position: relative;
       min-width: 0;
-      transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease;
+      box-shadow: 0 2px 10px -2px rgba(15, 23, 42, 0.05) !important;
+      transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease, border-color 0.2s ease;
 
       &::before {
         content: '';
@@ -1892,40 +1941,63 @@ import ApexCharts from 'apexcharts';
         top: 0;
         left: 0;
         right: 0;
-        height: 1px;
-        background: linear-gradient(90deg, rgba(255, 255, 255, 0.5), transparent);
+        height: 3.5px;
       }
 
       &:hover {
-        transform: translateY(-2px);
+        transform: translateY(-3px);
       }
 
       &.blue {
-        background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 55%, #1e40af 100%);
-        box-shadow: 0 4px 14px -2px rgba(37, 99, 235, 0.35) !important;
+        background: linear-gradient(180deg, #f8fbff 0%, #ffffff 48%);
+        &::before { background: linear-gradient(90deg, #2563eb, #60a5fa); }
+        .stat-icon-wrap { background: #eff6ff; border: 1px solid #dbeafe; .stat-icon { color: #2563eb; } }
+        .stat-badge-pill { background: #eff6ff; color: #1d4ed8; border: 1px solid #dbeafe; }
+        &:hover { border-color: #93c5fd; box-shadow: 0 10px 24px -6px rgba(37, 99, 235, 0.16) !important; }
       }
       &.green {
-        background: linear-gradient(135deg, #10b981 0%, #059669 55%, #047857 100%);
-        box-shadow: 0 4px 14px -2px rgba(16, 185, 129, 0.35) !important;
+        background: linear-gradient(180deg, #f4fdf9 0%, #ffffff 48%);
+        &::before { background: linear-gradient(90deg, #059669, #34d399); }
+        .stat-icon-wrap { background: #ecfdf5; border: 1px solid #d1fae5; .stat-icon { color: #059669; } }
+        .value { color: #047857; }
+        .stat-badge-pill { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+        &:hover { border-color: #6ee7b7; box-shadow: 0 10px 24px -6px rgba(5, 150, 105, 0.16) !important; }
       }
       &.orange {
-        background: linear-gradient(135deg, #f59e0b 0%, #d97706 55%, #b45309 100%);
-        box-shadow: 0 4px 14px -2px rgba(245, 158, 11, 0.35) !important;
+        background: linear-gradient(180deg, #fffaf3 0%, #ffffff 48%);
+        &::before { background: linear-gradient(90deg, #ea580c, #f59e0b); }
+        .stat-icon-wrap { background: #fff7ed; border: 1px solid #fed7aa; .stat-icon { color: #d97706; } }
+        .value { color: #b45309; }
+        .stat-badge-pill { background: #fff7ed; color: #b45309; border: 1px solid #fde68a; }
+        &:hover { border-color: #fdba74; box-shadow: 0 10px 24px -6px rgba(245, 158, 11, 0.18) !important; }
       }
       &.purple {
-        background: linear-gradient(135deg, #8b5cf6 0%, #7c3aed 55%, #6d28d9 100%);
-        box-shadow: 0 4px 14px -2px rgba(139, 92, 246, 0.35) !important;
+        background: linear-gradient(180deg, #faf8ff 0%, #ffffff 48%);
+        &::before { background: linear-gradient(90deg, #7c3aed, #a78bfa); }
+        .stat-icon-wrap { background: #f5f3ff; border: 1px solid #ddd6fe; .stat-icon { color: #7c3aed; } }
+        .stat-badge-pill { background: #f5f3ff; color: #6d28d9; border: 1px solid #ddd6fe; }
+        &:hover { border-color: #c4b5fd; box-shadow: 0 10px 24px -6px rgba(124, 58, 237, 0.16) !important; }
       }
       &.whatsapp {
-        background: linear-gradient(135deg, #10b981 0%, #047857 100%);
+        background: linear-gradient(180deg, #f3fdf8 0%, #ffffff 48%);
+        &::before { background: linear-gradient(90deg, #16a34a, #4ade80); }
+        .stat-icon-wrap { background: #dcfce7; border: 1px solid #bbf7d0; .stat-icon { color: #16a34a; } }
+        .stat-badge-pill { background: #dcfce7; color: #15803d; border: 1px solid #bbf7d0; }
+        &:hover { border-color: #86efac; box-shadow: 0 10px 24px -6px rgba(22, 163, 74, 0.16) !important; }
       }
       &.teal {
-        background: linear-gradient(135deg, #0d9488 0%, #0f766e 55%, #115e59 100%);
-        box-shadow: 0 4px 14px -2px rgba(13, 148, 136, 0.35) !important;
+        background: linear-gradient(180deg, #f2fcfb 0%, #ffffff 48%);
+        &::before { background: linear-gradient(90deg, #0d9488, #2dd4bf); }
+        .stat-icon-wrap { background: #f0fdfa; border: 1px solid #99f6e4; .stat-icon { color: #0d9488; } }
+        .stat-badge-pill { background: #f0fdfa; color: #0f766e; border: 1px solid #99f6e4; }
+        &:hover { border-color: #5eead4; box-shadow: 0 10px 24px -6px rgba(13, 148, 136, 0.16) !important; }
       }
       &.emerald {
-        background: linear-gradient(135deg, #059669 0%, #047857 55%, #065f46 100%);
-        box-shadow: 0 4px 14px -2px rgba(5, 150, 105, 0.35) !important;
+        background: linear-gradient(180deg, #f3fdf9 0%, #ffffff 48%);
+        &::before { background: linear-gradient(90deg, #059669, #10b981); }
+        .stat-icon-wrap { background: #ecfdf5; border: 1px solid #a7f3d0; .stat-icon { color: #059669; } }
+        .stat-badge-pill { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
+        &:hover { border-color: #6ee7b7; box-shadow: 0 10px 24px -6px rgba(5, 150, 105, 0.16) !important; }
       }
     }
 
@@ -1933,14 +2005,14 @@ import ApexCharts from 'apexcharts';
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      padding: 8px 10px !important;
+      padding: 13px 14px !important;
       box-sizing: border-box;
       width: 100%;
       height: 100%;
       min-height: unset;
 
       @media (max-width: 768px) {
-        padding: 7px 8px !important;
+        padding: 10px 11px !important;
         min-height: unset;
       }
     }
@@ -1949,16 +2021,16 @@ import ApexCharts from 'apexcharts';
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 4px;
+      gap: 6px;
       width: 100%;
 
       .label {
-        font-size: 0.65rem;
+        font-size: 0.69rem;
         font-weight: 700;
-        opacity: 0.95;
+        color: #475569;
         text-transform: uppercase;
-        letter-spacing: 0.025em;
-        line-height: 1.15;
+        letter-spacing: 0.03em;
+        line-height: 1.2;
         flex: 1;
         min-width: 0;
         white-space: nowrap;
@@ -1966,37 +2038,34 @@ import ApexCharts from 'apexcharts';
         text-overflow: ellipsis;
 
         @media (max-width: 768px) {
-          font-size: 0.62rem;
+          font-size: 0.64rem;
         }
       }
 
       .stat-icon-wrap {
-        width: 22px;
-        height: 22px;
-        border-radius: 6px;
-        background: rgba(255, 255, 255, 0.22);
-        backdrop-filter: blur(6px);
-        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.08);
+        width: 30px;
+        height: 30px;
+        border-radius: 9px;
         display: flex;
         align-items: center;
         justify-content: center;
         flex-shrink: 0;
-        margin-left: 3px;
+        margin-left: 4px;
 
         .stat-icon {
-          font-size: 14px;
-          width: 14px;
-          height: 14px;
-          color: #ffffff;
+          font-size: 17px;
+          width: 17px;
+          height: 17px;
         }
 
         @media (max-width: 768px) {
-          width: 20px;
-          height: 20px;
+          width: 26px;
+          height: 26px;
+          border-radius: 7px;
           .stat-icon {
-            font-size: 13px;
-            width: 13px;
-            height: 13px;
+            font-size: 15px;
+            width: 15px;
+            height: 15px;
           }
         }
       }
@@ -2005,62 +2074,163 @@ import ApexCharts from 'apexcharts';
     .stat-body {
       display: flex;
       flex-direction: column;
-      margin-top: 3px;
+      margin-top: 8px;
 
       .value {
-        font-size: clamp(1.1rem, 1.25vw, 1.38rem);
+        font-size: clamp(1.22rem, 1.45vw, 1.55rem);
         font-weight: 800;
-        letter-spacing: -0.02em;
-        line-height: 1.05;
-        margin-bottom: 2px;
+        font-variant-numeric: tabular-nums;
+        color: #0f172a;
+        letter-spacing: -0.025em;
+        line-height: 1.1;
+        margin-bottom: 7px;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
 
         @media (max-width: 768px) {
-          font-size: clamp(1.05rem, 3.8vw, 1.3rem);
+          font-size: clamp(1.12rem, 4vw, 1.38rem);
+          margin-bottom: 5px;
         }
       }
 
       .stat-footer {
         display: flex;
         align-items: center;
-        gap: 4px;
+        gap: 6px;
         flex-wrap: nowrap;
         overflow: hidden;
 
         .stat-badge-pill {
-          font-size: 0.55rem;
+          font-size: 0.60rem;
           font-weight: 700;
           text-transform: uppercase;
           letter-spacing: 0.03em;
-          padding: 1px 5px;
-          border-radius: 8px;
-          background: rgba(255, 255, 255, 0.22);
-          backdrop-filter: blur(4px);
-          color: #ffffff;
+          padding: 2px 7px;
+          border-radius: 999px;
           white-space: nowrap;
           flex-shrink: 0;
 
           @media (max-width: 768px) {
-            font-size: 0.52rem;
-            padding: 1px 4px;
+            font-size: 0.54rem;
+            padding: 1px 5px;
           }
         }
 
         .sub-label {
-          font-size: 0.60rem;
-          opacity: 0.88;
+          font-size: 0.66rem;
+          color: #64748b;
+          font-weight: 500;
           white-space: nowrap;
           overflow: hidden;
           text-overflow: ellipsis;
           min-width: 0;
 
           @media (max-width: 768px) {
-            font-size: 0.56rem;
+            font-size: 0.58rem;
           }
         }
       }
+    }
+
+    /* ─── Executive Command Greeting & Quick Actions Strip ─── */
+    .exec-hero-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, #ffffff 0%, #f8fbff 100%);
+      border: 1px solid #e2e8f0;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+    }
+    .exec-hero-left {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      min-width: 0;
+    }
+    .exec-greeting-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1e40af;
+      font-size: 0.73rem;
+      font-weight: 700;
+      white-space: nowrap;
+      mat-icon { font-size: 14px; width: 14px; height: 14px; color: #f59e0b; }
+    }
+    .exec-meta-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 0.71rem;
+      font-weight: 600;
+      background: #f1f5f9;
+      color: #475569;
+      white-space: nowrap;
+      mat-icon { font-size: 13px; width: 13px; height: 13px; color: #64748b; }
+      &.campus-pill { background: #f0fdf4; color: #166534; mat-icon { color: #16a34a; } }
+    }
+    .exec-quick-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-left: auto;
+    }
+    .exec-action-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: 1px solid #e2e8f0;
+      background: #ffffff;
+      color: #334155;
+      font-size: 0.74rem;
+      font-weight: 700;
+      font-family: inherit;
+      text-decoration: none;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+      mat-icon { font-size: 15px; width: 15px; height: 15px; color: #2563eb; }
+      &:hover {
+        transform: translateY(-1px);
+        background: #f8fafc;
+        border-color: #cbd5e1;
+        box-shadow: 0 3px 8px rgba(15, 23, 42, 0.07);
+      }
+      &.primary-chip {
+        background: #2563eb;
+        border-color: #1d4ed8;
+        color: #ffffff;
+        box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+        mat-icon { color: #ffffff; }
+        &:hover { background: #1d4ed8; }
+      }
+      &.warn-chip {
+        background: #fff7ed;
+        border-color: #fed7aa;
+        color: #9a3412;
+        mat-icon { color: #d97706; }
+        &:hover { background: #ffedd5; border-color: #fdba74; }
+      }
+    }
+    @media (max-width: 640px) {
+      .exec-hero-bar { padding: 10px 12px; }
+      .exec-quick-actions { width: 100%; }
+      .exec-action-chip { flex: 1 1 44%; justify-content: center; }
     }
 
     /* ─── Dynamic Charts Section ─── */
@@ -2365,6 +2535,46 @@ import ApexCharts from 'apexcharts';
           .item-lbl { font-weight: 600; color: #334155; }
         }
       }
+    }
+    .recovery-progress-block {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 2px;
+    }
+    .recovery-bar-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: #fef3c7;
+      overflow: hidden;
+      border: 1px solid #fde68a;
+    }
+    .recovery-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #10b981 0%, #059669 100%);
+      transition: width 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .recovery-drill-btn {
+      width: 100%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      border: 1px solid #dbeafe;
+      background: #eff6ff;
+      color: #1e40af;
+      font-size: 0.78rem;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+      mat-icon { font-size: 16px; width: 16px; height: 16px; }
+      &:hover { background: #dbeafe; border-color: #93c5fd; }
     }
 
     /* ─── Tables Row ─── */
@@ -4866,8 +5076,9 @@ import ApexCharts from 'apexcharts';
     }
 
     .overdue-pill {
-      background: rgba(239, 68, 68, 0.35) !important;
-      color: #ffffff !important;
+      background: #fee2e2 !important;
+      color: #b91c1c !important;
+      border: 1px solid #fecaca !important;
     }
 
     /* ─── Responsive ─── */
@@ -4956,6 +5167,33 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   private destroyRef = inject(DestroyRef);
 
   celebrations = signal<DashboardCelebrationsSummary | null>(null);
+
+  get executiveGreeting(): string {
+    const istNow = new Date(Date.now() + 5.5 * 3600 * 1000);
+    const hr = istNow.getUTCHours();
+    if (hr < 12) return 'Good Morning';
+    if (hr < 17) return 'Good Afternoon';
+    return 'Good Evening';
+  }
+
+  get activeCampusLabel(): string {
+    const selectedId = this.authService.selectedBranchId();
+    const branches = this.authService.currentUser()?.branches || [];
+    if (!selectedId) {
+      return branches.length > 1 ? 'All Campuses Consolidated' : (branches[0]?.name || '');
+    }
+    return branches.find(b => b.id === selectedId)?.name || '';
+  }
+
+  get istTodayLabel(): string {
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    }).format(new Date());
+  }
 
   readonly birthdayRadarSubtitle = computed(() => {
     const role = (this.authService.currentUser()?.role || '').toLowerCase();
@@ -5264,7 +5502,7 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
           labels: {
             rotate: 0,
             hideOverlappingLabels: true,
-            trim: true,
+            trim: false,
             style: { colors: '#64748b', fontSize: '11px', fontWeight: 600 }
           },
           crosshairs: {
@@ -5284,7 +5522,7 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
         grid: {
           borderColor: '#e9eef5',
           strokeDashArray: 5,
-          padding: { top: 8, right: 12, bottom: 2, left: 8 }
+          padding: { top: 8, right: 28, bottom: 4, left: 10 }
         },
         tooltip: {
           theme: 'light',
