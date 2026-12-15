@@ -2558,6 +2558,7 @@ public class WhatsAppController : ControllerBase
                 studentByPhone.TryAdd(phone10, info);
         }
 
+        // Stage 1: Fetch ONLY lightweight covering-index columns for KPIs, class breakdown & pagination (never scan heavy Content across all rows)
         var rawLogs = await query
             .Select(l => new
             {
@@ -2565,16 +2566,13 @@ public class WhatsAppController : ControllerBase
                 l.RecipientPhone,
                 l.StudentName,
                 MessageType = l.MessageType.ToString(),
-                l.Content,
                 l.Status,
                 l.SentAt,
-                l.DeliveryState,
-                l.FailureReason,
-                l.MetaMessageId
+                l.DeliveryState
             })
             .ToListAsync();
 
-        var enriched = new List<(Guid Id, string RecipientPhone, string StudentName, string MessageType, string Content, string Status, DateTime SentUtc, Guid? ClassId, string? ClassName, Guid? BranchId, string DeliveryState, string? FailureReason, string? MetaMessageId, string? ParentName, bool HasVoiceAttachment, string? VoicePlayerUrl, string? VoiceAudioUrl, string? VoiceGender, string? VoiceSizeLabel)>(rawLogs.Count);
+        var enriched = new List<(Guid Id, string RecipientPhone, string StudentName, string MessageType, string Status, DateTime SentUtc, Guid? StudentId, Guid? ClassId, string? ClassName, Guid? BranchId, string DeliveryState, string? ParentName)>(rawLogs.Count);
 
         foreach (var l in rawLogs)
         {
@@ -2600,67 +2598,12 @@ public class WhatsAppController : ControllerBase
             Guid? resolvedBranchId = matched ? match.BranchId : null;
             string? resolvedParentName = matched ? match.ParentName : null;
 
-            // Fallback: check content for "(<ClassName>)"
-            if (resolvedClassId == null && !string.IsNullOrWhiteSpace(l.Content))
-            {
-                foreach (var c in schoolClasses)
-                {
-                    if (l.Content.Contains($"({c.Name})", StringComparison.OrdinalIgnoreCase))
-                    {
-                        resolvedClassId = c.Id;
-                        resolvedClassName = c.Name;
-                        break;
-                    }
-                }
-            }
-
             if (branchId.HasValue && resolvedBranchId.HasValue && resolvedBranchId.Value != branchId.Value)
             {
                 continue;
             }
 
-            bool hasVoiceAttachment =
-                (!string.IsNullOrWhiteSpace(l.Content) && l.Content.Contains("[AI Voice Note Attached", StringComparison.OrdinalIgnoreCase)) ||
-                (!string.IsNullOrWhiteSpace(l.Status) && l.Status.Contains("Voice", StringComparison.OrdinalIgnoreCase));
-
-            string? voicePlayerUrl = null;
-            string? voiceAudioUrl = null;
-            string? voiceGender = null;
-            string? voiceSizeLabel = null;
-
-            if (hasVoiceAttachment)
-            {
-                var voiceMetaMatch = System.Text.RegularExpressions.Regex.Match(
-                    l.Content ?? string.Empty,
-                    @"\[AI Voice Note Attached:\s*([^,\]]+?)(?:,\s*Voice:\s*([^\]]+))?\]",
-                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                if (voiceMetaMatch.Success)
-                {
-                    voiceSizeLabel = voiceMetaMatch.Groups[1].Value.Trim();
-                    voiceGender = voiceMetaMatch.Groups[2].Success && !string.IsNullOrWhiteSpace(voiceMetaMatch.Groups[2].Value)
-                        ? voiceMetaMatch.Groups[2].Value.Trim()
-                        : "Female";
-                }
-                else
-                {
-                    voiceGender = "Female";
-                }
-
-                if (resolvedStudentId.HasValue)
-                {
-                    bool isFamily = (l.StudentName ?? "").Contains(" & ") ||
-                                    (l.StudentName ?? "").Contains(" + ") ||
-                                    (!string.IsNullOrWhiteSpace(l.Content) &&
-                                     (l.Content.Contains("संयुक्त पारिवारिक", StringComparison.Ordinal) ||
-                                      l.Content.Contains("family invoices", StringComparison.OrdinalIgnoreCase)));
-                    var familyQs = isFamily ? "&family=true" : string.Empty;
-                    var encodedGender = Uri.EscapeDataString(voiceGender);
-                    voicePlayerUrl = $"/api/finance/fee-recovery-agent/listen/{resolvedStudentId.Value}?gender={encodedGender}{familyQs}";
-                    voiceAudioUrl = $"/api/finance/fee-recovery-agent/listen/{resolvedStudentId.Value}?gender={encodedGender}{familyQs}&format=audio";
-                }
-            }
-
-            enriched.Add((l.Id, l.RecipientPhone, l.StudentName ?? "", l.MessageType, l.Content, l.Status, sentUtc, resolvedClassId, resolvedClassName, resolvedBranchId, l.DeliveryState ?? "Accepted", l.FailureReason, l.MetaMessageId, resolvedParentName, hasVoiceAttachment, voicePlayerUrl, voiceAudioUrl, voiceGender, voiceSizeLabel));
+            enriched.Add((l.Id, l.RecipientPhone ?? "", l.StudentName ?? "", l.MessageType, l.Status ?? "", sentUtc, resolvedStudentId, resolvedClassId, resolvedClassName, resolvedBranchId, l.DeliveryState ?? "Accepted", resolvedParentName));
         }
 
         // 6. Compute Class-Wise Breakdown BEFORE applying classId filter (so user can 1-click switch classes)
@@ -2704,33 +2647,108 @@ public class WhatsAppController : ControllerBase
         var safePageNumber = Math.Max(1, pageNumber);
         var safePageSize = Math.Clamp(pageSize, 5, 100);
 
-        var items = sorted
+        var pagedSlice = sorted
             .Skip((safePageNumber - 1) * safePageSize)
             .Take(safePageSize)
+            .ToList();
+
+        // Stage 2: Fetch heavy Content, FailureReason & MetaMessageId ONLY for current page rows
+        var pagedIds = pagedSlice.Select(x => x.Id).ToList();
+        var pagedDetailsMap = await _dbContext.WhatsAppLogs
+            .AsNoTracking()
+            .Where(l => pagedIds.Contains(l.Id))
+            .Select(l => new
+            {
+                l.Id,
+                l.Content,
+                l.FailureReason,
+                l.MetaMessageId
+            })
+            .ToDictionaryAsync(x => x.Id);
+
+        var items = pagedSlice
             .Select(l =>
             {
                 var sentIst = IMSERP.API.Helpers.IstTimeZoneHelper.UtcToIst(l.SentUtc);
+                pagedDetailsMap.TryGetValue(l.Id, out var detail);
+                var contentText = detail?.Content ?? string.Empty;
+
+                var finalClassId = l.ClassId;
+                var finalClassName = l.ClassName;
+                if (finalClassId == null && !string.IsNullOrWhiteSpace(contentText))
+                {
+                    foreach (var c in schoolClasses)
+                    {
+                        if (contentText.Contains($"({c.Name})", StringComparison.OrdinalIgnoreCase))
+                        {
+                            finalClassId = c.Id;
+                            finalClassName = c.Name;
+                            break;
+                        }
+                    }
+                }
+
+                bool hasVoiceAttachment =
+                    (!string.IsNullOrWhiteSpace(contentText) && contentText.Contains("[AI Voice Note Attached", StringComparison.OrdinalIgnoreCase)) ||
+                    (!string.IsNullOrWhiteSpace(l.Status) && l.Status.Contains("Voice", StringComparison.OrdinalIgnoreCase));
+
+                string? voicePlayerUrl = null;
+                string? voiceAudioUrl = null;
+                string? voiceGender = null;
+                string? voiceSizeLabel = null;
+
+                if (hasVoiceAttachment)
+                {
+                    var voiceMetaMatch = System.Text.RegularExpressions.Regex.Match(
+                        contentText,
+                        @"\[AI Voice Note Attached:\s*([^,\]]+?)(?:,\s*Voice:\s*([^\]]+))?\]",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    if (voiceMetaMatch.Success)
+                    {
+                        voiceSizeLabel = voiceMetaMatch.Groups[1].Value.Trim();
+                        voiceGender = voiceMetaMatch.Groups[2].Success && !string.IsNullOrWhiteSpace(voiceMetaMatch.Groups[2].Value)
+                            ? voiceMetaMatch.Groups[2].Value.Trim()
+                            : "Female";
+                    }
+                    else
+                    {
+                        voiceGender = "Female";
+                    }
+
+                    if (l.StudentId.HasValue)
+                    {
+                        bool isFamily = l.StudentName.Contains(" & ") ||
+                                        l.StudentName.Contains(" + ") ||
+                                        contentText.Contains("संयुक्त पारिवारिक", StringComparison.Ordinal) ||
+                                        contentText.Contains("family invoices", StringComparison.OrdinalIgnoreCase);
+                        var familyQs = isFamily ? "&family=true" : string.Empty;
+                        var encodedGender = Uri.EscapeDataString(voiceGender);
+                        voicePlayerUrl = $"/api/finance/fee-recovery-agent/listen/{l.StudentId.Value}?gender={encodedGender}{familyQs}";
+                        voiceAudioUrl = $"/api/finance/fee-recovery-agent/listen/{l.StudentId.Value}?gender={encodedGender}{familyQs}&format=audio";
+                    }
+                }
+
                 return new WhatsAppLogPagedItemDto(
                     l.Id,
                     l.RecipientPhone,
                     l.StudentName,
                     l.MessageType,
-                    l.Content,
+                    contentText,
                     l.Status,
                     l.SentUtc,
                     sentIst.ToString("dd MMM yyyy", System.Globalization.CultureInfo.InvariantCulture),
                     sentIst.ToString("hh:mm tt", System.Globalization.CultureInfo.InvariantCulture),
-                    l.ClassId,
-                    l.ClassName,
+                    finalClassId,
+                    finalClassName,
                     l.DeliveryState,
-                    l.FailureReason,
-                    l.MetaMessageId,
+                    detail?.FailureReason,
+                    detail?.MetaMessageId,
                     l.ParentName,
-                    l.HasVoiceAttachment,
-                    l.VoicePlayerUrl,
-                    l.VoiceAudioUrl,
-                    l.VoiceGender,
-                    l.VoiceSizeLabel
+                    hasVoiceAttachment,
+                    voicePlayerUrl,
+                    voiceAudioUrl,
+                    voiceGender,
+                    voiceSizeLabel
                 );
             })
             .ToList();

@@ -399,6 +399,15 @@ import { environment } from '../../../environments/environment';
           <input matInput formControlName="bankAccountHolder" [appUppercaseAutocorrect]="'title-name'" placeholder="Name as per bank passbook">
         </mat-form-field>
         <mat-form-field appearance="outline">
+          <mat-label>UPI ID (for 0₹ Salary QR Pay)</mat-label>
+          <input matInput formControlName="upiId" placeholder="e.g. name@ybl, name@okicici, 9876543210@sbi">
+          <mat-icon matSuffix style="color:#2563eb;font-size:18px">qr_code_2</mat-icon>
+          <mat-hint>Optional: Enables instant 0₹ scan &amp; pay salary QR</mat-hint>
+          @if (teacherForm.get('upiId')?.hasError('pattern')) {
+            <mat-error>Invalid UPI ID format (e.g. name&#64;bank)</mat-error>
+          }
+        </mat-form-field>
+        <mat-form-field appearance="outline">
           <mat-label>PAN Card Number</mat-label>
           <input matInput formControlName="panNumber" [appUppercaseAutocorrect]="'code'" placeholder="e.g. ABCDE1234F" maxlength="10">
           <mat-hint>Required for TDS tax deduction</mat-hint>
@@ -642,6 +651,9 @@ import { environment } from '../../../environments/environment';
             @if (selectedTeacher.bankIfscCode) {
               <div class="detail-row"><mat-icon>tag</mat-icon><span><strong>IFSC:</strong> {{selectedTeacher.bankIfscCode}}</span></div>
             }
+            @if (selectedTeacher.upiId) {
+              <div class="detail-row"><mat-icon style="color:#2563eb">qr_code_2</mat-icon><span><strong>UPI ID:</strong> {{selectedTeacher.upiId}}</span></div>
+            }
             @if (selectedTeacher.panNumber) {
               <div class="detail-row"><mat-icon>receipt</mat-icon><span><strong>PAN:</strong> {{selectedTeacher.panNumber}}</span></div>
             }
@@ -651,7 +663,7 @@ import { environment } from '../../../environments/environment';
             @if (selectedTeacher.uanNumber) {
               <div class="detail-row"><mat-icon>savings</mat-icon><span><strong>UAN / PF:</strong> {{selectedTeacher.uanNumber}}</span></div>
             }
-            @if (!selectedTeacher.bankAccountNumber && !selectedTeacher.panNumber) {
+            @if (!selectedTeacher.bankAccountNumber && !selectedTeacher.panNumber && !selectedTeacher.upiId) {
               <div class="detail-row no-bank">
                 <mat-icon style="color:#94a3b8">info</mat-icon>
                 <span style="color:#64748b;font-style:italic">Bank &amp; PAN not configured yet. Click Edit to update.</span>
@@ -2578,6 +2590,7 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
       bankAccountNumber: [''],
       bankIfscCode: [''],
       bankAccountHolder: [''],
+      upiId: ['', [Validators.pattern(/^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$/)]],
       panNumber: ['', [Validators.pattern(/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/i)]],
       aadhaarNumber: ['', [Validators.pattern(/^[0-9]{12}$/)]],
       uanNumber: ['']
@@ -2714,6 +2727,7 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
         bankAccountNumber: teacher.bankAccountNumber,
         bankIfscCode: teacher.bankIfscCode,
         bankAccountHolder: teacher.bankAccountHolder,
+        upiId: teacher.upiId,
         panNumber: teacher.panNumber,
         aadhaarNumber: teacher.aadhaarNumber,
         uanNumber: teacher.uanNumber,
@@ -2899,6 +2913,7 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
       bankAccountNumber: t.bankAccountNumber || '',
       bankIfscCode: t.bankIfscCode || '',
       bankAccountHolder: t.bankAccountHolder || '',
+      upiId: t.upiId || '',
       panNumber: t.panNumber || '',
       aadhaarNumber: t.aadhaarNumber || '',
       uanNumber: t.uanNumber || '',
@@ -2972,6 +2987,7 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
     const val = { ...this.teacherForm.getRawValue() }; // includes readonly employeeCode
     val.staffType = val.staffType == 1 ? 'Teaching' : 'NonTeaching';
     if (val.bankIfscCode) val.bankIfscCode = val.bankIfscCode.trim().toUpperCase();
+    if (val.upiId) val.upiId = val.upiId.trim().toLowerCase();
     if (val.panNumber) val.panNumber = val.panNumber.trim().toUpperCase();
 
     const req = this.editingId

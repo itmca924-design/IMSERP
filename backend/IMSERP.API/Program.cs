@@ -1196,6 +1196,11 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE Teachers ADD UserId UNIQUEIDENTIFIER NULL;
                     END
 
+                    IF EXISTS (SELECT 1 FROM sys.tables WHERE name = 'Teachers') AND NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'UpiId' AND object_id = OBJECT_ID('Teachers'))
+                    BEGIN
+                        ALTER TABLE Teachers ADD UpiId NVARCHAR(120) NULL;
+                    END
+
                     IF EXISTS (SELECT 1 FROM sys.tables WHERE name = 'TeacherBatchAssignments')
                     BEGIN
                         IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'ClassId' AND object_id = OBJECT_ID('TeacherBatchAssignments'))
@@ -2464,6 +2469,17 @@ using (var scope = app.Services.CreateScope())
                     IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_SchoolClasses_Tenant_Active_Display' AND object_id = OBJECT_ID('SchoolClasses'))
                     BEGIN
                         CREATE NONCLUSTERED INDEX IX_SchoolClasses_Tenant_Active_Display ON SchoolClasses(TenantId, IsActive, DisplayOrder) INCLUDE (Name, Code);
+                    END
+
+                    -- Performance Covering Indexes for High-Volume WhatsApp Audit Logs (Zero-Delete Fast Loading)
+                    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_WhatsAppLogs_TenantId_SentAt_Covering' AND object_id = OBJECT_ID('WhatsAppLogs'))
+                    BEGIN
+                        CREATE NONCLUSTERED INDEX IX_WhatsAppLogs_TenantId_SentAt_Covering ON WhatsAppLogs(TenantId, SentAt DESC) INCLUDE (RecipientPhone, StudentName, MessageType, Status, DeliveryState);
+                    END
+
+                    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_WhatsAppLogs_MetaMessageId' AND object_id = OBJECT_ID('WhatsAppLogs'))
+                    BEGIN
+                        CREATE NONCLUSTERED INDEX IX_WhatsAppLogs_MetaMessageId ON WhatsAppLogs(MetaMessageId) WHERE MetaMessageId IS NOT NULL;
                     END
 
                     -- Ensure SubscriptionPlanConfigs table & default seed

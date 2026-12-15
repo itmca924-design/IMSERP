@@ -33,6 +33,7 @@ export interface TeacherDto {
   bankAccountNumber?: string;
   bankIfscCode?: string;
   bankAccountHolder?: string;
+  upiId?: string;
   panNumber?: string;
   aadhaarNumber?: string;
   uanNumber?: string;
@@ -217,6 +218,11 @@ export interface MonthlyPayrollStaffItemDto {
   perDayRate?: number;
   arrearsAmount?: number;
   arrearsRemarks?: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankIfscCode?: string;
+  bankAccountHolder?: string;
+  upiId?: string;
 }
 
 export interface MonthlyPayrollSummaryDto {
@@ -243,6 +249,11 @@ export interface BulkSalaryPaymentItemDto {
   remarks?: string;
   arrearsAmount?: number;
   arrearsRemarks?: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankIfscCode?: string;
+  bankAccountHolder?: string;
+  upiId?: string;
 }
 
 export interface BulkSalaryPaymentRequestDto {

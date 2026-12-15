@@ -431,7 +431,8 @@ public class FeeRecoveryAgentController : ControllerBase
                     var famTotalDue = Math.Round(familyList.Sum(x => x.DueAmount));
                     var parts = familyList.Select(m =>
                     {
-                        var cStr = !string.IsNullOrWhiteSpace(m.ClassName) ? $", कक्षा {m.ClassName}," : "";
+                        var spokenCls = AiHindiVoiceService.FormatClassForHindiSpeech(m.ClassName);
+                        var cStr = !string.IsNullOrWhiteSpace(spokenCls) ? $", {spokenCls}," : "";
                         var pAmt = Math.Round(m.PreviousDue);
                         var cAmt = Math.Round(m.CurrentMonthDue);
                         var tAmt = Math.Round(m.DueAmount);

@@ -2385,7 +2385,8 @@ public record TeacherDto(
     string? EmergencyContactPhone = null,
     string? BiometricUserId = null,
     string? ClassTeacherOf = null,
-    List<string>? AssignedClasses = null
+    List<string>? AssignedClasses = null,
+    string? UpiId = null
 );
 
 public record CreateTeacherDto(
@@ -2419,8 +2420,11 @@ public record CreateTeacherDto(
     string? BloodGroup = null,
     string? EmergencyContactName = null,
     string? EmergencyContactPhone = null,
-    string? BiometricUserId = null
+    string? BiometricUserId = null,
+    string? UpiId = null
 );
+
+public record UpdateTeacherUpiDto(string? UpiId);
 
 public record TeacherBatchAssignmentDto(
     Guid Id,
@@ -2589,7 +2593,9 @@ public record BiometricMappingPersonDto(
     string? Stream = null,
     string? SuggestedBiometricId = null,
     bool IsThumbEnrolled = false,
-    DateTime? LastBiometricPunchAt = null
+    DateTime? LastBiometricPunchAt = null,
+    string? StaffRoleLabel = null,
+    bool IsPendingUserAccount = false
 );
 
 public record BiometricMappingPagedResultDto(
@@ -2602,7 +2608,8 @@ public record BiometricMappingPagedResultDto(
     int SchoolCount,
     int TeacherCount,
     int HybridCount = 0,
-    int AllStudentCount = 0
+    int AllStudentCount = 0,
+    int PendingUserCount = 0
 );
 
 public record BulkAttendanceEntryItem(
@@ -2782,7 +2789,12 @@ public record MonthlyPayrollStaffItemDto(
     decimal LopDays = 0,
     decimal PerDayRate = 0,
     decimal ArrearsAmount = 0,
-    string? ArrearsRemarks = null
+    string? ArrearsRemarks = null,
+    string? BankName = null,
+    string? BankAccountNumber = null,
+    string? BankIfscCode = null,
+    string? BankAccountHolder = null,
+    string? UpiId = null
 );
 
 public record MonthlyPayrollSummaryDto(

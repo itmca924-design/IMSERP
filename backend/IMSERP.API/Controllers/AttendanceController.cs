@@ -218,7 +218,41 @@ public class AttendanceController : ControllerBase
                 null,
                 suggested,
                 isEnrolled,
-                lastPunchAt
+                lastPunchAt,
+                ResolveStaffRoleLabel(t),
+                false
+            ));
+        }
+
+        var unlinkedUsers = await GetUnlinkedStaffUsersAsync(rawTeachers);
+        int userSeq = rawTeachers.Count + 1;
+        foreach (var u in unlinkedUsers)
+        {
+            string candidate = $"9{userSeq:D3}";
+            int offset = 1;
+            while (usedIds.Contains(candidate))
+            {
+                candidate = $"9{(userSeq + offset):D3}";
+                offset++;
+            }
+            usedIds.Add(candidate);
+            userSeq++;
+
+            teachers.Add(new BiometricMappingPersonDto(
+                u.Id,
+                "User",
+                u.FullName,
+                $"USR-{u.Username}",
+                null,
+                null,
+                null,
+                null,
+                null,
+                candidate,
+                false,
+                null,
+                ResolveErpUserRoleLabel(u),
+                true
             ));
         }
 
@@ -264,7 +298,14 @@ public class AttendanceController : ControllerBase
         int hybridCount = await studentQuery.CountAsync(s => s.IsSchoolStudent && s.IsCoachingStudent);
         int coachingCount = await studentQuery.CountAsync(s => !s.IsSchoolStudent && (s.IsCoachingStudent || s.BatchId != null));
         int schoolCount = Math.Max(0, allStudentCount - hybridCount - coachingCount);
-        int teacherCount = await teacherQuery.CountAsync();
+        var allTeachersForLinkCheck = await _db.Teachers
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(t => t.TenantId == _currentUser.TenantId)
+            .ToListAsync();
+        var unlinkedUsersAll = await GetUnlinkedStaffUsersAsync(allTeachersForLinkCheck);
+        int pendingUserCount = unlinkedUsersAll.Count;
+        int teacherCount = await teacherQuery.CountAsync() + pendingUserCount;
 
         var sUsed = await studentQuery.Where(s => !string.IsNullOrEmpty(s.BiometricUserId)).Select(s => s.BiometricUserId!).ToListAsync();
         var tUsed = await teacherQuery.Where(t => !string.IsNullOrEmpty(t.BiometricUserId)).Select(t => t.BiometricUserId!).ToListAsync();
@@ -408,7 +449,40 @@ public class AttendanceController : ControllerBase
                     null,
                     suggested,
                     isEnrolled,
-                    lastPunchAt
+                    lastPunchAt,
+                    ResolveStaffRoleLabel(t),
+                    false
+                ));
+            }
+
+            int uSeq = rawTeachers.Count + 1;
+            foreach (var u in unlinkedUsersAll)
+            {
+                string candidate = $"9{uSeq:D3}";
+                int offset = 1;
+                while (usedIds.Contains(candidate))
+                {
+                    candidate = $"9{(uSeq + offset):D3}";
+                    offset++;
+                }
+                usedIds.Add(candidate);
+                uSeq++;
+
+                teachers.Add(new BiometricMappingPersonDto(
+                    u.Id,
+                    "User",
+                    u.FullName,
+                    $"USR-{u.Username}",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    candidate,
+                    false,
+                    null,
+                    ResolveErpUserRoleLabel(u),
+                    true
                 ));
             }
         }
@@ -452,7 +526,8 @@ public class AttendanceController : ControllerBase
                 (x.BatchName ?? "").ToLowerInvariant().Contains(groupTerm) ||
                 (x.ClassName ?? "").ToLowerInvariant().Contains(groupTerm) ||
                 (x.SectionName ?? "").ToLowerInvariant().Contains(groupTerm) ||
-                (x.PersonType == "Teacher" && "faculty staff teacher".Contains(groupTerm))
+                (x.StaffRoleLabel ?? "").ToLowerInvariant().Contains(groupTerm) ||
+                ((x.PersonType == "Teacher" || x.PersonType == "User") && "faculty staff teacher admin user".Contains(groupTerm))
             );
         }
 
@@ -507,7 +582,8 @@ public class AttendanceController : ControllerBase
             schoolCount,
             teacherCount,
             hybridCount,
-            allStudentCount
+            allStudentCount,
+            pendingUserCount
         ));
     }
 
@@ -894,9 +970,33 @@ public class AttendanceController : ControllerBase
 
             teacher.BiometricUserId = trimmedId;
         }
+        else if (personType.Equals("user", StringComparison.OrdinalIgnoreCase))
+        {
+            var user = await _db.Users
+                .Include(u => u.AssignedRole)
+                .FirstOrDefaultAsync(u => u.Id == personId && u.TenantId == _currentUser.TenantId && u.IsActive);
+            if (user == null) return NotFound(new { message = "ERP User not found." });
+
+            var duplicateTeacher = await _db.Teachers.AnyAsync(t => t.IsActive && t.UserId != user.Id && t.BiometricUserId == trimmedId);
+            if (duplicateTeacher)
+            {
+                return BadRequest(new { message = $"Biometric ID '{trimmedId}' is already assigned to another staff member." });
+            }
+
+            var duplicateStudent = await _db.Students.AnyAsync(s => !s.IsDeleted && s.BiometricUserId == trimmedId);
+            if (duplicateStudent)
+            {
+                return BadRequest(new { message = $"Biometric ID '{trimmedId}' is already assigned to a student." });
+            }
+
+            var usedIds = await GetAllUsedBiometricIdsAsync();
+            await EnrollUserIntoStaffAsync(user, usedIds, trimmedId);
+            await _db.SaveChangesAsync();
+            return NoContent();
+        }
         else
         {
-            return BadRequest(new { message = "PersonType must be Student or Teacher." });
+            return BadRequest(new { message = "PersonType must be Student, Teacher, or User." });
         }
 
         await _db.SaveChangesAsync();
@@ -948,9 +1048,22 @@ public class AttendanceController : ControllerBase
             }
             bioId = !string.IsNullOrWhiteSpace(teacher.BiometricUserId) ? teacher.BiometricUserId.Trim() : bioId;
         }
+        else if (personType.Equals("user", StringComparison.OrdinalIgnoreCase))
+        {
+            var user = await _db.Users
+                .Include(u => u.AssignedRole)
+                .FirstOrDefaultAsync(u => u.Id == personId && u.TenantId == _currentUser.TenantId && u.IsActive);
+            if (user == null) return NotFound(new { message = "ERP User not found." });
+
+            var usedIds = await GetAllUsedBiometricIdsAsync();
+            var enrolled = await EnrollUserIntoStaffAsync(user, usedIds, bioId);
+            personType = "teacher";
+            personName = enrolled.FullName;
+            bioId = enrolled.BiometricUserId;
+        }
         else
         {
-            return BadRequest(new { message = "PersonType must be Student or Teacher." });
+            return BadRequest(new { message = "PersonType must be Student, Teacher, or User." });
         }
 
         if (string.IsNullOrWhiteSpace(bioId))
@@ -1083,6 +1196,256 @@ public class AttendanceController : ControllerBase
         return (latest.HasValue, latest);
     }
 
+    private static string ResolveErpUserRoleLabel(User u)
+    {
+        if (!string.IsNullOrWhiteSpace(u.AssignedRole?.Name))
+            return u.AssignedRole.Name.Trim();
+        return u.Role switch
+        {
+            UserRole.InstituteAdmin => "Admin / Director",
+            UserRole.HR => "HR & Operations",
+            _ => u.Role.ToString()
+        };
+    }
+
+    private static string ResolveStaffRoleLabel(Teacher t)
+    {
+        if (t.StaffType == StaffType.Teaching)
+        {
+            var blob = $"{t.Designation} {t.Department}".ToLowerInvariant();
+            if (blob.Contains("principal") || blob.Contains("director") || blob.Contains("admin") ||
+                blob.Contains("account") || blob.Contains("clerk") || blob.Contains("peon") ||
+                blob.Contains("sweeper") || blob.Contains("reception") || blob.Contains("guard"))
+            {
+                return !string.IsNullOrWhiteSpace(t.Designation) ? t.Designation.Trim() : "Non-Teaching Staff";
+            }
+            return "Faculty";
+        }
+        return !string.IsNullOrWhiteSpace(t.Designation) ? t.Designation.Trim() : "Admin / Staff";
+    }
+
+    private static string NormalizeLast10Phone(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var d = new string(raw.Where(char.IsDigit).ToArray());
+        return d.Length > 10 ? d[^10..] : d;
+    }
+
+    private async Task<List<User>> GetUnlinkedStaffUsersAsync(List<Teacher> existingTeachers)
+    {
+        var linkedUserIds = existingTeachers
+            .Where(t => t.UserId.HasValue)
+            .Select(t => t.UserId!.Value)
+            .ToHashSet();
+
+        // Only match an unlinked legacy Teacher row if BOTH Name AND (Email or Phone) match — never hide distinct users sharing school phone/email
+        var unlinkedTeachers = existingTeachers
+            .Where(t => !t.UserId.HasValue && t.IsActive)
+            .ToList();
+
+        var query = _db.Users
+            .AsNoTracking()
+            .Include(u => u.AssignedRole)
+            .Where(u => u.TenantId == _currentUser.TenantId &&
+                        u.IsActive &&
+                        u.Role != UserRole.SuperAdmin &&
+                        u.Role != UserRole.Parent &&
+                        u.Role != UserRole.Student);
+
+        if (_currentUser.BranchId.HasValue)
+        {
+            query = query.Where(u => u.BranchId == null || u.BranchId == _currentUser.BranchId);
+        }
+
+        var users = await query.OrderBy(u => u.FullName).ToListAsync();
+        return users.Where(u =>
+        {
+            var roleName = (u.AssignedRole?.Name ?? "").Trim().ToLowerInvariant();
+            if (roleName == "student" || roleName == "parent" || roleName == "superadmin")
+                return false;
+            if (linkedUserIds.Contains(u.Id))
+                return false;
+
+            var uName = (u.FullName ?? "").Trim();
+            var uEmail = (u.Email ?? "").Trim();
+            var uPhone10 = NormalizeLast10Phone(u.PhoneNumber);
+
+            var legacyMatch = unlinkedTeachers.Any(t =>
+                string.Equals((t.FullName ?? "").Trim(), uName, StringComparison.OrdinalIgnoreCase) &&
+                ((!string.IsNullOrEmpty(uEmail) && string.Equals((t.Email ?? "").Trim(), uEmail, StringComparison.OrdinalIgnoreCase)) ||
+                 (uPhone10.Length == 10 && NormalizeLast10Phone(t.PhoneNumber) == uPhone10)));
+
+            return !legacyMatch;
+        }).ToList();
+    }
+
+    private async Task<HashSet<string>> GetAllUsedBiometricIdsAsync()
+    {
+        var tUsed = await _db.Teachers
+            .IgnoreQueryFilters()
+            .Where(t => t.TenantId == _currentUser.TenantId && !string.IsNullOrEmpty(t.BiometricUserId))
+            .Select(t => t.BiometricUserId!)
+            .ToListAsync();
+        var sUsed = await _db.Students
+            .IgnoreQueryFilters()
+            .Where(s => s.TenantId == _currentUser.TenantId && !string.IsNullOrEmpty(s.BiometricUserId))
+            .Select(s => s.BiometricUserId!)
+            .ToListAsync();
+        var used = new HashSet<string>(tUsed.Concat(sUsed), StringComparer.OrdinalIgnoreCase);
+        foreach (var lt in _db.Teachers.Local)
+        {
+            if (!string.IsNullOrWhiteSpace(lt.BiometricUserId)) used.Add(lt.BiometricUserId.Trim());
+        }
+        foreach (var ls in _db.Students.Local)
+        {
+            if (!string.IsNullOrWhiteSpace(ls.BiometricUserId)) used.Add(ls.BiometricUserId.Trim());
+        }
+        return used;
+    }
+
+    private async Task<Teacher> EnrollUserIntoStaffAsync(
+        User user,
+        HashSet<string> usedBioIds,
+        string? preferredBiometricId = null,
+        HashSet<string>? usedEmpCodes = null,
+        HashSet<string>? usedPhones = null)
+    {
+        var userFullName = (user.FullName ?? "").Trim();
+        var existingStaff = await _db.Teachers
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(t => t.TenantId == _currentUser.TenantId && t.UserId == user.Id);
+
+        if (existingStaff == null && !string.IsNullOrWhiteSpace(userFullName))
+        {
+            var uEmailLower = (user.Email ?? "").Trim().ToLower();
+            var uPhone10 = NormalizeLast10Phone(user.PhoneNumber);
+            var candidates = await _db.Teachers
+                .IgnoreQueryFilters()
+                .Where(t => t.TenantId == _currentUser.TenantId &&
+                            t.UserId == null &&
+                            (!_currentUser.BranchId.HasValue || t.BranchId == null || t.BranchId == _currentUser.BranchId.Value) &&
+                            t.FullName.ToLower() == userFullName.ToLower())
+                .ToListAsync();
+
+            existingStaff = candidates.FirstOrDefault(t =>
+                (!string.IsNullOrEmpty(uEmailLower) && string.Equals((t.Email ?? "").Trim(), uEmailLower, StringComparison.OrdinalIgnoreCase)) ||
+                (uPhone10.Length == 10 && NormalizeLast10Phone(t.PhoneNumber) == uPhone10));
+        }
+
+        string AssignUniqueBioId()
+        {
+            if (!string.IsNullOrWhiteSpace(preferredBiometricId) && !usedBioIds.Contains(preferredBiometricId.Trim()))
+            {
+                var chosen = preferredBiometricId.Trim();
+                usedBioIds.Add(chosen);
+                return chosen;
+            }
+            int num = 9001;
+            while (usedBioIds.Contains(num.ToString())) num++;
+            var candidate = num.ToString();
+            usedBioIds.Add(candidate);
+            return candidate;
+        }
+
+        if (existingStaff != null)
+        {
+            existingStaff.UserId = user.Id;
+            existingStaff.IsActive = true;
+            if (!string.IsNullOrWhiteSpace(preferredBiometricId))
+            {
+                existingStaff.BiometricUserId = preferredBiometricId.Trim();
+                usedBioIds.Add(existingStaff.BiometricUserId);
+            }
+            else if (string.IsNullOrWhiteSpace(existingStaff.BiometricUserId))
+            {
+                existingStaff.BiometricUserId = AssignUniqueBioId();
+            }
+            return existingStaff;
+        }
+
+        if (usedEmpCodes == null)
+        {
+            var dbCodes = await _db.Teachers
+                .IgnoreQueryFilters()
+                .Where(t => t.TenantId == _currentUser.TenantId && !string.IsNullOrEmpty(t.EmployeeCode))
+                .Select(t => t.EmployeeCode)
+                .ToListAsync();
+            usedEmpCodes = new HashSet<string>(dbCodes, StringComparer.OrdinalIgnoreCase);
+        }
+        foreach (var lt in _db.Teachers.Local)
+        {
+            if (!string.IsNullOrWhiteSpace(lt.EmployeeCode)) usedEmpCodes.Add(lt.EmployeeCode.Trim());
+        }
+
+        if (usedPhones == null)
+        {
+            var dbPhones = await _db.Teachers
+                .IgnoreQueryFilters()
+                .Where(t => t.TenantId == _currentUser.TenantId && !string.IsNullOrEmpty(t.PhoneNumber))
+                .Select(t => t.PhoneNumber)
+                .ToListAsync();
+            usedPhones = new HashSet<string>(dbPhones, StringComparer.OrdinalIgnoreCase);
+        }
+        foreach (var lt in _db.Teachers.Local)
+        {
+            if (!string.IsNullOrWhiteSpace(lt.PhoneNumber)) usedPhones.Add(lt.PhoneNumber.Trim());
+        }
+
+        var roleLabel = ResolveErpUserRoleLabel(user);
+        var isAdminRole = user.Role == UserRole.InstituteAdmin ||
+                          (user.AssignedRole?.Name?.Contains("admin", StringComparison.OrdinalIgnoreCase) ?? false) ||
+                          (user.AssignedRole?.Name?.Contains("director", StringComparison.OrdinalIgnoreCase) ?? false) ||
+                          (user.AssignedRole?.Name?.Contains("principal", StringComparison.OrdinalIgnoreCase) ?? false);
+        var isTeachingRole = !isAdminRole &&
+                             (string.Equals(roleLabel, "Teacher", StringComparison.OrdinalIgnoreCase) ||
+                              roleLabel.Contains("faculty", StringComparison.OrdinalIgnoreCase));
+
+        var prefix = isAdminRole ? "ADM" : (isTeachingRole ? "TCH" : "STF");
+        int seqNum = usedEmpCodes.Count + 1;
+        var empCode = $"{prefix}-{seqNum:D3}";
+        while (usedEmpCodes.Contains(empCode))
+        {
+            seqNum++;
+            empCode = $"{prefix}-{seqNum:D3}";
+        }
+        usedEmpCodes.Add(empCode);
+
+        var bioId = AssignUniqueBioId();
+        var phone = !string.IsNullOrWhiteSpace(user.PhoneNumber) ? user.PhoneNumber.Trim() : $"9{Random.Shared.Next(100000000, 999999999)}";
+        while (usedPhones.Contains(phone))
+        {
+            phone = "9" + Random.Shared.Next(100000000, 999999999).ToString();
+        }
+        usedPhones.Add(phone);
+
+        Guid? resolvedBranchId = (_currentUser.BranchId.HasValue && _currentUser.BranchId.Value != Guid.Empty)
+            ? _currentUser.BranchId.Value
+            : ((user.BranchId.HasValue && user.BranchId.Value != Guid.Empty) ? user.BranchId.Value : null);
+
+        var newStaff = new Teacher
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _currentUser.TenantId,
+            BranchId = resolvedBranchId,
+            UserId = user.Id,
+            EmployeeCode = empCode,
+            FullName = !string.IsNullOrWhiteSpace(user.FullName) ? user.FullName.Trim() : user.Username,
+            PhoneNumber = phone,
+            Email = user.Email?.Trim(),
+            Designation = !string.IsNullOrWhiteSpace(roleLabel) ? roleLabel : (isAdminRole ? "Principal / Administrator" : "Staff"),
+            Department = isAdminRole ? "Administration & Management" : (isTeachingRole ? "Academics & Teaching" : "Staff & Operations"),
+            StaffType = isTeachingRole ? StaffType.Teaching : StaffType.NonTeaching,
+            Gender = Gender.Male,
+            JoiningDate = DateTime.UtcNow,
+            IsActive = true,
+            BiometricUserId = bioId,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        _db.Teachers.Add(newStaff);
+        return newStaff;
+    }
+
     [HttpPost("mappings/enroll-admin")]
     public async Task<IActionResult> EnrollAdminAsStaff()
     {
@@ -1093,81 +1456,75 @@ public class AttendanceController : ControllerBase
         if (userId == Guid.Empty)
             return Unauthorized(new { message = "User session expired or not authenticated." });
 
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId && u.TenantId == _currentUser.TenantId);
+        var user = await _db.Users
+            .Include(u => u.AssignedRole)
+            .FirstOrDefaultAsync(u => u.Id == userId && u.TenantId == _currentUser.TenantId);
         if (user == null)
             return NotFound(new { message = "Administrator user account not found." });
 
-        // Check if an employee record is already linked to this User or has same phone
-        var existingStaff = await _db.Teachers.FirstOrDefaultAsync(t => t.TenantId == _currentUser.TenantId && (t.UserId == user.Id || (!string.IsNullOrEmpty(user.PhoneNumber) && t.PhoneNumber == user.PhoneNumber)));
-
-        if (existingStaff != null)
-        {
-            existingStaff.UserId = user.Id;
-            existingStaff.IsActive = true;
-            if (string.IsNullOrWhiteSpace(existingStaff.BiometricUserId))
-            {
-                var used = await _db.Teachers.Where(t => t.TenantId == _currentUser.TenantId && !string.IsNullOrEmpty(t.BiometricUserId)).Select(t => t.BiometricUserId!).ToHashSetAsync();
-                var sUsed = await _db.Students.Where(s => s.TenantId == _currentUser.TenantId && !string.IsNullOrEmpty(s.BiometricUserId)).Select(s => s.BiometricUserId!).ToListAsync();
-                foreach (var s in sUsed) used.Add(s);
-                int num = 9001;
-                while (used.Contains(num.ToString())) num++;
-                existingStaff.BiometricUserId = num.ToString();
-            }
-            await _db.SaveChangesAsync();
-            return Ok(new { 
-                message = $"{user.FullName} is already linked as Staff ({existingStaff.Designation}) with Biometric Device ID {existingStaff.BiometricUserId}.",
-                personId = existingStaff.Id,
-                biometricUserId = existingStaff.BiometricUserId
-            });
-        }
-
-        // Generate next Employee Code
-        var teacherCount = await _db.Teachers.CountAsync(t => t.TenantId == _currentUser.TenantId);
-        var empCode = $"ADM-{(teacherCount + 1):D3}";
-
-        // Generate unique BiometricUserId starting at 9001
-        var allUsed = await _db.Teachers.Where(t => t.TenantId == _currentUser.TenantId && !string.IsNullOrEmpty(t.BiometricUserId)).Select(t => t.BiometricUserId!).ToHashSetAsync();
-        var allStudentUsed = await _db.Students.Where(s => s.TenantId == _currentUser.TenantId && !string.IsNullOrEmpty(s.BiometricUserId)).Select(s => s.BiometricUserId!).ToListAsync();
-        foreach (var s in allStudentUsed) allUsed.Add(s);
-
-        int candidateNum = 9001;
-        while (allUsed.Contains(candidateNum.ToString())) candidateNum++;
-        string bioId = candidateNum.ToString();
-
-        var phone = !string.IsNullOrWhiteSpace(user.PhoneNumber) ? user.PhoneNumber.Trim() : "9999999999";
-        if (await _db.Teachers.AnyAsync(t => t.TenantId == _currentUser.TenantId && t.PhoneNumber == phone))
-        {
-            phone = "9" + new Random().Next(100000000, 999999999).ToString();
-        }
-
-        var newStaff = new Teacher
-        {
-            Id = Guid.NewGuid(),
-            TenantId = _currentUser.TenantId,
-            BranchId = user.BranchId ?? _currentUser.BranchId,
-            UserId = user.Id,
-            EmployeeCode = empCode,
-            FullName = !string.IsNullOrWhiteSpace(user.FullName) ? user.FullName.Trim() : "Administrator",
-            PhoneNumber = phone,
-            Email = user.Email?.Trim(),
-            Designation = "Principal / Administrator",
-            Department = "Administration & Management",
-            StaffType = StaffType.NonTeaching,
-            Gender = Gender.Male,
-            JoiningDate = DateTime.UtcNow,
-            IsActive = true,
-            BiometricUserId = bioId,
-            CreatedAt = DateTime.UtcNow
-        };
-
-        _db.Teachers.Add(newStaff);
+        var usedIds = await GetAllUsedBiometricIdsAsync();
+        var staff = await EnrollUserIntoStaffAsync(user, usedIds);
         await _db.SaveChangesAsync();
 
-        return Ok(new { 
-            message = $"Successfully enrolled {newStaff.FullName} (Principal / Administrator) as Staff with Biometric Device ID {bioId}.",
-            personId = newStaff.Id,
-            biometricUserId = bioId
+        return Ok(new
+        {
+            message = $"Enrolled {staff.FullName} ({staff.Designation}) as Staff with Biometric Device ID {staff.BiometricUserId}.",
+            personId = staff.Id,
+            biometricUserId = staff.BiometricUserId
         });
+    }
+
+    [HttpPost("mappings/enroll-users")]
+    public async Task<IActionResult> EnrollAllUsersAsStaff()
+    {
+        if (!await HasPermissionAsync(MappingRoute, IMSERP.API.Services.MenuPermissionOperation.Edit))
+            return Forbid();
+
+        try
+        {
+            var existingTeachers = await _db.Teachers
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(t => t.TenantId == _currentUser.TenantId)
+                .ToListAsync();
+            var pendingUsers = await GetUnlinkedStaffUsersAsync(existingTeachers);
+            if (pendingUsers.Count == 0)
+            {
+                return Ok(new
+                {
+                    enrolledCount = 0,
+                    message = "All active ERP Staff & Admin users are already enrolled in the Biometric directory."
+                });
+            }
+
+            var usedIds = await GetAllUsedBiometricIdsAsync();
+            var usedEmpCodes = new HashSet<string>(
+                existingTeachers.Where(t => !string.IsNullOrEmpty(t.EmployeeCode)).Select(t => t.EmployeeCode),
+                StringComparer.OrdinalIgnoreCase);
+            var usedPhones = new HashSet<string>(
+                existingTeachers.Where(t => !string.IsNullOrEmpty(t.PhoneNumber)).Select(t => t.PhoneNumber),
+                StringComparer.OrdinalIgnoreCase);
+
+            int enrolledCount = 0;
+            foreach (var user in pendingUsers)
+            {
+                await EnrollUserIntoStaffAsync(user, usedIds, null, usedEmpCodes, usedPhones);
+                enrolledCount++;
+            }
+
+            await _db.SaveChangesAsync();
+
+            return Ok(new
+            {
+                enrolledCount,
+                message = $"Successfully enrolled {enrolledCount} ERP user(s) as Staff and assigned unique Biometric Device IDs!"
+            });
+        }
+        catch (Exception ex)
+        {
+            var rootMsg = ex.InnerException?.Message ?? ex.Message;
+            return BadRequest(new { message = $"Could not enroll ERP users: {rootMsg}" });
+        }
     }
 
     public record AutoGenerateMappingRequest(string? Category = "all", bool OverwriteExisting = false);
@@ -1310,6 +1667,25 @@ public class AttendanceController : ControllerBase
                 usedIds.Add(candidate);
                 teacher.BiometricUserId = candidate;
                 tSeq++;
+                updatedCount++;
+            }
+
+            // Also enroll any unlinked active ERP Staff/Admin Users and assign unique IDs
+            var existingTeachersAll = await _db.Teachers
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(t => t.TenantId == _currentUser.TenantId)
+                .ToListAsync();
+            var pendingUsers = await GetUnlinkedStaffUsersAsync(existingTeachersAll);
+            var usedEmpCodes = new HashSet<string>(
+                existingTeachersAll.Where(t => !string.IsNullOrEmpty(t.EmployeeCode)).Select(t => t.EmployeeCode),
+                StringComparer.OrdinalIgnoreCase);
+            var usedPhones = new HashSet<string>(
+                existingTeachersAll.Where(t => !string.IsNullOrEmpty(t.PhoneNumber)).Select(t => t.PhoneNumber),
+                StringComparer.OrdinalIgnoreCase);
+            foreach (var u in pendingUsers)
+            {
+                await EnrollUserIntoStaffAsync(u, usedIds, null, usedEmpCodes, usedPhones);
                 updatedCount++;
             }
         }

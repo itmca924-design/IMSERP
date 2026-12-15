@@ -30,6 +30,7 @@ import {
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { AuthService } from '../../core/services/auth.service';
 import { TeacherPayslipDialogComponent } from './teacher-payslip-dialog.component';
+import { SalaryUpiQrDialogComponent, SalaryUpiQrDialogData } from './salary-upi-qr-dialog.component';
 
 @Component({
   selector: 'app-teacher-payments',
@@ -113,9 +114,14 @@ import { TeacherPayslipDialogComponent } from './teacher-payslip-dialog.componen
               @if (selectedTeacher.designation) {
                 <span class="staff-sub-badge">{{selectedTeacher.designation}} &bull; {{selectedTeacher.department || 'Faculty'}}</span>
               }
-              @if (preview && !hasSalaryConfigured) {
+              @if (preview && !hasSalaryConfigured && !isJoinedAfterSelectedMonth) {
                 <span class="status-chip missing-header-chip" (click)="goToSalaryStructure()" matTooltip="Click to configure salary structure">
                   <mat-icon>warning_amber</mat-icon> Salary Structure Not Configured
+                </span>
+              }
+              @if (preview && isJoinedAfterSelectedMonth) {
+                <span class="status-chip joined-after-chip" matTooltip="Staff joined after this payroll month">
+                  <mat-icon>event_upcoming</mat-icon> {{ preview.arrearsRemarks }}
                 </span>
               }
             </div>
@@ -377,9 +383,9 @@ import { TeacherPayslipDialogComponent } from './teacher-payslip-dialog.componen
                   <mat-form-field appearance="outline" subscriptSizing="dynamic">
                     <mat-label>Payment Mode</mat-label>
                     <mat-select formControlName="paymentMode">
+                      <mat-option value="UPI">UPI (Scan &amp; Pay QR)</mat-option>
+                      <mat-option value="BankTransfer">Bank Transfer (NEFT/RTGS)</mat-option>
                       <mat-option value="Cash">Cash</mat-option>
-                      <mat-option value="BankTransfer">Bank Transfer</mat-option>
-                      <mat-option value="UPI">UPI</mat-option>
                       <mat-option value="Cheque">Cheque</mat-option>
                     </mat-select>
                   </mat-form-field>
@@ -399,10 +405,28 @@ import { TeacherPayslipDialogComponent } from './teacher-payslip-dialog.componen
                       <mat-error>Date required</mat-error>
                     }
                   </mat-form-field>
-                  <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                    <mat-label>Transaction Ref</mat-label>
-                    <input matInput formControlName="transactionRef" placeholder="UTR / Cheque No.">
-                  </mat-form-field>
+                  @if (selectedPaymentMode !== 'UPI') {
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                      <mat-label>
+                        {{ selectedPaymentMode === 'BankTransfer' ? 'Bank UTR / NEFT Ref *' : (selectedPaymentMode === 'Cheque' ? 'Cheque Number *' : 'Voucher / Cash Ref (Optional)') }}
+                      </mat-label>
+                      <input matInput formControlName="transactionRef"
+                        [placeholder]="selectedPaymentMode === 'BankTransfer' ? 'Enter UTR after bank NEFT' : (selectedPaymentMode === 'Cheque' ? 'Enter 6-digit Cheque No.' : 'Optional cash receipt ref')">
+                      @if (paymentForm.get('transactionRef')?.touched && paymentForm.get('transactionRef')?.hasError('required')) {
+                        <mat-error>Required after transfer</mat-error>
+                      }
+                      @if (paymentForm.get('transactionRef')?.touched && paymentForm.get('transactionRef')?.hasError('minlength')) {
+                        <mat-error>Enter valid ref (min 4 chars)</mat-error>
+                      }
+                    </mat-form-field>
+                  }
+                  @if (selectedPaymentMode === 'Cash' && calculationsApplied && hasSalaryConfigured && !isSelectedMonthOngoing && !isSelectedMonthFuture) {
+                    <div class="cash-confirm-banner remarks-col-4">
+                      <mat-checkbox formControlName="cashConfirmed" color="primary">
+                        <strong>I confirm that ₹{{ (paymentForm.get('netPaid')?.value || 0) | number:'1.0-0' }} Cash has been physically paid to {{ selectedTeacher?.fullName }}.</strong>
+                      </mat-checkbox>
+                    </div>
+                  }
                   <!-- Row 4: Remarks (spans all 4 columns) -->
                   <mat-form-field appearance="outline" class="remarks-col-4" subscriptSizing="dynamic">
                     <mat-label>Remarks</mat-label>
@@ -443,7 +467,17 @@ import { TeacherPayslipDialogComponent } from './teacher-payslip-dialog.componen
                   @if (hasSalaryConfigured && calculationsApplied && !isSelectedMonthOngoing && !isSelectedMonthFuture) {
                     <div class="mandatory-hint success-hint">
                       <mat-icon>check_circle</mat-icon>
-                      <span>Calculations verified! You can now record the payment.</span>
+                      <span>
+                        @if (selectedPaymentMode === 'UPI') {
+                          Ready! Click <strong>"Scan &amp; Pay via UPI QR"</strong> to transfer ₹{{ (paymentForm.get('netPaid')?.value || 0) | number:'1.0-0' }} and enter UTR to record.
+                        } @else if (selectedPaymentMode === 'BankTransfer') {
+                          Transfer via Bank NEFT first, enter the <strong>UTR Ref No.</strong> above, then click Record Payment.
+                        } @else if (selectedPaymentMode === 'Cheque') {
+                          Enter the <strong>Cheque Number</strong> above after issuing cheque, then click Record Payment.
+                        } @else {
+                          Tick the <strong>Cash Handover Confirmation</strong> checkbox above after handing over cash.
+                        }
+                      </span>
                     </div>
                   }
                   <button type="button" (click)="toggleForm()" matButton="filled" class="app-button-cancel">Cancel</button>
@@ -454,12 +488,22 @@ import { TeacherPayslipDialogComponent } from './teacher-payslip-dialog.componen
                       <span>Configure Structure</span>
                     </button>
                   }
-                  <button color="primary" type="submit"
-                    [disabled]="paymentForm.invalid || !calculationsApplied || saving || !hasSalaryConfigured || isSelectedMonthOngoing || isSelectedMonthFuture"
-                    [matTooltip]="isSelectedMonthOngoing ? 'Cannot record payment for ongoing month until month-end' : (isSelectedMonthFuture ? 'Cannot record payment for future month' : (!hasSalaryConfigured ? 'Cannot record payment: Salary structure is not configured (Gross amount is ₹0)' : (!calculationsApplied ? 'Please click Auto-Fill above to apply deductions' : (paymentForm.invalid ? 'Please resolve validation errors in form' : ''))))" matButton="filled">
-                    <mat-icon>{{saving ? 'hourglass_empty' : 'save'}}</mat-icon>
-                    {{saving ? 'Saving...' : 'Record Payment'}}
-                  </button>
+                  @if (selectedPaymentMode === 'UPI') {
+                    <button color="primary" type="button" class="upi-qr-pay-btn"
+                      (click)="openUpiQrPayForSingle()"
+                      [disabled]="!calculationsApplied || saving || !hasSalaryConfigured || isSelectedMonthOngoing || isSelectedMonthFuture"
+                      matTooltip="Scan & pay exact Net Salary via 0₹ UPI QR, then enter UTR to mark Paid" matButton="filled">
+                      <mat-icon>qr_code_2</mat-icon>
+                      <span>Scan &amp; Pay via UPI QR</span>
+                    </button>
+                  } @else {
+                    <button color="primary" type="submit"
+                      [disabled]="paymentForm.invalid || !calculationsApplied || saving || !hasSalaryConfigured || isSelectedMonthOngoing || isSelectedMonthFuture"
+                      [matTooltip]="isSelectedMonthOngoing ? 'Cannot record payment for ongoing month until month-end' : (isSelectedMonthFuture ? 'Cannot record payment for future month' : (!hasSalaryConfigured ? 'Cannot record payment: Salary structure is not configured (Gross amount is ₹0)' : (!calculationsApplied ? 'Please click Auto-Fill above to apply deductions' : (paymentForm.invalid ? 'Please enter payment proof (UTR / Cheque / Cash confirmation)' : ''))))" matButton="filled">
+                      <mat-icon>{{saving ? 'hourglass_empty' : 'save'}}</mat-icon>
+                      <span>{{ saving ? 'Saving...' : (selectedPaymentMode === 'BankTransfer' ? 'Confirm &amp; Record NEFT' : (selectedPaymentMode === 'Cheque' ? 'Confirm &amp; Record Cheque' : 'Confirm &amp; Record Cash')) }}</span>
+                    </button>
+                  }
                 </div>
               </form>
             </mat-card>
@@ -578,11 +622,18 @@ import { TeacherPayslipDialogComponent } from './teacher-payslip-dialog.componen
             <span>AI Pre-Payroll Audit</span>
           </button>
 
+          <button type="button" class="btn-pending-neft-export" (click)="exportPendingBankAdviceCsv()"
+            [disabled]="bulkLoading || (isBulkMonthOngoing && !allowEarlyDisbursal) || isBulkMonthFuture"
+            matTooltip="Pre-Disbursement Export: Download pending NEFT bank transfer CSV to upload on corporate netbanking before marking Paid" matButton="filled">
+            <mat-icon>upload_file</mat-icon>
+            <span>Pending NEFT Export</span>
+          </button>
+
           <button type="button" class="btn-bank-export" (click)="exportBankAdviceCsv()"
             [disabled]="bulkLoading"
-            matTooltip="Export corporate bank NEFT salary advice CSV" matButton="filled">
+            matTooltip="Post-Disbursement Export: Download corporate bank NEFT salary advice CSV for paid staff" matButton="filled">
             <mat-icon>file_download</mat-icon>
-            <span>Bank NEFT Export</span>
+            <span>Paid NEFT Export</span>
           </button>
 
           <button type="button" class="btn-month-lock" [class.locked]="isMonthLocked" (click)="toggleCurrentMonthLock()"
@@ -786,7 +837,7 @@ import { TeacherPayslipDialogComponent } from './teacher-payslip-dialog.componen
             </mat-form-field>
             <mat-form-field appearance="outline" class="batch-input">
               <mat-label>Payment Mode *</mat-label>
-              <mat-select [(ngModel)]="bulkPaymentMode">
+              <mat-select [(ngModel)]="bulkPaymentMode" (selectionChange)="bulkCashConfirmed = false">
                 <mat-option value="BankTransfer">Bank Transfer (NEFT/RTGS)</mat-option>
                 <mat-option value="UPI">UPI</mat-option>
                 <mat-option value="Cash">Cash</mat-option>
@@ -794,14 +845,30 @@ import { TeacherPayslipDialogComponent } from './teacher-payslip-dialog.componen
               </mat-select>
             </mat-form-field>
             <mat-form-field appearance="outline" class="batch-input">
-              <mat-label>Batch Transaction / UTR Ref</mat-label>
-              <input matInput [(ngModel)]="bulkTransactionRef" placeholder="e.g. NEFT-BATCH-{{ bulkYear }}{{ bulkMonth }}">
+              <mat-label>
+                {{ bulkPaymentMode === 'BankTransfer' ? 'Batch NEFT / UTR Ref *' : (bulkPaymentMode === 'UPI' ? 'Batch UPI Ref *' : (bulkPaymentMode === 'Cheque' ? 'Cheque Ref No. *' : 'Batch Ref (Optional)')) }}
+              </mat-label>
+              <input matInput [(ngModel)]="bulkTransactionRef"
+                [placeholder]="bulkPaymentMode === 'BankTransfer' ? 'Enter UTR after bank upload' : (bulkPaymentMode === 'Cheque' ? 'Cheque range / No.' : 'UTR or ref')">
             </mat-form-field>
             <mat-form-field appearance="outline" class="batch-input-wide">
               <mat-label>Disbursement Remarks</mat-label>
               <input matInput [(ngModel)]="bulkRemarks" placeholder="Monthly staff salary disbursement for {{ months[bulkMonth - 1] }} {{ bulkYear }}">
             </mat-form-field>
           </div>
+          @if (bulkPaymentMode === 'Cash' && selectedBulkStaff.length > 0) {
+            <div class="cash-confirm-banner" style="margin-top:10px;">
+              <mat-checkbox [(ngModel)]="bulkCashConfirmed" color="primary">
+                <strong>I confirm that ₹{{ selectedTotalNet | number:'1.0-0' }} total cash has been physically paid to the {{ selectedBulkStaff.length }} selected staff member(s).</strong>
+              </mat-checkbox>
+            </div>
+          }
+          @if (bulkPaymentMode === 'BankTransfer') {
+            <div class="bulk-step-hint">
+              <mat-icon>info</mat-icon>
+              <span><strong>Pay First Flow:</strong> 1) Click <strong>Pending NEFT Export</strong> above ➔ 2) Upload &amp; transfer on Bank NetBanking ➔ 3) Enter received <strong>Batch UTR Ref</strong> &amp; click Disburse.</span>
+            </div>
+          }
         </mat-card>
       }
       <!-- Bulk Staff Payroll Table (Only for completed past months or early disbursal) -->
@@ -857,6 +924,12 @@ import { TeacherPayslipDialogComponent } from './teacher-payslip-dialog.componen
                             }
                             @if (item.department) {
                               <span>&bull; {{ item.department }}</span>
+                            }
+                            @if (item.bankAccountNumber && item.bankIfscCode) {
+                              <span style="color:#059669;font-weight:600">&bull; Bank ✓</span>
+                            }
+                            @if (item.upiId) {
+                              <span style="color:#2563eb;font-weight:600">&bull; UPI ✓</span>
                             }
                           </div>
                         </div>
@@ -950,12 +1023,22 @@ import { TeacherPayslipDialogComponent } from './teacher-payslip-dialog.componen
                         </button>
                       }
                       @if (!item.isAlreadyPaid) {
-                        <button
-                          class="single-jump-btn"
-                          (click)="quickSelectTeacher(item.teacherId)"
-                          matTooltip="Open individual staff payment workspace" matButton="filled">
-                          <mat-icon>edit_calendar</mat-icon> Individual
-                        </button>
+                        <div class="row-action-cluster">
+                          @if (item.hasSalaryStructure && item.netPaid > 0) {
+                            <button type="button"
+                              class="upi-row-btn"
+                              (click)="openUpiQrPayForBulkItem(item)"
+                              matTooltip="{{ item.upiId ? 'Scan & Pay via UPI QR (' + item.upiId + ')' : 'Add UPI ID & Pay via 0₹ UPI QR' }}" matButton="filled">
+                              <mat-icon>qr_code_2</mat-icon> UPI QR
+                            </button>
+                          }
+                          <button
+                            class="single-jump-btn"
+                            (click)="quickSelectTeacher(item.teacherId)"
+                            matTooltip="Open individual staff payment workspace" matButton="filled">
+                            <mat-icon>edit_calendar</mat-icon> Individual
+                          </button>
+                        </div>
                       }
                     </td>
                   </tr>
@@ -1570,6 +1653,63 @@ import { TeacherPayslipDialogComponent } from './teacher-payslip-dialog.componen
       mat-icon { font-size: 16px; width: 16px; height: 16px; margin-right: 4px; }
     }
 
+    .joined-after-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+      mat-icon { font-size: 16px; width: 16px; height: 16px; }
+    }
+    .cash-confirm-banner {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 0.84rem;
+      color: #92400e;
+    }
+    .bulk-step-hint {
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1e40af;
+      font-size: 0.8rem;
+      mat-icon { font-size: 18px; width: 18px; height: 18px; color: #2563eb; flex-shrink: 0; }
+    }
+    .row-action-cluster {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .upi-row-btn {
+      font-size: .75rem !important;
+      height: 32px !important;
+      line-height: 32px !important;
+      padding: 0 10px !important;
+      border-radius: 6px !important;
+      background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%) !important;
+      color: #ffffff !important;
+      font-weight: 600 !important;
+      mat-icon { font-size: 16px; width: 16px; height: 16px; margin-right: 4px; }
+    }
+    .upi-qr-pay-btn {
+      background: linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%) !important;
+      color: #ffffff !important;
+      font-weight: 600 !important;
+    }
     .single-jump-btn {
       font-size: .75rem !important;
       height: 32px !important;
@@ -1967,6 +2107,21 @@ import { TeacherPayslipDialogComponent } from './teacher-payslip-dialog.componen
       }
     }
 
+    .btn-pending-neft-export {
+      background: linear-gradient(135deg, #0284c7 0%, #2563eb 100%) !important;
+      color: #ffffff !important;
+      border: none !important;
+      border-radius: 8px !important;
+      font-weight: 700 !important;
+      font-size: 0.82rem !important;
+      box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25) !important;
+
+      &:hover:not(:disabled) {
+        box-shadow: 0 4px 10px rgba(37, 99, 235, 0.35) !important;
+        transform: translateY(-1px);
+      }
+    }
+
     .btn-bank-export {
       background: linear-gradient(135deg, #059669 0%, #0d9488 100%) !important;
       color: #ffffff !important;
@@ -2284,6 +2439,7 @@ export class TeacherPaymentsComponent implements OnInit {
   aiAuditSummary: PayrollAuditSummaryDto | null = null;
   aiAuditLoading = false;
   allowEarlyDisbursal = false;
+  bulkCashConfirmed = false;
 
   enableEarlyDisbursal(): void {
     this.allowEarlyDisbursal = true;
@@ -2306,6 +2462,15 @@ export class TeacherPaymentsComponent implements OnInit {
 
   get hasSalaryConfigured(): boolean {
     return !!this.preview && (this.preview.grossSalary || 0) > 0;
+  }
+
+  get isJoinedAfterSelectedMonth(): boolean {
+    return !!this.preview && !this.hasSalaryConfigured &&
+      (this.preview.arrearsRemarks || '').toLowerCase().includes('joined on');
+  }
+
+  get selectedPaymentMode(): string {
+    return this.paymentForm?.get('paymentMode')?.value || 'UPI';
   }
 
   // Standard Institutional Rule: Default month is previous completed month (unless today is >= last day of month)
@@ -2435,13 +2600,35 @@ export class TeacherPaymentsComponent implements OnInit {
       deductions:       [0, [Validators.min(0)]],
       advanceAdjusted:  [0, [Validators.min(0)]],
       netPaid:          [0, [Validators.required, Validators.min(0)]],
-      paymentMode:      ['Cash', Validators.required],
+      paymentMode:      ['UPI', Validators.required],
       transactionRef:   [''],
+      cashConfirmed:    [false],
       presentDays:      [0, Validators.min(0)],
       absentDays:       [0, Validators.min(0)],
       remarks:          [''],
       paymentDate:      [today, Validators.required]
     });
+
+    const syncModeValidators = (mode: string) => {
+      const refCtrl = this.paymentForm.get('transactionRef');
+      const cashCtrl = this.paymentForm.get('cashConfirmed');
+      if (mode === 'BankTransfer' || mode === 'Cheque') {
+        refCtrl?.setValidators([Validators.required, Validators.minLength(4)]);
+        cashCtrl?.clearValidators();
+        cashCtrl?.setValue(false, { emitEvent: false });
+      } else if (mode === 'Cash') {
+        refCtrl?.clearValidators();
+        cashCtrl?.setValidators([Validators.requiredTrue]);
+      } else {
+        refCtrl?.clearValidators();
+        cashCtrl?.clearValidators();
+        cashCtrl?.setValue(false, { emitEvent: false });
+      }
+      refCtrl?.updateValueAndValidity({ emitEvent: false });
+      cashCtrl?.updateValueAndValidity({ emitEvent: false });
+    };
+    syncModeValidators('UPI');
+    this.paymentForm.get('paymentMode')?.valueChanges.subscribe(mode => syncModeValidators(mode || 'UPI'));
 
     // Reset calculations when month/year change
     this.paymentForm.get('paymentMonth')?.valueChanges.subscribe(() => {
@@ -2665,6 +2852,180 @@ export class TeacherPaymentsComponent implements OnInit {
     });
   }
 
+  exportPendingBankAdviceCsv() {
+    if (!this.bulkMonth || !this.bulkYear) return;
+    if ((this.isBulkMonthOngoing && !this.allowEarlyDisbursal) || this.isBulkMonthFuture) {
+      this.confirmDialog.alert('Month Locked', 'Please select a completed month or enable Admin Early Disbursal Override first.', 'warning');
+      return;
+    }
+    const selected = this.selectedBulkStaff;
+    const pool = selected.length > 0
+      ? selected
+      : (this.bulkSummary?.items.filter(i => !i.isAlreadyPaid && i.hasSalaryStructure && i.netPaid > 0) || []);
+
+    if (pool.length === 0) {
+      this.confirmDialog.alert('No Pending Staff', 'No unpaid staff with configured salary found for pending NEFT export.', 'warning');
+      return;
+    }
+
+    const missingBank = pool.filter(i => !i.bankAccountNumber || !i.bankIfscCode);
+    const monthName = this.months[this.bulkMonth - 1];
+    const teacherIdsParam = selected.length > 0 ? `&teacherIds=${encodeURIComponent(selected.map(s => s.teacherId).join(','))}` : '';
+    const url = `${this.api}/teachers/salary-payments/bank-export?month=${this.bulkMonth}&year=${this.bulkYear}&mode=pending${teacherIdsParam}`;
+
+    this.http.get(url, { responseType: 'blob' }).subscribe({
+      next: (blob: Blob) => {
+        const downloadUrl = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = downloadUrl;
+        a.download = `Pending_NEFT_Salary_${monthName}_${this.bulkYear}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.URL.revokeObjectURL(downloadUrl);
+
+        if (missingBank.length > 0) {
+          const names = missingBank.map(m => m.teacherName).join(', ');
+          this.confirmDialog.alert(
+            'Pending NEFT Exported (Action Needed)',
+            `CSV downloaded for ${pool.length} staff member(s). Note: Bank Account or IFSC is missing for <strong>${names}</strong> (marked NOT_CONFIGURED in CSV). Upload the valid rows to NetBanking, then record the Batch UTR here to mark Paid.`,
+            'warning'
+          );
+        }
+      },
+      error: () => {
+        this.confirmDialog.alert('Export Failed', 'Failed to generate pending NEFT salary sheet.', 'danger');
+      }
+    });
+  }
+
+  openUpiQrPayForBulkItem(item: MonthlyPayrollStaffItemDto) {
+    if (this.isMonthLocked) {
+      this.confirmDialog.alert('Payroll Month Locked', `Unlock ${this.months[this.bulkMonth - 1]} ${this.bulkYear} first to record payments.`, 'warning');
+      return;
+    }
+    if ((this.isBulkMonthOngoing && !this.allowEarlyDisbursal) || this.isBulkMonthFuture) {
+      this.confirmDialog.alert('Month Not Eligible', 'Enable Admin Early Disbursal Override or choose a completed month.', 'warning');
+      return;
+    }
+
+    const monthLabel = `${this.months[this.bulkMonth - 1]} ${this.bulkYear}`;
+    const dialogData: SalaryUpiQrDialogData = {
+      teacherId: item.teacherId,
+      teacherName: item.teacherName,
+      employeeCode: item.employeeCode,
+      designation: item.designation,
+      upiId: item.upiId,
+      bankName: item.bankName,
+      bankAccountNumber: item.bankAccountNumber,
+      bankIfscCode: item.bankIfscCode,
+      bankAccountHolder: item.bankAccountHolder,
+      paymentMonth: this.bulkMonth,
+      paymentYear: this.bulkYear,
+      monthLabel,
+      grossAmount: item.grossAmount,
+      arrearsAmount: item.arrearsAmount || 0,
+      arrearsRemarks: item.arrearsRemarks,
+      deductions: item.totalDeductions,
+      advanceAdjusted: item.advanceAdjusted,
+      netPaid: item.netPaid,
+      presentDays: item.presentDays,
+      absentDays: item.absentDays,
+      paymentDate: this.bulkPaymentDate || new Date().toISOString().split('T')[0],
+      remarks: this.bulkRemarks?.trim() || `UPI Salary Payout - ${monthLabel}`,
+      allowEarlyDisbursal: this.allowEarlyDisbursal || false
+    };
+
+    const ref = this.dialog.open(SalaryUpiQrDialogComponent, {
+      width: '740px',
+      maxWidth: '96vw',
+      maxHeight: '92vh',
+      autoFocus: false,
+      data: dialogData
+    });
+
+    ref.afterClosed().subscribe(res => {
+      if (res?.updatedUpiId) {
+        item.upiId = res.updatedUpiId;
+      }
+      if (res?.paid && res?.payment) {
+        this.loadBulkPreview();
+        this.confirmDialog.confirm(
+          'UPI Salary Recorded ✓',
+          `Salary payment of ₹${item.netPaid.toLocaleString('en-IN')} recorded for ${item.teacherName}. View Payslip now?`,
+          'View Payslip',
+          'Done',
+          'success'
+        ).subscribe(view => {
+          if (view) {
+            this.openPayslipForStaff({ ...item, paidPaymentId: res.payment.id });
+          }
+        });
+      }
+    });
+  }
+
+  openUpiQrPayForSingle() {
+    if (!this.selectedTeacher || !this.calculationsApplied || !this.hasSalaryConfigured) return;
+    const v = this.paymentForm.value;
+    const monthLabel = `${this.months[(v.paymentMonth || 1) - 1]} ${v.paymentYear}`;
+    const dialogData: SalaryUpiQrDialogData = {
+      teacherId: this.selectedTeacher.id,
+      teacherName: this.selectedTeacher.fullName,
+      employeeCode: this.selectedTeacher.employeeCode,
+      designation: this.selectedTeacher.designation,
+      upiId: this.selectedTeacher.upiId,
+      bankName: this.selectedTeacher.bankName,
+      bankAccountNumber: this.selectedTeacher.bankAccountNumber,
+      bankIfscCode: this.selectedTeacher.bankIfscCode,
+      bankAccountHolder: this.selectedTeacher.bankAccountHolder,
+      paymentMonth: v.paymentMonth,
+      paymentYear: v.paymentYear,
+      monthLabel,
+      grossAmount: Number(v.grossAmount) || 0,
+      arrearsAmount: Number(v.arrearsAmount) || 0,
+      arrearsRemarks: v.arrearsRemarks || undefined,
+      deductions: Number(v.deductions) || 0,
+      advanceAdjusted: Number(v.advanceAdjusted) || 0,
+      netPaid: Number(v.netPaid) || 0,
+      presentDays: Number(v.presentDays) || 0,
+      absentDays: Number(v.absentDays) || 0,
+      paymentDate: v.paymentDate || new Date().toISOString().split('T')[0],
+      remarks: v.remarks || `UPI Salary Payout - ${monthLabel}`,
+      allowEarlyDisbursal: true
+    };
+
+    const ref = this.dialog.open(SalaryUpiQrDialogComponent, {
+      width: '740px',
+      maxWidth: '96vw',
+      maxHeight: '92vh',
+      autoFocus: false,
+      data: dialogData
+    });
+
+    ref.afterClosed().subscribe(res => {
+      if (res?.updatedUpiId && this.selectedTeacher) {
+        this.selectedTeacher.upiId = res.updatedUpiId;
+      }
+      if (res?.paid && res?.payment) {
+        this.showForm = false;
+        this.calculationsApplied = false;
+        this.pendingAdvances = [];
+        this.loadPayments();
+        this.loadBulkPreview();
+        this.confirmDialog.confirm(
+          'UPI Salary Recorded ✓',
+          'UPI salary payment recorded successfully! View or print payslip now?',
+          'View Payslip',
+          'Done',
+          'success'
+        ).subscribe(view => {
+          if (view) this.openPayslip(res.payment);
+        });
+      }
+    });
+  }
+
   exportBankAdviceCsv() {
     if (!this.bulkMonth || !this.bulkYear) return;
     const monthName = this.months[this.bulkMonth - 1];
@@ -2719,6 +3080,25 @@ export class TeacherPaymentsComponent implements OnInit {
       return;
     }
 
+    const bulkRef = (this.bulkTransactionRef || '').trim();
+    if ((this.bulkPaymentMode === 'BankTransfer' || this.bulkPaymentMode === 'UPI' || this.bulkPaymentMode === 'Cheque') && bulkRef.length < 4) {
+      const modeName = this.bulkPaymentMode === 'BankTransfer' ? 'Bank NEFT / UTR Ref' : (this.bulkPaymentMode === 'Cheque' ? 'Cheque Reference' : 'Batch UPI Ref');
+      this.confirmDialog.alert(
+        'Transfer Proof Required First',
+        `Please complete the salary transfer first (e.g. via Pending NEFT Export or UPI QR) and enter a valid <strong>${modeName}</strong> (at least 4 characters) before marking staff salaries Paid.`,
+        'warning'
+      );
+      return;
+    }
+    if (this.bulkPaymentMode === 'Cash' && !this.bulkCashConfirmed) {
+      this.confirmDialog.alert(
+        'Cash Handover Confirmation Required',
+        'Please tick the Cash Handover confirmation checkbox after physically paying the selected staff members.',
+        'warning'
+      );
+      return;
+    }
+
     const totalAmount = this.selectedTotalNet;
     const monthName = this.months[this.bulkMonth - 1];
 
@@ -2757,6 +3137,7 @@ export class TeacherPaymentsComponent implements OnInit {
         this.http.post<any>(`${this.api}/teachers/bulk-salary-payments`, payload).subscribe({
           next: (res) => {
             this.bulkDisbursing = false;
+            this.bulkCashConfirmed = false;
             this.confirmDialog.alert(
               'Disbursement Successful ✓',
               res?.message || `Successfully disbursed salary for ${res?.successCount || selected.length} staff member(s).`,
@@ -2846,6 +3227,7 @@ export class TeacherPaymentsComponent implements OnInit {
     if (this.showForm) {
       this.paymentForm.patchValue({
         grossAmount: 0, arrearsAmount: 0, arrearsRemarks: '', deductions: 0, advanceAdjusted: 0, netPaid: 0,
+        transactionRef: '', cashConfirmed: false,
         presentDays: 0, absentDays: 0, remarks: ''
       }, { emitEvent: false });
       this.loadPreview();
@@ -3055,32 +3437,51 @@ export class TeacherPaymentsComponent implements OnInit {
       this.confirmDialog.alert('Validation Error', 'Net payable amount cannot be negative.', 'danger');
       return;
     }
+    if (v.paymentMode === 'UPI') {
+      this.openUpiQrPayForSingle();
+      return;
+    }
 
-    this.saving = true;
-    this.http.post<SalaryPaymentDto>(`${this.api}/teachers/salary-payments`, {
-      teacherId: this.selectedTeacher.id, ...v, allowEarlyDisbursal: true
-    }).subscribe({
-      next: (res) => {
-        this.saving = false;
-        this.showForm = false;
-        this.calculationsApplied = false;
-        this.pendingAdvances = [];
-        this.loadPayments();
-        this.loadBulkPreview();
-        this.confirmDialog.confirm(
-          'Payment Recorded ✓',
-          'Salary payment has been recorded successfully! Would you like to view or print the payslip now?',
-          'View Payslip',
-          'Done',
-          'success'
-        ).subscribe(view => {
-          if (view && res) this.openPayslip(res);
-        });
-      },
-      error: e => {
-        this.saving = false;
-        this.confirmDialog.alert('Payment Error', e?.error?.message || 'Error recording salary payment. Please try again.', 'danger');
-      }
+    const modeLabel = v.paymentMode === 'BankTransfer' ? 'Bank Transfer (NEFT/RTGS)' : v.paymentMode;
+    const proofText = v.paymentMode === 'Cash'
+      ? `Cash handover confirmed for ₹${Number(v.netPaid).toLocaleString('en-IN')}`
+      : `Reference No: ${v.transactionRef}`;
+
+    this.confirmDialog.confirm(
+      'Confirm Salary Already Paid',
+      `Please verify that <strong>₹${Number(v.netPaid).toLocaleString('en-IN')}</strong> has ALREADY been paid to <strong>${this.selectedTeacher.fullName}</strong> via <strong>${modeLabel}</strong> (${proofText}).\n\nRecord this payment voucher and generate Payslip now?`,
+      'Yes, Record Paid',
+      'Cancel',
+      'info'
+    ).subscribe(ok => {
+      if (!ok || !this.selectedTeacher) return;
+      this.saving = true;
+      const { cashConfirmed, ...submitPayload } = v;
+      this.http.post<SalaryPaymentDto>(`${this.api}/teachers/salary-payments`, {
+        teacherId: this.selectedTeacher.id, ...submitPayload, allowEarlyDisbursal: true
+      }).subscribe({
+        next: (res) => {
+          this.saving = false;
+          this.showForm = false;
+          this.calculationsApplied = false;
+          this.pendingAdvances = [];
+          this.loadPayments();
+          this.loadBulkPreview();
+          this.confirmDialog.confirm(
+            'Payment Recorded ✓',
+            'Salary payment has been recorded successfully! Would you like to view or print the payslip now?',
+            'View Payslip',
+            'Done',
+            'success'
+          ).subscribe(view => {
+            if (view && res) this.openPayslip(res);
+          });
+        },
+        error: e => {
+          this.saving = false;
+          this.confirmDialog.alert('Payment Error', e?.error?.message || 'Error recording salary payment. Please try again.', 'danger');
+        }
+      });
     });
   }
 }

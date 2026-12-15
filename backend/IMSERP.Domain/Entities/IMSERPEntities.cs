@@ -939,6 +939,7 @@ public class Teacher
     public string? BankAccountNumber { get; set; }
     public string? BankIfscCode { get; set; }
     public string? BankAccountHolder { get; set; }
+    public string? UpiId { get; set; }
     public string? PanNumber { get; set; }
     public string? AadhaarNumber { get; set; }
     public string? UanNumber { get; set; }

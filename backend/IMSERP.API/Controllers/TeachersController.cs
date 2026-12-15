@@ -66,7 +66,8 @@ public class TeachersController : ControllerBase
         t.BloodGroup, t.EmergencyContactName, t.EmergencyContactPhone,
         t.BiometricUserId,
         classTeacherOf,
-        assignedClasses ?? new List<string>());
+        assignedClasses ?? new List<string>(),
+        maskFinancials ? null : t.UpiId);
 
     private async Task<bool> CanManageStaffAsync()
     {
@@ -696,6 +697,7 @@ public class TeachersController : ControllerBase
             BankAccountNumber = dto.BankAccountNumber?.Trim(),
             BankIfscCode = dto.BankIfscCode?.Trim()?.ToUpper(),
             BankAccountHolder = dto.BankAccountHolder?.Trim(),
+            UpiId = string.IsNullOrWhiteSpace(dto.UpiId) ? null : dto.UpiId.Trim().ToLowerInvariant(),
             PanNumber = dto.PanNumber?.Trim()?.ToUpper(),
             AadhaarNumber = dto.AadhaarNumber?.Trim(),
             UanNumber = dto.UanNumber?.Trim(),
@@ -784,6 +786,7 @@ public class TeachersController : ControllerBase
         teacher.BankAccountNumber = dto.BankAccountNumber?.Trim();
         teacher.BankIfscCode = dto.BankIfscCode?.Trim()?.ToUpper();
         teacher.BankAccountHolder = dto.BankAccountHolder?.Trim();
+        teacher.UpiId = string.IsNullOrWhiteSpace(dto.UpiId) ? null : dto.UpiId.Trim().ToLowerInvariant();
         teacher.PanNumber = dto.PanNumber?.Trim()?.ToUpper();
         teacher.AadhaarNumber = dto.AadhaarNumber?.Trim();
         teacher.UanNumber = dto.UanNumber?.Trim();
@@ -3343,7 +3346,12 @@ public class TeachersController : ControllerBase
                 ep?.LopDays ?? preview.LopDays,
                 ep?.PerDayRate ?? preview.PerDayRate,
                 ep?.ArrearsAmount ?? preview.ArrearsAmount,
-                ep?.ArrearsRemarks ?? preview.ArrearsRemarks
+                ep?.ArrearsRemarks ?? preview.ArrearsRemarks,
+                t.BankName,
+                t.BankAccountNumber,
+                t.BankIfscCode,
+                t.BankAccountHolder,
+                t.UpiId
             ));
         }
 
@@ -6555,13 +6563,114 @@ public class TeachersController : ControllerBase
             lockRecord.LockedBy, lockRecord.Remarks));
     }
 
+    [HttpPut("{id}/upi")]
+    public async Task<IActionResult> UpdateTeacherUpi(Guid id, [FromBody] UpdateTeacherUpiDto dto)
+    {
+        if (!await CanManageStaffAsync()) return Forbid();
+        var teacher = await _db.Teachers.FirstOrDefaultAsync(t => t.Id == id && t.TenantId == _currentUser.TenantId);
+        if (teacher == null) return NotFound(new { message = "Teacher not found." });
+
+        var trimmed = dto.UpiId?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrEmpty(trimmed) && !System.Text.RegularExpressions.Regex.IsMatch(trimmed, @"^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$"))
+        {
+            return BadRequest(new { message = "Invalid UPI ID format. Example: name@ybl or 9876543210@sbi" });
+        }
+
+        teacher.UpiId = string.IsNullOrEmpty(trimmed) ? null : trimmed;
+        await _db.SaveChangesAsync();
+        return Ok(new { upiId = teacher.UpiId, message = "UPI ID updated successfully." });
+    }
+
     [HttpGet("salary-payments/bank-export")]
     public async Task<IActionResult> ExportBankNeftAdvice(
-        [FromQuery] int month, [FromQuery] int year, [FromQuery] Guid? branchId = null)
+        [FromQuery] int month,
+        [FromQuery] int year,
+        [FromQuery] Guid? branchId = null,
+        [FromQuery] string mode = "paid",
+        [FromQuery] string? teacherIds = null)
     {
         var tenantId = _currentUser.TenantId;
         if (month == 0) month = DateTime.UtcNow.Month;
         if (year == 0) year = DateTime.UtcNow.Year;
+
+        var exportMode = (mode ?? "paid").Trim().ToLowerInvariant();
+        string monthLabel = new DateTime(year, month, 1).ToString("MMMM yyyy");
+
+        if (exportMode == "pending")
+        {
+            if (!await CanManageStaffAsync()) return Forbid();
+
+            HashSet<Guid>? selectedIdSet = null;
+            if (!string.IsNullOrWhiteSpace(teacherIds))
+            {
+                selectedIdSet = new HashSet<Guid>();
+                foreach (var part in teacherIds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (Guid.TryParse(part, out var parsedId)) selectedIdSet.Add(parsedId);
+                }
+                if (selectedIdSet.Count == 0) selectedIdSet = null;
+            }
+
+            var settledTeacherIds = _db.TeacherFnFSettlements
+                .Where(s => s.Status == "Settled" || s.Status == "Approved" || s.Status == "Completed")
+                .Select(s => s.TeacherId);
+
+            var teachersQuery = _db.Teachers
+                .AsNoTracking()
+                .Include(t => t.Salaries)
+                .Where(t => t.TenantId == tenantId &&
+                            t.IsActive &&
+                            t.EmploymentType != "Deleted" &&
+                            !settledTeacherIds.Contains(t.Id) &&
+                            (!t.LeavingDate.HasValue || t.LeavingDate.Value.Date >= DateTime.UtcNow.Date));
+
+            if (branchId.HasValue && branchId.Value != Guid.Empty)
+            {
+                teachersQuery = teachersQuery.Where(t => t.BranchId == branchId.Value);
+            }
+            if (selectedIdSet != null)
+            {
+                teachersQuery = teachersQuery.Where(t => selectedIdSet.Contains(t.Id));
+            }
+
+            var activeTeachers = await teachersQuery.OrderBy(t => t.FullName).ToListAsync();
+            var paidTeacherIds = (await _db.TeacherSalaryPayments
+                .AsNoTracking()
+                .Where(p => p.TenantId == tenantId && p.PaymentMonth == month && p.PaymentYear == year)
+                .Select(p => p.TeacherId)
+                .ToListAsync()).ToHashSet();
+
+            var monthStart = new DateTime(year, month, 1);
+            var monthEnd = new DateTime(year, month, DateTime.DaysInMonth(year, month));
+            var declaredHolidays = await _db.Holidays.AsNoTracking()
+                .Where(h => h.IsActive && h.StartDate.Date <= monthEnd && h.EndDate.Date >= monthStart)
+                .ToListAsync();
+
+            var pendingCsv = new System.Text.StringBuilder();
+            pendingCsv.AppendLine("SrNo,EmployeeCode,EmployeeName,AccountHolderName,BankAccountNumber,IFSCCode,BankName,NetSalaryAmount,PaymentMonthYear,Status,Narration");
+
+            int sr = 1;
+            foreach (var t in activeTeachers)
+            {
+                if (paidTeacherIds.Contains(t.Id)) continue;
+                var preview = await CalculateTeacherPayrollPreviewInternalAsync(t, month, year, declaredHolidays);
+                if (preview == null || preview.GrossSalary <= 0 || preview.RecommendedNetPaid <= 0) continue;
+
+                string empCode = t.EmployeeCode ?? "—";
+                string empName = (t.FullName ?? "Unknown").Replace(",", " ");
+                string holderName = (!string.IsNullOrWhiteSpace(t.BankAccountHolder) ? t.BankAccountHolder : t.FullName ?? "Unknown").Replace(",", " ");
+                string bankAcc = !string.IsNullOrWhiteSpace(t.BankAccountNumber) ? t.BankAccountNumber.Trim() : "NOT_CONFIGURED";
+                string ifsc = !string.IsNullOrWhiteSpace(t.BankIfscCode) ? t.BankIfscCode.Trim().ToUpperInvariant() : "NOT_CONFIGURED";
+                string bankName = !string.IsNullOrWhiteSpace(t.BankName) ? t.BankName.Replace(",", " ") : "NOT_CONFIGURED";
+                string narration = $"Salary {monthLabel} - {empCode} {empName}".Replace(",", " ");
+
+                pendingCsv.AppendLine($"{sr},{empCode},{empName},{holderName},{bankAcc},{ifsc},{bankName},{preview.RecommendedNetPaid:F2},{monthLabel},Pending_For_NEFT,{narration}");
+                sr++;
+            }
+
+            byte[] pendingBytes = System.Text.Encoding.UTF8.GetBytes(pendingCsv.ToString());
+            return File(pendingBytes, "text/csv", $"IMSERP_Pending_Salary_NEFT_{year}_{month:D2}.csv");
+        }
 
         var paymentsQuery = _db.TeacherSalaryPayments
             .AsNoTracking()
@@ -6579,7 +6688,6 @@ public class TeachersController : ControllerBase
         csvBuilder.AppendLine("SrNo,EmployeeCode,EmployeeName,BankAccountNumber,IFSCCode,BankName,NetSalaryAmount,PaymentMonthYear,PaymentDate,PaymentMode,TransactionRef,Narration");
 
         int srNo = 1;
-        string monthLabel = new DateTime(year, month, 1).ToString("MMMM yyyy");
         foreach (var p in payments)
         {
             var t = p.Teacher;
@@ -6590,11 +6698,11 @@ public class TeachersController : ControllerBase
             string bankName = !string.IsNullOrWhiteSpace(t?.BankName) ? t.BankName.Replace(",", " ") : "NOT_CONFIGURED";
             decimal net = p.NetPaid;
             string payDate = p.PaymentDate.ToString("yyyy-MM-dd");
-            string mode = p.PaymentMode.ToString();
+            string payMode = p.PaymentMode.ToString();
             string txnRef = p.TransactionRef ?? p.ReceiptNumber;
             string narration = $"Salary for {monthLabel} - {empName}";
 
-            csvBuilder.AppendLine($"{srNo},{empCode},{empName},{bankAcc},{ifsc},{bankName},{net:F2},{monthLabel},{payDate},{mode},{txnRef},{narration}");
+            csvBuilder.AppendLine($"{srNo},{empCode},{empName},{bankAcc},{ifsc},{bankName},{net:F2},{monthLabel},{payDate},{payMode},{txnRef},{narration}");
             srNo++;
         }
 

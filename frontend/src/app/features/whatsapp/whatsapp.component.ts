@@ -1371,7 +1371,7 @@ export class WhatsAppLogsComponent implements OnInit, OnDestroy {
   sortBy = 'sentAt';
   sortDescending = true;
 
-  activeDatePreset: 'all' | 'today' | 'yesterday' | 'last7' | 'thisMonth' | 'custom' = 'all';
+  activeDatePreset: 'all' | 'today' | 'yesterday' | 'last7' | 'thisMonth' | 'custom' = 'last7';
   activeVoiceLogId: string | null = null;
 
   private subscriptions = new Subscription();
@@ -1463,8 +1463,7 @@ export class WhatsAppLogsComponent implements OnInit, OnDestroy {
     });
 
     this.initialized = true;
-    this.loadLogs();
-    this.loadMobileIssues(false);
+    this.applyDatePreset('last7');
   }
 
   onTabChange(index: number): void {

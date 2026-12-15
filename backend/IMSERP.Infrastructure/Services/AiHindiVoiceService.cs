@@ -260,20 +260,110 @@ public class AiHindiVoiceService : IAiVoiceService
         return normalized;
     }
 
+    private static readonly Dictionary<string, string> ClassOrdinalHindiMap = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["1"] = "फर्स्ट", ["1st"] = "फर्स्ट", ["first"] = "फर्स्ट", ["i"] = "फर्स्ट",
+        ["2"] = "सेकंड", ["2nd"] = "सेकंड", ["second"] = "सेकंड", ["ii"] = "सेकंड",
+        ["3"] = "थर्ड", ["3rd"] = "थर्ड", ["third"] = "थर्ड", ["iii"] = "थर्ड",
+        ["4"] = "फोर्थ", ["4th"] = "फोर्थ", ["fourth"] = "फोर्थ", ["iv"] = "फोर्थ",
+        ["5"] = "फिफ्थ", ["5th"] = "फिफ्थ", ["fifth"] = "फिफ्थ", ["v"] = "फिफ्थ",
+        ["6"] = "सिक्स्थ", ["6th"] = "सिक्स्थ", ["sixth"] = "सिक्स्थ", ["vi"] = "सिक्स्थ",
+        ["7"] = "सेवेंथ", ["7th"] = "सेवेंथ", ["seventh"] = "सेवेंथ", ["vii"] = "सेवेंथ",
+        ["8"] = "एट्थ", ["8th"] = "एट्थ", ["eighth"] = "एट्थ", ["viii"] = "एट्थ",
+        ["9"] = "नाइंथ", ["9th"] = "नाइंथ", ["ninth"] = "नाइंथ", ["ix"] = "नाइंथ",
+        ["10"] = "टेंथ", ["10th"] = "टेंथ", ["tenth"] = "टेंथ", ["x"] = "टेंथ",
+        ["11"] = "इलेवेंथ", ["11th"] = "इलेवेंथ", ["eleventh"] = "इलेवेंथ", ["xi"] = "इलेवेंथ",
+        ["12"] = "ट्वेल्थ", ["12th"] = "ट्वेल्थ", ["twelfth"] = "ट्वेल्थ", ["xii"] = "ट्वेल्थ"
+    };
+
+    private static readonly Dictionary<string, string> EarlyClassHindiMap = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["playgroup"] = "प्ले ग्रुप",
+        ["play group"] = "प्ले ग्रुप",
+        ["pg"] = "प्ले ग्रुप",
+        ["prenursery"] = "प्री-नर्सरी",
+        ["pre-nursery"] = "प्री-नर्सरी",
+        ["pre nursery"] = "प्री-नर्सरी",
+        ["pnur"] = "प्री-नर्सरी",
+        ["prenur"] = "प्री-नर्सरी",
+        ["nursery"] = "नर्सरी",
+        ["nur"] = "नर्सरी",
+        ["lkg"] = "एल के जी",
+        ["l.k.g"] = "एल के जी",
+        ["l.k.g."] = "एल के जी",
+        ["l k g"] = "एल के जी",
+        ["ukg"] = "यू के जी",
+        ["u.k.g"] = "यू के जी",
+        ["u.k.g."] = "यू के जी",
+        ["u k g"] = "यू के जी",
+        ["prep"] = "प्रेप",
+        ["kg"] = "के जी",
+        ["k.g"] = "के जी"
+    };
+
+    private static string TranslateSectionLetterToHindi(string sec)
+    {
+        var s = sec.Trim().ToUpperInvariant();
+        return s switch
+        {
+            "A" => "ए", "B" => "बी", "C" => "सी", "D" => "डी",
+            "E" => "ई", "F" => "एफ", "G" => "जी", "H" => "एच",
+            _ => s
+        };
+    }
+
     public static string FormatClassForHindiSpeech(string? className)
     {
         if (string.IsNullOrWhiteSpace(className)) return "";
-        var c = className.Trim();
+        var raw = className.Trim();
 
-        c = Regex.Replace(c, @"^Class\s*", "", RegexOptions.IgnoreCase);
-        c = Regex.Replace(c, @"^कक्षा\s*", "", RegexOptions.IgnoreCase);
+        // Separate optional section suffix like "-A", "(Section A)", "- Section B"
+        string sectionSuffix = "";
+        var secParenMatch = Regex.Match(raw, @"\(\s*(?:Section\s*)?([A-Za-z])\s*\)$", RegexOptions.IgnoreCase);
+        if (secParenMatch.Success)
+        {
+            sectionSuffix = $", सेक्शन {TranslateSectionLetterToHindi(secParenMatch.Groups[1].Value)}";
+            raw = raw[..secParenMatch.Index].Trim();
+        }
+        else
+        {
+            var secDashMatch = Regex.Match(raw, @"\s*-\s*(?:Section\s*)?([A-Za-z])$", RegexOptions.IgnoreCase);
+            if (secDashMatch.Success)
+            {
+                sectionSuffix = $", सेक्शन {TranslateSectionLetterToHindi(secDashMatch.Groups[1].Value)}";
+                raw = raw[..secDashMatch.Index].Trim();
+            }
+        }
 
-        c = Regex.Replace(c, @"\b1st\b", "1", RegexOptions.IgnoreCase);
-        c = Regex.Replace(c, @"\b2nd\b", "2", RegexOptions.IgnoreCase);
-        c = Regex.Replace(c, @"\b3rd\b", "3", RegexOptions.IgnoreCase);
-        c = Regex.Replace(c, @"\b([0-9]+)th\b", "$1", RegexOptions.IgnoreCase);
+        var c = Regex.Replace(raw, @"^(?:Class|कक्षा)\s*", "", RegexOptions.IgnoreCase).Trim();
+        if (string.IsNullOrWhiteSpace(c) ||
+            c.Equals("General", StringComparison.OrdinalIgnoreCase) ||
+            c.Equals("School", StringComparison.OrdinalIgnoreCase))
+        {
+            return "";
+        }
 
-        return $"कक्षा {c}";
+        if (EarlyClassHindiMap.TryGetValue(c, out var earlyHindi))
+        {
+            return $"{earlyHindi}{sectionSuffix}";
+        }
+
+        if (ClassOrdinalHindiMap.TryGetValue(c, out var ordinalHindi))
+        {
+            return $"क्लास {ordinalHindi}{sectionSuffix}";
+        }
+
+        // Handle extra qualifiers like "11th (PCM)" or "12th Commerce"
+        var numPrefixMatch = Regex.Match(c, @"^(1[0-2]|[1-9])(?:st|nd|rd|th)?\b(.*)$", RegexOptions.IgnoreCase);
+        if (numPrefixMatch.Success && ClassOrdinalHindiMap.TryGetValue(numPrefixMatch.Groups[1].Value, out var leadOrd))
+        {
+            var rest = numPrefixMatch.Groups[2].Value.Trim();
+            return string.IsNullOrWhiteSpace(rest)
+                ? $"क्लास {leadOrd}{sectionSuffix}"
+                : $"क्लास {leadOrd} {rest}{sectionSuffix}";
+        }
+
+        return $"क्लास {c}{sectionSuffix}";
     }
 
     public async Task<byte[]> SynthesizeSpeechAsync(

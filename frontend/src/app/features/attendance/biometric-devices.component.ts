@@ -42,6 +42,8 @@ interface MappingPerson {
   suggestedBiometricId?: string;
   isThumbEnrolled?: boolean;
   lastBiometricPunchAt?: string;
+  staffRoleLabel?: string;
+  isPendingUserAccount?: boolean;
 }
 
 interface BiometricMappingPagedResult {
@@ -55,6 +57,7 @@ interface BiometricMappingPagedResult {
   teacherCount: number;
   hybridCount?: number;
   allStudentCount?: number;
+  pendingUserCount?: number;
 }
 
 @Component({
@@ -208,8 +211,8 @@ interface BiometricMappingPagedResult {
         <button type="button" class="pill-btn" [class.active]="activeCategory === 'Teacher'" (click)="setCategory('Teacher')">
           <mat-icon class="pill-icon">badge</mat-icon>
           <div class="pill-info">
-            <span class="pill-title">Teachers &amp; Faculty</span>
-            <small class="pill-sub">Staff Fingerprint &amp; RFID</small>
+            <span class="pill-title">Teachers &amp; Staff</span>
+            <small class="pill-sub">Faculty, Admin &amp; ERP Users</small>
           </div>
           <span class="count-badge">{{ teacherCount }}</span>
         </button>
@@ -334,6 +337,12 @@ interface BiometricMappingPagedResult {
             <mat-icon>{{ isAdminEnrolled ? 'verified_user' : 'person_add' }}</mat-icon>
             <span>{{ isAdminEnrolled ? 'Admin Enrolled ✓' : '+ Enroll Admin as Staff' }}</span>
           </button>
+          @if (serverPendingUserCount > 0) {
+            <button color="primary" class="toolbar-action-btn btn-enroll-users" (click)="enrollAllUsersAsStaff()" [disabled]="enrollingUsers" matTooltip="Enroll all unlinked ERP Users (Admin, Accountant, Staff, etc.) and assign Biometric Device IDs" matButton="filled">
+              <mat-icon>{{ enrollingUsers ? 'hourglass_top' : 'group_add' }}</mat-icon>
+              <span>{{ enrollingUsers ? 'Enrolling...' : '+ Enroll ERP Users (' + serverPendingUserCount + ')' }}</span>
+            </button>
+          }
         }
         <button color="accent" class="toolbar-action-btn btn-auto-gen" (click)="autoGenerateIds(false)" [disabled]="autoGenerating" matTooltip="Auto-generate and save unique device IDs in database for all unmapped people in this category" matButton="filled">
           <mat-icon>{{ autoGenerating ? 'hourglass_top' : 'auto_fix_high' }}</mat-icon>
@@ -442,8 +451,16 @@ interface BiometricMappingPagedResult {
               <td class="col-code"><span class="badge-code">{{ p.code || '—' }}</span></td>
               <td class="col-group">
                 <div class="group-badge-container">
-                  @if (p.personType === 'Teacher') {
-                    <span class="group-badge teacher">👨‍🏫 Faculty</span>
+                  @if (p.isPendingUserAccount || p.personType === 'User') {
+                    <span class="group-badge erp-user" matTooltip="ERP User account — click Apply or Enroll ERP Users to link Staff profile & assign Device ID">
+                      👤 {{ p.staffRoleLabel || 'ERP User' }} • Pending Link
+                    </span>
+                  } @else if (p.personType === 'Teacher') {
+                    @if (p.staffRoleLabel && p.staffRoleLabel !== 'Faculty') {
+                      <span class="group-badge staff-admin">🪪 {{ p.staffRoleLabel }}</span>
+                    } @else {
+                      <span class="group-badge teacher">👨‍🏫 Faculty</span>
+                    }
                   } @else {
                     <div class="badge-primary-row">
                       @if (p.stream === 'Both') {
@@ -1559,6 +1576,20 @@ interface BiometricMappingPagedResult {
   color: #7e22ce;
   border: 1px solid #e9d5ff;
 }
+.group-badge.staff-admin {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+.group-badge.erp-user {
+  background: #fffbeb;
+  color: #b45309;
+  border: 1px solid #fde68a;
+}
+.btn-enroll-users {
+  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%) !important;
+  color: #ffffff !important;
+}
 .col-device-id {
   width: 140px;
   min-width: 125px;
@@ -2279,6 +2310,7 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
   serverTeacherCount = 0;
   serverHybridCount = 0;
   serverAllStudentCount = 0;
+  serverPendingUserCount = 0;
 
   filterForm = new FormGroup({
     searchName: new FormControl('', { nonNullable: true }),
@@ -2517,7 +2549,7 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
     return this.serverHybridCount || this.people.filter(p => p.personType === 'Student' && p.stream === 'Both').length;
   }
   get teacherCount(): number {
-    return this.serverTeacherCount || this.people.filter(p => p.personType === 'Teacher').length;
+    return this.serverTeacherCount || this.people.filter(p => p.personType === 'Teacher' || p.personType === 'User').length;
   }
 
   get categoryTitle(): string {
@@ -2526,7 +2558,7 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
       case 'School': return 'School Only';
       case 'Coaching': return 'Coaching Only';
       case 'Hybrid': return 'School + Coaching';
-      case 'Teacher': return 'Teachers & Faculty';
+      case 'Teacher': return 'Teachers, Admin & Staff';
     }
   }
 
@@ -2595,6 +2627,7 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
         this.serverTeacherCount = res.teacherCount ?? 0;
         this.serverHybridCount = res.hybridCount ?? 0;
         this.serverAllStudentCount = res.allStudentCount ?? ((res.coachingCount ?? 0) + (res.schoolCount ?? 0) + (res.hybridCount ?? 0));
+        this.serverPendingUserCount = res.pendingUserCount ?? 0;
         this.isMappingsLoading = false;
       },
       error: err => {
@@ -2734,7 +2767,7 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
   get filteredPeople(): MappingPerson[] {
     return this.people.filter(person => {
       if (this.activeCategory === 'Teacher') {
-        return person.personType === 'Teacher';
+        return person.personType === 'Teacher' || person.personType === 'User';
       }
 
       if (person.personType !== 'Student') return false;
@@ -2756,7 +2789,9 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
   }
 
   getAffiliationLabel(person: MappingPerson): string {
-    if (person.personType === 'Teacher') return '';
+    if (person.personType === 'Teacher' || person.personType === 'User') {
+      return person.staffRoleLabel ? ` · ${person.staffRoleLabel}` : '';
+    }
     const parts: string[] = [];
     if (person.className) {
       parts.push(`Class: ${person.className}${person.sectionName ? ' - ' + person.sectionName : ''}`);
@@ -2871,6 +2906,30 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
   }
 
   enrollingAdmin = false;
+  enrollingUsers = false;
+
+  enrollAllUsersAsStaff(): void {
+    if (this.enrollingUsers) return;
+    this.confirmDialog.confirm(
+      'Enroll All ERP Users for Biometric Attendance',
+      `This will enroll all ${this.serverPendingUserCount} unlinked ERP Staff / Admin user account(s) into the Staff biometric directory and assign unique Device IDs (9001+). Proceed?`
+    ).subscribe(ok => {
+      if (!ok) return;
+      this.enrollingUsers = true;
+      this.http.post<any>(`${this.api}/attendance/mappings/enroll-users`, {}).subscribe({
+        next: res => {
+          this.enrollingUsers = false;
+          this.confirmDialog.alert('ERP Users Enrolled', res?.message || 'All ERP users enrolled with Biometric Device IDs.', 'success');
+          this.loadMappings();
+          this.loadPagedMappings();
+        },
+        error: err => {
+          this.enrollingUsers = false;
+          this.confirmDialog.alert('Enrollment Failed', err?.error?.message || 'Could not enroll ERP users.', 'danger');
+        }
+      });
+    });
+  }
 
   enrollAdminAsStaff(): void {
     if (this.isAdminEnrolled) {
