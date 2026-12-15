@@ -181,7 +181,9 @@ public class AttendanceController : ControllerBase
                 stream,
                 suggested,
                 isEnrolled,
-                lastPunchAt
+                lastPunchAt,
+                ParentName: string.IsNullOrWhiteSpace(s.ParentName) ? null : s.ParentName.Trim(),
+                MobileNumber: !string.IsNullOrWhiteSpace(s.ParentWhatsAppPhone) ? s.ParentWhatsAppPhone.Trim() : (string.IsNullOrWhiteSpace(s.EmergencyContactPhone) ? null : s.EmergencyContactPhone.Trim())
             ));
         }
 
@@ -220,7 +222,8 @@ public class AttendanceController : ControllerBase
                 isEnrolled,
                 lastPunchAt,
                 ResolveStaffRoleLabel(t),
-                false
+                false,
+                MobileNumber: !string.IsNullOrWhiteSpace(t.WhatsAppPhone) ? t.WhatsAppPhone.Trim() : (string.IsNullOrWhiteSpace(t.PhoneNumber) ? null : t.PhoneNumber.Trim())
             ));
         }
 
@@ -252,7 +255,8 @@ public class AttendanceController : ControllerBase
                 false,
                 null,
                 ResolveErpUserRoleLabel(u),
-                true
+                true,
+                MobileNumber: string.IsNullOrWhiteSpace(u.PhoneNumber) ? null : u.PhoneNumber.Trim()
             ));
         }
 
@@ -404,7 +408,9 @@ public class AttendanceController : ControllerBase
                     stream,
                     suggested,
                     isEnrolled,
-                    lastPunchAt
+                    lastPunchAt,
+                    ParentName: string.IsNullOrWhiteSpace(s.ParentName) ? null : s.ParentName.Trim(),
+                    MobileNumber: !string.IsNullOrWhiteSpace(s.ParentWhatsAppPhone) ? s.ParentWhatsAppPhone.Trim() : (string.IsNullOrWhiteSpace(s.EmergencyContactPhone) ? null : s.EmergencyContactPhone.Trim())
                 ));
             }
         }
@@ -451,7 +457,8 @@ public class AttendanceController : ControllerBase
                     isEnrolled,
                     lastPunchAt,
                     ResolveStaffRoleLabel(t),
-                    false
+                    false,
+                    MobileNumber: !string.IsNullOrWhiteSpace(t.WhatsAppPhone) ? t.WhatsAppPhone.Trim() : (string.IsNullOrWhiteSpace(t.PhoneNumber) ? null : t.PhoneNumber.Trim())
                 ));
             }
 
@@ -482,7 +489,8 @@ public class AttendanceController : ControllerBase
                     false,
                     null,
                     ResolveErpUserRoleLabel(u),
-                    true
+                    true,
+                    MobileNumber: string.IsNullOrWhiteSpace(u.PhoneNumber) ? null : u.PhoneNumber.Trim()
                 ));
             }
         }
@@ -492,7 +500,10 @@ public class AttendanceController : ControllerBase
         if (!string.IsNullOrWhiteSpace(searchName))
         {
             var nameTerm = searchName.Trim().ToLowerInvariant();
-            combined = combined.Where(x => x.Name != null && x.Name.ToLowerInvariant().Contains(nameTerm));
+            combined = combined.Where(x =>
+                (x.Name != null && x.Name.ToLowerInvariant().Contains(nameTerm)) ||
+                (x.ParentName != null && x.ParentName.ToLowerInvariant().Contains(nameTerm)) ||
+                (x.MobileNumber != null && x.MobileNumber.ToLowerInvariant().Contains(nameTerm)));
         }
 
         if (!string.IsNullOrWhiteSpace(searchCode))

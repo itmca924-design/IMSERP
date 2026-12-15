@@ -2604,7 +2604,9 @@ public record BiometricMappingPersonDto(
     bool IsThumbEnrolled = false,
     DateTime? LastBiometricPunchAt = null,
     string? StaffRoleLabel = null,
-    bool IsPendingUserAccount = false
+    bool IsPendingUserAccount = false,
+    string? ParentName = null,
+    string? MobileNumber = null
 );
 
 public record BiometricMappingPagedResultDto(

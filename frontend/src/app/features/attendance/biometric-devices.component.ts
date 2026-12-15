@@ -44,6 +44,8 @@ interface MappingPerson {
   lastBiometricPunchAt?: string;
   staffRoleLabel?: string;
   isPendingUserAccount?: boolean;
+  parentName?: string;
+  mobileNumber?: string;
 }
 
 interface BiometricMappingPagedResult {
@@ -393,7 +395,7 @@ interface BiometricMappingPagedResult {
             <th class="col-name filter-cell">
               <div class="filter-input-wrap">
                 <mat-icon class="field-icon">search</mat-icon>
-                <input type="text" formControlName="searchName" placeholder="Search name..." class="sub-filter-input">
+                <input type="text" formControlName="searchName" placeholder="Name / parent / mobile..." class="sub-filter-input">
                 @if (filterForm.get('searchName')?.value) {
                   <button type="button" class="clear-cell-btn" (click)="clearFilterField('searchName')">✕</button>
                 }
@@ -446,7 +448,21 @@ interface BiometricMappingPagedResult {
             <tr [class.unmapped-row]="!p.biometricUserId">
               <td class="col-sno">{{ (pageIndex * pageSize) + i + 1 }}</td>
               <td class="col-name">
-                <strong>{{ p.name }}</strong>
+                <strong [matTooltip]="p.name">{{ p.name }}</strong>
+                @if (p.parentName || p.mobileNumber) {
+                  <div class="person-contact-meta">
+                    @if (p.parentName) {
+                      <span class="meta-parent" [matTooltip]="'Parent: ' + p.parentName">
+                        <mat-icon>person_outline</mat-icon>{{ p.parentName }}
+                      </span>
+                    }
+                    @if (p.mobileNumber) {
+                      <span class="meta-mobile" [matTooltip]="'Mobile: ' + p.mobileNumber">
+                        <mat-icon>call</mat-icon>{{ p.mobileNumber }}
+                      </span>
+                    }
+                  </div>
+                }
               </td>
               <td class="col-code"><span class="badge-code">{{ p.code || '—' }}</span></td>
               <td class="col-group">
@@ -1470,8 +1486,8 @@ interface BiometricMappingPagedResult {
   text-align: center;
 }
 .col-name {
-  min-width: 130px;
-  max-width: 180px;
+  min-width: 170px;
+  max-width: 240px;
 }
 .col-name strong {
   display: block;
@@ -1479,6 +1495,37 @@ interface BiometricMappingPagedResult {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.person-contact-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 3px;
+}
+.person-contact-meta .meta-parent,
+.person-contact-meta .meta-mobile {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.74rem;
+  line-height: 1.25;
+  color: #475569;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.person-contact-meta .meta-mobile {
+  color: #1d4ed8;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.person-contact-meta mat-icon {
+  font-size: 13px;
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  opacity: 0.85;
 }
 .badge-code {
   background: #f1f5f9;
@@ -1969,8 +2016,8 @@ interface BiometricMappingPagedResult {
     min-width: 28px;
   }
   .col-name {
-    min-width: 110px;
-    max-width: 140px;
+    min-width: 145px;
+    max-width: 195px;
   }
   .col-code {
     width: 78px;
@@ -3106,10 +3153,17 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
         ? '<td style="text-align:center; padding: 7px 5px; border: 1px solid #cbd5e1; font-size: 14px; font-weight: 800; color: #15803d; background: #f0fdf4;">[ &#10003; ]</td>'
         : '<td style="text-align:center; padding: 7px 5px; border: 1px solid #cbd5e1; font-size: 15px; color: #475569;">[ &nbsp; ]</td>';
 
+      const parentContactLine = [p.parentName ? `C/O: ${p.parentName}` : '', p.mobileNumber || '']
+        .filter(Boolean)
+        .join(' · ');
+
       rowsHtml += `
         <tr>
           <td style="text-align:center; padding: 7px 5px; border: 1px solid #cbd5e1;">${index + 1}</td>
-          <td style="padding: 7px 8px; border: 1px solid #cbd5e1; font-weight: 600;">${p.name}</td>
+          <td style="padding: 7px 8px; border: 1px solid #cbd5e1;">
+            <div style="font-weight: 600;">${p.name}</div>
+            ${parentContactLine ? `<div style="font-size: 10px; color: #475569; margin-top: 2px;">${parentContactLine}</div>` : ''}
+          </td>
           <td style="text-align:center; padding: 7px 5px; border: 1px solid #cbd5e1;">${codeOrRoll}</td>
           <td style="padding: 7px 6px; border: 1px solid #cbd5e1;">${affiliation}</td>
           <td style="text-align:center; padding: 7px 6px; border: 1px solid #cbd5e1; font-size: 14px; font-weight: bold; color: #1e3a8a;">
