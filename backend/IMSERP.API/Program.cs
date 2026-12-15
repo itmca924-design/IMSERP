@@ -577,6 +577,63 @@ using (var scope = app.Services.CreateScope())
                     BEGIN
                         ALTER TABLE dbo.SubscriptionPlanConfigs ADD AllowMultiBranchByDefault BIT NOT NULL DEFAULT 0;
                     END
+
+                    IF OBJECT_ID('dbo.Tenants', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tenants') AND name = 'MaxBiometricDevicesLimit')
+                    BEGIN
+                        ALTER TABLE dbo.Tenants ADD MaxBiometricDevicesLimit INT NOT NULL DEFAULT 1;
+                    END
+
+                    IF OBJECT_ID('dbo.Tenants', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tenants') AND name = 'AllowCustomerBiometricDeviceManage')
+                    BEGIN
+                        ALTER TABLE dbo.Tenants ADD AllowCustomerBiometricDeviceManage BIT NOT NULL DEFAULT 0;
+                    END
+
+                    IF OBJECT_ID('dbo.BiometricDeviceModels', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE dbo.BiometricDeviceModels (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            Brand NVARCHAR(100) NOT NULL,
+                            ModelCode NVARCHAR(120) NOT NULL,
+                            DisplayName NVARCHAR(250) NOT NULL,
+                            SupportedModes NVARCHAR(200) NULL,
+                            DefaultPort INT NOT NULL DEFAULT 80,
+                            ConnectionMode NVARCHAR(100) NOT NULL DEFAULT 'ISAPI / HTTP Push',
+                            ProtocolKey NVARCHAR(50) NOT NULL DEFAULT 'hikvision',
+                            IsDefault BIT NOT NULL DEFAULT 0,
+                            IsActive BIT NOT NULL DEFAULT 1,
+                            DisplayOrder INT NOT NULL DEFAULT 1,
+                            CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE UNIQUE INDEX IX_BiometricDeviceModels_Brand_ModelCode ON dbo.BiometricDeviceModels (Brand, ModelCode);
+
+                        EXEC(N'
+                            INSERT INTO dbo.BiometricDeviceModels (Id, Brand, ModelCode, DisplayName, SupportedModes, DefaultPort, ConnectionMode, ProtocolKey, IsDefault, IsActive, DisplayOrder)
+                            VALUES
+                                (NEWID(), ''Hikvision'', ''DS-K1T320EFWX'', ''Hikvision DS-K1T320EFWX (Face + Fingerprint + EM RFID + Wi-Fi)'', ''Face,Fingerprint,EM RFID,Wi-Fi'', 80, ''ISAPI / HTTP Push'', ''hikvision'', 1, 1, 1),
+                                (NEWID(), ''Hikvision'', ''DS-K1A802AEF'', ''Hikvision DS-K1A802AEF (Fingerprint + 125kHz EM RFID)'', ''Fingerprint,EM RFID'', 80, ''ISAPI / HTTP Push'', ''hikvision'', 0, 1, 2),
+                                (NEWID(), ''Hikvision'', ''DS-K1T341AMF'', ''Hikvision DS-K1T341AMF (Face + Fingerprint + Card)'', ''Face,Fingerprint,RFID Card'', 80, ''ISAPI / HTTP Push'', ''hikvision'', 0, 1, 3);
+                        ');
+                    END
+
+                    -- Auto-register any existing BiometricDevices model into BiometricDeviceModels if missing (zero data loss)
+                    IF OBJECT_ID('dbo.BiometricDevices', 'U') IS NOT NULL AND OBJECT_ID('dbo.BiometricDeviceModels', 'U') IS NOT NULL
+                    BEGIN
+                        EXEC(N'
+                            INSERT INTO dbo.BiometricDeviceModels (Id, Brand, ModelCode, DisplayName, SupportedModes, DefaultPort, ConnectionMode, ProtocolKey, IsDefault, IsActive, DisplayOrder)
+                            SELECT DISTINCT NEWID(), ISNULL(NULLIF(LTRIM(RTRIM(d.Brand)), ''''), ''Biometric''), LTRIM(RTRIM(d.Model)),
+                                   ISNULL(NULLIF(LTRIM(RTRIM(d.Brand)), ''''), ''Biometric'') + '' '' + LTRIM(RTRIM(d.Model)),
+                                   ''Multi-Modal'', CASE WHEN d.Port > 0 THEN d.Port ELSE 80 END,
+                                   ISNULL(NULLIF(LTRIM(RTRIM(d.ConnectionMode)), ''''), ''ISAPI / HTTP Push''),
+                                   ''hikvision'', 0, 1, 50
+                            FROM dbo.BiometricDevices d
+                            WHERE d.Model IS NOT NULL AND LTRIM(RTRIM(d.Model)) <> ''''
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM dbo.BiometricDeviceModels m
+                                  WHERE LOWER(m.Brand) = LOWER(ISNULL(NULLIF(LTRIM(RTRIM(d.Brand)), ''''), ''Biometric''))
+                                    AND LOWER(m.ModelCode) = LOWER(LTRIM(RTRIM(d.Model)))
+                              );
+                        ');
+                    END
                 ");
             }
             catch (Exception ex)

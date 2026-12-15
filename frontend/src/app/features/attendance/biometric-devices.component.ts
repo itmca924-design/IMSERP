@@ -12,18 +12,22 @@ import { MatChipsModule } from '@angular/material/chips';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatSortModule, Sort } from '@angular/material/sort';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { Subscription } from 'rxjs';
 import { debounceTime, distinctUntilChanged, finalize, timeout } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { AuthService } from '../../core/services/auth.service';
+import {
+  BiometricDevicesService,
+  BiometricDeviceDto,
+  BiometricDeviceModelDto,
+  BiometricDevicePermissionsDto
+} from '../../core/services/biometric-devices.service';
+import { BiometricModelsDialogComponent } from './biometric-models-dialog.component';
 import { LocalDatetimePipe } from '../../shared/pipes/local-datetime.pipe';
 
-interface Device {
-  id: string; name: string; brand?: string; model?: string; serialNumber?: string;
-  ipAddress?: string; port: number; connectionMode: string; isActive: boolean;
-  status: string; lastSeenAt?: string; lastSyncAt?: string; lastError?: string;
-}
+type Device = BiometricDeviceDto;
 interface EventLog {
   id: string; deviceId?: string; personType: string; biometricUserId: string;
   eventTime: string; deviceEventId?: string; status: string; errorMessage?: string;
@@ -79,6 +83,7 @@ interface BiometricMappingPagedResult {
     MatTooltipModule,
     MatPaginatorModule,
     MatSortModule,
+    MatDialogModule,
     LocalDatetimePipe
 ],
   template: `
@@ -89,12 +94,17 @@ interface BiometricMappingPagedResult {
       <p>Seamless real-time synchronization with {{ registeredModelsSummary }} attendance terminals.</p>
     </div>
     <div class="header-actions">
-      <button color="primary" class="btn-header-action" (click)="prefillHikvision(); showForm = true" matButton="filled">
-        <mat-icon>settings_suggest</mat-icon> <span>Add Biometric Terminal</span>
-      </button>
-      <button color="primary" class="btn-header-action" (click)="showForm = !showForm" matButton="filled">
-        <mat-icon>add</mat-icon> <span>{{ showForm ? 'Close Form' : 'Register Custom Device' }}</span>
-      </button>
+      @if (devicePermissions?.canManageModels) {
+        <button color="primary" class="btn-header-action" (click)="openModelCatalog()" matButton="filled">
+          <mat-icon>devices</mat-icon> <span>Model Catalog</span>
+        </button>
+      }
+      @if (devicePermissions?.canCreateDevice) {
+        <button color="primary" class="btn-header-action" (click)="toggleDeviceForm()" matButton="filled">
+          <mat-icon>{{ showForm ? 'close' : 'add_circle' }}</mat-icon>
+          <span>{{ showForm ? 'Close Form' : 'Add Biometric Terminal' }}</span>
+        </button>
+      }
     </div>
   </div>
 
@@ -121,7 +131,7 @@ interface BiometricMappingPagedResult {
         <mat-icon>network_check</mat-icon>
         <div>
           <strong>1. Network Setup</strong>
-          <small>Assign a static LAN IP to the device using Hikvision SADP tool or Terminal UI.</small>
+          <small>Assign a static LAN IP to the device using the terminal's UI or manufacturer discovery tool.</small>
         </div>
       </div>
       <div class="guide-item">
@@ -575,16 +585,17 @@ interface BiometricMappingPagedResult {
     </div>
   </mat-card>
 
-  @if (showForm) {
+  @if (showForm && (devicePermissions?.canCreateDevice || (editingId && devicePermissions?.canEditDevice))) {
     <mat-card class="form-card" [formGroup]="deviceForm">
       <div class="form-card-header">
         <h2>{{ editingId ? 'Edit Device Configuration' : 'Register Biometric / Face / RFID Terminal' }}</h2>
         <mat-form-field appearance="outline" subscriptSizing="dynamic" style="min-width: 280px;">
-          <mat-label>Quick Model Preset (Any Model Supported)</mat-label>
+          <mat-label>Select Platform Model (Dynamic Catalog)</mat-label>
           <mat-select formControlName="modelPreset" (selectionChange)="onModelPresetSelected($event.value)">
-            @for (preset of deviceModelPresets; track preset.model) {
-              <mat-option [value]="preset.model">{{ preset.label }}</mat-option>
+            @for (preset of deviceModels; track preset.id) {
+              <mat-option [value]="preset.id">{{ preset.displayName }}</mat-option>
             }
+            <mat-option value="__CUSTOM__">Other / Custom Terminal Model</mat-option>
           </mat-select>
         </mat-form-field>
       </div>
@@ -595,11 +606,11 @@ interface BiometricMappingPagedResult {
         </mat-form-field>
         <mat-form-field appearance="outline">
           <mat-label>Brand</mat-label>
-          <input matInput formControlName="brand" placeholder="e.g. Hikvision">
+          <input matInput formControlName="brand" placeholder="Manufacturer brand">
         </mat-form-field>
         <mat-form-field appearance="outline">
           <mat-label>Model (Any Model Name)</mat-label>
-          <input matInput formControlName="model" placeholder="e.g. DS-K1T320EFWX or DS-K1A802AEF">
+          <input matInput formControlName="model" placeholder="Device model code">
         </mat-form-field>
         <mat-form-field appearance="outline">
           <mat-label>Serial Number (from device label)</mat-label>
@@ -628,7 +639,7 @@ interface BiometricMappingPagedResult {
           <mat-icon class="dev-icon">devices</mat-icon>
           <div>
             <strong>{{device.name}}</strong>
-            <small>{{device.brand || 'Biometric'}} {{device.model || 'ISAPI Terminal'}}</small>
+            <small>{{device.brand || 'Biometric'}} {{device.model || 'Terminal'}}@if (device.branchName) { · {{device.branchName}} }</small>
           </div>
           <span class="status" [class.ready]="device.status === 'Online'">{{device.status}}</span>
         </div>
@@ -646,9 +657,21 @@ interface BiometricMappingPagedResult {
           <button (click)="testConnection(device)" matButton="outlined" matTooltip="Direct TCP Socket Test (for local/public IP)">
             <mat-icon>sync</mat-icon> Test
           </button>
-          <button (click)="editDevice(device)" matTooltip="Edit device" mat-icon-button>
-            <mat-icon>edit</mat-icon>
-          </button>
+          @if (devicePermissions?.canEditDevice) {
+            <button (click)="editDevice(device)" matTooltip="Edit device" mat-icon-button>
+              <mat-icon>edit</mat-icon>
+            </button>
+          }
+          @if (devicePermissions?.canDeleteDevice) {
+            <button (click)="deleteDevice(device)" color="warn" matTooltip="Remove device" mat-icon-button>
+              <mat-icon>delete_outline</mat-icon>
+            </button>
+          }
+          @if (devicePermissions && !devicePermissions.canEditDevice) {
+            <span class="platform-managed-pill" matTooltip="Hardware configuration is managed securely by Platform Administrator">
+              <mat-icon>lock</mat-icon> Platform Managed
+            </span>
+          }
         </div>
       </mat-card>
     }
@@ -660,56 +683,66 @@ interface BiometricMappingPagedResult {
           </div>
           <div class="empty-device-text">
             <h3>No Biometric Terminals Registered Yet</h3>
-            <p>Register any Face, Fingerprint, or RFID biometric terminal to monitor live status, IP configuration, and auto-sync.</p>
+            <p>
+              {{ devicePermissions?.canCreateDevice
+                ? 'Register any Face, Fingerprint, or RFID biometric terminal to monitor live status, IP configuration, and auto-sync.'
+                : 'Biometric terminal provisioning is managed by your Platform Administrator. Please contact platform support to register a terminal for this campus.' }}
+            </p>
           </div>
         </div>
-        <button color="primary" class="btn-empty-add-device" (click)="prefillHikvision(); showForm = true" matButton="filled">
-          <mat-icon>settings_suggest</mat-icon>
-          <span>Add Biometric Terminal</span>
-        </button>
+        @if (devicePermissions?.canCreateDevice) {
+          <button color="primary" class="btn-empty-add-device" (click)="prefillDefaultTerminal(); showForm = true" matButton="filled">
+            <mat-icon>settings_suggest</mat-icon>
+            <span>Add Biometric Terminal</span>
+          </button>
+        }
       </mat-card>
     }
   </div>
 
-  <mat-card class="simulation-card">
+  <mat-card class="simulation-card" [formGroup]="simulationForm">
     <div class="section-heading">
       <div>
         <h2>Test Punch Simulation</h2>
         <p>Instantly test fingerprint or RFID punches to verify live Check-In &amp; Check-Out behavior in IST.</p>
       </div>
-      <button (click)="loadEvents()" [disabled]="eventsLoading" matButton="filled">
+      <button type="button" (click)="loadEvents()" [disabled]="eventsLoading" matButton="filled">
         <mat-icon>{{eventsLoading ? 'sync' : 'refresh'}}</mat-icon> {{eventsLoading ? 'Refreshing...' : 'Refresh Events'}}
       </button>
     </div>
     <div class="form-grid">
       <mat-form-field appearance="outline">
         <mat-label>Person Type</mat-label>
-        <mat-select [(ngModel)]="simulation.personType">
-          <mat-option value="Coaching Student">📚 Coaching Student</mat-option>
-          <mat-option value="School Student">🏫 School Student</mat-option>
-          <mat-option value="Teacher">👨‍🏫 Teacher / Faculty</mat-option>
+        <mat-select formControlName="personType">
+          @if (authService.hasCoachingModule()) {
+            <mat-option value="Coaching Student">📚 Coaching Student</mat-option>
+          }
+          @if (authService.hasSchoolModule()) {
+            <mat-option value="School Student">🏫 School Student</mat-option>
+          }
+          <mat-option value="Teacher">👨‍🏫 Teacher / Staff</mat-option>
         </mat-select>
       </mat-form-field>
       <mat-form-field appearance="outline">
         <mat-label>Biometric User ID / RFID Card No</mat-label>
-        <input matInput [(ngModel)]="simulation.biometricUserId" placeholder="Mapped ID / Roll No / Card No">
+        <input matInput formControlName="biometricUserId" placeholder="Mapped ID / Roll No / Card No">
       </mat-form-field>
       <mat-form-field appearance="outline">
         <mat-label>Device Event ID</mat-label>
-        <input matInput [(ngModel)]="simulation.eventId" placeholder="Optional unique event ID">
+        <input matInput formControlName="eventId" placeholder="Optional unique event ID">
       </mat-form-field>
-      <mat-form-field appearance="outline">
+      <mat-form-field appearance="outline" class="device-full-width">
         <mat-label>Device</mat-label>
-        <mat-select [(ngModel)]="simulation.deviceId">
+        <mat-select formControlName="deviceId">
           <mat-option [value]="''">Multi-Modal ISAPI Push Adapter (Default)</mat-option>
-          @for (device of devices; track device) {
+          @for (device of devices; track device.id) {
             <mat-option [value]="device.id">{{device.name}}</mat-option>
           }
         </mat-select>
       </mat-form-field>
     </div>
     <div class="actions">
-      <button color="primary" (click)="simulatePunch()" [disabled]="!simulation.biometricUserId || simulating" matButton="filled">
+      <button type="button" color="primary" (click)="simulatePunch()" [disabled]="!simulationForm.controls.biometricUserId.value || simulating" matButton="filled">
         <mat-icon>fingerprint</mat-icon> Trigger Live Punch
       </button>
       @if (message) {
@@ -734,7 +767,7 @@ interface BiometricMappingPagedResult {
         </button>
       </div>
     </div>
-    @for (event of events; track event) {
+    @for (event of events; track event.id) {
       <div class="event-row">
         <span class="event-icon"><mat-icon>fingerprint</mat-icon></span>
         <div>
@@ -752,8 +785,19 @@ interface BiometricMappingPagedResult {
         }
       </div>
     }
-    @if (!events.length) {
+    @if (!events.length && !eventsLoading) {
       <p class="empty-text">No biometric events received yet.</p>
+    }
+    @if (eventsTotalCount > 0 || events.length > 0) {
+      <mat-paginator
+        [length]="eventsTotalCount"
+        [pageSize]="eventsPageSize"
+        [pageIndex]="eventsPageIndex"
+        [pageSizeOptions]="[10, 25, 50, 100, 150, 200, 500, 1000]"
+        (page)="onEventsPageChange($event)"
+        showFirstLastButtons
+        class="enroll-paginator events-paginator">
+      </mat-paginator>
     }
   </mat-card>
 </div>`,
@@ -1124,6 +1168,10 @@ interface BiometricMappingPagedResult {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
+}
+.device-full-width {
+  grid-column: 1 / -1;
+  width: 100%;
 }
 .filter-deck {
   display: flex;
@@ -1869,6 +1917,24 @@ interface BiometricMappingPagedResult {
   background: #dcfce7;
   color: #15803d;
 }
+.platform-managed-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1e40af;
+  border: 1px solid #bfdbfe;
+  font-size: 0.75rem;
+  font-weight: 600;
+  margin-left: auto;
+}
+.platform-managed-pill mat-icon {
+  font-size: 14px;
+  width: 14px;
+  height: 14px;
+}
 .event-status.failed {
   background: #fee2e2;
   color: #b91c1c;
@@ -2328,6 +2394,11 @@ interface BiometricMappingPagedResult {
     justify-content: center;
   }
 }
+.events-paginator {
+  margin-top: 12px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+}
 @media (max-width: 640px) {
   .form-card, .mapping-card, .simulation-card, .events-card, .hikvision-banner {
     padding: 14px 12px;
@@ -2352,6 +2423,9 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
   webhookUrl = '';
   devices: Device[] = [];
   events: EventLog[] = [];
+  eventsTotalCount = 0;
+  eventsPageSize = 10;
+  eventsPageIndex = 0;
   people: MappingPerson[] = [];
 
   // Server-Side Paged Directory State
@@ -2384,20 +2458,16 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
   private eventsSub?: Subscription;
   simulating = false;
   isLiveSync = true;
-  readonly deviceModelPresets = [
-    { brand: 'Hikvision', model: 'DS-K1T320EFWX', label: 'Hikvision DS-K1T320EFWX (Face + Fingerprint + EM RFID + Wi-Fi)', defaultPort: 80 },
-    { brand: 'Hikvision', model: 'DS-K1A802AEF', label: 'Hikvision DS-K1A802AEF (Fingerprint + 125kHz EM RFID)', defaultPort: 80 },
-    { brand: 'Hikvision', model: 'DS-K1T341AMF', label: 'Hikvision DS-K1T341AMF (Face + Fingerprint + Card)', defaultPort: 80 },
-    { brand: '', model: '__CUSTOM__', label: 'Other / Custom Terminal Model (Future Models)', defaultPort: 80 }
-  ];
+  deviceModels: BiometricDeviceModelDto[] = [];
+  devicePermissions: BiometricDevicePermissionsDto | null = null;
 
   deviceForm = new FormGroup({
-    modelPreset: new FormControl<string>('DS-K1T320EFWX'),
+    modelPreset: new FormControl<string>('__CUSTOM__'),
     name: new FormControl<string>('', { nonNullable: true }),
-    brand: new FormControl<string>('Hikvision', { nonNullable: true }),
-    model: new FormControl<string>('DS-K1T320EFWX', { nonNullable: true }),
+    brand: new FormControl<string>('', { nonNullable: true }),
+    model: new FormControl<string>('', { nonNullable: true }),
     serialNumber: new FormControl<string>('', { nonNullable: true }),
-    ipAddress: new FormControl<string>('192.168.1.100', { nonNullable: true }),
+    ipAddress: new FormControl<string>('', { nonNullable: true }),
     port: new FormControl<number>(80, { nonNullable: true }),
     connectionMode: new FormControl<string>('ISAPI / HTTP Push', { nonNullable: true }),
     isActive: new FormControl<boolean>(true, { nonNullable: true })
@@ -2417,7 +2487,12 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
   showForm = false;
   editingId = '';
   message = '';
-  simulation = { personType: 'Student', biometricUserId: '', eventId: `SIM-${Date.now()}`, deviceId: '' };
+  simulationForm = new FormGroup({
+    personType: new FormControl<string>('School Student', { nonNullable: true }),
+    biometricUserId: new FormControl<string>('', { nonNullable: true }),
+    eventId: new FormControl<string>(`SIM-${Date.now()}`, { nonNullable: true }),
+    deviceId: new FormControl<string>('', { nonNullable: true })
+  });
   mapping = {
     personType: 'Student',
     stream: 'All',
@@ -2431,11 +2506,18 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
   constructor(
     private http: HttpClient,
     private confirmDialog: ConfirmDialogService,
-    public authService: AuthService
+    public authService: AuthService,
+    private biometricService: BiometricDevicesService,
+    private dialog: MatDialog
   ) {}
 
   ngOnInit(): void {
+    const defaultPersonType = this.authService.hasSchoolModule()
+      ? 'School Student'
+      : (this.authService.hasCoachingModule() ? 'Coaching Student' : 'Teacher');
+    this.simulationForm.patchValue({ personType: defaultPersonType });
     this.initWebhookUrl();
+    this.loadDevicePermissionsAndCatalog();
     this.loadDevices();
     this.loadEvents();
     this.loadMappings();
@@ -2517,38 +2599,89 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
     }
   }
 
-  prefillHikvision(): void {
-    const defaultPreset = this.deviceModelPresets[0];
+  loadDevicePermissionsAndCatalog(): void {
+    this.biometricService.getPermissions().subscribe({
+      next: perms => {
+        this.devicePermissions = perms;
+      },
+      error: () => {
+        const isSuper = this.authService.isSuperAdmin();
+        this.devicePermissions = {
+          isSuperAdmin: isSuper,
+          allowCustomerBiometricDeviceManage: false,
+          maxBiometricDevicesLimit: 1,
+          currentDevicesCount: this.devices.length,
+          canCreateDevice: isSuper,
+          canEditDevice: isSuper,
+          canDeleteDevice: isSuper,
+          canManageModels: isSuper
+        };
+      }
+    });
+
+    this.biometricService.getModels(false).subscribe({
+      next: models => {
+        this.deviceModels = models || [];
+      },
+      error: () => {}
+    });
+  }
+
+  openModelCatalog(): void {
+    const ref = this.dialog.open(BiometricModelsDialogComponent, {
+      width: '1080px',
+      maxWidth: '96vw',
+      panelClass: 'biometric-models-dialog-panel'
+    });
+    ref.afterClosed().subscribe(changed => {
+      if (changed) {
+        this.loadDevicePermissionsAndCatalog();
+      }
+    });
+  }
+
+  toggleDeviceForm(): void {
+    if (this.showForm) {
+      this.cancelForm();
+      return;
+    }
+    this.prefillDefaultTerminal();
+    this.showForm = true;
+  }
+
+  prefillDefaultTerminal(): void {
+    const defaultPreset = this.deviceModels.find(m => m.isDefault) || this.deviceModels[0];
     this.editingId = '';
     this.deviceForm.patchValue({
-      modelPreset: defaultPreset.model,
-      name: `${defaultPreset.brand} ${defaultPreset.model} Terminal`,
-      brand: defaultPreset.brand,
-      model: defaultPreset.model,
+      modelPreset: defaultPreset ? defaultPreset.id : '__CUSTOM__',
+      name: defaultPreset ? `${defaultPreset.brand} ${defaultPreset.modelCode} Terminal` : '',
+      brand: defaultPreset ? defaultPreset.brand : '',
+      model: defaultPreset ? defaultPreset.modelCode : '',
       serialNumber: '',
-      ipAddress: '192.168.1.100',
-      port: defaultPreset.defaultPort,
-      connectionMode: 'ISAPI / HTTP Push',
+      ipAddress: '',
+      port: defaultPreset ? (defaultPreset.defaultPort || 80) : 80,
+      connectionMode: defaultPreset ? (defaultPreset.connectionMode || 'ISAPI / HTTP Push') : 'ISAPI / HTTP Push',
       isActive: true
     });
   }
 
-  onModelPresetSelected(selectedModel: string): void {
-    if (!selectedModel || selectedModel === '__CUSTOM__') {
-      if (selectedModel === '__CUSTOM__') {
+  onModelPresetSelected(selectedId: string): void {
+    if (!selectedId || selectedId === '__CUSTOM__') {
+      if (selectedId === '__CUSTOM__') {
         this.deviceForm.patchValue({ model: '' });
       }
       return;
     }
-    const preset = this.deviceModelPresets.find(p => p.model === selectedModel);
+    const preset = this.deviceModels.find(p => p.id === selectedId);
     if (!preset) return;
     const currentName = (this.deviceForm.controls.name.value || '').trim();
     const isAutoName = !currentName || currentName.endsWith('Terminal');
     this.deviceForm.patchValue({
       brand: preset.brand,
-      model: preset.model,
-      port: preset.defaultPort,
-      name: isAutoName ? `${preset.brand} ${preset.model} Terminal` : currentName
+      model: preset.modelCode,
+      port: preset.defaultPort || 80,
+      connectionMode: preset.connectionMode || 'ISAPI / HTTP Push',
+      name: isAutoName ? `${preset.brand} ${preset.modelCode} Terminal` : currentName
     });
   }
 
@@ -2556,7 +2689,13 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
     this.loading = true;
     this.http.get<Device[]>(`${this.api}/biometric-devices`, { headers: { 'X-Skip-Loader': 'true' } }).subscribe({
       next: data => { this.devices = data || []; this.loading = false; },
-      error: () => this.loading = false
+      error: err => {
+        this.loading = false;
+        if (err?.status === 403 || err?.status === 401) {
+          this.isLiveSync = false;
+          if (this.liveSyncTimer) clearInterval(this.liveSyncTimer);
+        }
+      }
     });
   }
 
@@ -2569,19 +2708,33 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
       this.eventsLoading = true;
     }
     this.eventsRequestInFlight = true;
-    this.eventsSub = this.http.get<EventLog[]>(`${this.api}/biometric-devices/events`, {
-      headers: { 'X-Skip-Loader': 'true' }
-    }).pipe(
+    const params = new HttpParams()
+      .set('pageNumber', String(this.eventsPageIndex + 1))
+      .set('pageSize', String(this.eventsPageSize));
+    this.eventsSub = this.http.get<{ items: EventLog[]; totalCount: number; pageNumber: number; pageSize: number; totalPages: number }>(
+      `${this.api}/biometric-devices/events/paged`,
+      {
+        headers: { 'X-Skip-Loader': 'true' },
+        params
+      }
+    ).pipe(
       timeout(15000),
       finalize(() => {
         this.eventsRequestInFlight = false;
         if (!silent) this.eventsLoading = false;
       })
     ).subscribe({
-      next: data => {
-        this.events = data || [];
+      next: res => {
+        this.events = res?.items || [];
+        this.eventsTotalCount = res?.totalCount ?? this.events.length;
+        this.eventsPageIndex = Math.max(0, (res?.pageNumber ?? 1) - 1);
       },
       error: err => {
+        if (err?.status === 403 || err?.status === 401) {
+          this.isLiveSync = false;
+          if (this.liveSyncTimer) clearInterval(this.liveSyncTimer);
+          return;
+        }
         if (!silent) {
           const message = err?.error?.message || 'Could not refresh biometric events.';
           this.message = message;
@@ -2589,6 +2742,16 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
         }
       }
     });
+  }
+
+  onEventsPageChange(event: PageEvent): void {
+    if (event.pageSize !== this.eventsPageSize) {
+      this.eventsPageSize = event.pageSize;
+      this.eventsPageIndex = 0;
+    } else {
+      this.eventsPageIndex = event.pageIndex;
+    }
+    this.loadEvents();
   }
 
   activeCategory: 'AllStudents' | 'School' | 'Coaching' | 'Hybrid' | 'Teacher' = 'AllStudents';
@@ -2689,6 +2852,9 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
       },
       error: err => {
         this.isMappingsLoading = false;
+        if (err?.status === 403 || err?.status === 401) {
+          return;
+        }
         if (this.people.length) {
           this.pagedPeople = this.filteredPeople.slice(this.pageIndex * this.pageSize, (this.pageIndex + 1) * this.pageSize);
           this.totalRecords = this.filteredPeople.length;
@@ -2921,7 +3087,10 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
   loadMappings(): void {
     this.http.get<MappingPerson[]>(`${this.api}/attendance/mappings`, { headers: { 'X-Skip-Loader': 'true' } }).subscribe({
       next: data => this.people = data || [],
-      error: err => this.confirmDialog.alert('Mapping Load Failed', err?.error?.message || 'Could not load students and teachers.', 'danger')
+      error: err => {
+        if (err?.status === 403 || err?.status === 401) return;
+        this.confirmDialog.alert('Mapping Load Failed', err?.error?.message || 'Could not load students and teachers.', 'danger');
+      }
     });
   }
 
@@ -2937,7 +3106,10 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
         this.closeManualEdit();
         this.loadPagedMappings();
       },
-      error: err => this.confirmDialog.alert('Mapping Failed', err?.error?.message || 'Could not save biometric mapping.', 'danger')
+      error: err => {
+        if (err?.status === 403 || err?.status === 401) return;
+        this.confirmDialog.alert('Mapping Failed', err?.error?.message || 'Could not save biometric mapping.', 'danger');
+      }
     });
   }
 
@@ -2950,7 +3122,10 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
         this.confirmDialog.alert('Device ID Assigned', `Assigned unique biometric ID ${newId} to ${person.name}.`, 'success');
         this.loadPagedMappings();
       },
-      error: err => this.confirmDialog.alert('Assignment Failed', err?.error?.message || 'Could not assign biometric ID.', 'danger')
+      error: err => {
+        if (err?.status === 403 || err?.status === 401) return;
+        this.confirmDialog.alert('Assignment Failed', err?.error?.message || 'Could not assign biometric ID.', 'danger');
+      }
     });
   }
 
@@ -2982,6 +3157,7 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
         },
         error: err => {
           this.enrollingUsers = false;
+          if (err?.status === 403 || err?.status === 401) return;
           this.confirmDialog.alert('Enrollment Failed', err?.error?.message || 'Could not enroll ERP users.', 'danger');
         }
       });
@@ -3008,6 +3184,10 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
           this.loadPagedMappings();
         },
         error: err => {
+          if (err?.status === 403 || err?.status === 401) {
+            this.enrollingAdmin = false;
+            return;
+          }
           // If enroll-admin endpoint returned 404/405 (e.g. backend process not restarted yet), fallback via live Teachers API
           this.fallbackEnrollViaTeachers(err);
         }
@@ -3076,6 +3256,7 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
       },
       error: err => {
         this.autoGenerating = false;
+        if (err?.status === 403 || err?.status === 401) return;
         this.confirmDialog.alert('Generation Failed', err?.error?.message || 'Could not auto-generate biometric IDs.', 'danger');
       }
     });
@@ -3442,11 +3623,12 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
       connectionMode: raw.connectionMode || 'ISAPI / HTTP Push',
       isActive: raw.isActive !== false
     };
-    const request = this.editingId ? this.http.put(`${this.api}/biometric-devices/${this.editingId}`, payload) : this.http.post(`${this.api}/biometric-devices`, payload);
+    const request = this.editingId ? this.biometricService.updateDevice(this.editingId, payload) : this.biometricService.createDevice(payload);
     request.subscribe({
       next: () => {
         this.cancelForm();
         this.loadDevices();
+        this.loadDevicePermissionsAndCatalog();
         this.confirmDialog.alert('Device Saved', 'Biometric device configuration saved successfully.', 'success');
       },
       error: err => {
@@ -3457,11 +3639,29 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
     });
   }
 
+  deleteDevice(device: Device): void {
+    this.confirmDialog.confirm(
+      'Delete Biometric Terminal',
+      `Remove "${device.name}" from registered devices?`,
+      'Delete',
+      'Cancel'
+    ).subscribe(confirmed => {
+      if (!confirmed) return;
+      this.biometricService.deleteDevice(device.id).subscribe({
+        next: () => {
+          this.loadDevices();
+          this.loadDevicePermissionsAndCatalog();
+        },
+        error: err => this.confirmDialog.alert('Delete Failed', err?.error?.message || 'Could not remove device.', 'danger')
+      });
+    });
+  }
+
   editDevice(device: Device): void {
     this.editingId = device.id;
-    const matchedPreset = this.deviceModelPresets.find(p => p.model.toLowerCase() === (device.model || '').trim().toLowerCase());
+    const matchedPreset = this.deviceModels.find(p => p.modelCode.toLowerCase() === (device.model || '').trim().toLowerCase());
     this.deviceForm.patchValue({
-      modelPreset: matchedPreset ? matchedPreset.model : '__CUSTOM__',
+      modelPreset: matchedPreset ? matchedPreset.id : '__CUSTOM__',
       name: device.name || '',
       brand: device.brand || '',
       model: device.model || '',
@@ -3477,15 +3677,16 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
   cancelForm(): void {
     this.showForm = false;
     this.editingId = '';
+    const defaultPreset = this.deviceModels.find(m => m.isDefault) || this.deviceModels[0];
     this.deviceForm.reset({
-      modelPreset: 'DS-K1T320EFWX',
+      modelPreset: defaultPreset ? defaultPreset.id : '__CUSTOM__',
       name: '',
-      brand: 'Hikvision',
-      model: 'DS-K1T320EFWX',
+      brand: defaultPreset ? defaultPreset.brand : '',
+      model: defaultPreset ? defaultPreset.modelCode : '',
       serialNumber: '',
-      ipAddress: '192.168.1.100',
-      port: 80,
-      connectionMode: 'ISAPI / HTTP Push',
+      ipAddress: '',
+      port: defaultPreset ? (defaultPreset.defaultPort || 80) : 80,
+      connectionMode: defaultPreset ? (defaultPreset.connectionMode || 'ISAPI / HTTP Push') : 'ISAPI / HTTP Push',
       isActive: true
     });
   }
@@ -3513,12 +3714,13 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
         window.URL.revokeObjectURL(url);
         this.confirmDialog.alert(
           'Biometric Sync Bridge Downloaded',
-          `ZIP package downloaded for "${device.name}".\n\n1. Extract the ZIP on your school PC (same Wi-Fi as the Hikvision device).\n2. Double-click IMSERP.BiometricBridge.exe and enter your Hikvision Admin Password once.\n3. Live attendance punches will start syncing automatically every 5 seconds!`,
+          `ZIP package downloaded for "${device.name}".\n\n1. Extract the ZIP on your school PC (same Wi-Fi/LAN as the biometric terminal).\n2. Double-click IMSERP.BiometricBridge.exe and enter your terminal Admin Password once.\n3. Live attendance punches will start syncing automatically every 5 seconds!`,
           'success'
         );
       },
       error: async err => {
         this.downloadingBridgeId = '';
+        if (err?.status === 403 || err?.status === 401) return;
         let message = 'Could not download Biometric Sync Bridge package.';
         if (err?.error instanceof Blob) {
           try {
@@ -3541,6 +3743,7 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
         this.confirmDialog.alert('Connection Test', updated.status === 'AdapterRequired' ? 'Device saved, but the vendor SDK/API adapter is still required.' : `Device status: ${updated.status}`, updated.status === 'Online' ? 'success' : 'warning');
       },
       error: err => {
+        if (err?.status === 403 || err?.status === 401) return;
         const message = err?.error?.message || 'Connection test failed.';
         this.message = message;
         this.confirmDialog.alert('Connection Test Failed', message, 'danger');
@@ -3550,18 +3753,21 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
 
   simulatePunch(): void {
     this.simulating = true;
-    const resolvedPersonType = this.simulation.personType === 'Teacher' ? 'Teacher' : 'Student';
+    const raw = this.simulationForm.getRawValue();
+    const resolvedPersonType = raw.personType === 'Teacher' ? 'Teacher' : 'Student';
     this.http.post<any>(`${this.api}/attendance/biometric-events`, {
       personType: resolvedPersonType,
-      biometricUserId: this.simulation.biometricUserId,
+      biometricUserId: raw.biometricUserId.trim(),
       eventTime: new Date().toISOString(),
-      deviceId: this.simulation.deviceId || null,
-      eventId: this.simulation.eventId || `SIM-${Date.now()}`,
+      deviceId: raw.deviceId || null,
+      eventId: raw.eventId?.trim() || `SIM-${Date.now()}`,
       isCheckOut: false
     }).subscribe({
       next: response => {
         this.message = response?.message || 'Punch captured.';
         this.simulating = false;
+        this.simulationForm.patchValue({ eventId: `SIM-${Date.now()}` });
+        this.eventsPageIndex = 0;
         this.loadEvents();
         this.loadPagedMappings();
         this.loadMappings();
@@ -3571,6 +3777,7 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
         const message = err?.error?.message || 'Punch failed.';
         this.message = message;
         this.simulating = false;
+        if (err?.status === 403 || err?.status === 401) return;
         this.loadEvents();
         this.confirmDialog.alert('Biometric Punch Failed', message, 'danger');
       }

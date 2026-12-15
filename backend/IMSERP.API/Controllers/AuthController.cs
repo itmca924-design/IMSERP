@@ -313,7 +313,9 @@ public class AuthController : ControllerBase
             DigitalSignaturesJson: tenant.DigitalSignaturesJson,
             RememberMe: request.RememberMe,
             IdleTimeoutMinutes: GetIdleTimeoutMinutes(),
-            AllowMultiBranch: tenant.AllowMultiBranch
+            AllowMultiBranch: tenant.AllowMultiBranch,
+            MaxBiometricDevicesLimit: tenant.MaxBiometricDevicesLimit,
+            AllowCustomerBiometricDeviceManage: tenant.AllowCustomerBiometricDeviceManage
         ));
     }
 
@@ -479,7 +481,9 @@ public class AuthController : ControllerBase
                 DigitalSignaturesJson: tenant?.DigitalSignaturesJson,
                 RememberMe: request.RememberMe,
                 IdleTimeoutMinutes: GetIdleTimeoutMinutes(),
-                AllowMultiBranch: tenant?.AllowMultiBranch ?? false
+                AllowMultiBranch: tenant?.AllowMultiBranch ?? false,
+                MaxBiometricDevicesLimit: tenant?.MaxBiometricDevicesLimit ?? 1,
+                AllowCustomerBiometricDeviceManage: tenant?.AllowCustomerBiometricDeviceManage ?? false
             );
 
             _recentRefreshCache[userId] = (previousRefreshToken, responseDto, DateTime.UtcNow.AddSeconds(60));
@@ -1066,7 +1070,9 @@ public class AuthController : ControllerBase
             DigitalSignaturesJson: tenant.DigitalSignaturesJson,
             RememberMe: true,
             IdleTimeoutMinutes: GetIdleTimeoutMinutes(),
-            AllowMultiBranch: tenant.AllowMultiBranch
+            AllowMultiBranch: tenant.AllowMultiBranch,
+            MaxBiometricDevicesLimit: tenant.MaxBiometricDevicesLimit,
+            AllowCustomerBiometricDeviceManage: tenant.AllowCustomerBiometricDeviceManage
         ));
     }
 

@@ -19,6 +19,8 @@ import { AuthService, TenantAssetItem } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { StampMakerDialogComponent } from './stamp-maker-dialog.component';
 import { SignatureStudioDialogComponent } from './signature-studio-dialog.component';
+import { BiometricModelsDialogComponent } from '../attendance/biometric-models-dialog.component';
+import { TenantBiometricTerminalsDialogComponent } from './tenant-biometric-terminals-dialog.component';
 import { environment } from '../../../environments/environment';
 
 @Component({
@@ -51,10 +53,16 @@ import { environment } from '../../../environments/environment';
           <p class="page-subtitle">{{ isSuperAdmin ? 'Platform SaaS provisioning, multi-tenant instances, subscription tiers, student quotas, and module licensing.' : 'Manage your institute profile, contact branding, campus branches, and view subscription entitlements.' }}</p>
         </div>
         @if (isSuperAdmin) {
-          <button color="primary" class="add-btn" (click)="openCreateModal()" matButton="filled">
-            <mat-icon>add_business</mat-icon>
-            <span>Provision New Institute</span>
-          </button>
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <button color="primary" class="add-btn" (click)="openBiometricModelsCatalog()" matButton="outlined">
+              <mat-icon>devices</mat-icon>
+              <span>Biometric Models Catalog</span>
+            </button>
+            <button color="primary" class="add-btn" (click)="openCreateModal()" matButton="filled">
+              <mat-icon>add_business</mat-icon>
+              <span>Provision New Institute</span>
+            </button>
+          </div>
         }
       </div>
     
@@ -281,6 +289,13 @@ import { environment } from '../../../environments/environment';
                   <mat-icon>{{ t.allowMultiBranch ? 'lock_open' : 'lock' }}</mat-icon>
                   <span>{{ t.allowMultiBranch ? 'Multi-Branch On' : 'Single Branch' }}</span>
                 </span>
+                <span class="limit-badge"
+                  [style.background]="t.allowCustomerBiometricDeviceManage ? '#ecfdf5' : '#eff6ff'"
+                  [style.color]="t.allowCustomerBiometricDeviceManage ? '#047857' : '#1e40af'"
+                  [style.borderColor]="t.allowCustomerBiometricDeviceManage ? '#a7f3d0' : '#bfdbfe'">
+                  <mat-icon>fingerprint</mat-icon>
+                  <span>Devices: <strong>{{ t.maxBiometricDevicesLimit || 1 }}</strong> ({{ t.allowCustomerBiometricDeviceManage ? 'Customer On' : 'Platform Locked' }})</span>
+                </span>
               </div>
               <div class="tenant-modules-strip">
                 @if (isTenantModuleActive(t, 'school')) {
@@ -314,7 +329,7 @@ import { environment } from '../../../environments/environment';
                   </span>
                 }
               </div>
-              <div class="card-actions" [class.two-col]="!isSuperAdmin">
+              <div class="card-actions" [class.two-col]="!isSuperAdmin" [class.four-col]="isSuperAdmin">
                 <button class="card-action-btn edit-btn" (click)="openEditModal(t)" [matTooltip]="isSuperAdmin ? 'Configure Institute Settings' : 'Edit Institute Profile'" matTooltipPosition="above" [attr.aria-label]="isSuperAdmin ? 'Configure Institute' : 'Edit Profile'" matButton="filled">
                   <mat-icon>tune</mat-icon>
                 </button>
@@ -322,6 +337,9 @@ import { environment } from '../../../environments/environment';
                   <mat-icon class="upi-btn-icon">qr_code_2</mat-icon>
                 </button>
                 @if (isSuperAdmin) {
+                  <button class="card-action-btn bio-action-btn" (click)="openTenantBiometricTerminalsModal(t)" matTooltip="Manage Customer Biometric Terminals" matTooltipPosition="above" aria-label="Manage Customer Biometric Terminals" matButton="filled">
+                    <mat-icon>fingerprint</mat-icon>
+                  </button>
                   <button class="card-action-btn status-btn" [class.deactivate-btn]="t.isActive" [class.activate-btn]="!t.isActive" (click)="toggleStatus(t)" [matTooltip]="t.isActive ? 'Deactivate Institute Access' : 'Activate Institute Access'" matTooltipPosition="above" [attr.aria-label]="t.isActive ? 'Deactivate Institute Access' : 'Activate Institute Access'" matButton="filled">
                     <mat-icon>{{ t.isActive ? 'pause_circle' : 'play_circle' }}</mat-icon>
                   </button>
@@ -1497,6 +1515,25 @@ import { environment } from '../../../environments/environment';
                                               {{ tenantForm.get('allowMultiBranch')?.value ? 'Unlocked' : 'Locked' }}
                                             </mat-slide-toggle>
                                           </div>
+                                          <mat-form-field appearance="outline" class="span-1">
+                                            <mat-label>Max Biometric Devices Limit</mat-label>
+                                            <input matInput type="number" min="1" formControlName="maxBiometricDevicesLimit" placeholder="e.g. 1">
+                                            <mat-icon matSuffix>fingerprint</mat-icon>
+                                          </mat-form-field>
+                                          <div class="span-2" style="display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 14px; background:#ffffff; border:1px solid #bfdbfe; border-radius:8px; flex-wrap:wrap;">
+                                            <div style="display:flex; flex-direction:column; gap:2px;">
+                                              <strong style="font-size:13px; color:#1e3a8a; display:flex; align-items:center; gap:6px;">
+                                                <mat-icon style="font-size:18px; width:18px; height:18px; color:#2563eb;">fingerprint</mat-icon>
+                                                Allow Customer to Add/Edit Biometric Devices
+                                              </strong>
+                                              <span style="font-size:11.5px; color:#64748b;">
+                                                When OFF, customer views biometric devices read-only (Download Sync Bridge &amp; Test only). Hardware setup is controlled by Platform Admin.
+                                              </span>
+                                            </div>
+                                            <mat-slide-toggle color="primary" formControlName="allowCustomerBiometricDeviceManage">
+                                              {{ tenantForm.get('allowCustomerBiometricDeviceManage')?.value ? 'Unlocked' : 'Locked' }}
+                                            </mat-slide-toggle>
+                                          </div>
                                         </div>
                                       }
                                       @if (!isSuperAdmin) {
@@ -1506,6 +1543,7 @@ import { environment } from '../../../environments/environment';
                                           <div>Max Students: <strong>{{ tenantForm.get('maxStudentsLimit')?.value || 50 }}</strong></div>
                                           <div>Max Branches: <strong>{{ tenantForm.get('maxBranchesLimit')?.value || 1 }}</strong></div>
                                           <div>Multi-Branch Access: <strong>{{ tenantForm.get('allowMultiBranch')?.value ? 'Enabled' : 'Locked (Platform Controlled)' }}</strong></div>
+                                          <div>Biometric Terminals: <strong>{{ tenantForm.get('maxBiometricDevicesLimit')?.value || 1 }} ({{ tenantForm.get('allowCustomerBiometricDeviceManage')?.value ? 'Self-Managed' : 'Platform Controlled' }})</strong></div>
                                         </div>
                                       }
                                     </div>
@@ -1989,6 +2027,10 @@ import { environment } from '../../../environments/environment';
         grid-template-columns: repeat(2, 1fr);
       }
 
+      &.four-col {
+        grid-template-columns: repeat(4, 1fr);
+      }
+
       button.card-action-btn {
         width: 100%;
         min-width: 0;
@@ -2041,6 +2083,22 @@ import { environment } from '../../../environments/environment';
           border-color: #059669 !important;
           color: #065f46 !important;
           box-shadow: 0 2px 6px rgba(5, 150, 105, 0.2);
+          transform: translateY(-1px);
+        }
+      }
+
+      .bio-action-btn {
+        background: #eff6ff !important;
+        color: #1d4ed8 !important;
+        border: 1px solid #bfdbfe !important;
+
+        mat-icon { color: #2563eb !important; }
+
+        &:hover {
+          background: #dbeafe !important;
+          border-color: #3b82f6 !important;
+          color: #1e3a8a !important;
+          box-shadow: 0 2px 6px rgba(37, 99, 235, 0.2);
           transform: translateY(-1px);
         }
       }
@@ -3593,6 +3651,8 @@ export class TenantsComponent implements OnInit {
       maxStudentsLimit: [50],
       maxBranchesLimit: [1],
       allowMultiBranch: [false],
+      maxBiometricDevicesLimit: [1],
+      allowCustomerBiometricDeviceManage: [false],
       branches: this.fb.array([])
     });
   }
@@ -3792,7 +3852,9 @@ export class TenantsComponent implements OnInit {
       subscriptionStatus: 'TrialActive',
       maxStudentsLimit: 50,
       maxBranchesLimit: 1,
-      allowMultiBranch: false
+      allowMultiBranch: false,
+      maxBiometricDevicesLimit: 1,
+      allowCustomerBiometricDeviceManage: false
     });
     this.branchesFormArray.clear();
     this.addBranchRow(true);
@@ -3945,7 +4007,9 @@ export class TenantsComponent implements OnInit {
       subscriptionStatus: tenant.subscriptionStatus || 'TrialActive',
       maxStudentsLimit: tenant.maxStudentsLimit || 50,
       maxBranchesLimit: tenant.maxBranchesLimit || 1,
-      allowMultiBranch: !!tenant.allowMultiBranch
+      allowMultiBranch: !!tenant.allowMultiBranch,
+      maxBiometricDevicesLimit: tenant.maxBiometricDevicesLimit || 1,
+      allowCustomerBiometricDeviceManage: !!tenant.allowCustomerBiometricDeviceManage
     });
     this.tenantForm.get('adminUsername')?.clearValidators();
     this.tenantForm.get('adminUsername')?.updateValueAndValidity();
@@ -4012,6 +4076,8 @@ export class TenantsComponent implements OnInit {
       this.tenantForm.get('maxStudentsLimit')?.disable();
       this.tenantForm.get('maxBranchesLimit')?.disable();
       this.tenantForm.get('allowMultiBranch')?.disable();
+      this.tenantForm.get('maxBiometricDevicesLimit')?.disable();
+      this.tenantForm.get('allowCustomerBiometricDeviceManage')?.disable();
     } else {
       this.tenantForm.get('whatsAppPhoneId')?.enable();
       this.tenantForm.get('whatsAppWabaId')?.enable();
@@ -4026,6 +4092,8 @@ export class TenantsComponent implements OnInit {
       this.tenantForm.get('maxStudentsLimit')?.enable();
       this.tenantForm.get('maxBranchesLimit')?.enable();
       this.tenantForm.get('allowMultiBranch')?.enable();
+      this.tenantForm.get('maxBiometricDevicesLimit')?.enable();
+      this.tenantForm.get('allowCustomerBiometricDeviceManage')?.enable();
     }
 
     this.showModal = true;
@@ -4508,7 +4576,9 @@ export class TenantsComponent implements OnInit {
         subscriptionStatus: val.subscriptionStatus,
         maxStudentsLimit: val.maxStudentsLimit ? Number(val.maxStudentsLimit) : undefined,
         maxBranchesLimit: val.maxBranchesLimit ? Number(val.maxBranchesLimit) : undefined,
-        allowMultiBranch: this.isSuperAdmin ? !!val.allowMultiBranch : undefined
+        allowMultiBranch: this.isSuperAdmin ? !!val.allowMultiBranch : undefined,
+        maxBiometricDevicesLimit: val.maxBiometricDevicesLimit ? Number(val.maxBiometricDevicesLimit) : undefined,
+        allowCustomerBiometricDeviceManage: this.isSuperAdmin ? !!val.allowCustomerBiometricDeviceManage : undefined
       };
 
       // Realtime instantaneous reflection on the sidebar header right when clicking Save Changes!
@@ -4648,7 +4718,9 @@ export class TenantsComponent implements OnInit {
         subscriptionPlan: val.subscriptionPlan || 'FreeTrial',
         maxStudentsLimit: val.maxStudentsLimit ? Number(val.maxStudentsLimit) : 50,
         maxBranchesLimit: val.maxBranchesLimit ? Number(val.maxBranchesLimit) : 1,
-        allowMultiBranch: this.isSuperAdmin ? (!!val.allowMultiBranch || branchesList.length > 1) : false
+        allowMultiBranch: this.isSuperAdmin ? (!!val.allowMultiBranch || branchesList.length > 1) : false,
+        maxBiometricDevicesLimit: val.maxBiometricDevicesLimit ? Number(val.maxBiometricDevicesLimit) : 1,
+        allowCustomerBiometricDeviceManage: this.isSuperAdmin ? !!val.allowCustomerBiometricDeviceManage : false
       };
 
       this.tenantService.createTenant(createDto).subscribe({
@@ -4670,6 +4742,27 @@ export class TenantsComponent implements OnInit {
         tenant.isActive = res.isActive;
       },
       error: () => {}
+    });
+  }
+
+  openBiometricModelsCatalog(): void {
+    this.dialog.open(BiometricModelsDialogComponent, {
+      width: '880px',
+      maxWidth: '96vw'
+    });
+  }
+
+  openTenantBiometricTerminalsModal(tenant: TenantDto): void {
+    this.dialog.open(TenantBiometricTerminalsDialogComponent, {
+      width: '920px',
+      maxWidth: '96vw',
+      data: {
+        tenantId: tenant.id,
+        tenantName: tenant.name,
+        tenantCode: tenant.code,
+        maxBiometricDevicesLimit: tenant.maxBiometricDevicesLimit || 1,
+        allowCustomerBiometricDeviceManage: !!tenant.allowCustomerBiometricDeviceManage
+      }
     });
   }
 

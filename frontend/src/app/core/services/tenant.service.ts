@@ -48,6 +48,8 @@ export interface TenantDto {
   maxStudentsLimit?: number;
   maxBranchesLimit?: number;
   allowMultiBranch?: boolean;
+  maxBiometricDevicesLimit?: number;
+  allowCustomerBiometricDeviceManage?: boolean;
   upiId?: string | null;
   upiMerchantName?: string | null;
   upiMerchantCode?: string | null;
@@ -104,6 +106,8 @@ export interface CreateTenantDto {
   maxStudentsLimit?: number;
   maxBranchesLimit?: number;
   allowMultiBranch?: boolean;
+  maxBiometricDevicesLimit?: number;
+  allowCustomerBiometricDeviceManage?: boolean;
 }
 
 export interface UpdateTenantDto {
@@ -137,6 +141,8 @@ export interface UpdateTenantDto {
   maxStudentsLimit?: number;
   maxBranchesLimit?: number;
   allowMultiBranch?: boolean;
+  maxBiometricDevicesLimit?: number;
+  allowCustomerBiometricDeviceManage?: boolean;
   upiId?: string | null;
   upiMerchantName?: string | null;
   upiMerchantCode?: string | null;

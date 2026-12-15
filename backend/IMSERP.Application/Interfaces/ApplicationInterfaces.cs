@@ -21,6 +21,7 @@ public interface IIMSERPDbContext
     DbSet<AttendanceSettings> AttendanceSettings { get; }
     DbSet<AutomationSettings> AutomationSettings { get; }
     DbSet<BiometricDevice> BiometricDevices { get; }
+    DbSet<BiometricDeviceModel> BiometricDeviceModels { get; }
     DbSet<BiometricEventLog> BiometricEventLogs { get; }
     DbSet<FeeInvoice> FeeInvoices { get; }
     DbSet<FeePayment> FeePayments { get; }

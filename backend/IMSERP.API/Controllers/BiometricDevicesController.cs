@@ -1,11 +1,12 @@
 using System.IO.Compression;
-using System.Linq.Expressions;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using IMSERP.API.Services;
 using IMSERP.Application.DTOs;
 using IMSERP.Application.Interfaces;
 using IMSERP.Domain.Entities;
+using IMSERP.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -17,69 +18,249 @@ namespace IMSERP.API.Controllers;
 [Authorize]
 public class BiometricDevicesController : ControllerBase
 {
+    private const string DevicesMenuRoute = "/attendance/devices";
+    private const string LegacyMappingRoute = "/attendance/permissions/biometric-mapping";
+
     private readonly IIMSERPDbContext _db;
     private readonly ICurrentUserService _currentUser;
     private readonly IConfiguration _configuration;
     private readonly IWebHostEnvironment _env;
+    private readonly IMenuPermissionService _menuPermissions;
 
     public BiometricDevicesController(
         IIMSERPDbContext db,
         ICurrentUserService currentUser,
         IConfiguration configuration,
-        IWebHostEnvironment env)
+        IWebHostEnvironment env,
+        IMenuPermissionService menuPermissions)
     {
         _db = db;
         _currentUser = currentUser;
         _configuration = configuration;
         _env = env;
+        _menuPermissions = menuPermissions;
+    }
+
+    [HttpGet("permissions")]
+    [SkipMenuPermission]
+    public async Task<ActionResult<BiometricDevicePermissionsDto>> GetPermissions()
+    {
+        var caps = await ResolveDeviceCapabilitiesAsync();
+        if (!caps.CanView) return Forbid();
+
+        return Ok(new BiometricDevicePermissionsDto(
+            IsSuperAdmin: caps.IsSuperAdmin,
+            AllowCustomerBiometricDeviceManage: caps.AllowCustomerManage,
+            MaxBiometricDevicesLimit: caps.MaxLimit,
+            CurrentDevicesCount: caps.CurrentCount,
+            CanCreateDevice: caps.CanCreate,
+            CanEditDevice: caps.CanEdit,
+            CanDeleteDevice: caps.CanDelete,
+            CanManageModels: caps.IsSuperAdmin
+        ));
     }
 
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<BiometricDeviceDto>>> GetDevices()
+    public async Task<ActionResult<IEnumerable<BiometricDeviceDto>>> GetDevices(
+        [FromQuery] Guid? tenantId = null,
+        [FromQuery] Guid? branchId = null)
     {
-        if (!await HasDevicePermissionAsync()) return Forbid();
-        return Ok(await _db.BiometricDevices.AsNoTracking().OrderBy(d => d.Name).Select(Map).ToListAsync());
+        var caps = await ResolveDeviceCapabilitiesAsync();
+        if (!caps.CanView) return Forbid();
+
+        IQueryable<BiometricDevice> query;
+        if (caps.IsSuperAdmin && tenantId.HasValue)
+        {
+            query = _db.BiometricDevices.IgnoreQueryFilters()
+                .AsNoTracking()
+                .Include(d => d.Branch)
+                .Where(d => d.TenantId == tenantId.Value);
+            if (branchId.HasValue)
+            {
+                query = query.Where(d => d.BranchId == branchId.Value);
+            }
+        }
+        else
+        {
+            query = _db.BiometricDevices
+                .AsNoTracking()
+                .Include(d => d.Branch);
+            if (branchId.HasValue)
+            {
+                query = query.Where(d => d.BranchId == branchId.Value);
+            }
+        }
+
+        var devices = await query.OrderBy(d => d.Name).ToListAsync();
+        var tenantIds = devices.Select(d => d.TenantId).Distinct().ToList();
+        var tenantNames = await _db.Tenants.IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(t => tenantIds.Contains(t.Id))
+            .ToDictionaryAsync(t => t.Id, t => t.Name);
+
+        return Ok(devices.Select(d => ToDto(d, tenantNames.TryGetValue(d.TenantId, out var tn) ? tn : null)));
     }
 
     [HttpPost]
     public async Task<ActionResult<BiometricDeviceDto>> CreateDevice([FromBody] SaveBiometricDeviceDto dto)
     {
-        if (!await HasDevicePermissionAsync()) return Forbid();
+        var caps = await ResolveDeviceCapabilitiesAsync();
+        if (!caps.IsSuperAdmin)
+        {
+            if (!caps.AllowCustomerManage || !caps.HasRoleCreate)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    code = "BIOMETRIC_DEVICE_PLATFORM_LOCKED",
+                    message = "Biometric terminal setup is managed by the Platform Administrator. Please contact support to register a new device."
+                });
+            }
+
+            if (caps.CurrentCount >= caps.MaxLimit)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    code = "BIOMETRIC_DEVICE_QUOTA_EXCEEDED",
+                    message = $"You have reached your licensed biometric terminal quota ({caps.CurrentCount} / {caps.MaxLimit}). Please contact the Platform Administrator to upgrade."
+                });
+            }
+        }
+
+        var targetTenantId = caps.IsSuperAdmin && dto.TenantId.HasValue && dto.TenantId.Value != Guid.Empty
+            ? dto.TenantId.Value
+            : _currentUser.TenantId;
+        var targetBranchId = caps.IsSuperAdmin && dto.TenantId.HasValue
+            ? dto.BranchId
+            : (dto.BranchId ?? _currentUser.BranchId);
+
+        if (caps.IsSuperAdmin)
+        {
+            HttpContext.Items["TrustedTenantWrite"] = true;
+        }
+
         var device = new BiometricDevice
         {
-            TenantId = _currentUser.TenantId, BranchId = _currentUser.BranchId, Name = dto.Name.Trim(), Brand = dto.Brand?.Trim(), Model = dto.Model?.Trim(),
-            SerialNumber = dto.SerialNumber?.Trim(), IpAddress = dto.IpAddress?.Trim(), Port = dto.Port,
-            ConnectionMode = dto.ConnectionMode, IsActive = dto.IsActive, Status = "NotConfigured"
+            TenantId = targetTenantId,
+            BranchId = targetBranchId,
+            Name = dto.Name.Trim(),
+            Brand = dto.Brand?.Trim(),
+            Model = dto.Model?.Trim(),
+            SerialNumber = string.IsNullOrWhiteSpace(dto.SerialNumber) ? null : dto.SerialNumber.Trim(),
+            IpAddress = dto.IpAddress?.Trim(),
+            Port = dto.Port > 0 ? dto.Port : 80,
+            ConnectionMode = string.IsNullOrWhiteSpace(dto.ConnectionMode) ? "ISAPI / HTTP Push" : dto.ConnectionMode.Trim(),
+            IsActive = dto.IsActive,
+            Status = "NotConfigured"
         };
         _db.BiometricDevices.Add(device);
         await _db.SaveChangesAsync();
-        return Ok(ToDto(device));
+
+        var created = await _db.BiometricDevices.IgnoreQueryFilters()
+            .AsNoTracking()
+            .Include(d => d.Branch)
+            .FirstOrDefaultAsync(d => d.Id == device.Id) ?? device;
+        return Ok(ToDto(created));
     }
 
     [HttpPut("{id:guid}")]
     public async Task<ActionResult<BiometricDeviceDto>> UpdateDevice(Guid id, [FromBody] SaveBiometricDeviceDto dto)
     {
-        if (!await HasDevicePermissionAsync()) return Forbid();
-        var device = await _db.BiometricDevices.FirstOrDefaultAsync(d => d.Id == id);
+        var caps = await ResolveDeviceCapabilitiesAsync();
+        if (!caps.IsSuperAdmin && (!caps.AllowCustomerManage || !caps.HasRoleEdit))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                code = "BIOMETRIC_DEVICE_PLATFORM_LOCKED",
+                message = "Biometric terminal configuration is locked and managed by the Platform Administrator."
+            });
+        }
+
+        BiometricDevice? device;
+        if (caps.IsSuperAdmin)
+        {
+            HttpContext.Items["TrustedTenantWrite"] = true;
+            device = await _db.BiometricDevices.IgnoreQueryFilters()
+                .Include(d => d.Branch)
+                .FirstOrDefaultAsync(d => d.Id == id);
+        }
+        else
+        {
+            device = await _db.BiometricDevices
+                .Include(d => d.Branch)
+                .FirstOrDefaultAsync(d => d.Id == id);
+        }
+
         if (device == null) return NotFound();
-        device.Name = dto.Name.Trim(); device.Brand = dto.Brand?.Trim(); device.Model = dto.Model?.Trim();
-        device.SerialNumber = dto.SerialNumber?.Trim(); device.IpAddress = dto.IpAddress?.Trim(); device.Port = dto.Port;
-        device.ConnectionMode = dto.ConnectionMode; device.IsActive = dto.IsActive;
+
+        device.Name = dto.Name.Trim();
+        device.Brand = dto.Brand?.Trim();
+        device.Model = dto.Model?.Trim();
+        device.SerialNumber = string.IsNullOrWhiteSpace(dto.SerialNumber) ? null : dto.SerialNumber.Trim();
+        device.IpAddress = dto.IpAddress?.Trim();
+        device.Port = dto.Port > 0 ? dto.Port : 80;
+        device.ConnectionMode = string.IsNullOrWhiteSpace(dto.ConnectionMode) ? "ISAPI / HTTP Push" : dto.ConnectionMode.Trim();
+        device.IsActive = dto.IsActive;
+        if (caps.IsSuperAdmin && dto.BranchId.HasValue)
+        {
+            device.BranchId = dto.BranchId;
+        }
         await _db.SaveChangesAsync();
         return Ok(ToDto(device));
+    }
+
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> DeleteDevice(Guid id)
+    {
+        var caps = await ResolveDeviceCapabilitiesAsync();
+        if (!caps.IsSuperAdmin && (!caps.AllowCustomerManage || !caps.HasRoleDelete))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                code = "BIOMETRIC_DEVICE_PLATFORM_LOCKED",
+                message = "Only the Platform Administrator can remove registered biometric terminals."
+            });
+        }
+
+        BiometricDevice? device;
+        if (caps.IsSuperAdmin)
+        {
+            HttpContext.Items["TrustedTenantWrite"] = true;
+            device = await _db.BiometricDevices.IgnoreQueryFilters().FirstOrDefaultAsync(d => d.Id == id);
+        }
+        else
+        {
+            device = await _db.BiometricDevices.FirstOrDefaultAsync(d => d.Id == id);
+        }
+
+        if (device == null) return NotFound();
+
+        _db.BiometricDevices.Remove(device);
+        await _db.SaveChangesAsync();
+        return Ok(new { message = "Biometric device removed successfully." });
     }
 
     [HttpPost("{id:guid}/test-connection")]
     public async Task<ActionResult<BiometricDeviceDto>> TestConnection(Guid id)
     {
-        if (!await HasDevicePermissionAsync()) return Forbid();
-        var device = await _db.BiometricDevices.FirstOrDefaultAsync(d => d.Id == id);
+        var caps = await ResolveDeviceCapabilitiesAsync();
+        if (!caps.CanView) return Forbid();
+
+        BiometricDevice? device;
+        if (caps.IsSuperAdmin)
+        {
+            HttpContext.Items["TrustedTenantWrite"] = true;
+            device = await _db.BiometricDevices.IgnoreQueryFilters().Include(d => d.Branch).FirstOrDefaultAsync(d => d.Id == id);
+        }
+        else
+        {
+            device = await _db.BiometricDevices.Include(d => d.Branch).FirstOrDefaultAsync(d => d.Id == id);
+        }
         if (device == null) return NotFound();
 
         if (string.IsNullOrWhiteSpace(device.IpAddress))
         {
             device.Status = "ConfigRequired";
-            device.LastError = "Please enter the Device IP Address to test LAN/Wi-Fi connection.";
+            device.LastError = "Please configure the Device IP Address to test LAN/Wi-Fi connection.";
             await _db.SaveChangesAsync();
             return Ok(ToDto(device));
         }
@@ -116,9 +297,12 @@ public class BiometricDevicesController : ControllerBase
     [HttpGet("{id:guid}/bridge-package")]
     public async Task<IActionResult> DownloadBridgePackage(Guid id)
     {
-        if (!await HasDevicePermissionAsync()) return Forbid();
+        var caps = await ResolveDeviceCapabilitiesAsync();
+        if (!caps.CanView) return Forbid();
 
-        var device = await _db.BiometricDevices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id);
+        var device = caps.IsSuperAdmin
+            ? await _db.BiometricDevices.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(d => d.Id == id)
+            : await _db.BiometricDevices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id);
         if (device == null) return NotFound(new { message = "Biometric device not found." });
 
         var webhookKey = _configuration["Biometric:WebhookKey"];
@@ -142,7 +326,7 @@ public class BiometricDevicesController : ControllerBase
         {
             ErpWebhookUrl = webhookUrl,
             WebhookKey = webhookKey,
-            TenantId = _currentUser.TenantId.ToString(),
+            TenantId = device.TenantId.ToString(),
             DeviceName = device.Name,
             DeviceSerialNumber = device.SerialNumber ?? "",
             DeviceIp = string.IsNullOrWhiteSpace(device.IpAddress) ? "192.168.1.2" : device.IpAddress.Trim(),
@@ -230,28 +414,251 @@ public class BiometricDevicesController : ControllerBase
     [HttpGet("events")]
     public async Task<ActionResult<IEnumerable<BiometricEventLogDto>>> GetEvents([FromQuery] int take = 100)
     {
-        if (!await HasDevicePermissionAsync()) return Forbid();
+        var caps = await ResolveDeviceCapabilitiesAsync();
+        if (!caps.CanView) return Forbid();
         take = Math.Clamp(take, 1, 500);
         return Ok(await _db.BiometricEventLogs.AsNoTracking().OrderByDescending(e => e.ReceivedAt).Take(take).Select(e => new BiometricEventLogDto(
             e.Id, e.DeviceId, e.PersonType, e.BiometricUserId, e.EventTime, e.DeviceEventId,
             e.Status, e.ErrorMessage, e.AttendanceId, e.ReceivedAt)).ToListAsync());
     }
 
-    private static readonly Expression<Func<BiometricDevice, BiometricDeviceDto>> Map = d => new(
-        d.Id, d.Name, d.Brand, d.Model, d.SerialNumber, d.IpAddress, d.Port, d.ConnectionMode,
-        d.IsActive, d.Status, d.LastSeenAt, d.LastSyncAt, d.LastError);
-
-    private static BiometricDeviceDto ToDto(BiometricDevice d) => new(
-        d.Id, d.Name, d.Brand, d.Model, d.SerialNumber, d.IpAddress, d.Port, d.ConnectionMode,
-        d.IsActive, d.Status, d.LastSeenAt, d.LastSyncAt, d.LastError);
-
-    private async Task<bool> HasDevicePermissionAsync()
+    [HttpGet("events/paged")]
+    public async Task<ActionResult<PagedBiometricEventsDto>> GetEventsPaged(
+        [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 10)
     {
-        var user = await _db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
-        if (user?.RoleId == null) return false;
-        return await _db.RolePermissions.AsNoTracking()
-            .Where(permission => permission.RoleId == user.RoleId && permission.CanEdit)
-            .Join(_db.MenuItems, permission => permission.MenuItemId, menu => menu.Id, (permission, menu) => menu.RouteUrl)
-            .AnyAsync(route => route == "/attendance/permissions/biometric-mapping");
+        var caps = await ResolveDeviceCapabilitiesAsync();
+        if (!caps.CanView) return Forbid();
+        pageNumber = Math.Max(1, pageNumber);
+        pageSize = Math.Clamp(pageSize, 1, 1000);
+
+        var query = _db.BiometricEventLogs.AsNoTracking();
+        var totalCount = await query.CountAsync();
+        var totalPages = Math.Max(1, (int)Math.Ceiling(totalCount / (double)pageSize));
+        if (pageNumber > totalPages) pageNumber = totalPages;
+
+        var items = await query
+            .OrderByDescending(e => e.ReceivedAt)
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .Select(e => new BiometricEventLogDto(
+                e.Id, e.DeviceId, e.PersonType, e.BiometricUserId, e.EventTime, e.DeviceEventId,
+                e.Status, e.ErrorMessage, e.AttendanceId, e.ReceivedAt))
+            .ToListAsync();
+
+        return Ok(new PagedBiometricEventsDto(items, totalCount, pageNumber, pageSize, totalPages));
+    }
+
+    // ─── Dynamic Platform-Controlled Biometric Model Catalog (Zero Hardcoding) ───
+
+    [HttpGet("models")]
+    [SkipMenuPermission]
+    public async Task<ActionResult<IEnumerable<BiometricDeviceModelDto>>> GetModels([FromQuery] bool includeInactive = false)
+    {
+        var isSuperAdmin = await IsStrictSuperAdminAsync();
+        var query = _db.BiometricDeviceModels.AsNoTracking();
+        if (!includeInactive || !isSuperAdmin)
+        {
+            query = query.Where(m => m.IsActive);
+        }
+
+        var list = await query
+            .OrderByDescending(m => m.IsDefault)
+            .ThenBy(m => m.DisplayOrder)
+            .ThenBy(m => m.Brand)
+            .ThenBy(m => m.ModelCode)
+            .Select(m => new BiometricDeviceModelDto(
+                m.Id, m.Brand, m.ModelCode, m.DisplayName, m.SupportedModes,
+                m.DefaultPort, m.ConnectionMode, m.ProtocolKey, m.IsDefault, m.IsActive, m.DisplayOrder))
+            .ToListAsync();
+
+        return Ok(list);
+    }
+
+    [HttpPost("models")]
+    [SkipMenuPermission]
+    public async Task<ActionResult<BiometricDeviceModelDto>> CreateModel([FromBody] SaveBiometricDeviceModelDto dto)
+    {
+        if (!await IsStrictSuperAdminAsync())
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Only Platform Administrator (SuperAdmin) can add biometric device models." });
+        }
+
+        if (string.IsNullOrWhiteSpace(dto.Brand) || string.IsNullOrWhiteSpace(dto.ModelCode))
+        {
+            return BadRequest(new { message = "Brand and Model Code are required." });
+        }
+
+        var brand = dto.Brand.Trim();
+        var code = dto.ModelCode.Trim();
+        var exists = await _db.BiometricDeviceModels.AnyAsync(m =>
+            m.Brand.ToLower() == brand.ToLower() && m.ModelCode.ToLower() == code.ToLower());
+        if (exists)
+        {
+            return Conflict(new { message = $"Model '{brand} {code}' already exists in catalog." });
+        }
+
+        if (dto.IsDefault)
+        {
+            var others = await _db.BiometricDeviceModels.Where(m => m.IsDefault).ToListAsync();
+            foreach (var o in others) o.IsDefault = false;
+        }
+
+        var model = new BiometricDeviceModel
+        {
+            Brand = brand,
+            ModelCode = code,
+            DisplayName = string.IsNullOrWhiteSpace(dto.DisplayName) ? $"{brand} {code}" : dto.DisplayName.Trim(),
+            SupportedModes = dto.SupportedModes?.Trim(),
+            DefaultPort = dto.DefaultPort > 0 ? dto.DefaultPort : 80,
+            ConnectionMode = string.IsNullOrWhiteSpace(dto.ConnectionMode) ? "ISAPI / HTTP Push" : dto.ConnectionMode.Trim(),
+            ProtocolKey = string.IsNullOrWhiteSpace(dto.ProtocolKey) ? "hikvision" : dto.ProtocolKey.Trim().ToLowerInvariant(),
+            IsDefault = dto.IsDefault,
+            IsActive = dto.IsActive,
+            DisplayOrder = dto.DisplayOrder > 0 ? dto.DisplayOrder : 1
+        };
+
+        _db.BiometricDeviceModels.Add(model);
+        await _db.SaveChangesAsync();
+
+        return Ok(new BiometricDeviceModelDto(
+            model.Id, model.Brand, model.ModelCode, model.DisplayName, model.SupportedModes,
+            model.DefaultPort, model.ConnectionMode, model.ProtocolKey, model.IsDefault, model.IsActive, model.DisplayOrder));
+    }
+
+    [HttpPut("models/{id:guid}")]
+    [SkipMenuPermission]
+    public async Task<ActionResult<BiometricDeviceModelDto>> UpdateModel(Guid id, [FromBody] SaveBiometricDeviceModelDto dto)
+    {
+        if (!await IsStrictSuperAdminAsync())
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Only Platform Administrator (SuperAdmin) can update biometric device models." });
+        }
+
+        var model = await _db.BiometricDeviceModels.FirstOrDefaultAsync(m => m.Id == id);
+        if (model == null) return NotFound(new { message = "Device model not found." });
+
+        if (string.IsNullOrWhiteSpace(dto.Brand) || string.IsNullOrWhiteSpace(dto.ModelCode))
+        {
+            return BadRequest(new { message = "Brand and Model Code are required." });
+        }
+
+        var brand = dto.Brand.Trim();
+        var code = dto.ModelCode.Trim();
+        var duplicate = await _db.BiometricDeviceModels.AnyAsync(m =>
+            m.Id != id && m.Brand.ToLower() == brand.ToLower() && m.ModelCode.ToLower() == code.ToLower());
+        if (duplicate)
+        {
+            return Conflict(new { message = $"Model '{brand} {code}' already exists in catalog." });
+        }
+
+        if (dto.IsDefault && !model.IsDefault)
+        {
+            var others = await _db.BiometricDeviceModels.Where(m => m.IsDefault && m.Id != id).ToListAsync();
+            foreach (var o in others) o.IsDefault = false;
+        }
+
+        model.Brand = brand;
+        model.ModelCode = code;
+        model.DisplayName = string.IsNullOrWhiteSpace(dto.DisplayName) ? $"{brand} {code}" : dto.DisplayName.Trim();
+        model.SupportedModes = dto.SupportedModes?.Trim();
+        model.DefaultPort = dto.DefaultPort > 0 ? dto.DefaultPort : 80;
+        model.ConnectionMode = string.IsNullOrWhiteSpace(dto.ConnectionMode) ? "ISAPI / HTTP Push" : dto.ConnectionMode.Trim();
+        model.ProtocolKey = string.IsNullOrWhiteSpace(dto.ProtocolKey) ? "hikvision" : dto.ProtocolKey.Trim().ToLowerInvariant();
+        model.IsDefault = dto.IsDefault;
+        model.IsActive = dto.IsActive;
+        model.DisplayOrder = dto.DisplayOrder > 0 ? dto.DisplayOrder : model.DisplayOrder;
+
+        await _db.SaveChangesAsync();
+
+        return Ok(new BiometricDeviceModelDto(
+            model.Id, model.Brand, model.ModelCode, model.DisplayName, model.SupportedModes,
+            model.DefaultPort, model.ConnectionMode, model.ProtocolKey, model.IsDefault, model.IsActive, model.DisplayOrder));
+    }
+
+    [HttpDelete("models/{id:guid}")]
+    [SkipMenuPermission]
+    public async Task<IActionResult> DeleteModel(Guid id)
+    {
+        if (!await IsStrictSuperAdminAsync())
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Only Platform Administrator (SuperAdmin) can delete biometric device models." });
+        }
+
+        var model = await _db.BiometricDeviceModels.FirstOrDefaultAsync(m => m.Id == id);
+        if (model == null) return NotFound(new { message = "Device model not found." });
+
+        _db.BiometricDeviceModels.Remove(model);
+        await _db.SaveChangesAsync();
+        return Ok(new { message = "Biometric device model removed from catalog." });
+    }
+
+    private static BiometricDeviceDto ToDto(BiometricDevice d, string? tenantName = null) => new(
+        d.Id, d.Name, d.Brand, d.Model, d.SerialNumber, d.IpAddress, d.Port, d.ConnectionMode,
+        d.IsActive, d.Status, d.LastSeenAt, d.LastSyncAt, d.LastError,
+        d.BranchId, d.Branch?.Name, d.TenantId, tenantName);
+
+    public sealed record PagedBiometricEventsDto(
+        IReadOnlyList<BiometricEventLogDto> Items,
+        int TotalCount,
+        int PageNumber,
+        int PageSize,
+        int TotalPages);
+
+    private sealed record DeviceCapabilities(
+        bool IsSuperAdmin,
+        bool AllowCustomerManage,
+        int MaxLimit,
+        int CurrentCount,
+        bool HasRoleCreate,
+        bool HasRoleEdit,
+        bool HasRoleDelete,
+        bool CanView,
+        bool CanCreate,
+        bool CanEdit,
+        bool CanDelete);
+
+    private Task<bool> IsStrictSuperAdminAsync() =>
+        _db.Users.IgnoreQueryFilters().AsNoTracking()
+            .AnyAsync(u => u.Id == _currentUser.UserId && u.IsActive && u.Role == UserRole.SuperAdmin);
+
+    private async Task<DeviceCapabilities> ResolveDeviceCapabilitiesAsync()
+    {
+        var isSuperAdmin = await IsStrictSuperAdminAsync();
+        if (isSuperAdmin)
+        {
+            var allCount = await _db.BiometricDevices.IgnoreQueryFilters().CountAsync();
+            return new DeviceCapabilities(true, true, int.MaxValue, allCount, true, true, true, true, true, true, true);
+        }
+
+        var tenant = await _db.Tenants.AsNoTracking()
+            .Where(t => t.Id == _currentUser.TenantId)
+            .Select(t => new { t.AllowCustomerBiometricDeviceManage, t.MaxBiometricDevicesLimit })
+            .FirstOrDefaultAsync();
+
+        var hasView = await _menuPermissions.HasPermissionAsync(DevicesMenuRoute, MenuPermissionOperation.View) ||
+                      await _menuPermissions.HasPermissionAsync(LegacyMappingRoute, MenuPermissionOperation.View);
+        var hasCreate = await _menuPermissions.HasPermissionAsync(DevicesMenuRoute, MenuPermissionOperation.Create);
+        var hasEdit = await _menuPermissions.HasPermissionAsync(DevicesMenuRoute, MenuPermissionOperation.Edit);
+        var hasDelete = await _menuPermissions.HasPermissionAsync(DevicesMenuRoute, MenuPermissionOperation.Delete);
+
+        var currentCount = await _db.BiometricDevices.IgnoreQueryFilters()
+            .CountAsync(d => d.TenantId == _currentUser.TenantId && d.IsActive);
+
+        var allowCustomerManage = tenant?.AllowCustomerBiometricDeviceManage ?? false;
+        var maxLimit = Math.Max(1, tenant?.MaxBiometricDevicesLimit ?? 1);
+
+        return new DeviceCapabilities(
+            IsSuperAdmin: false,
+            AllowCustomerManage: allowCustomerManage,
+            MaxLimit: maxLimit,
+            CurrentCount: currentCount,
+            HasRoleCreate: hasCreate,
+            HasRoleEdit: hasEdit,
+            HasRoleDelete: hasDelete,
+            CanView: hasView,
+            CanCreate: allowCustomerManage && hasCreate && currentCount < maxLimit,
+            CanEdit: allowCustomerManage && hasEdit,
+            CanDelete: allowCustomerManage && hasDelete);
     }
 }

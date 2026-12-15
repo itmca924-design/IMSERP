@@ -28,6 +28,7 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
     public DbSet<AttendanceSettings> AttendanceSettings => Set<AttendanceSettings>();
     public DbSet<AutomationSettings> AutomationSettings => Set<AutomationSettings>();
     public DbSet<BiometricDevice> BiometricDevices => Set<BiometricDevice>();
+    public DbSet<BiometricDeviceModel> BiometricDeviceModels => Set<BiometricDeviceModel>();
     public DbSet<BiometricEventLog> BiometricEventLogs => Set<BiometricEventLog>();
     public DbSet<FeeInvoice> FeeInvoices => Set<FeeInvoice>();
     public DbSet<FeePayment> FeePayments => Set<FeePayment>();
@@ -922,6 +923,10 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
             .HasIndex(x => new { x.TenantId, x.SerialNumber })
             .IsUnique()
             .HasFilter("[SerialNumber] IS NOT NULL");
+
+        modelBuilder.Entity<BiometricDeviceModel>()
+            .HasIndex(x => new { x.Brand, x.ModelCode })
+            .IsUnique();
 
         modelBuilder.Entity<BiometricEventLog>()
             .HasIndex(x => new { x.TenantId, x.DeviceEventId })

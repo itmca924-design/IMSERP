@@ -39,7 +39,9 @@ public record LoginResponseDto(
     string? DigitalSignaturesJson = null,
     bool RememberMe = false,
     int IdleTimeoutMinutes = 60,
-    bool AllowMultiBranch = false
+    bool AllowMultiBranch = false,
+    int MaxBiometricDevicesLimit = 1,
+    bool AllowCustomerBiometricDeviceManage = false
 );
 
 public record BranchDto(
@@ -185,7 +187,9 @@ public record TenantDto(
     string? DigitalSignaturesJson = null,
     bool RememberMe = false,
     int IdleTimeoutMinutes = 60,
-    bool AllowMultiBranch = false
+    bool AllowMultiBranch = false,
+    int MaxBiometricDevicesLimit = 1,
+    bool AllowCustomerBiometricDeviceManage = false
 );
 
 public record CreateTenantDto(
@@ -217,7 +221,9 @@ public record CreateTenantDto(
     string? EstablishedYear = null,
     string? OfficialSeal = null,
     string? DigitalSignature = null,
-    bool AllowMultiBranch = false
+    bool AllowMultiBranch = false,
+    int MaxBiometricDevicesLimit = 1,
+    bool AllowCustomerBiometricDeviceManage = false
 );
 
 public record RegisterTrialTenantDto(
@@ -282,7 +288,9 @@ public record UpdateTenantDto(
     string? DigitalSignaturesJson = null,
     bool RememberMe = false,
     int IdleTimeoutMinutes = 60,
-    bool? AllowMultiBranch = null
+    bool? AllowMultiBranch = null,
+    int? MaxBiometricDevicesLimit = null,
+    bool? AllowCustomerBiometricDeviceManage = null
 );
 
 public record TenantAssetItemDto(
@@ -314,7 +322,9 @@ public record ExtendSubscriptionDto(
     string? NewStatus = null,
     int? MaxStudentsLimit = null,
     int? MaxBranchesLimit = null,
-    bool? AllowMultiBranch = null
+    bool? AllowMultiBranch = null,
+    int? MaxBiometricDevicesLimit = null,
+    bool? AllowCustomerBiometricDeviceManage = null
 );
 
 public record UpdateTenantModulesDto(
@@ -2576,12 +2586,37 @@ public record AttendancePermissionsDto(
 public record BiometricDeviceDto(
     Guid Id, string Name, string? Brand, string? Model, string? SerialNumber,
     string? IpAddress, int Port, string ConnectionMode, bool IsActive,
-    string Status, DateTime? LastSeenAt, DateTime? LastSyncAt, string? LastError
+    string Status, DateTime? LastSeenAt, DateTime? LastSyncAt, string? LastError,
+    Guid? BranchId = null, string? BranchName = null, Guid TenantId = default, string? TenantName = null
 );
 
 public record SaveBiometricDeviceDto(
     string Name, string? Brand, string? Model, string? SerialNumber,
-    string? IpAddress, int Port, string ConnectionMode, bool IsActive
+    string? IpAddress, int Port, string ConnectionMode, bool IsActive,
+    Guid? TenantId = null, Guid? BranchId = null
+);
+
+public record BiometricDeviceModelDto(
+    Guid Id, string Brand, string ModelCode, string DisplayName,
+    string? SupportedModes, int DefaultPort, string ConnectionMode,
+    string ProtocolKey, bool IsDefault, bool IsActive, int DisplayOrder
+);
+
+public record SaveBiometricDeviceModelDto(
+    string Brand, string ModelCode, string DisplayName,
+    string? SupportedModes, int DefaultPort, string ConnectionMode,
+    string ProtocolKey, bool IsDefault, bool IsActive, int DisplayOrder
+);
+
+public record BiometricDevicePermissionsDto(
+    bool IsSuperAdmin,
+    bool AllowCustomerBiometricDeviceManage,
+    int MaxBiometricDevicesLimit,
+    int CurrentDevicesCount,
+    bool CanCreateDevice,
+    bool CanEditDevice,
+    bool CanDeleteDevice,
+    bool CanManageModels
 );
 
 public record BiometricEventLogDto(

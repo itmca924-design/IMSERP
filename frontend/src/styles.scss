@@ -859,6 +859,21 @@ mat-icon.wa-mat-icon {
 }
 
 // Custom panel for Fee Receipt & Due Slip dialogs - zero out default surface padding
+.biometric-models-dialog-panel {
+  max-width: 96vw !important;
+  --mat-dialog-container-max-width: 96vw;
+
+  .mat-mdc-dialog-container,
+  .mat-mdc-dialog-surface {
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+    border-radius: 14px !important;
+    overflow: hidden !important;
+    background: #ffffff !important;
+  }
+}
+
 .receipt-dialog-panel {
   .mat-mdc-dialog-surface {
     padding: 0 !important;

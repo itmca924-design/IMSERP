@@ -123,7 +123,9 @@ public class TenantsController : ControllerBase
                 t.DigitalSignaturesJson,
                 RememberMe: false,
                 IdleTimeoutMinutes: 60,
-                AllowMultiBranch: t.AllowMultiBranch
+                AllowMultiBranch: t.AllowMultiBranch,
+                MaxBiometricDevicesLimit: t.MaxBiometricDevicesLimit,
+                AllowCustomerBiometricDeviceManage: t.AllowCustomerBiometricDeviceManage
             ));
         }
 
@@ -207,7 +209,9 @@ public class TenantsController : ControllerBase
             t.DigitalSignaturesJson,
             RememberMe: false,
             IdleTimeoutMinutes: 60,
-            AllowMultiBranch: t.AllowMultiBranch
+            AllowMultiBranch: t.AllowMultiBranch,
+            MaxBiometricDevicesLimit: t.MaxBiometricDevicesLimit,
+            AllowCustomerBiometricDeviceManage: t.AllowCustomerBiometricDeviceManage
         ));
     }
 
@@ -270,7 +274,9 @@ public class TenantsController : ControllerBase
             t.DigitalSignaturesJson,
             RememberMe: false,
             IdleTimeoutMinutes: 60,
-            AllowMultiBranch: t.AllowMultiBranch
+            AllowMultiBranch: t.AllowMultiBranch,
+            MaxBiometricDevicesLimit: t.MaxBiometricDevicesLimit,
+            AllowCustomerBiometricDeviceManage: t.AllowCustomerBiometricDeviceManage
         ));
     }
 
@@ -328,6 +334,8 @@ public class TenantsController : ControllerBase
             branchCount,
             maxBranchesLimit = tenant.MaxBranchesLimit,
             allowMultiBranch = tenant.AllowMultiBranch,
+            maxBiometricDevicesLimit = tenant.MaxBiometricDevicesLimit,
+            allowCustomerBiometricDeviceManage = tenant.AllowCustomerBiometricDeviceManage,
             hasSchoolModule = tenant.HasSchoolModule,
             hasCoachingModule = tenant.HasCoachingModule,
             hasHostelModule = tenant.HasHostelModule,
@@ -395,6 +403,16 @@ public class TenantsController : ControllerBase
             tenant.AllowMultiBranch = dto.AllowMultiBranch.Value;
         }
 
+        if (dto.MaxBiometricDevicesLimit.HasValue && dto.MaxBiometricDevicesLimit.Value > 0)
+        {
+            tenant.MaxBiometricDevicesLimit = dto.MaxBiometricDevicesLimit.Value;
+        }
+
+        if (dto.AllowCustomerBiometricDeviceManage.HasValue)
+        {
+            tenant.AllowCustomerBiometricDeviceManage = dto.AllowCustomerBiometricDeviceManage.Value;
+        }
+
         await _dbContext.SaveChangesAsync();
 
         int daysLeft = tenant.TrialEndDate.HasValue
@@ -411,6 +429,8 @@ public class TenantsController : ControllerBase
             maxStudentsLimit = tenant.MaxStudentsLimit,
             maxBranchesLimit = tenant.MaxBranchesLimit,
             allowMultiBranch = tenant.AllowMultiBranch,
+            maxBiometricDevicesLimit = tenant.MaxBiometricDevicesLimit,
+            allowCustomerBiometricDeviceManage = tenant.AllowCustomerBiometricDeviceManage,
             trialDaysLeft = daysLeft
         });
     }
@@ -480,6 +500,8 @@ public class TenantsController : ControllerBase
             MaxStudentsLimit = dto.MaxStudentsLimit > 0 ? dto.MaxStudentsLimit : 50,
             MaxBranchesLimit = Math.Max(dto.MaxBranchesLimit > 0 ? dto.MaxBranchesLimit : 1, dto.Branches?.Count ?? 1),
             AllowMultiBranch = dto.AllowMultiBranch || (dto.Branches != null && dto.Branches.Count > 1),
+            MaxBiometricDevicesLimit = dto.MaxBiometricDevicesLimit > 0 ? dto.MaxBiometricDevicesLimit : 1,
+            AllowCustomerBiometricDeviceManage = dto.AllowCustomerBiometricDeviceManage,
             IsActive = true,
             CreatedAt = DateTime.UtcNow
         };
@@ -777,6 +799,8 @@ public class TenantsController : ControllerBase
             if (dto.MaxStudentsLimit.HasValue) tenant.MaxStudentsLimit = dto.MaxStudentsLimit.Value;
             if (dto.MaxBranchesLimit.HasValue) tenant.MaxBranchesLimit = Math.Max(1, dto.MaxBranchesLimit.Value);
             if (dto.AllowMultiBranch.HasValue) tenant.AllowMultiBranch = dto.AllowMultiBranch.Value;
+            if (dto.MaxBiometricDevicesLimit.HasValue) tenant.MaxBiometricDevicesLimit = Math.Max(1, dto.MaxBiometricDevicesLimit.Value);
+            if (dto.AllowCustomerBiometricDeviceManage.HasValue) tenant.AllowCustomerBiometricDeviceManage = dto.AllowCustomerBiometricDeviceManage.Value;
         }
 
         await _dbContext.SaveChangesAsync();
@@ -808,6 +832,8 @@ public class TenantsController : ControllerBase
             tenant.SubscriptionStatus,
             tenant.MaxBranchesLimit,
             tenant.AllowMultiBranch,
+            tenant.MaxBiometricDevicesLimit,
+            tenant.AllowCustomerBiometricDeviceManage,
             tenant.UpiId,
             tenant.UpiMerchantName,
             tenant.UpiMerchantCode,

@@ -64,6 +64,8 @@ export interface LoginResponse {
   trialDaysLeft?: number | null;
   maxStudentsLimit?: number;
   maxBranchesLimit?: number;
+  maxBiometricDevicesLimit?: number;
+  allowCustomerBiometricDeviceManage?: boolean;
   isSubscriptionExpired?: boolean;
 }
 

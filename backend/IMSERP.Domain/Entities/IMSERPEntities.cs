@@ -49,6 +49,8 @@ public class Tenant
     public int MaxStudentsLimit { get; set; } = 50;
     public int MaxBranchesLimit { get; set; } = 1;
     public bool AllowMultiBranch { get; set; } = false;
+    public int MaxBiometricDevicesLimit { get; set; } = 1;
+    public bool AllowCustomerBiometricDeviceManage { get; set; } = false;
     public bool IsActive { get; set; } = true;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
@@ -1188,6 +1190,22 @@ public class BiometricEventLog
     public string? ErrorMessage { get; set; }
     public Guid? AttendanceId { get; set; }
     public DateTime ReceivedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class BiometricDeviceModel
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Brand { get; set; } = string.Empty;
+    public string ModelCode { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string? SupportedModes { get; set; }
+    public int DefaultPort { get; set; } = 80;
+    public string ConnectionMode { get; set; } = "ISAPI / HTTP Push";
+    public string ProtocolKey { get; set; } = "hikvision";
+    public bool IsDefault { get; set; } = false;
+    public bool IsActive { get; set; } = true;
+    public int DisplayOrder { get; set; } = 1;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
 public class TeacherSalary
