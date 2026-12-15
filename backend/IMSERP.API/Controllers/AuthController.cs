@@ -312,7 +312,8 @@ public class AuthController : ControllerBase
             OfficialSealsJson: tenant.OfficialSealsJson,
             DigitalSignaturesJson: tenant.DigitalSignaturesJson,
             RememberMe: request.RememberMe,
-            IdleTimeoutMinutes: GetIdleTimeoutMinutes()
+            IdleTimeoutMinutes: GetIdleTimeoutMinutes(),
+            AllowMultiBranch: tenant.AllowMultiBranch
         ));
     }
 
@@ -468,7 +469,7 @@ public class AuthController : ControllerBase
                 SubscriptionStatus: tenant?.SubscriptionStatus ?? "TrialActive",
                 TrialDaysLeft: trialDaysLeft,
                 MaxStudentsLimit: tenant?.MaxStudentsLimit ?? 50,
-                MaxBranchesLimit: tenant?.MaxBranchesLimit ?? 2,
+                MaxBranchesLimit: tenant?.MaxBranchesLimit ?? 1,
                 IsSubscriptionExpired: isExpired,
                 UserProfilePhoto: user.ProfilePhoto,
                 SessionId: user.ActiveSessionId,
@@ -477,7 +478,8 @@ public class AuthController : ControllerBase
                 OfficialSealsJson: tenant?.OfficialSealsJson,
                 DigitalSignaturesJson: tenant?.DigitalSignaturesJson,
                 RememberMe: request.RememberMe,
-                IdleTimeoutMinutes: GetIdleTimeoutMinutes()
+                IdleTimeoutMinutes: GetIdleTimeoutMinutes(),
+                AllowMultiBranch: tenant?.AllowMultiBranch ?? false
             );
 
             _recentRefreshCache[userId] = (previousRefreshToken, responseDto, DateTime.UtcNow.AddSeconds(60));
@@ -716,7 +718,8 @@ public class AuthController : ControllerBase
 
         int trialDays = activePlanConfig?.TrialDurationDays ?? 90;
         int maxStudents = activePlanConfig?.MaxStudentsLimit ?? 1000;
-        int maxBranches = activePlanConfig?.MaxBranchesLimit ?? 5;
+        int maxBranches = activePlanConfig != null ? Math.Max(1, activePlanConfig.MaxBranchesLimit) : 1;
+        bool allowMultiBranch = activePlanConfig?.AllowMultiBranchByDefault ?? false;
 
         var tenant = new Tenant
         {
@@ -737,6 +740,7 @@ public class AuthController : ControllerBase
             TrialEndDate = DateTime.UtcNow.AddDays(trialDays),
             MaxStudentsLimit = maxStudents,
             MaxBranchesLimit = maxBranches,
+            AllowMultiBranch = allowMultiBranch,
             IsActive = true,
             CreatedAt = DateTime.UtcNow
         };
@@ -1061,7 +1065,8 @@ public class AuthController : ControllerBase
             OfficialSealsJson: tenant.OfficialSealsJson,
             DigitalSignaturesJson: tenant.DigitalSignaturesJson,
             RememberMe: true,
-            IdleTimeoutMinutes: GetIdleTimeoutMinutes()
+            IdleTimeoutMinutes: GetIdleTimeoutMinutes(),
+            AllowMultiBranch: tenant.AllowMultiBranch
         ));
     }
 

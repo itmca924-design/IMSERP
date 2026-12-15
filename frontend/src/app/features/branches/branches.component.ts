@@ -12,7 +12,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
-import { BranchService, BranchDto } from '../../core/services/branch.service';
+import { BranchService, BranchDto, BranchQuotaDto } from '../../core/services/branch.service';
 import { AuthService, BranchInfo } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { BranchDialogComponent } from './branch-dialog.component';
@@ -43,12 +43,34 @@ import { BranchDialogComponent } from './branch-dialog.component';
           <h2 class="page-title">Branch Management</h2>
           <p class="page-subtitle">Manage multi-branch operations, campus locations, codes, and branch-level statistics.</p>
         </div>
-        @if (canManageBranches) {
-          <button color="primary" class="add-btn" (click)="openCreateModal()" matButton="filled">
-            <mat-icon>add_business</mat-icon>
-            <span>Add New Branch</span>
-          </button>
-        }
+        <div class="header-actions-wrap">
+          @if (branchQuota) {
+            <div class="quota-status-pill" [class.locked]="!branchQuota.canCreateBranch" [class.unlocked]="branchQuota.canCreateBranch"
+              matTooltip="Branch creation entitlement is managed dynamically by the Platform Administrator.">
+              <mat-icon>{{ branchQuota.canCreateBranch ? 'verified_user' : 'lock' }}</mat-icon>
+              <span>
+                Campuses: <strong>{{ branchQuota.currentBranchesCount }} / {{ branchQuota.isSuperAdmin ? '∞' : branchQuota.maxBranchesLimit }}</strong>
+                @if (!branchQuota.isSuperAdmin) {
+                  <span> &bull; {{ branchQuota.allowMultiBranch ? 'Multi-Branch Active' : 'Single Branch License' }}</span>
+                }
+              </span>
+            </div>
+          }
+          @if (canManageBranches) {
+            @if (isBranchCreationAllowed) {
+              <button color="primary" class="add-btn" (click)="openCreateModal()" matButton="filled">
+                <mat-icon>add_business</mat-icon>
+                <span>Add New Branch</span>
+              </button>
+            } @else {
+              <button type="button" class="add-btn locked-branch-btn" (click)="showBranchLockedAlert()" matButton="outlined"
+                matTooltip="Additional branch creation requires Platform Administrator approval">
+                <mat-icon>lock</mat-icon>
+                <span>Add Branch Locked</span>
+              </button>
+            }
+          }
+        </div>
       </div>
     
       <!-- KPI Summary Cards -->
@@ -281,6 +303,29 @@ import { BranchDialogComponent } from './branch-dialog.component';
         }
       }
 
+      .header-actions-wrap {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      .quota-status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 7px 12px;
+        border-radius: 999px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        border: 1px solid #cbd5e1;
+        background: #f8fafc;
+        color: #334155;
+        mat-icon { font-size: 16px; width: 16px; height: 16px; }
+        &.unlocked { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; mat-icon { color: #059669; } }
+        &.locked { background: #fff7ed; border-color: #fed7aa; color: #9a3412; mat-icon { color: #d97706; } }
+      }
+
       .add-btn {
         height: 42px;
         border-radius: 8px;
@@ -289,6 +334,12 @@ import { BranchDialogComponent } from './branch-dialog.component';
         display: inline-flex;
         align-items: center;
         gap: 6px;
+
+        &.locked-branch-btn {
+          border-color: #fdba74 !important;
+          color: #9a3412 !important;
+          background: #fff7ed !important;
+        }
       }
     }
 
@@ -665,6 +716,7 @@ import { BranchDialogComponent } from './branch-dialog.component';
 export class BranchesComponent implements OnInit {
   branches: BranchDto[] = [];
   filteredBranches: BranchDto[] = [];
+  branchQuota: BranchQuotaDto | null = null;
   loading = false;
   searchQuery = '';
   displayedColumns: string[] = ['name', 'code', 'contact', 'stats', 'status', 'actions'];
@@ -679,6 +731,13 @@ export class BranchesComponent implements OnInit {
   get canManageBranches(): boolean {
     const role = this.authService.currentUser()?.role;
     return role === 'SuperAdmin' || role === 'InstituteAdmin';
+  }
+
+  get isBranchCreationAllowed(): boolean {
+    const role = this.authService.currentUser()?.role;
+    if (role === 'SuperAdmin') return true;
+    if (!this.branchQuota) return false;
+    return this.branchQuota.canCreateBranch;
   }
 
   get activeBranchesCount(): number {
@@ -700,6 +759,7 @@ export class BranchesComponent implements OnInit {
 
   loadBranches(): void {
     this.loading = true;
+    this.loadBranchQuota();
     this.branchService.getAllBranches().subscribe({
       next: (data) => {
         this.branches = data || [];
@@ -749,7 +809,27 @@ export class BranchesComponent implements OnInit {
     }
   }
 
+  loadBranchQuota(): void {
+    this.branchService.getBranchQuota().subscribe({
+      next: (q) => { this.branchQuota = q; },
+      error: () => { this.branchQuota = null; }
+    });
+  }
+
+  showBranchLockedAlert(): void {
+    const used = this.branchQuota?.currentBranchesCount ?? this.branches.length;
+    const limit = this.branchQuota?.maxBranchesLimit ?? 1;
+    const msg = this.branchQuota && !this.branchQuota.allowMultiBranch
+      ? `Multi-branch creation is currently locked for your institute (${used} / ${limit} campus active). Please contact the Platform Administrator to enable additional branches.`
+      : `You have reached your licensed campus quota (${used} / ${limit} branches). Please contact the Platform Administrator to upgrade your branch limit.`;
+    this.confirmDialog.alert('Platform Admin Approval Required', msg, 'warning');
+  }
+
   openCreateModal(): void {
+    if (!this.isBranchCreationAllowed) {
+      this.showBranchLockedAlert();
+      return;
+    }
     const dialogRef = this.dialog.open(BranchDialogComponent, {
       width: '100%',
       maxWidth: '640px',

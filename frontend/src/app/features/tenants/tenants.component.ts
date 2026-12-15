@@ -272,7 +272,14 @@ import { environment } from '../../../environments/environment';
                 </span>
                 <span class="limit-badge">
                   <mat-icon>apartment</mat-icon>
-                  <span>Max Branches: <strong>{{ t.maxBranchesLimit || 2 }}</strong></span>
+                  <span>Max Branches: <strong>{{ t.maxBranchesLimit || 1 }}</strong></span>
+                </span>
+                <span class="limit-badge"
+                  [style.background]="t.allowMultiBranch ? '#ecfdf5' : '#fef2f2'"
+                  [style.color]="t.allowMultiBranch ? '#047857' : '#b91c1c'"
+                  [style.borderColor]="t.allowMultiBranch ? '#a7f3d0' : '#fecaca'">
+                  <mat-icon>{{ t.allowMultiBranch ? 'lock_open' : 'lock' }}</mat-icon>
+                  <span>{{ t.allowMultiBranch ? 'Multi-Branch On' : 'Single Branch' }}</span>
                 </span>
               </div>
               <div class="tenant-modules-strip">
@@ -1473,9 +1480,23 @@ import { environment } from '../../../environments/environment';
                                           </mat-form-field>
                                           <mat-form-field appearance="outline" class="span-1">
                                             <mat-label>Max Branches Limit</mat-label>
-                                            <input matInput type="number" formControlName="maxBranchesLimit" placeholder="e.g. 2">
+                                            <input matInput type="number" min="1" formControlName="maxBranchesLimit" placeholder="e.g. 1">
                                             <mat-icon matSuffix>apartment</mat-icon>
                                           </mat-form-field>
+                                          <div class="span-2" style="display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 14px; background:#ffffff; border:1px solid #bfdbfe; border-radius:8px; flex-wrap:wrap;">
+                                            <div style="display:flex; flex-direction:column; gap:2px;">
+                                              <strong style="font-size:13px; color:#1e3a8a; display:flex; align-items:center; gap:6px;">
+                                                <mat-icon style="font-size:18px; width:18px; height:18px; color:#2563eb;">account_tree</mat-icon>
+                                                Allow Customer to Create Multiple Branches
+                                              </strong>
+                                              <span style="font-size:11.5px; color:#64748b;">
+                                                When OFF, customer cannot create extra campuses beyond their Main Branch without Platform Admin approval.
+                                              </span>
+                                            </div>
+                                            <mat-slide-toggle color="primary" formControlName="allowMultiBranch" (change)="onAllowMultiBranchChange($event.checked)">
+                                              {{ tenantForm.get('allowMultiBranch')?.value ? 'Unlocked' : 'Locked' }}
+                                            </mat-slide-toggle>
+                                          </div>
                                         </div>
                                       }
                                       @if (!isSuperAdmin) {
@@ -1483,7 +1504,8 @@ import { environment } from '../../../environments/environment';
                                           <div>Plan: <strong>{{ tenantForm.get('subscriptionPlan')?.value || 'FreeTrial' }}</strong></div>
                                           <div>Status: <strong>{{ tenantForm.get('subscriptionStatus')?.value || 'TrialActive' }}</strong></div>
                                           <div>Max Students: <strong>{{ tenantForm.get('maxStudentsLimit')?.value || 50 }}</strong></div>
-                                          <div>Max Branches: <strong>{{ tenantForm.get('maxBranchesLimit')?.value || 2 }}</strong></div>
+                                          <div>Max Branches: <strong>{{ tenantForm.get('maxBranchesLimit')?.value || 1 }}</strong></div>
+                                          <div>Multi-Branch Access: <strong>{{ tenantForm.get('allowMultiBranch')?.value ? 'Enabled' : 'Locked (Platform Controlled)' }}</strong></div>
                                         </div>
                                       }
                                     </div>
@@ -3569,7 +3591,8 @@ export class TenantsComponent implements OnInit {
       subscriptionPlan: ['FreeTrial'],
       subscriptionStatus: ['TrialActive'],
       maxStudentsLimit: [50],
-      maxBranchesLimit: [2],
+      maxBranchesLimit: [1],
+      allowMultiBranch: [false],
       branches: this.fb.array([])
     });
   }
@@ -3768,7 +3791,8 @@ export class TenantsComponent implements OnInit {
       subscriptionPlan: 'FreeTrial',
       subscriptionStatus: 'TrialActive',
       maxStudentsLimit: 50,
-      maxBranchesLimit: 2
+      maxBranchesLimit: 1,
+      allowMultiBranch: false
     });
     this.branchesFormArray.clear();
     this.addBranchRow(true);
@@ -3786,7 +3810,15 @@ export class TenantsComponent implements OnInit {
     this.tenantForm.get('subscriptionStatus')?.enable();
     this.tenantForm.get('maxStudentsLimit')?.enable();
     this.tenantForm.get('maxBranchesLimit')?.enable();
+    this.tenantForm.get('allowMultiBranch')?.enable();
     this.showModal = true;
+  }
+
+  onAllowMultiBranchChange(enabled: boolean): void {
+    const currentLimit = Number(this.tenantForm.get('maxBranchesLimit')?.value || 1);
+    if (enabled && currentLimit < 2) {
+      this.tenantForm.patchValue({ maxBranchesLimit: 2 });
+    }
   }
 
   isTenantModuleActive(t: TenantDto, moduleKey: 'school' | 'coaching' | 'hostel' | 'library' | 'transport'): boolean {
@@ -3912,7 +3944,8 @@ export class TenantsComponent implements OnInit {
       subscriptionPlan: tenant.subscriptionPlan || 'FreeTrial',
       subscriptionStatus: tenant.subscriptionStatus || 'TrialActive',
       maxStudentsLimit: tenant.maxStudentsLimit || 50,
-      maxBranchesLimit: tenant.maxBranchesLimit || 2
+      maxBranchesLimit: tenant.maxBranchesLimit || 1,
+      allowMultiBranch: !!tenant.allowMultiBranch
     });
     this.tenantForm.get('adminUsername')?.clearValidators();
     this.tenantForm.get('adminUsername')?.updateValueAndValidity();
@@ -3978,6 +4011,7 @@ export class TenantsComponent implements OnInit {
       this.tenantForm.get('subscriptionStatus')?.disable();
       this.tenantForm.get('maxStudentsLimit')?.disable();
       this.tenantForm.get('maxBranchesLimit')?.disable();
+      this.tenantForm.get('allowMultiBranch')?.disable();
     } else {
       this.tenantForm.get('whatsAppPhoneId')?.enable();
       this.tenantForm.get('whatsAppWabaId')?.enable();
@@ -3991,6 +4025,7 @@ export class TenantsComponent implements OnInit {
       this.tenantForm.get('subscriptionStatus')?.enable();
       this.tenantForm.get('maxStudentsLimit')?.enable();
       this.tenantForm.get('maxBranchesLimit')?.enable();
+      this.tenantForm.get('allowMultiBranch')?.enable();
     }
 
     this.showModal = true;
@@ -4472,7 +4507,8 @@ export class TenantsComponent implements OnInit {
         subscriptionPlan: val.subscriptionPlan,
         subscriptionStatus: val.subscriptionStatus,
         maxStudentsLimit: val.maxStudentsLimit ? Number(val.maxStudentsLimit) : undefined,
-        maxBranchesLimit: val.maxBranchesLimit ? Number(val.maxBranchesLimit) : undefined
+        maxBranchesLimit: val.maxBranchesLimit ? Number(val.maxBranchesLimit) : undefined,
+        allowMultiBranch: this.isSuperAdmin ? !!val.allowMultiBranch : undefined
       };
 
       // Realtime instantaneous reflection on the sidebar header right when clicking Save Changes!
@@ -4611,7 +4647,8 @@ export class TenantsComponent implements OnInit {
         hasTransportModule: val.hasTransportModule,
         subscriptionPlan: val.subscriptionPlan || 'FreeTrial',
         maxStudentsLimit: val.maxStudentsLimit ? Number(val.maxStudentsLimit) : 50,
-        maxBranchesLimit: val.maxBranchesLimit ? Number(val.maxBranchesLimit) : 2
+        maxBranchesLimit: val.maxBranchesLimit ? Number(val.maxBranchesLimit) : 1,
+        allowMultiBranch: this.isSuperAdmin ? (!!val.allowMultiBranch || branchesList.length > 1) : false
       };
 
       this.tenantService.createTenant(createDto).subscribe({

@@ -9,6 +9,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TenantService, MySubscriptionDto } from '../../core/services/tenant.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
@@ -28,6 +29,7 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
     MatSelectModule,
     MatChipsModule,
     MatProgressSpinnerModule,
+    MatSlideToggleModule,
     MatTooltipModule
   ],
   template: `
@@ -135,10 +137,24 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
     
             <mat-form-field appearance="outline" class="form-col" subscriptSizing="dynamic">
               <mat-label>Max Branch Campuses</mat-label>
-              <input matInput type="number" formControlName="maxBranchesLimit" placeholder="e.g. 2, 3, 5, 10" />
+              <input matInput type="number" min="1" formControlName="maxBranchesLimit" placeholder="e.g. 1, 2, 5" />
               <mat-icon matSuffix color="primary">apartment</mat-icon>
             </mat-form-field>
-    
+          </div>
+
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 14px; background:#f8fafc; border:1px solid #bfdbfe; border-radius:8px; flex-wrap:wrap;">
+            <div style="display:flex; flex-direction:column; gap:2px;">
+              <strong style="font-size:0.84rem; color:#1e3a8a; display:flex; align-items:center; gap:6px;">
+                <mat-icon style="font-size:18px; width:18px; height:18px; color:#2563eb;">account_tree</mat-icon>
+                Allow Customer Multi-Branch Creation
+              </strong>
+              <span style="font-size:0.75rem; color:#64748b;">
+                Platform Admin right to let this customer create extra branches up to the allowed campus limit.
+              </span>
+            </div>
+            <mat-slide-toggle color="primary" formControlName="allowMultiBranch" (change)="onMultiBranchToggle($event.checked)">
+              {{ form.get('allowMultiBranch')?.value ? 'Unlocked' : 'Locked' }}
+            </mat-slide-toggle>
           </div>
     
           <div class="note-box">
@@ -388,11 +404,19 @@ export class ManageSubscriptionDialogComponent implements OnInit {
       newPlan: [this.data.subscriptionPlan || 'Growth', Validators.required],
       newStatus: ['Active', Validators.required],
       maxStudentsLimit: [this.data.maxStudentsLimit || 500, [Validators.required, Validators.min(1)]],
-      maxBranchesLimit: [this.data.maxBranchesLimit || 3, [Validators.required, Validators.min(1)]]
+      maxBranchesLimit: [this.data.maxBranchesLimit || 1, [Validators.required, Validators.min(1)]],
+      allowMultiBranch: [!!this.data.allowMultiBranch]
     });
 
     // Default select 30 days extension
     this.addDays(30);
+  }
+
+  onMultiBranchToggle(enabled: boolean): void {
+    const cur = Number(this.form.get('maxBranchesLimit')?.value || 1);
+    if (enabled && cur < 2) {
+      this.form.patchValue({ maxBranchesLimit: 2 });
+    }
   }
 
   addDays(days: number): void {
@@ -416,7 +440,8 @@ export class ManageSubscriptionDialogComponent implements OnInit {
       newPlan: formVal.newPlan,
       newStatus: formVal.newStatus,
       maxStudentsLimit: formVal.maxStudentsLimit,
-      maxBranchesLimit: formVal.maxBranchesLimit
+      maxBranchesLimit: formVal.maxBranchesLimit,
+      allowMultiBranch: !!formVal.allowMultiBranch
     };
 
     this.tenantService.extendSubscription(this.data.tenantId, payload).subscribe({

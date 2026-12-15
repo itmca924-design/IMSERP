@@ -45,7 +45,8 @@ public class SubscriptionController : ControllerBase
                 AnnualMonthlyTotal = 12000.00m,
                 SoftwareSetupFee = 15000.00m,
                 MaxStudentsLimit = 1000,
-                MaxBranchesLimit = 5,
+                MaxBranchesLimit = 1,
+                AllowMultiBranchByDefault = false,
                 IsActive = true,
                 UpdatedAt = DateTime.UtcNow,
                 UpdatedBy = "SYSTEM"
@@ -233,7 +234,8 @@ public class SubscriptionController : ControllerBase
         if (config != null)
         {
             tenant.MaxStudentsLimit = config.MaxStudentsLimit;
-            tenant.MaxBranchesLimit = config.MaxBranchesLimit;
+            tenant.MaxBranchesLimit = Math.Max(1, config.MaxBranchesLimit);
+            tenant.AllowMultiBranch = config.AllowMultiBranchByDefault || tenant.AllowMultiBranch;
         }
         tenant.IsActive = true;
 

@@ -47,6 +47,7 @@ export interface TenantDto {
   paidUntil?: string | null;
   maxStudentsLimit?: number;
   maxBranchesLimit?: number;
+  allowMultiBranch?: boolean;
   upiId?: string | null;
   upiMerchantName?: string | null;
   upiMerchantCode?: string | null;
@@ -102,6 +103,7 @@ export interface CreateTenantDto {
   subscriptionPlan?: string;
   maxStudentsLimit?: number;
   maxBranchesLimit?: number;
+  allowMultiBranch?: boolean;
 }
 
 export interface UpdateTenantDto {
@@ -134,6 +136,7 @@ export interface UpdateTenantDto {
   paidUntil?: string | null;
   maxStudentsLimit?: number;
   maxBranchesLimit?: number;
+  allowMultiBranch?: boolean;
   upiId?: string | null;
   upiMerchantName?: string | null;
   upiMerchantCode?: string | null;
@@ -161,6 +164,7 @@ export interface MySubscriptionDto {
   maxStudentsLimit: number;
   branchCount: number;
   maxBranchesLimit: number;
+  allowMultiBranch?: boolean;
   hasSchoolModule: boolean;
   hasCoachingModule: boolean;
   hasHostelModule: boolean;
@@ -183,6 +187,7 @@ export interface SubscriptionPricingConfig {
   softwareSetupFee: number;
   maxStudentsLimit?: number;
   maxBranchesLimit?: number;
+  allowMultiBranch?: boolean;
   platformUpiId?: string | null;
   platformPayeeName?: string | null;
   platformBankName?: string | null;
@@ -191,6 +196,7 @@ export interface SubscriptionPricingConfig {
   isActive?: boolean;
   updatedAt?: string;
   updatedBy?: string;
+  allowMultiBranchByDefault?: boolean;
 }
 
 export interface SubscriptionRenewalRequest {
@@ -277,6 +283,7 @@ export class TenantService {
     newStatus?: string;
     maxStudentsLimit?: number;
     maxBranchesLimit?: number;
+    allowMultiBranch?: boolean;
   }): Observable<any> {
     return this.http.post(`${this.API_URL}/${id}/extend-subscription`, dto);
   }

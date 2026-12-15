@@ -29,7 +29,7 @@ public record LoginResponseDto(
     string SubscriptionStatus = "TrialActive",
     int? TrialDaysLeft = null,
     int MaxStudentsLimit = 50,
-    int MaxBranchesLimit = 2,
+    int MaxBranchesLimit = 1,
     bool IsSubscriptionExpired = false,
     string? UserProfilePhoto = null,
     string? SessionId = null,
@@ -38,7 +38,8 @@ public record LoginResponseDto(
     string? OfficialSealsJson = null,
     string? DigitalSignaturesJson = null,
     bool RememberMe = false,
-    int IdleTimeoutMinutes = 60
+    int IdleTimeoutMinutes = 60,
+    bool AllowMultiBranch = false
 );
 
 public record BranchDto(
@@ -159,7 +160,7 @@ public record TenantDto(
     DateTime? TrialEndDate = null,
     DateTime? PaidUntil = null,
     int MaxStudentsLimit = 50,
-    int MaxBranchesLimit = 2,
+    int MaxBranchesLimit = 1,
     string? UpiId = null,
     string? UpiMerchantName = null,
     string? UpiMerchantCode = null,
@@ -183,7 +184,8 @@ public record TenantDto(
     string? OfficialSealsJson = null,
     string? DigitalSignaturesJson = null,
     bool RememberMe = false,
-    int IdleTimeoutMinutes = 60
+    int IdleTimeoutMinutes = 60,
+    bool AllowMultiBranch = false
 );
 
 public record CreateTenantDto(
@@ -205,7 +207,7 @@ public record CreateTenantDto(
     bool HasTransportModule = true,
     string SubscriptionPlan = "FreeTrial",
     int MaxStudentsLimit = 50,
-    int MaxBranchesLimit = 2,
+    int MaxBranchesLimit = 1,
     string? Email = null,
     string? City = null,
     string? State = null,
@@ -214,7 +216,8 @@ public record CreateTenantDto(
     string? AffiliationNumber = null,
     string? EstablishedYear = null,
     string? OfficialSeal = null,
-    string? DigitalSignature = null
+    string? DigitalSignature = null,
+    bool AllowMultiBranch = false
 );
 
 public record RegisterTrialTenantDto(
@@ -278,7 +281,8 @@ public record UpdateTenantDto(
     string? OfficialSealsJson = null,
     string? DigitalSignaturesJson = null,
     bool RememberMe = false,
-    int IdleTimeoutMinutes = 60
+    int IdleTimeoutMinutes = 60,
+    bool? AllowMultiBranch = null
 );
 
 public record TenantAssetItemDto(
@@ -309,7 +313,8 @@ public record ExtendSubscriptionDto(
     string? NewPlan = null,
     string? NewStatus = null,
     int? MaxStudentsLimit = null,
-    int? MaxBranchesLimit = null
+    int? MaxBranchesLimit = null,
+    bool? AllowMultiBranch = null
 );
 
 public record UpdateTenantModulesDto(

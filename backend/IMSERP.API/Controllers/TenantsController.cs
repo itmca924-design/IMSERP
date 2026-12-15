@@ -120,7 +120,10 @@ public class TenantsController : ControllerBase
                 t.OfficialSeal,
                 t.DigitalSignature,
                 t.OfficialSealsJson,
-                t.DigitalSignaturesJson
+                t.DigitalSignaturesJson,
+                RememberMe: false,
+                IdleTimeoutMinutes: 60,
+                AllowMultiBranch: t.AllowMultiBranch
             ));
         }
 
@@ -201,7 +204,10 @@ public class TenantsController : ControllerBase
             t.OfficialSeal,
             t.DigitalSignature,
             t.OfficialSealsJson,
-            t.DigitalSignaturesJson
+            t.DigitalSignaturesJson,
+            RememberMe: false,
+            IdleTimeoutMinutes: 60,
+            AllowMultiBranch: t.AllowMultiBranch
         ));
     }
 
@@ -261,7 +267,10 @@ public class TenantsController : ControllerBase
             t.OfficialSeal,
             t.DigitalSignature,
             t.OfficialSealsJson,
-            t.DigitalSignaturesJson
+            t.DigitalSignaturesJson,
+            RememberMe: false,
+            IdleTimeoutMinutes: 60,
+            AllowMultiBranch: t.AllowMultiBranch
         ));
     }
 
@@ -318,6 +327,7 @@ public class TenantsController : ControllerBase
             maxStudentsLimit = tenant.MaxStudentsLimit,
             branchCount,
             maxBranchesLimit = tenant.MaxBranchesLimit,
+            allowMultiBranch = tenant.AllowMultiBranch,
             hasSchoolModule = tenant.HasSchoolModule,
             hasCoachingModule = tenant.HasCoachingModule,
             hasHostelModule = tenant.HasHostelModule,
@@ -380,6 +390,11 @@ public class TenantsController : ControllerBase
             tenant.MaxBranchesLimit = dto.MaxBranchesLimit.Value;
         }
 
+        if (dto.AllowMultiBranch.HasValue)
+        {
+            tenant.AllowMultiBranch = dto.AllowMultiBranch.Value;
+        }
+
         await _dbContext.SaveChangesAsync();
 
         int daysLeft = tenant.TrialEndDate.HasValue
@@ -393,6 +408,9 @@ public class TenantsController : ControllerBase
             subscriptionStatus = tenant.SubscriptionStatus,
             trialEndDate = tenant.TrialEndDate,
             paidUntil = tenant.PaidUntil,
+            maxStudentsLimit = tenant.MaxStudentsLimit,
+            maxBranchesLimit = tenant.MaxBranchesLimit,
+            allowMultiBranch = tenant.AllowMultiBranch,
             trialDaysLeft = daysLeft
         });
     }
@@ -460,7 +478,8 @@ public class TenantsController : ControllerBase
             TrialStartDate = DateTime.UtcNow,
             TrialEndDate = DateTime.UtcNow.AddDays(30),
             MaxStudentsLimit = dto.MaxStudentsLimit > 0 ? dto.MaxStudentsLimit : 50,
-            MaxBranchesLimit = dto.MaxBranchesLimit > 0 ? dto.MaxBranchesLimit : 2,
+            MaxBranchesLimit = Math.Max(dto.MaxBranchesLimit > 0 ? dto.MaxBranchesLimit : 1, dto.Branches?.Count ?? 1),
+            AllowMultiBranch = dto.AllowMultiBranch || (dto.Branches != null && dto.Branches.Count > 1),
             IsActive = true,
             CreatedAt = DateTime.UtcNow
         };
@@ -756,7 +775,8 @@ public class TenantsController : ControllerBase
             if (dto.TrialEndDate.HasValue) tenant.TrialEndDate = dto.TrialEndDate.Value;
             if (dto.PaidUntil.HasValue) tenant.PaidUntil = dto.PaidUntil.Value;
             if (dto.MaxStudentsLimit.HasValue) tenant.MaxStudentsLimit = dto.MaxStudentsLimit.Value;
-            if (dto.MaxBranchesLimit.HasValue) tenant.MaxBranchesLimit = dto.MaxBranchesLimit.Value;
+            if (dto.MaxBranchesLimit.HasValue) tenant.MaxBranchesLimit = Math.Max(1, dto.MaxBranchesLimit.Value);
+            if (dto.AllowMultiBranch.HasValue) tenant.AllowMultiBranch = dto.AllowMultiBranch.Value;
         }
 
         await _dbContext.SaveChangesAsync();
@@ -786,6 +806,8 @@ public class TenantsController : ControllerBase
             tenant.HasTransportModule,
             tenant.SubscriptionPlan,
             tenant.SubscriptionStatus,
+            tenant.MaxBranchesLimit,
+            tenant.AllowMultiBranch,
             tenant.UpiId,
             tenant.UpiMerchantName,
             tenant.UpiMerchantCode,

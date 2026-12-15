@@ -47,7 +47,8 @@ public class Tenant
     public DateTime? TrialEndDate { get; set; }
     public DateTime? PaidUntil { get; set; }
     public int MaxStudentsLimit { get; set; } = 50;
-    public int MaxBranchesLimit { get; set; } = 2;
+    public int MaxBranchesLimit { get; set; } = 1;
+    public bool AllowMultiBranch { get; set; } = false;
     public bool IsActive { get; set; } = true;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
@@ -3657,7 +3658,8 @@ public class SubscriptionPlanConfig
     public decimal AnnualMonthlyTotal { get; set; } = 12000.00m;
     public decimal SoftwareSetupFee { get; set; } = 15000.00m;
     public int MaxStudentsLimit { get; set; } = 1000;
-    public int MaxBranchesLimit { get; set; } = 5;
+    public int MaxBranchesLimit { get; set; } = 1;
+    public bool AllowMultiBranchByDefault { get; set; } = false;
     public string? PlatformUpiId { get; set; } = "imserp@icici";
     public string? PlatformPayeeName { get; set; } = "IMSERP Technologies";
     public string? PlatformBankName { get; set; } = "ICICI Bank";

@@ -530,6 +530,27 @@ using (var scope = app.Services.CreateScope())
 
         if (!string.IsNullOrEmpty(connectionString))
         {
+            // Dedicated pre-batch schema patch for Multi-Branch Licensing columns so static INSERTs below compile cleanly on existing DBs
+            try
+            {
+                context.Database.ExecuteSqlRaw(@"
+                    IF OBJECT_ID('dbo.Tenants', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tenants') AND name = 'AllowMultiBranch')
+                    BEGIN
+                        ALTER TABLE dbo.Tenants ADD AllowMultiBranch BIT NOT NULL DEFAULT 0;
+                        EXEC('UPDATE t SET AllowMultiBranch = 1 FROM Tenants t WHERE (SELECT COUNT(*) FROM Branches b WHERE b.TenantId = t.Id AND b.IsActive = 1) > 1');
+                    END
+
+                    IF OBJECT_ID('dbo.SubscriptionPlanConfigs', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'SubscriptionPlanConfigs' AND COLUMN_NAME = 'AllowMultiBranchByDefault')
+                    BEGIN
+                        ALTER TABLE dbo.SubscriptionPlanConfigs ADD AllowMultiBranchByDefault BIT NOT NULL DEFAULT 0;
+                    END
+                ");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[Startup] Multi-Branch column pre-patch failed: {ex.Message}");
+            }
+
             try
             {
                 context.Database.ExecuteSqlRaw(@"
@@ -666,6 +687,11 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE Tenants ADD OfficialSealsJson NVARCHAR(MAX) NULL;
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tenants') AND name = 'DigitalSignaturesJson')
                         ALTER TABLE Tenants ADD DigitalSignaturesJson NVARCHAR(MAX) NULL;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tenants') AND name = 'AllowMultiBranch')
+                    BEGIN
+                        ALTER TABLE Tenants ADD AllowMultiBranch BIT NOT NULL DEFAULT 0;
+                        EXEC('UPDATE t SET AllowMultiBranch = 1 FROM Tenants t WHERE (SELECT COUNT(*) FROM Branches b WHERE b.TenantId = t.Id AND b.IsActive = 1) > 1');
+                    END
 
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Branches') AND name = 'UpiId')
                         ALTER TABLE Branches ADD UpiId NVARCHAR(150) NULL;
@@ -2496,22 +2522,26 @@ using (var scope = app.Services.CreateScope())
                             AnnualMonthlyTotal DECIMAL(18, 2) NOT NULL DEFAULT 12000.00,
                             SoftwareSetupFee DECIMAL(18, 2) NOT NULL DEFAULT 15000.00,
                             MaxStudentsLimit INT NOT NULL DEFAULT 1000,
-                            MaxBranchesLimit INT NOT NULL DEFAULT 5,
+                            MaxBranchesLimit INT NOT NULL DEFAULT 1,
+                            AllowMultiBranchByDefault BIT NOT NULL DEFAULT 0,
                             IsActive BIT NOT NULL DEFAULT 1,
                             UpdatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
                             UpdatedBy NVARCHAR(100) NULL
                         );
 
-                        INSERT INTO dbo.SubscriptionPlanConfigs (
+                        EXEC(N'INSERT INTO dbo.SubscriptionPlanConfigs (
                             Id, PlanCode, PlanName, TrialDurationDays, TrialFee,
                             AnnualOneTimePrice, MonthlyRate, AnnualMonthlyTotal, SoftwareSetupFee,
-                            MaxStudentsLimit, MaxBranchesLimit, IsActive, UpdatedAt, UpdatedBy
+                            MaxStudentsLimit, MaxBranchesLimit, AllowMultiBranchByDefault, IsActive, UpdatedAt, UpdatedBy
                         ) VALUES (
-                            NEWID(), 'PREMIUM', 'Premium Enterprise Edition', 90, 3000.00,
+                            NEWID(), ''PREMIUM'', ''Premium Enterprise Edition'', 90, 3000.00,
                             10000.00, 1000.00, 12000.00, 15000.00,
-                            1000, 5, 1, GETUTCDATE(), 'SYSTEM'
-                        );
+                            1000, 1, 0, 1, GETUTCDATE(), ''SYSTEM''
+                        );');
                     END
+
+                    IF OBJECT_ID('SubscriptionPlanConfigs') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'SubscriptionPlanConfigs' AND COLUMN_NAME = 'AllowMultiBranchByDefault')
+                        ALTER TABLE dbo.SubscriptionPlanConfigs ADD AllowMultiBranchByDefault BIT NOT NULL DEFAULT 0;
 
                     -- Ensure Platform Payment details in SubscriptionPlanConfigs
                     IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'SubscriptionPlanConfigs' AND COLUMN_NAME = 'PlatformUpiId')
@@ -2555,16 +2585,19 @@ using (var scope = app.Services.CreateScope())
                     END
                     ELSE IF NOT EXISTS (SELECT 1 FROM dbo.SubscriptionPlanConfigs WHERE IsActive = 1)
                     BEGIN
-                        INSERT INTO dbo.SubscriptionPlanConfigs (
+                        EXEC(N'INSERT INTO dbo.SubscriptionPlanConfigs (
                             Id, PlanCode, PlanName, TrialDurationDays, TrialFee,
                             AnnualOneTimePrice, MonthlyRate, AnnualMonthlyTotal, SoftwareSetupFee,
-                            MaxStudentsLimit, MaxBranchesLimit, IsActive, UpdatedAt, UpdatedBy
+                            MaxStudentsLimit, MaxBranchesLimit, AllowMultiBranchByDefault, IsActive, UpdatedAt, UpdatedBy
                         ) VALUES (
-                            NEWID(), 'PREMIUM', 'Premium Enterprise Edition', 90, 3000.00,
+                            NEWID(), ''PREMIUM'', ''Premium Enterprise Edition'', 90, 3000.00,
                             10000.00, 1000.00, 12000.00, 15000.00,
-                            1000, 5, 1, GETUTCDATE(), 'SYSTEM'
-                        );
+                            1000, 1, 0, 1, GETUTCDATE(), ''SYSTEM''
+                        );');
                     END
+
+                    IF OBJECT_ID('SubscriptionPlanConfigs') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'SubscriptionPlanConfigs' AND COLUMN_NAME = 'AllowMultiBranchByDefault')
+                        ALTER TABLE dbo.SubscriptionPlanConfigs ADD AllowMultiBranchByDefault BIT NOT NULL DEFAULT 0;
 
                     -- Ensure Platform Payment details in SubscriptionPlanConfigs
                     IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'SubscriptionPlanConfigs' AND COLUMN_NAME = 'PlatformUpiId')

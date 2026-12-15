@@ -149,12 +149,91 @@ public class BranchesController : ControllerBase
         ));
     }
 
+    [HttpGet("quota")]
+    [IMSERP.API.Services.SkipMenuPermission]
+    public async Task<ActionResult> GetBranchQuota()
+    {
+        var isSuperAdmin = string.Equals(_currentUser.UserRole, "SuperAdmin", StringComparison.OrdinalIgnoreCase);
+        var tenant = await _dbContext.Tenants
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Id == _currentUser.TenantId);
+
+        var totalBranchesCount = await _dbContext.Branches
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .CountAsync(b => b.TenantId == _currentUser.TenantId);
+
+        var activeBranchesCount = await _dbContext.Branches
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .CountAsync(b => b.TenantId == _currentUser.TenantId && b.IsActive);
+
+        var maxLimit = Math.Max(1, tenant?.MaxBranchesLimit ?? 1);
+        var allowMultiBranch = tenant?.AllowMultiBranch ?? false;
+        var canCreateBranch = isSuperAdmin || (allowMultiBranch && totalBranchesCount < maxLimit);
+
+        return Ok(new
+        {
+            tenantId = _currentUser.TenantId,
+            currentBranchesCount = totalBranchesCount,
+            activeBranchesCount,
+            maxBranchesLimit = maxLimit,
+            allowMultiBranch,
+            canCreateBranch,
+            isSuperAdmin
+        });
+    }
+
     [HttpPost]
     public async Task<ActionResult<BranchDto>> CreateBranch([FromBody] CreateBranchDto dto)
     {
         if (string.IsNullOrWhiteSpace(dto.Name) || string.IsNullOrWhiteSpace(dto.Code))
         {
             return BadRequest(new { message = "Branch Name and Branch Code are required." });
+        }
+
+        var isSuperAdmin = string.Equals(_currentUser.UserRole, "SuperAdmin", StringComparison.OrdinalIgnoreCase);
+        var tenant = await _dbContext.Tenants
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(t => t.Id == _currentUser.TenantId);
+
+        if (tenant == null)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Invalid institute context." });
+        }
+
+        var existingBranchCount = await _dbContext.Branches
+            .IgnoreQueryFilters()
+            .CountAsync(b => b.TenantId == _currentUser.TenantId);
+
+        // Enforce strict Platform Admin licensing lock so customers cannot create extra branches without authorization
+        if (!isSuperAdmin)
+        {
+            if (existingBranchCount >= 1 && !tenant.AllowMultiBranch)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    code = "MULTI_BRANCH_LOCKED",
+                    message = "Multi-branch creation is locked by the Platform Administrator. Please contact Platform Support to unlock additional branches for your account."
+                });
+            }
+
+            var effectiveLimit = Math.Max(1, tenant.MaxBranchesLimit);
+            if (existingBranchCount >= effectiveLimit)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    code = "BRANCH_QUOTA_EXCEEDED",
+                    message = $"Branch quota reached ({existingBranchCount}/{effectiveLimit} branches used). Please contact the Platform Administrator to increase your branch limit."
+                });
+            }
+        }
+        else if (existingBranchCount + 1 > tenant.MaxBranchesLimit)
+        {
+            // Platform SuperAdmin intentionally creating extra branch: keep quota & flag synchronized
+            tenant.MaxBranchesLimit = existingBranchCount + 1;
+            if (existingBranchCount + 1 > 1) tenant.AllowMultiBranch = true;
         }
 
         var normalizedCode = dto.Code.Trim().ToUpperInvariant();
@@ -227,6 +306,21 @@ public class BranchesController : ControllerBase
         var branch = await _dbContext.Branches.FirstOrDefaultAsync(b => b.Id == id);
         if (branch == null) return NotFound(new { message = "Branch not found." });
 
+        var isSuperAdmin = string.Equals(_currentUser.UserRole, "SuperAdmin", StringComparison.OrdinalIgnoreCase);
+        if (!isSuperAdmin && !branch.IsActive && dto.IsActive)
+        {
+            var tenant = await _dbContext.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == branch.TenantId);
+            var activeCount = await _dbContext.Branches.CountAsync(b => b.TenantId == branch.TenantId && b.IsActive && b.Id != branch.Id);
+            var effectiveLimit = Math.Max(1, tenant?.MaxBranchesLimit ?? 1);
+            if ((activeCount >= 1 && !(tenant?.AllowMultiBranch ?? false)) || activeCount >= effectiveLimit)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    message = $"Cannot activate branch. Your active campus limit ({effectiveLimit}) or multi-branch access is controlled by the Platform Administrator."
+                });
+            }
+        }
+
         branch.Name = dto.Name.Trim();
         branch.Address = dto.Address?.Trim();
         branch.ContactPhone = dto.ContactPhone?.Trim();
@@ -245,6 +339,21 @@ public class BranchesController : ControllerBase
     {
         var branch = await _dbContext.Branches.FirstOrDefaultAsync(b => b.Id == id);
         if (branch == null) return NotFound(new { message = "Branch not found." });
+
+        var isSuperAdmin = string.Equals(_currentUser.UserRole, "SuperAdmin", StringComparison.OrdinalIgnoreCase);
+        if (!isSuperAdmin && !branch.IsActive)
+        {
+            var tenant = await _dbContext.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == branch.TenantId);
+            var activeCount = await _dbContext.Branches.CountAsync(b => b.TenantId == branch.TenantId && b.IsActive && b.Id != branch.Id);
+            var effectiveLimit = Math.Max(1, tenant?.MaxBranchesLimit ?? 1);
+            if ((activeCount >= 1 && !(tenant?.AllowMultiBranch ?? false)) || activeCount >= effectiveLimit)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    message = $"Branch activation blocked. Your campus limit ({effectiveLimit}) or multi-branch permission requires Platform Administrator approval."
+                });
+            }
+        }
 
         if (branch.IsMainBranch && branch.IsActive)
         {

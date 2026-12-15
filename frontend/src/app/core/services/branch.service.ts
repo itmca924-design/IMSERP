@@ -47,6 +47,16 @@ export interface UpdateBranchDto {
   isActive: boolean;
 }
 
+export interface BranchQuotaDto {
+  tenantId: string;
+  currentBranchesCount: number;
+  activeBranchesCount: number;
+  maxBranchesLimit: number;
+  allowMultiBranch: boolean;
+  canCreateBranch: boolean;
+  isSuperAdmin: boolean;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -70,6 +80,10 @@ export class BranchService {
 
   getBranches(): Observable<BranchDto[]> {
     return this.getAllBranches();
+  }
+
+  getBranchQuota(): Observable<BranchQuotaDto> {
+    return this.http.get<BranchQuotaDto>(`${this.API_URL}/quota`);
   }
 
   getBranchById(id: string): Observable<BranchDto> {
