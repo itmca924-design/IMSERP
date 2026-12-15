@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -46,7 +47,7 @@ public sealed class PunchPayload
     public string verifyMode { get; set; } = "";
 }
 
-[JsonSourceGenerationOptions(WriteIndented = true, PropertyNameCaseInsensitive = true)]
+[JsonSourceGenerationOptions(WriteIndented = true)]
 [JsonSerializable(typeof(BridgeConfig))]
 [JsonSerializable(typeof(BridgeState))]
 [JsonSerializable(typeof(HeartbeatPayload))]
@@ -74,12 +75,11 @@ public static class Program
         112, // Authentication failed
         153  // Person locked
     };
-    private static readonly JsonSerializerOptions PrettyJson = new()
+    private static readonly BridgeJsonContext JsonCtx = new(new JsonSerializerOptions
     {
         WriteIndented = true,
-        PropertyNameCaseInsensitive = true,
-        TypeInfoResolver = BridgeJsonContext.Default
-    };
+        PropertyNameCaseInsensitive = true
+    });
 
     public static async Task Main(string[] args)
     {
@@ -134,7 +134,16 @@ public static class Program
             cts.Cancel();
         };
 
-        using var erpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        var erpHandler = new HttpClientHandler();
+        try
+        {
+            erpHandler.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+        }
+        catch
+        {
+            try { erpHandler.SslProtocols = SslProtocols.Tls12; } catch { }
+        }
+        using var erpClient = new HttpClient(erpHandler) { Timeout = TimeSpan.FromSeconds(20) };
         using var deviceClient = CreateDeviceHttpClient(config);
 
         var localIps = GetLocalIPv4Addresses();
@@ -442,7 +451,7 @@ public static class Program
             {
                 serialNumber = config.DeviceSerialNumber,
                 heartbeat = true
-            }, BridgeJsonContext.Default.HeartbeatPayload);
+            }, JsonCtx.HeartbeatPayload);
 
             using var req = new HttpRequestMessage(HttpMethod.Post, url)
             {
@@ -646,7 +655,7 @@ public static class Program
                 dateTime = eventTime,
                 deviceEventId = deviceEventId,
                 verifyMode = verifyMode
-            }, BridgeJsonContext.Default.PunchPayload);
+            }, JsonCtx.PunchPayload);
 
             using var req = new HttpRequestMessage(HttpMethod.Post, url)
             {
@@ -716,7 +725,7 @@ public static class Program
             try
             {
                 var json = File.ReadAllText(ConfigPath);
-                return JsonSerializer.Deserialize(json, BridgeJsonContext.Default.BridgeConfig) ?? new BridgeConfig();
+                return JsonSerializer.Deserialize(json, JsonCtx.BridgeConfig) ?? new BridgeConfig();
             }
             catch (Exception ex)
             {
@@ -728,7 +737,7 @@ public static class Program
 
     private static void SaveConfig(BridgeConfig config)
     {
-        var json = JsonSerializer.Serialize(config, BridgeJsonContext.Default.BridgeConfig);
+        var json = JsonSerializer.Serialize(config, JsonCtx.BridgeConfig);
         File.WriteAllText(ConfigPath, json, Encoding.UTF8);
     }
 
@@ -739,7 +748,7 @@ public static class Program
             try
             {
                 var json = File.ReadAllText(StatePath);
-                return JsonSerializer.Deserialize(json, BridgeJsonContext.Default.BridgeState) ?? new BridgeState();
+                return JsonSerializer.Deserialize(json, JsonCtx.BridgeState) ?? new BridgeState();
             }
             catch { }
         }
@@ -750,7 +759,7 @@ public static class Program
     {
         try
         {
-            var json = JsonSerializer.Serialize(state, BridgeJsonContext.Default.BridgeState);
+            var json = JsonSerializer.Serialize(state, JsonCtx.BridgeState);
             File.WriteAllText(StatePath, json, Encoding.UTF8);
         }
         catch { }

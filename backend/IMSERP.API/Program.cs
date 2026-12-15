@@ -346,13 +346,46 @@ using (var scope = app.Services.CreateScope())
                     BEGIN
                         ALTER TABLE TeacherAttendances ADD Stream NVARCHAR(20) NOT NULL CONSTRAINT DF_TeacherAttendances_Stream DEFAULT 'School';
                     END
-                    IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_TeacherAttendances_TeacherId_AttendanceDate' AND object_id = OBJECT_ID('TeacherAttendances'))
-                    BEGIN
-                        DROP INDEX IX_TeacherAttendances_TeacherId_AttendanceDate ON TeacherAttendances;
+                    -- Drop any legacy unique constraint/index on TeacherAttendances missing Stream (regardless of index name)
+                    DECLARE @dropSql NVARCHAR(MAX) = N'';
+                    SELECT @dropSql = @dropSql + CASE WHEN i.is_unique_constraint = 1
+                        THEN N'ALTER TABLE dbo.TeacherAttendances DROP CONSTRAINT ' + QUOTENAME(i.name) + N';'
+                        ELSE N'DROP INDEX ' + QUOTENAME(i.name) + N' ON dbo.TeacherAttendances;'
                     END
+                    FROM sys.indexes i
+                    WHERE i.object_id = OBJECT_ID('dbo.TeacherAttendances')
+                      AND i.is_unique = 1
+                      AND i.is_primary_key = 0
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM sys.index_columns ic
+                          INNER JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+                          WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND c.name = 'Stream'
+                      );
+                    IF LEN(@dropSql) > 0 EXEC sp_executesql @dropSql;
+
                     IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_TeacherAttendances_TeacherId_AttendanceDate_Stream' AND object_id = OBJECT_ID('TeacherAttendances'))
                     BEGIN
                         CREATE UNIQUE INDEX IX_TeacherAttendances_TeacherId_AttendanceDate_Stream ON TeacherAttendances (TeacherId, AttendanceDate, Stream);
+                    END
+
+                    -- For School-Only tenants (HasCoachingModule = 0), ensure biometric teacher rows use School stream
+                    IF OBJECT_ID('dbo.Tenants') IS NOT NULL
+                    BEGIN
+                        EXEC(N'
+                            UPDATE ta
+                            SET ta.Stream = ''School''
+                            FROM dbo.TeacherAttendances ta
+                            INNER JOIN dbo.Tenants t ON t.Id = ta.TenantId
+                            WHERE t.HasCoachingModule = 0
+                              AND ta.Stream <> ''School''
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM dbo.TeacherAttendances ta2
+                                  WHERE ta2.TeacherId = ta.TeacherId
+                                    AND ta2.AttendanceDate = ta.AttendanceDate
+                                    AND ta2.Stream = ''School''
+                              );
+                        ');
                     END
                 END");
         }

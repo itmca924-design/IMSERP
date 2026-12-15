@@ -503,7 +503,8 @@ public class AttendanceController : ControllerBase
             combined = combined.Where(x =>
                 (x.Name != null && x.Name.ToLowerInvariant().Contains(nameTerm)) ||
                 (x.ParentName != null && x.ParentName.ToLowerInvariant().Contains(nameTerm)) ||
-                (x.MobileNumber != null && x.MobileNumber.ToLowerInvariant().Contains(nameTerm)));
+                (x.MobileNumber != null && x.MobileNumber.ToLowerInvariant().Contains(nameTerm)) ||
+                (x.StaffRoleLabel != null && x.StaffRoleLabel.ToLowerInvariant().Contains(nameTerm)));
         }
 
         if (!string.IsNullOrWhiteSpace(searchCode))
@@ -1221,18 +1222,27 @@ public class AttendanceController : ControllerBase
 
     private static string ResolveStaffRoleLabel(Teacher t)
     {
+        var desig = t.Designation?.Trim();
         if (t.StaffType == StaffType.Teaching)
         {
             var blob = $"{t.Designation} {t.Department}".ToLowerInvariant();
             if (blob.Contains("principal") || blob.Contains("director") || blob.Contains("admin") ||
                 blob.Contains("account") || blob.Contains("clerk") || blob.Contains("peon") ||
-                blob.Contains("sweeper") || blob.Contains("reception") || blob.Contains("guard"))
+                blob.Contains("sweeper") || blob.Contains("reception") || blob.Contains("guard") ||
+                blob.Contains("driver") || blob.Contains("cleaner") || blob.Contains("helper") ||
+                blob.Contains("librarian") || blob.Contains("attendant") || blob.Contains("watchman"))
             {
-                return !string.IsNullOrWhiteSpace(t.Designation) ? t.Designation.Trim() : "Non-Teaching Staff";
+                return !string.IsNullOrWhiteSpace(desig) ? desig : "Non-Teaching Staff";
             }
-            return "Faculty";
+            if (!string.IsNullOrWhiteSpace(desig) && !string.Equals(desig, "Faculty", StringComparison.OrdinalIgnoreCase))
+            {
+                return desig;
+            }
+            return "Teacher";
         }
-        return !string.IsNullOrWhiteSpace(t.Designation) ? t.Designation.Trim() : "Admin / Staff";
+        return !string.IsNullOrWhiteSpace(desig)
+            ? desig
+            : (!string.IsNullOrWhiteSpace(t.Department) ? t.Department.Trim() : "Non-Teaching Staff");
     }
 
     private static string NormalizeLast10Phone(string? raw)
@@ -1959,14 +1969,22 @@ public class AttendanceController : ControllerBase
             return Unauthorized();
         }
 
-        HttpContext.Items["TrustedTenantWrite"] = true;
+        try
+        {
+            HttpContext.Items["TrustedTenantWrite"] = true;
 
-        var resolvedTenantId = matchedDevice.TenantId;
-        Guid? resolvedBranchId = matchedDevice.BranchId;
-        matchedDevice.LastSeenAt = DateTime.UtcNow;
-        matchedDevice.LastSyncAt = DateTime.UtcNow;
-        matchedDevice.Status = "Online";
-        matchedDevice.LastError = null;
+            var resolvedTenantId = matchedDevice.TenantId;
+            Guid? resolvedBranchId = matchedDevice.BranchId;
+            matchedDevice.LastSeenAt = DateTime.UtcNow;
+            matchedDevice.LastSyncAt = DateTime.UtcNow;
+            matchedDevice.Status = "Online";
+            matchedDevice.LastError = null;
+
+            var hasCoachingModule = await _db.Tenants.IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(t => t.Id == resolvedTenantId)
+                .Select(t => t.HasCoachingModule)
+                .FirstOrDefaultAsync();
 
         var resolvedEventId = !string.IsNullOrWhiteSpace(incomingDeviceEventId)
             ? incomingDeviceEventId.Trim()
@@ -2120,7 +2138,7 @@ public class AttendanceController : ControllerBase
                 .Where(a => a.TenantId == resolvedTenantId && a.TeacherId == teacher.Id && a.AttendanceDate == istDate)
                 .ToListAsync();
 
-            var (resolvedStream, _) = ResolveBiometricTeacherStream(teacher, indiaTime, settings, todayTeacherRecords);
+            var (resolvedStream, _) = ResolveBiometricTeacherStream(teacher, indiaTime, settings, todayTeacherRecords, hasCoachingModule);
             var record = todayTeacherRecords.FirstOrDefault(a => a.Stream == resolvedStream);
 
             if (record == null)
@@ -2186,16 +2204,26 @@ public class AttendanceController : ControllerBase
             });
         }
 
-        eventLog.Status = "Unmapped";
-        eventLog.ErrorMessage = $"Unrecognized Biometric ID '{punchId}' (Card: '{cardNo}'). Assign this ID to a Student or Teacher in Biometric Mapping UI.";
-        await _db.SaveChangesAsync();
+            eventLog.Status = "Unmapped";
+            eventLog.ErrorMessage = $"Unrecognized Biometric ID '{punchId}' (Card: '{cardNo}'). Assign this ID to a Student or Teacher in Biometric Mapping UI.";
+            await _db.SaveChangesAsync();
 
-        return Ok(new
+            return Ok(new
+            {
+                message = "Punch received but ID is unmapped.",
+                unmappedId = punchId,
+                cardNo = cardNo
+            });
+        }
+        catch (Exception ex)
         {
-            message = "Punch received but ID is unmapped.",
-            unmappedId = punchId,
-            cardNo = cardNo
-        });
+            var rootMsg = ex.InnerException?.Message ?? ex.Message;
+            Console.WriteLine($"[Hikvision Webhook Error] ID={punchId}, Serial={serialNo}: {rootMsg}");
+            return StatusCode(StatusCodes.Status500InternalServerError, new
+            {
+                message = $"Biometric punch processing failed: {rootMsg}"
+            });
+        }
     }
 
     private static string ResolveBiometricStudentStream(Student student, DateTime indiaTime, AttendanceSettings? settings)
@@ -2253,8 +2281,13 @@ public class AttendanceController : ControllerBase
         Teacher teacher,
         DateTime indiaTime,
         AttendanceSettings? settings,
-        List<TeacherAttendance> todayRecords)
+        List<TeacherAttendance> todayRecords,
+        bool hasCoachingModule = true)
     {
+        if (!hasCoachingModule)
+        {
+            return ("School", "school");
+        }
         var punchMin = indiaTime.Hour * 60 + indiaTime.Minute;
 
         static int? TryParseMin(string? hhmm)
@@ -2310,8 +2343,8 @@ public class AttendanceController : ControllerBase
             (string.Equals(r.Stream, "Coaching", StringComparison.OrdinalIgnoreCase) &&
              (TryParseMin(r.CheckInTime) ?? 0) >= schoolEnd - 30));
 
-        // 1. If Morning Coaching session is already OPEN (checked in, no check-out) and punch is before School starts
-        if (mornRec != null && string.IsNullOrEmpty(mornRec.CheckOutTime) && punchMin < schoolStart - 15)
+        // 1. If Morning Coaching session exists and punch is before School starts -> update same Morning Coaching record
+        if (mornRec != null && punchMin < schoolStart - 15)
         {
             return (mornRec.Stream, "coaching_morning");
         }
@@ -2322,8 +2355,9 @@ public class AttendanceController : ControllerBase
             return ("School", "school");
         }
 
-        // 3. If Evening Coaching session is already OPEN (checked in, no check-out) -> this punch is Evening Coaching Check-Out
-        if (eveRec != null && string.IsNullOrEmpty(eveRec.CheckOutTime))
+        // 3. If Evening Coaching session exists and punch is still in post-school evening window -> update same Evening Coaching record
+        var postSchoolBoundary = cEveStart.HasValue ? Math.Min(schoolEnd, cEveStart.Value) : schoolEnd;
+        if (eveRec != null && (string.IsNullOrEmpty(eveRec.CheckOutTime) || punchMin >= postSchoolBoundary - 15))
         {
             return (eveRec.Stream, "coaching_evening");
         }
@@ -2342,7 +2376,6 @@ public class AttendanceController : ControllerBase
         // 5. Post-School Evening Coaching Check-In:
         //    Either School is already checked out and punch is at/after post-school boundary,
         //    OR teacher has no School record today and punches after School Shift End Time (evening-only coaching faculty).
-        var postSchoolBoundary = cEveStart.HasValue ? Math.Min(schoolEnd, cEveStart.Value) : schoolEnd;
         if (eveRec == null &&
             ((schoolRec != null && !string.IsNullOrEmpty(schoolRec.CheckOutTime) && punchMin >= postSchoolBoundary - 15) ||
              (schoolRec == null && punchMin >= schoolEnd && (hasEveningBatch || cEveStart.HasValue))))
