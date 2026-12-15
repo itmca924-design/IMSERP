@@ -432,15 +432,16 @@ public class FeeRecoveryAgentController : ControllerBase
                     var parts = familyList.Select(m =>
                     {
                         var spokenCls = AiHindiVoiceService.FormatClassForHindiSpeech(m.ClassName);
+                        var spokenStu = AiHindiVoiceService.NormalizePersonNameForHindiSpeech(m.StudentName, "छात्र");
                         var cStr = !string.IsNullOrWhiteSpace(spokenCls) ? $", {spokenCls}," : "";
                         var pAmt = Math.Round(m.PreviousDue);
                         var cAmt = Math.Round(m.CurrentMonthDue);
                         var tAmt = Math.Round(m.DueAmount);
                         if (pAmt > 0 && cAmt > 0)
-                            return $"{m.StudentName}{cStr} जिनका पिछला बकाया {pAmt:N0} रुपए और वर्तमान माह की फीस {cAmt:N0} रुपए, कुल {tAmt:N0} रुपए है";
+                            return $"{spokenStu}{cStr} जिनका पिछला बकाया {pAmt} रुपए और वर्तमान माह की फीस {cAmt} रुपए, कुल {tAmt} रुपए है";
                         if (pAmt > 0)
-                            return $"{m.StudentName}{cStr} जिनका पिछला बकाया {pAmt:N0} रुपए है";
-                        return $"{m.StudentName}{cStr} जिनकी वर्तमान माह ({currHindiLabel}) की फीस {cAmt:N0} रुपए है";
+                            return $"{spokenStu}{cStr} जिनका पिछला बकाया {pAmt} रुपए है";
+                        return $"{spokenStu}{cStr} जिनकी वर्तमान माह ({currHindiLabel}) की फीस {cAmt} रुपए है";
                     }).ToList();
                     var spokenMembers = parts.Count > 1
                         ? $"{string.Join(", ", parts.Take(parts.Count - 1))} और {parts[^1]}"
@@ -448,14 +449,15 @@ public class FeeRecoveryAgentController : ControllerBase
 
                     string totalClause;
                     if (famPrevTotal > 0 && famCurrTotal > 0)
-                        totalClause = $"इस प्रकार सभी बच्चों का कुल पिछला बकाया {famPrevTotal:N0} रुपए और वर्तमान माह ({currHindiLabel}) की फीस {famCurrTotal:N0} रुपए मिलाकर कुल संयुक्त देय बकाया राशि {famTotalDue:N0} रुपए देय है।";
+                        totalClause = $"इस प्रकार सभी बच्चों का कुल पिछला बकाया {famPrevTotal} रुपए और वर्तमान माह ({currHindiLabel}) की फीस {famCurrTotal} रुपए मिलाकर कुल संयुक्त देय बकाया राशि {famTotalDue} रुपए देय है।";
                     else if (famPrevTotal > 0)
-                        totalClause = $"इस प्रकार सभी बच्चों का कुल पिछला बकाया {famPrevTotal:N0} रुपए देय है।";
+                        totalClause = $"इस प्रकार सभी बच्चों का कुल पिछला बकाया {famPrevTotal} रुपए देय है।";
                     else
-                        totalClause = $"पिछले महीनों का कोई बकाया नहीं है, और वर्तमान माह ({currHindiLabel}) की कुल संयुक्त पारिवारिक देय राशि {famTotalDue:N0} रुपए देय है।";
+                        totalClause = $"पिछले महीनों का कोई बकाया नहीं है, और वर्तमान माह ({currHindiLabel}) की कुल संयुक्त पारिवारिक देय राशि {famTotalDue} रुपए देय है।";
 
                     var cleanInstName = AiHindiVoiceService.PhoneticNormalize(instName);
-                    var familyScript = $"नमस्ते {parentName} जी! {cleanInstName} से सादर अनुरोध है। संस्थान रिकॉर्ड के अनुसार, आपके बच्चों — {spokenMembers}। {totalClause} कृपया बच्चों की नियमित पढ़ाई के लिए बकाया फीस समय पर संस्थान काउंटर पर या ऑनलाइन यू पी आई के माध्यम से जमा कराने का कष्ट करें। धन्यवाद!";
+                    var spokenParent = AiHindiVoiceService.NormalizePersonNameForHindiSpeech(parentName, "अभिभावक");
+                    var familyScript = $"नमस्ते {spokenParent} जी! {cleanInstName} से सादर अनुरोध है। संस्थान रिकॉर्ड के अनुसार, आपके बच्चों — {spokenMembers}। {totalClause} कृपया बच्चों की नियमित पढ़ाई के लिए बकाया फीस समय पर संस्थान काउंटर पर या ऑनलाइन यू पी आई के माध्यम से जमा कराने का कष्ट करें। धन्यवाद!";
 
                     return new FeeVoiceTargetDetails(
                         TenantId: tenantId,
@@ -509,10 +511,36 @@ public class FeeRecoveryAgentController : ControllerBase
         );
     }
 
+    [HttpGet("voice-script/{planId}")]
+    public async Task<IActionResult> GetStudentVoiceScript(Guid planId, [FromQuery] bool family = false)
+    {
+        var target = await ResolveVoiceTargetAsync(planId, family);
+        if (target == null)
+            return NotFound(new { message = "Recovery plan, invoice, or student not found." });
+
+        var monthName = target.DueDate.ToString("MMMM yyyy");
+        var script = !string.IsNullOrWhiteSpace(target.CustomHindiScript)
+            ? target.CustomHindiScript
+            : _voiceService.BuildHindiScript(target.ParentName, target.StudentName, target.ClassName, target.DueAmount, monthName, target.DueDate.Day, target.InstName);
+
+        return Ok(new
+        {
+            script,
+            parentName = target.ParentName,
+            studentName = target.StudentName,
+            className = target.ClassName,
+            dueAmount = target.DueAmount,
+            previousDue = target.PreviousDue,
+            currentMonthDue = target.CurrentMonthDue,
+            dueDate = target.DueDate
+        });
+    }
+
     [AllowAnonymous]
     [HttpGet("student-voice/{planId}")]
     public async Task<IActionResult> GetStudentVoiceAudio(Guid planId, [FromQuery] string? gender = "Female", [FromQuery] bool family = false)
     {
+        Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
         var target = await ResolveVoiceTargetAsync(planId, family);
         if (target == null)
             return NotFound(new { message = "Recovery plan, invoice, or student not found." });

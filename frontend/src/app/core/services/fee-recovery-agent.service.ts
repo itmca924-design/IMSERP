@@ -256,6 +256,28 @@ export class FeeRecoveryAgentService {
     return this.http.post<any>(`${this.baseUrl}/trigger-automated-reminders`, {}, { params });
   }
 
+  getStudentVoiceScript(planId: string, family: boolean = false): Observable<{
+    script: string;
+    parentName: string;
+    studentName: string;
+    className: string;
+    dueAmount: number;
+    previousDue: number;
+    currentMonthDue: number;
+    dueDate: string;
+  }> {
+    return this.http.get<{
+      script: string;
+      parentName: string;
+      studentName: string;
+      className: string;
+      dueAmount: number;
+      previousDue: number;
+      currentMonthDue: number;
+      dueDate: string;
+    }>(`${this.baseUrl}/voice-script/${planId}${family ? '?family=true' : ''}`);
+  }
+
   getStudentVoiceUrl(planId: string, gender: string = 'Female'): string {
     return `${this.baseUrl}/student-voice/${planId}?gender=${encodeURIComponent(gender)}`;
   }

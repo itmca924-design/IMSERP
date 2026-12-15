@@ -5739,6 +5739,7 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
           id: invoice.id,
           studentId: invoice.studentId,
           studentName: invoice.studentName,
+          parentName: invoice.parentName || '',
           rollNumber: invoice.rollNumber,
           className: invoice.className || '',
           totalOverdueAmount: invoice.dueAmount,

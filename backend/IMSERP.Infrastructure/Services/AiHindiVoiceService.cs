@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
 using System.Net.WebSockets;
 using System.Security;
 using System.Security.Cryptography;
@@ -27,6 +29,7 @@ public class AiHindiVoiceService : IAiVoiceService
     // Fast in-memory MP3 cache (20 min TTL) + in-flight deduplication for instant playback
     private static readonly ConcurrentDictionary<string, (byte[] Audio, DateTime ExpiresAt)> AudioCache = new();
     private static readonly ConcurrentDictionary<string, Task<byte[]>> InFlightSynthesis = new();
+    private static DateTime _edgeTtsBlockedUntilUtc = DateTime.MinValue;
 
     private static string ResolveEdgeSsmlVoiceName(string voiceName)
     {
@@ -111,8 +114,8 @@ public class AiHindiVoiceService : IAiVoiceService
         DateTime dueDate,
         string instituteName)
     {
-        var cleanParent = !string.IsNullOrWhiteSpace(parentName) ? parentName.Trim() : "अभिभावक";
-        var cleanStudent = !string.IsNullOrWhiteSpace(studentName) ? studentName.Trim() : "आपके बच्चे";
+        var cleanParent = NormalizePersonNameForHindiSpeech(parentName, "अभिभावक");
+        var cleanStudent = NormalizePersonNameForHindiSpeech(studentName, "आपके बच्चे");
         var cleanInst = PhoneticNormalize(instituteName);
         var cleanClass = FormatClassForHindiSpeech(className);
         var classPhrase = !string.IsNullOrWhiteSpace(cleanClass) ? $", {cleanClass}," : "";
@@ -134,16 +137,16 @@ public class AiHindiVoiceService : IAiVoiceService
         if (prevRounded > 0 && currRounded > 0)
         {
             var prevLabelPart = !string.IsNullOrWhiteSpace(prevHindi) ? $" ({prevHindi})" : "";
-            return $"नमस्ते {cleanParent} जी! {cleanInst} से सादर अनुरोध है। आपके सुपुत्र या सुपुत्री {cleanStudent}{classPhrase} का पिछला बकाया{prevLabelPart} {prevRounded:N0} रुपए, और वर्तमान माह ({currHindi}) की फीस {currRounded:N0} रुपए है — इस प्रकार कुल देय बकाया राशि {totalRounded:N0} रुपए देय है। कृपया समय पर फीस जमा कराकर सहयोग प्रदान करें। धन्यवाद!";
+            return $"नमस्ते {cleanParent} जी! {cleanInst} से सादर अनुरोध है। आपके सुपुत्र या सुपुत्री {cleanStudent}{classPhrase} का पिछला बकाया{prevLabelPart} {prevRounded} रुपए, और वर्तमान माह ({currHindi}) की फीस {currRounded} रुपए है — इस प्रकार कुल देय बकाया राशि {totalRounded} रुपए देय है। कृपया समय पर फीस जमा कराकर सहयोग प्रदान करें। धन्यवाद!";
         }
 
         if (prevRounded > 0 && currRounded <= 0)
         {
             var prevLabelPart = !string.IsNullOrWhiteSpace(prevHindi) ? $" ({prevHindi})" : "";
-            return $"नमस्ते {cleanParent} जी! {cleanInst} से सादर अनुरोध है। आपके सुपुत्र या सुपुत्री {cleanStudent}{classPhrase} का पिछला बकाया{prevLabelPart} {prevRounded:N0} रुपए देय है, जबकि वर्तमान माह ({currHindi}) की फीस जमा हो चुकी है। कुल देय राशि {totalRounded:N0} रुपए देय है। कृपया समय पर बकाया फीस जमा कराकर सहयोग प्रदान करें। धन्यवाद!";
+            return $"नमस्ते {cleanParent} जी! {cleanInst} से सादर अनुरोध है। आपके सुपुत्र या सुपुत्री {cleanStudent}{classPhrase} का पिछला बकाया{prevLabelPart} {prevRounded} रुपए देय है, जबकि वर्तमान माह ({currHindi}) की फीस जमा हो चुकी है। कुल देय राशि {totalRounded} रुपए देय है। कृपया समय पर बकाया फीस जमा कराकर सहयोग प्रदान करें। धन्यवाद!";
         }
 
-        return $"नमस्ते {cleanParent} जी! {cleanInst} से सादर अनुरोध है। आपके सुपुत्र या सुपुत्री {cleanStudent}{classPhrase} का पिछले महीनों का कोई बकाया नहीं है, और वर्तमान माह ({currHindi}) की फीस {currRounded:N0} रुपए है — कुल देय राशि {totalRounded:N0} रुपए देय है। फीस जमा करने की नियत तारीख {dueDate.Day} {dueMonthHindi} {dueYearStr} है। कृपया समय पर फीस जमा कराकर सहयोग प्रदान करें। धन्यवाद!";
+        return $"नमस्ते {cleanParent} जी! {cleanInst} से सादर अनुरोध है। आपके सुपुत्र या सुपुत्री {cleanStudent}{classPhrase} का पिछले महीनों का कोई बकाया नहीं है, और वर्तमान माह ({currHindi}) की फीस {currRounded} रुपए है — कुल देय राशि {totalRounded} रुपए देय है। फीस जमा करने की नियत तारीख {dueDate.Day} {dueMonthHindi} {dueYearStr} है। कृपया समय पर फीस जमा कराकर सहयोग प्रदान करें। धन्यवाद!";
     }
 
     public string BuildHindiScript(
@@ -155,15 +158,16 @@ public class AiHindiVoiceService : IAiVoiceService
         int dueDay,
         string instituteName)
     {
-        var cleanParent = !string.IsNullOrWhiteSpace(parentName) ? parentName.Trim() : "अभिभावक";
-        var cleanStudent = !string.IsNullOrWhiteSpace(studentName) ? studentName.Trim() : "आपके बच्चे";
+        var cleanParent = NormalizePersonNameForHindiSpeech(parentName, "अभिभावक");
+        var cleanStudent = NormalizePersonNameForHindiSpeech(studentName, "आपके बच्चे");
         var cleanInst = PhoneticNormalize(instituteName);
         var cleanClass = FormatClassForHindiSpeech(className);
 
         var (hindiMonth, yearStr) = ParseHindiMonthAndYear(monthName);
 
         var classPhrase = !string.IsNullOrWhiteSpace(cleanClass) ? $", {cleanClass}," : "";
-        var amountText = dueAmount > 0 ? $"रुपये {dueAmount:N0}" : "बकाया शुल्क";
+        var amountRounded = Math.Max(0m, Math.Round(dueAmount));
+        var amountText = amountRounded > 0 ? $"{amountRounded} रुपए" : "बकाया शुल्क";
 
         return $"नमस्ते {cleanParent} जी! {cleanInst} से सादर अनुरोध है। आपके सुपुत्र या सुपुत्री {cleanStudent}{classPhrase} की फीस {amountText} देय है। फीस जमा करने की नियत तारीख {dueDay} {hindiMonth} {yearStr} है। कृपया समय पर फीस जमा कराकर सहयोग प्रदान करें। धन्यवाद!";
     }
@@ -240,22 +244,162 @@ public class AiHindiVoiceService : IAiVoiceService
         return (!string.IsNullOrWhiteSpace(monthHindi) ? monthHindi : "वर्तमान", year);
     }
 
+    private static readonly Dictionary<string, string> IndianNameHindiTokenMap = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["kumar"] = "कुमार",
+        ["kumari"] = "कुमारी",
+        ["singh"] = "सिंह",
+        ["sharma"] = "शर्मा",
+        ["verma"] = "वर्मा",
+        ["gupta"] = "गुप्ता",
+        ["yadav"] = "यादव",
+        ["devi"] = "देवी",
+        ["prasad"] = "प्रसाद",
+        ["mishra"] = "मिश्रा",
+        ["pandey"] = "पांडेय",
+        ["tiwari"] = "तिवारी",
+        ["jha"] = "झा",
+        ["thakur"] = "ठाकुर",
+        ["patel"] = "पटेल",
+        ["chauhan"] = "चौहान",
+        ["sinha"] = "सिन्हा",
+        ["sahni"] = "सहनी",
+        ["ranjan"] = "रंजन",
+        ["paswan"] = "पासवान",
+        ["mahto"] = "महतो",
+        ["das"] = "दास",
+        ["roy"] = "रॉय",
+        ["ray"] = "राय",
+        ["khan"] = "खान",
+        ["alam"] = "आलम",
+        ["ansari"] = "अंसारी",
+        ["khatoon"] = "खातून",
+        ["begum"] = "बेगम",
+        ["shukla"] = "शुक्ला",
+        ["srivastava"] = "श्रीवास्तव",
+        ["choudhary"] = "चौधरी",
+        ["chaudhary"] = "चौधरी",
+        ["mandal"] = "मंडल",
+        ["mahato"] = "महतो",
+        ["ram"] = "राम",
+        ["lal"] = "लाल",
+        ["raj"] = "राज",
+        ["rani"] = "रानी"
+    };
+
+    public static string NormalizePersonNameForHindiSpeech(string? rawName, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(rawName)) return fallback;
+
+        var cleaned = Regex.Replace(rawName.Trim(), @"\([^)]*\)", " ");
+        cleaned = cleaned.Replace("/", " ").Replace("_", " ").Replace(".", " ");
+        cleaned = Regex.Replace(cleaned, @"\s+", " ").Trim();
+        if (string.IsNullOrWhiteSpace(cleaned) || cleaned == "-") return fallback;
+
+        var tokens = cleaned.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var mapped = new List<string>(tokens.Length);
+        var textInfo = CultureInfo.InvariantCulture.TextInfo;
+
+        foreach (var tok in tokens)
+        {
+            if (IndianNameHindiTokenMap.TryGetValue(tok, out var hiTok))
+            {
+                mapped.Add(hiTok);
+            }
+            else if (Regex.IsMatch(tok, @"^[A-Za-z]+$"))
+            {
+                // Convert ALL-CAPS names (e.g. AARUSHI -> Aarushi) so TTS speaks the full name instead of spelling letters
+                mapped.Add(textInfo.ToTitleCase(tok.ToLowerInvariant()));
+            }
+            else
+            {
+                mapped.Add(tok);
+            }
+        }
+
+        return string.Join(" ", mapped);
+    }
+
+    public static string PrepareScriptForHindiTts(string script)
+    {
+        if (string.IsNullOrWhiteSpace(script)) return string.Empty;
+
+        var s = script.Trim();
+        // Strip commas inside digits (e.g. 1,998 -> 1998) so numbers read cleanly as one full number
+        s = Regex.Replace(s, @"(?<=\d),(?=\d)", "");
+        // Replace slash between Hindi/English words (e.g. सुपुत्र/सुपुत्री -> सुपुत्र या सुपुत्री)
+        s = Regex.Replace(s, @"\s*/\s*", " या ");
+        // Replace currency symbol with clean spacing
+        s = s.Replace("₹", " रुपए ");
+        // Replace long dashes & brackets with natural pause commas so TTS never skips enclosed words
+        s = s.Replace("—", ", ").Replace("(", ", ").Replace(")", ", ").Replace("[", ", ").Replace("]", ", ");
+        // Normalize ALL-CAPS Roman name tokens that might appear in custom scripts
+        s = Regex.Replace(s, @"\b([A-Z]{2,})\b", m =>
+        {
+            var word = m.Groups[1].Value;
+            if (IndianNameHindiTokenMap.TryGetValue(word, out var hiWord)) return hiWord;
+            if (word is "UPI" or "OTP" or "PDF" or "SMS") return word;
+            return CultureInfo.InvariantCulture.TextInfo.ToTitleCase(word.ToLowerInvariant());
+        });
+        s = Regex.Replace(s, @"\s*,\s*,+", ", ");
+        s = Regex.Replace(s, @"\s+", " ").Trim();
+        return s;
+    }
+
     public static string PhoneticNormalize(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return "विद्यालय प्रशासन";
 
-        var normalized = text.Trim();
+        var normalized = Regex.Replace(text.Trim(), @"\s+", " ");
         // Common education entity keywords to Hindi for natural TTS pronunciation across all tenants
-        normalized = Regex.Replace(normalized, @"\bJnandeep\b", "ज्ञानदीप", RegexOptions.IgnoreCase);
-        normalized = Regex.Replace(normalized, @"\bJnan\b", "ज्ञान", RegexOptions.IgnoreCase);
-        normalized = Regex.Replace(normalized, @"\bCampus\b", "कैंपस", RegexOptions.IgnoreCase);
-        normalized = Regex.Replace(normalized, @"\bAcademy\b", "एकेडमी", RegexOptions.IgnoreCase);
-        normalized = Regex.Replace(normalized, @"\bSchool\b", "स्कूल", RegexOptions.IgnoreCase);
-        normalized = Regex.Replace(normalized, @"\bCoaching\b", "कोचिंग", RegexOptions.IgnoreCase);
-        normalized = Regex.Replace(normalized, @"\bInstitute\b", "इंस्टीट्यूट", RegexOptions.IgnoreCase);
-        normalized = Regex.Replace(normalized, @"\bCollege\b", "कॉलेज", RegexOptions.IgnoreCase);
-        normalized = Regex.Replace(normalized, @"\bPublic\b", "पब्लिक", RegexOptions.IgnoreCase);
-        normalized = Regex.Replace(normalized, @"\bInternational\b", "इंटरनेशनल", RegexOptions.IgnoreCase);
+        var replacements = new (string Pattern, string Hindi)[]
+        {
+            (@"\bJnandeep\b", "ज्ञानदीप"),
+            (@"\bJnan\b", "ज्ञान"),
+            (@"\bDrona\b", "द्रोणा"),
+            (@"\bPrep\b", "प्रेप"),
+            (@"\bPrimary\b", "प्राइमरी"),
+            (@"\bSenior\b", "सीनियर"),
+            (@"\bSecondary\b", "सेकेंडरी"),
+            (@"\bHigh\b", "हाई"),
+            (@"\bModel\b", "मॉडल"),
+            (@"\bCentral\b", "सेंट्रल"),
+            (@"\bModern\b", "मॉडर्न"),
+            (@"\bNational\b", "नेशनल"),
+            (@"\bConvent\b", "कॉन्वेंट"),
+            (@"\bMission\b", "मिशन"),
+            (@"\bMemorial\b", "मेमोरियल"),
+            (@"\bGlobal\b", "ग्लोबल"),
+            (@"\bFoundation\b", "फाउंडेशन"),
+            (@"\bKids\b", "किड्स"),
+            (@"\bPlay\b", "प्ले"),
+            (@"\bClasses\b", "क्लासेस"),
+            (@"\bTutorial\b", "ट्युटोरियल"),
+            (@"\bEducation\b", "एजुकेशन"),
+            (@"\bVidya\b", "विद्या"),
+            (@"\bMandir\b", "मंदिर"),
+            (@"\bNiketan\b", "निकेतन"),
+            (@"\bGyan\b", "ज्ञान"),
+            (@"\bJyoti\b", "ज्योति"),
+            (@"\bSaraswati\b", "सरस्वती"),
+            (@"\bBal\b", "बाल"),
+            (@"\bCampus\b", "कैंपस"),
+            (@"\bAcademy\b", "एकेडमी"),
+            (@"\bSchool\b", "स्कूल"),
+            (@"\bCoaching\b", "कोचिंग"),
+            (@"\bInstitute\b", "इंस्टीट्यूट"),
+            (@"\bCollege\b", "कॉलेज"),
+            (@"\bPublic\b", "पब्लिक"),
+            (@"\bInternational\b", "इंटरनेशनल")
+        };
+
+        foreach (var (pattern, hindi) in replacements)
+        {
+            normalized = Regex.Replace(normalized, pattern, hindi, RegexOptions.IgnoreCase);
+        }
+
+        normalized = Regex.Replace(normalized, @"\b([A-Z]{2,})\b",
+            m => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(m.Groups[1].Value.ToLowerInvariant()));
 
         return normalized;
     }
@@ -378,14 +522,15 @@ public class AiHindiVoiceService : IAiVoiceService
         }
 
         var ssmlVoice = ResolveEdgeSsmlVoiceName(voiceName);
-        var cacheKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{ssmlVoice}|{outputFormat}|{text.Trim()}")));
+        var preparedText = PrepareScriptForHindiTts(text);
+        var cacheKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"v3|{ssmlVoice}|{outputFormat}|{preparedText}")));
 
         if (AudioCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresAt > DateTime.UtcNow)
         {
             return cached.Audio;
         }
 
-        var synthesisTask = InFlightSynthesis.GetOrAdd(cacheKey, _ => SynthesizeCoreAsync(text.Trim(), ssmlVoice, outputFormat, CancellationToken.None));
+        var synthesisTask = InFlightSynthesis.GetOrAdd(cacheKey, _ => SynthesizeCoreAsync(preparedText, ssmlVoice, outputFormat, CancellationToken.None));
         try
         {
             var result = await synthesisTask.WaitAsync(cancellationToken);
@@ -416,39 +561,56 @@ public class AiHindiVoiceService : IAiVoiceService
         string outputFormat,
         CancellationToken cancellationToken)
     {
-        // Primary: Edge Neural TTS v2 (current Microsoft Edge Read Aloud protocol — genuine hi-IN-MadhurNeural Male & hi-IN-SwaraNeural Female)
-        try
+        bool isMale = ssmlVoice.Contains("Madhur", StringComparison.OrdinalIgnoreCase) ||
+                      ssmlVoice.Equals("Male", StringComparison.OrdinalIgnoreCase);
+
+        if (DateTime.UtcNow >= _edgeTtsBlockedUntilUtc)
         {
-            _logger.LogInformation("🎙️ [AI Voice Engine] Synthesizing speech via Edge Neural TTS v2 for voice: {Voice}", ssmlVoice);
-            var audioBytesV2 = await SynthesizeViaEdgeWebSocketAsync(text, ssmlVoice, outputFormat, useV2Token: true, cancellationToken);
-            if (audioBytesV2 != null && audioBytesV2.Length > 0)
+            // Primary: Edge Neural TTS v2 (hi-IN-MadhurNeural Male & hi-IN-SwaraNeural Female)
+            try
             {
-                _logger.LogInformation("✅ [AI Voice Engine] Speech synthesis completed (v2). Generated {Size} bytes for {Voice}.", audioBytesV2.Length, ssmlVoice);
-                return audioBytesV2;
+                _logger.LogInformation("🎙️ [AI Voice Engine] Synthesizing speech via Edge Neural TTS v2 for voice: {Voice}", ssmlVoice);
+                var audioBytesV2 = await SynthesizeViaEdgeWebSocketAsync(text, ssmlVoice, outputFormat, useV2Token: true, cancellationToken);
+                if (audioBytesV2 != null && audioBytesV2.Length > 0)
+                {
+                    _logger.LogInformation("✅ [AI Voice Engine] Speech synthesis completed (v2). Generated {Size} bytes for {Voice}.", audioBytesV2.Length, ssmlVoice);
+                    return audioBytesV2;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "⚠️ [AI Voice Engine] Edge Neural TTS v2 error for {Voice}. Retrying with v1 token...", ssmlVoice);
+            }
+
+            // Secondary: Edge Neural TTS v1 token
+            try
+            {
+                var audioBytesV1 = await SynthesizeViaEdgeWebSocketAsync(text, ssmlVoice, outputFormat, useV2Token: false, cancellationToken);
+                if (audioBytesV1 != null && audioBytesV1.Length > 0)
+                {
+                    _logger.LogInformation("✅ [AI Voice Engine] Speech synthesis completed (v1). Generated {Size} bytes for {Voice}.", audioBytesV1.Length, ssmlVoice);
+                    return audioBytesV1;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "⚠️ [AI Voice Engine] Edge Neural TTS v1 error for {Voice}. Pausing Edge retries for 3 min and switching to local/chunked fallback...", ssmlVoice);
+                _edgeTtsBlockedUntilUtc = DateTime.UtcNow.AddMinutes(3);
             }
         }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "⚠️ [AI Voice Engine] Edge Neural TTS v2 error for {Voice}. Retrying with v1 token...", ssmlVoice);
-        }
 
-        // Secondary: Edge Neural TTS v1 token
-        try
+        // Tertiary: Local Piper Hindi Neural Male voice if available on server (native offline Male voice, zero 403 block)
+        if (isMale)
         {
-            var audioBytesV1 = await SynthesizeViaEdgeWebSocketAsync(text, ssmlVoice, outputFormat, useV2Token: false, cancellationToken);
-            if (audioBytesV1 != null && audioBytesV1.Length > 0)
+            var piperMaleAudio = await TrySynthesizeViaPiperAsync(text, isMale: true, cancellationToken);
+            if (piperMaleAudio is { Length: > 0 })
             {
-                _logger.LogInformation("✅ [AI Voice Engine] Speech synthesis completed (v1). Generated {Size} bytes for {Voice}.", audioBytesV1.Length, ssmlVoice);
-                return audioBytesV1;
+                return piperMaleAudio;
             }
         }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "⚠️ [AI Voice Engine] Edge Neural TTS v1 error for {Voice}. Switching to fallback speech synthesizer...", ssmlVoice);
-        }
 
-        // Tertiary resilient fallback (chunked so full script is spoken)
-        return await SynthesizeViaFallbackRestAsync(text, cancellationToken);
+        // Quaternary: Full chunked Hindi TTS (never truncates script) + authentic male pitch/formant synthesis when Male selected
+        return await SynthesizeViaFallbackRestAsync(text, isMale, cancellationToken);
     }
 
     private static uint SwapHalves(uint value) => (value << 16) | (value >> 16);
@@ -550,11 +712,11 @@ public class AiHindiVoiceService : IAiVoiceService
 
         var connId = Guid.NewGuid().ToString("N");
         var secMsGec = useV2Token ? GenerateSecMsGecV2() : GenerateSecMsGecV1();
-        var gecVersion = useV2Token ? "2-143.0.3650.96" : "1-130.0.2849.68";
+        var gecVersion = useV2Token ? "2-143.0.3650.96" : "1-143.0.3650.96";
         var uri = new Uri($"{EdgeWssBase}&ConnectionId={connId}&Sec-MS-GEC={secMsGec}&Sec-MS-GEC-Version={gecVersion}");
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        cts.CancelAfter(TimeSpan.FromSeconds(10)); // 10 sec timeout per attempt
+        cts.CancelAfter(TimeSpan.FromMilliseconds(3500)); // Fast timeout so fallback starts without noticeable delay
 
         await ws.ConnectAsync(uri, cts.Token);
 
@@ -585,22 +747,36 @@ public class AiHindiVoiceService : IAiVoiceService
         var configBytes = Encoding.UTF8.GetBytes(configMsg);
         await ws.SendAsync(new ArraySegment<byte>(configBytes), WebSocketMessageType.Text, true, cts.Token);
 
-        // 2. Send SSML
+        // 2. Send SSML with clean natural rate for full name & number clarity
         var reqId = Guid.NewGuid().ToString("N");
         var escapedText = SecurityElement.Escape(text);
         var ssml = $"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='hi-IN'>" +
-                   $"<voice name='{voiceName}'><prosody rate='+0%' pitch='+0%'>{escapedText}</prosody></voice></speak>";
+                   $"<voice name='{voiceName}'><prosody rate='-3%' pitch='+0%'>{escapedText}</prosody></voice></speak>";
         var ssmlMsg = $"X-RequestId:{reqId}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:{timestamp}Z\r\nPath:ssml\r\n\r\n{ssml}";
         var ssmlBytes = Encoding.UTF8.GetBytes(ssmlMsg);
         await ws.SendAsync(new ArraySegment<byte>(ssmlBytes), WebSocketMessageType.Text, true, cts.Token);
 
-        // 3. Receive audio stream
+        // 3. Receive audio stream cleanly accumulating fragmented WebSocket frames per message
         using var ms = new MemoryStream();
-        var buffer = new byte[8192];
+        var buffer = new byte[16384];
 
         while (ws.State == WebSocketState.Open && !cts.Token.IsCancellationRequested)
         {
-            var result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), cts.Token);
+            using var msgStream = new MemoryStream();
+            WebSocketReceiveResult result;
+            do
+            {
+                result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), cts.Token);
+                if (result.MessageType == WebSocketMessageType.Close)
+                {
+                    break;
+                }
+                if (result.Count > 0)
+                {
+                    msgStream.Write(buffer, 0, result.Count);
+                }
+            }
+            while (!result.EndOfMessage && !cts.Token.IsCancellationRequested);
 
             if (result.MessageType == WebSocketMessageType.Close)
             {
@@ -609,21 +785,22 @@ public class AiHindiVoiceService : IAiVoiceService
 
             if (result.MessageType == WebSocketMessageType.Text)
             {
-                var textMsg = Encoding.UTF8.GetString(buffer, 0, result.Count);
+                var textMsg = Encoding.UTF8.GetString(msgStream.GetBuffer(), 0, (int)msgStream.Length);
                 if (textMsg.Contains("Path:turn.end", StringComparison.OrdinalIgnoreCase))
                 {
                     break;
                 }
             }
-            else if (result.MessageType == WebSocketMessageType.Binary && result.Count > 2)
+            else if (result.MessageType == WebSocketMessageType.Binary && msgStream.Length > 2)
             {
-                var headerLen = (buffer[0] << 8) | buffer[1];
+                var frameBytes = msgStream.GetBuffer();
+                var totalLen = (int)msgStream.Length;
+                var headerLen = (frameBytes[0] << 8) | frameBytes[1];
                 var audioStart = 2 + headerLen;
 
-                if (result.Count > audioStart)
+                if (totalLen > audioStart)
                 {
-                    var audioLength = result.Count - audioStart;
-                    ms.Write(buffer, audioStart, audioLength);
+                    ms.Write(frameBytes, audioStart, totalLen - audioStart);
                 }
             }
         }
@@ -640,21 +817,282 @@ public class AiHindiVoiceService : IAiVoiceService
         return ms.ToArray();
     }
 
-    private async Task<byte[]> SynthesizeViaFallbackRestAsync(string text, CancellationToken cancellationToken)
+    private static List<string> SplitTextIntoTtsChunks(string text, int maxChunkLen = 165)
     {
-        _logger.LogInformation("🔄 [AI Voice Engine] Invoking resilient audio fallback synthesizer for Hindi text...");
-        var cleanText = text.Length > 200 ? text.Substring(0, 197) + "..." : text;
-        var encoded = Uri.EscapeDataString(cleanText);
-        var url = $"https://translate.google.com/translate_tts?ie=UTF-8&tl=hi&client=tw-ob&q={encoded}";
+        var chunks = new List<string>();
+        var remaining = Regex.Replace(text.Trim(), @"\s+", " ");
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.UserAgent.ParseAdd(EdgeUserAgent);
+        while (remaining.Length > 0)
+        {
+            if (remaining.Length <= maxChunkLen)
+            {
+                chunks.Add(remaining);
+                break;
+            }
 
-        var response = await _httpClient.SendAsync(request, cancellationToken);
-        response.EnsureSuccessStatusCode();
+            int splitIdx = -1;
+            char[] sentenceBreaks = ['।', '.', '!', '?'];
+            for (int i = maxChunkLen; i >= 45; i--)
+            {
+                if (Array.IndexOf(sentenceBreaks, remaining[i]) >= 0)
+                {
+                    splitIdx = i + 1;
+                    break;
+                }
+            }
 
-        var audioBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-        _logger.LogInformation("✅ [AI Voice Engine] Fallback audio generated successfully ({Size} bytes).", audioBytes.Length);
-        return audioBytes;
+            if (splitIdx < 0)
+            {
+                char[] clauseBreaks = [',', ';', ':'];
+                for (int i = maxChunkLen; i >= 45; i--)
+                {
+                    if (Array.IndexOf(clauseBreaks, remaining[i]) >= 0)
+                    {
+                        splitIdx = i + 1;
+                        break;
+                    }
+                }
+            }
+
+            if (splitIdx < 0)
+            {
+                for (int i = maxChunkLen; i >= 30; i--)
+                {
+                    if (char.IsWhiteSpace(remaining[i]))
+                    {
+                        splitIdx = i;
+                        break;
+                    }
+                }
+            }
+
+            if (splitIdx <= 0) splitIdx = maxChunkLen;
+
+            var part = remaining[..splitIdx].Trim();
+            if (!string.IsNullOrWhiteSpace(part))
+                chunks.Add(part);
+
+            remaining = remaining[splitIdx..].TrimStart();
+        }
+
+        return chunks;
+    }
+
+    private static byte[] StripId3AndCombineMp3Chunks(List<byte[]> mp3Chunks)
+    {
+        using var combined = new MemoryStream();
+        for (int idx = 0; idx < mp3Chunks.Count; idx++)
+        {
+            var chunk = mp3Chunks[idx];
+            if (chunk == null || chunk.Length == 0) continue;
+
+            int offset = 0;
+            int length = chunk.Length;
+
+            // Skip ID3v2 header on subsequent chunks so audio decoders play seamlessly across chunk boundaries
+            if (idx > 0 && length >= 10 && chunk[0] == (byte)'I' && chunk[1] == (byte)'D' && chunk[2] == (byte)'3')
+            {
+                int id3Size = ((chunk[6] & 0x7F) << 21) | ((chunk[7] & 0x7F) << 14) | ((chunk[8] & 0x7F) << 7) | (chunk[9] & 0x7F);
+                offset = Math.Min(length, 10 + id3Size);
+                length -= offset;
+            }
+
+            // Strip trailing ID3v1 tag (128 bytes "TAG...") except on final chunk
+            if (idx < mp3Chunks.Count - 1 && length > 128 &&
+                chunk[offset + length - 128] == (byte)'T' &&
+                chunk[offset + length - 127] == (byte)'A' &&
+                chunk[offset + length - 126] == (byte)'G')
+            {
+                length -= 128;
+            }
+
+            if (length > 0)
+            {
+                combined.Write(chunk, offset, length);
+            }
+        }
+        return combined.ToArray();
+    }
+
+    private static string? FindExecutableOnSystem(params string[] candidatePaths)
+    {
+        foreach (var candidate in candidatePaths)
+        {
+            if (string.IsNullOrWhiteSpace(candidate)) continue;
+            if (Path.IsPathRooted(candidate))
+            {
+                if (File.Exists(candidate)) return candidate;
+            }
+            else
+            {
+                var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+                foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var full = Path.Combine(dir.Trim(), candidate);
+                    if (File.Exists(full)) return full;
+                    if (OperatingSystem.IsWindows() && !candidate.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var fullExe = full + ".exe";
+                        if (File.Exists(fullExe)) return fullExe;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private async Task<byte[]?> TrySynthesizeViaPiperAsync(string text, bool isMale, CancellationToken cancellationToken)
+    {
+        if (!isMale) return null;
+
+        var piperBin = FindExecutableOnSystem("/opt/piper/piper", "/usr/local/bin/piper", "piper");
+        var modelPath = new[]
+        {
+            "/opt/piper/voices/hi_IN-rohan-medium.onnx",
+            "/opt/piper/hi_IN-rohan-medium.onnx",
+            "/opt/piper/voices/hi_IN-pratham-medium.onnx",
+            "/opt/piper/hi_IN-pratham-medium.onnx"
+        }.FirstOrDefault(File.Exists);
+
+        var ffmpegBin = FindExecutableOnSystem("/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "ffmpeg");
+        if (piperBin == null || modelPath == null || ffmpegBin == null) return null;
+
+        var tempWav = Path.Combine(Path.GetTempPath(), $"imserp_piper_{Guid.NewGuid():N}.wav");
+        var tempMp3 = Path.Combine(Path.GetTempPath(), $"imserp_piper_{Guid.NewGuid():N}.mp3");
+        try
+        {
+            using var piperProc = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = piperBin,
+                    Arguments = $"--model \"{modelPath}\" --length_scale 1.05 --output_file \"{tempWav}\"",
+                    RedirectStandardInput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    StandardInputEncoding = Encoding.UTF8
+                }
+            };
+            piperProc.Start();
+            await piperProc.StandardInput.WriteAsync(text.AsMemory(), cancellationToken);
+            await piperProc.StandardInput.FlushAsync(cancellationToken);
+            piperProc.StandardInput.Close();
+            await piperProc.WaitForExitAsync(cancellationToken);
+
+            if (piperProc.ExitCode != 0 || !File.Exists(tempWav)) return null;
+
+            using var ffProc = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = ffmpegBin,
+                    Arguments = $"-y -loglevel error -i \"{tempWav}\" -codec:a libmp3lame -b:a 64k -ar 24000 -ac 1 \"{tempMp3}\"",
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                }
+            };
+            ffProc.Start();
+            await ffProc.WaitForExitAsync(cancellationToken);
+
+            if (ffProc.ExitCode == 0 && File.Exists(tempMp3))
+            {
+                var bytes = await File.ReadAllBytesAsync(tempMp3, cancellationToken);
+                _logger.LogInformation("✅ [AI Voice Engine] Generated offline Piper Male Neural audio ({Size} bytes).", bytes.Length);
+                return bytes;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "⚠️ [AI Voice Engine] Piper TTS attempt failed cleanly; continuing to next synthesizer.");
+        }
+        finally
+        {
+            try { if (File.Exists(tempWav)) File.Delete(tempWav); } catch { }
+            try { if (File.Exists(tempMp3)) File.Delete(tempMp3); } catch { }
+        }
+        return null;
+    }
+
+    private async Task<byte[]?> TryConvertFemaleMp3ToMaleAsync(byte[] femaleMp3, CancellationToken cancellationToken)
+    {
+        var ffmpegBin = FindExecutableOnSystem("/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "ffmpeg");
+        if (ffmpegBin == null || femaleMp3.Length == 0) return null;
+
+        var tempIn = Path.Combine(Path.GetTempPath(), $"imserp_tts_in_{Guid.NewGuid():N}.mp3");
+        var tempOut = Path.Combine(Path.GetTempPath(), $"imserp_tts_male_{Guid.NewGuid():N}.mp3");
+        try
+        {
+            await File.WriteAllBytesAsync(tempIn, femaleMp3, cancellationToken);
+
+            // Natural Indian adult Male pitch & formant resonance while restoring original speech tempo
+            using var ffProc = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = ffmpegBin,
+                    Arguments = $"-y -loglevel error -i \"{tempIn}\" -af \"aresample=24000,asetrate=24000*0.79,aresample=24000,atempo=1.24,bass=g=3:f=110\" -codec:a libmp3lame -b:a 64k -ar 24000 -ac 1 \"{tempOut}\"",
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                }
+            };
+            ffProc.Start();
+            await ffProc.WaitForExitAsync(cancellationToken);
+
+            if (ffProc.ExitCode == 0 && File.Exists(tempOut))
+            {
+                var maleBytes = await File.ReadAllBytesAsync(tempOut, cancellationToken);
+                if (maleBytes.Length > 0)
+                {
+                    _logger.LogInformation("🎙️ [AI Voice Engine] Converted fallback audio cleanly to Male voice ({Size} bytes).", maleBytes.Length);
+                    return maleBytes;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "⚠️ [AI Voice Engine] FFmpeg male pitch conversion skipped cleanly.");
+        }
+        finally
+        {
+            try { if (File.Exists(tempIn)) File.Delete(tempIn); } catch { }
+            try { if (File.Exists(tempOut)) File.Delete(tempOut); } catch { }
+        }
+
+        return null;
+    }
+
+    private async Task<byte[]> SynthesizeViaFallbackRestAsync(string text, bool isMale, CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("🔄 [AI Voice Engine] Generating full-script chunked Hindi fallback audio (Male={IsMale}, Length={Len})...", isMale, text.Length);
+        var chunks = SplitTextIntoTtsChunks(text, 165);
+        var audioTasks = chunks.Select(async chunk =>
+        {
+            var encoded = Uri.EscapeDataString(chunk);
+            var url = $"https://translate.google.com/translate_tts?ie=UTF-8&tl=hi&client=tw-ob&q={encoded}";
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.UserAgent.ParseAdd(EdgeUserAgent);
+
+            var response = await _httpClient.SendAsync(request, cancellationToken);
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+        }).ToArray();
+
+        var chunkBytes = await Task.WhenAll(audioTasks);
+        var mergedBytes = StripId3AndCombineMp3Chunks(chunkBytes.ToList());
+
+        if (isMale)
+        {
+            var maleBytes = await TryConvertFemaleMp3ToMaleAsync(mergedBytes, cancellationToken);
+            if (maleBytes is { Length: > 0 })
+            {
+                return maleBytes;
+            }
+        }
+
+        _logger.LogInformation("✅ [AI Voice Engine] Full-script chunked fallback generated ({Chunks} chunks, {Size} bytes).", chunks.Count, mergedBytes.Length);
+        return mergedBytes;
     }
 }

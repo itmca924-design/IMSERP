@@ -70,7 +70,7 @@ export interface StudentVoiceDialogData {
 
           <div class="audio-state-tag">
             <mat-icon class="pulse-icon" [class.playing]="isPlaying">graphic_eq</mat-icon>
-            <span>{{ isPlaying ? 'Playing Audio...' : 'Audio Ready (MP3)' }}</span>
+            <span>{{ isPlaying ? 'Playing Audio...' : (isLoadingAudio ? 'Preparing Audio...' : 'Audio Ready (MP3)') }}</span>
           </div>
         </div>
 
@@ -91,7 +91,7 @@ export interface StudentVoiceDialogData {
               <strong>Personalized Voice Note</strong> (Hindi Neural TTS)
             </div>
             <div class="player-sub">
-              Target Parent: <strong>{{ data.plan.parentName || 'अभिभावक' }}</strong> (Phone: {{ data.plan.parentPhone || 'N/A' }})
+              Target Parent: <strong>{{ resolvedParentName }}</strong> (Phone: {{ data.plan.parentPhone || 'N/A' }})
             </div>
             @if (isLoadingAudio) {
               <mat-progress-bar mode="indeterminate" class="audio-loader"></mat-progress-bar>
@@ -105,9 +105,13 @@ export interface StudentVoiceDialogData {
             <mat-icon class="script-icon">chat</mat-icon>
             <span>AI Voice Script (उच्चारण एवं संदेश प्रारूप):</span>
           </div>
-          <p class="script-content">
-            "नमस्ते <strong>{{ data.plan.parentName || 'अभिभावक' }}</strong> जी! <strong>{{ data.instituteName }}</strong> से सादर अनुरोध है। आपके सुपुत्र/सुपुत्री <strong>{{ data.plan.studentName }}</strong> ({{ data.plan.className || 'General' }}) की फीस <strong>₹{{ data.plan.totalOverdueAmount | number:'1.0-0' }}</strong> देय है। फीस जमा करने की नियत तारीख <strong>{{ getFormattedDueDate() }}</strong> है। कृपया समय पर फीस जमा कराकर सहयोग प्रदान करें। धन्यवाद!"
-          </p>
+          @if (resolvedScript) {
+            <p class="script-content">"{{ resolvedScript }}"</p>
+          } @else {
+            <p class="script-content">
+              "नमस्ते <strong>{{ resolvedParentName }}</strong> जी! <strong>{{ data.instituteName }}</strong> से सादर अनुरोध है। आपके सुपुत्र/सुपुत्री <strong>{{ data.plan.studentName }}</strong> ({{ data.plan.className || 'General' }}) की फीस <strong>₹{{ data.plan.totalOverdueAmount | number:'1.0-0' }}</strong> देय है। फीस जमा करने की नियत तारीख <strong>{{ getFormattedDueDate() }}</strong> है। कृपया समय पर फीस जमा कराकर सहयोग प्रदान करें। धन्यवाद!"
+            </p>
+          }
         </div>
 
         <!-- How It Works Guidance -->
@@ -500,6 +504,12 @@ export class StudentVoiceDialogComponent implements OnInit, OnDestroy {
   isDownloadingAudio = false;
   includeListenLink = true;
   audioPlayer: HTMLAudioElement | null = null;
+  resolvedScript = '';
+  resolvedParentName = 'अभिभावक';
+
+  private audioCacheByGender = new Map<string, { blob: Blob; objectUrl: string }>();
+  private inFlightAudioFetches = new Map<string, Promise<{ blob: Blob; objectUrl: string }>>();
+  private playRequestSeq = 0;
 
   constructor(
     public dialogRef: MatDialogRef<StudentVoiceDialogComponent>,
@@ -512,25 +522,82 @@ export class StudentVoiceDialogComponent implements OnInit, OnDestroy {
     if (data.initialGender) {
       this.selectedGender = data.initialGender;
     }
+    this.resolvedParentName = (data.plan?.parentName || '').trim() || 'अभिभावक';
   }
 
-  ngOnInit(): void {}
+  ngOnInit(): void {
+    if (this.data?.plan?.id) {
+      this.agentService.getStudentVoiceScript(this.data.plan.id).subscribe({
+        next: (res) => {
+          if (res?.script) this.resolvedScript = res.script;
+          if (res?.parentName && res.parentName.trim()) {
+            this.resolvedParentName = res.parentName.trim();
+          }
+          this.cdr.markForCheck();
+        },
+        error: () => {}
+      });
+
+      // Preload currently selected gender immediately so clicking Play starts instantaneously
+      const primaryGender = this.selectedGender;
+      const secondaryGender = primaryGender === 'Male' ? 'Female' : 'Male';
+      this.ensureAudioLoaded(primaryGender)
+        .then(() => this.ensureAudioLoaded(secondaryGender).catch(() => {}))
+        .catch(() => {});
+    }
+  }
 
   ngOnDestroy(): void {
+    this.playRequestSeq++;
     if (this.audioPlayer) {
       this.audioPlayer.pause();
       this.audioPlayer = null;
     }
+    for (const entry of this.audioCacheByGender.values()) {
+      URL.revokeObjectURL(entry.objectUrl);
+    }
+    this.audioCacheByGender.clear();
+  }
+
+  private ensureAudioLoaded(gender: string): Promise<{ blob: Blob; objectUrl: string }> {
+    const cached = this.audioCacheByGender.get(gender);
+    if (cached) return Promise.resolve(cached);
+
+    const existing = this.inFlightAudioFetches.get(gender);
+    if (existing) return existing;
+
+    const url = `${this.agentService.getStudentVoiceUrl(this.data.plan.id, gender)}&v=${Date.now()}`;
+    const promise = fetch(url, { cache: 'no-store' })
+      .then(res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.blob();
+      })
+      .then(blob => {
+        const entry = { blob, objectUrl: URL.createObjectURL(blob) };
+        this.audioCacheByGender.set(gender, entry);
+        this.inFlightAudioFetches.delete(gender);
+        return entry;
+      })
+      .catch(err => {
+        this.inFlightAudioFetches.delete(gender);
+        throw err;
+      });
+
+    this.inFlightAudioFetches.set(gender, promise);
+    return promise;
   }
 
   changeGender(gender: string): void {
     if (this.selectedGender === gender) return;
     this.selectedGender = gender;
+    this.playRequestSeq++;
     if (this.audioPlayer) {
       this.audioPlayer.pause();
       this.audioPlayer = null;
       this.isPlaying = false;
     }
+    this.isLoadingAudio = false;
+    this.ensureAudioLoaded(gender).catch(() => {});
     this.cdr.markForCheck();
   }
 
@@ -542,7 +609,7 @@ export class StudentVoiceDialogComponent implements OnInit, OnDestroy {
       return;
     }
 
-    if (this.audioPlayer) {
+    if (this.audioPlayer && this.audioPlayer.src) {
       this.audioPlayer.play().then(() => {
         this.isPlaying = true;
         this.cdr.markForCheck();
@@ -553,32 +620,44 @@ export class StudentVoiceDialogComponent implements OnInit, OnDestroy {
       return;
     }
 
-    this.isLoadingAudio = true;
-    this.cdr.markForCheck();
+    const reqSeq = ++this.playRequestSeq;
+    const gender = this.selectedGender;
+    const isAlreadyCached = this.audioCacheByGender.has(gender);
+    if (!isAlreadyCached) {
+      this.isLoadingAudio = true;
+      this.cdr.markForCheck();
+    }
 
-    const url = `${this.agentService.getStudentVoiceUrl(this.data.plan.id, this.selectedGender)}&v=${Date.now()}`;
-    this.audioPlayer = new Audio(url);
+    this.ensureAudioLoaded(gender)
+      .then((entry) => {
+        if (reqSeq !== this.playRequestSeq || this.selectedGender !== gender) return;
+        this.isLoadingAudio = false;
+        this.audioPlayer = new Audio(entry.objectUrl);
 
-    this.audioPlayer.oncanplay = () => {
-      this.isLoadingAudio = false;
-      this.audioPlayer?.play().catch(() => {
+        this.audioPlayer.onended = () => {
+          this.isPlaying = false;
+          this.cdr.markForCheck();
+        };
+
+        this.audioPlayer.onerror = () => {
+          this.isLoadingAudio = false;
+          this.isPlaying = false;
+          this.cdr.markForCheck();
+          this.confirmDialog.alert('Audio Error', 'Could not play AI voice note audio. Please try again.', 'danger');
+        };
+
+        return this.audioPlayer.play().then(() => {
+          this.isPlaying = true;
+          this.cdr.markForCheck();
+        });
+      })
+      .catch(() => {
+        if (reqSeq !== this.playRequestSeq) return;
+        this.isLoadingAudio = false;
         this.isPlaying = false;
+        this.cdr.markForCheck();
+        this.confirmDialog.alert('Audio Error', 'Could not load AI voice note. Please check server connection.', 'danger');
       });
-      this.isPlaying = true;
-      this.cdr.markForCheck();
-    };
-
-    this.audioPlayer.onended = () => {
-      this.isPlaying = false;
-      this.cdr.markForCheck();
-    };
-
-    this.audioPlayer.onerror = () => {
-      this.isLoadingAudio = false;
-      this.isPlaying = false;
-      this.cdr.markForCheck();
-      this.confirmDialog.alert('Audio Error', 'Could not stream AI voice note. Please check server connection.', 'danger');
-    };
   }
 
   downloadMp3Audio(): void {
@@ -586,19 +665,14 @@ export class StudentVoiceDialogComponent implements OnInit, OnDestroy {
     this.cdr.markForCheck();
 
     const voiceTag = this.selectedGender === 'Male' ? 'Madhur_Male' : 'Swara_Female';
-    const url = `${this.agentService.getStudentVoiceUrl(this.data.plan.id, this.selectedGender)}&v=${Date.now()}`;
     const fileName = `${(this.data.plan.studentName || 'student').replace(/\s+/g, '_')}_${voiceTag}_fee_reminder.mp3`;
 
-    fetch(url)
-      .then(res => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.blob();
-      })
-      .then(blob => {
+    this.ensureAudioLoaded(this.selectedGender)
+      .then(entry => {
         this.isDownloadingAudio = false;
         this.cdr.markForCheck();
 
-        const objectUrl = URL.createObjectURL(blob);
+        const objectUrl = URL.createObjectURL(entry.blob);
         const link = document.createElement('a');
         link.href = objectUrl;
         link.download = fileName;
@@ -611,7 +685,7 @@ export class StudentVoiceDialogComponent implements OnInit, OnDestroy {
         this.isDownloadingAudio = false;
         this.cdr.markForCheck();
 
-        // Direct anchor fallback
+        const url = `${this.agentService.getStudentVoiceUrl(this.data.plan.id, this.selectedGender)}&v=${Date.now()}`;
         const link = document.createElement('a');
         link.href = url;
         link.download = fileName;
@@ -642,7 +716,7 @@ export class StudentVoiceDialogComponent implements OnInit, OnDestroy {
     }
 
     const cleanPhone = this.normalizePhone(rawPhone);
-    const parentName = this.data.plan.parentName || 'अभिभावक';
+    const parentName = this.resolvedParentName || this.data.plan.parentName || 'अभिभावक';
     const voiceLabel = this.selectedGender === 'Male' ? '👨 Madhur (पुरुष आवाज़)' : '👩 Swara (महिला आवाज़)';
 
     let audioLinkBlock = '';
