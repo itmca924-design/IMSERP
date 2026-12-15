@@ -19,6 +19,7 @@ import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { StudentProfile360DialogComponent } from '../students/student-profile-360-dialog.component';
+import { FeeDueReceiptDialogComponent } from '../fees/fee-due-receipt-dialog.component';
 import { environment } from '../../../environments/environment';
 
 export interface ClassPendingDuesRow {
@@ -382,7 +383,7 @@ export interface PendingDuesRosterResponse {
                               <mat-icon class="sort-ic" [class.active]="sortBy === 'pendingDues'">{{ getSortIcon('pendingDues') }}</mat-icon>
                             </div>
                           </th>
-                          <th style="min-width: 145px; text-align: right;">Quick Actions</th>
+                          <th style="min-width: 210px; text-align: right;">Quick Actions</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -439,13 +440,36 @@ export interface PendingDuesRosterResponse {
                               </div>
                             </td>
                             <td style="text-align: right;">
-                              <strong class="due-amt">₹{{ s.pendingDues | number:'1.0-0' }}</strong>
-                              @if (s.isPartialPaid) {
-                                <div class="partial-tag">Partial Paid</div>
-                              }
+                              <div class="pending-due-cell">
+                                <button
+                                  type="button"
+                                  class="pending-due-link-btn"
+                                  (click)="openDueSlip(s)"
+                                  matTooltip="Click to view & print Arrear Dues Demand Slip / UPI QR / WhatsApp">
+                                  <span>₹{{ s.pendingDues | number:'1.0-0' }}</span>
+                                  <mat-icon>open_in_new</mat-icon>
+                                </button>
+                                @if (s.siblings && s.siblings.length > 0) {
+                                  <button
+                                    type="button"
+                                    class="family-bill-pill"
+                                    (click)="openDueSlip(s, true)"
+                                    matTooltip="Open Combined Family Demand Bill for all siblings">
+                                    <mat-icon>groups</mat-icon>
+                                    <span>Family Bill</span>
+                                  </button>
+                                }
+                                @if (s.isPartialPaid) {
+                                  <div class="partial-tag">Partial Paid</div>
+                                }
+                              </div>
                             </td>
                             <td style="text-align: right;">
                               <div class="row-actions">
+                                <button type="button" mat-stroked-button class="act-btn slip" (click)="openDueSlip(s)"
+                                  matTooltip="Arrear Dues Slip & Print / WhatsApp">
+                                  <mat-icon>receipt</mat-icon> Slip
+                                </button>
                                 <button type="button" mat-stroked-button class="act-btn profile" (click)="openStudent360(s)">
                                   <mat-icon>account_circle</mat-icon> 360°
                                 </button>
@@ -653,11 +677,30 @@ export interface PendingDuesRosterResponse {
       &.overdue60 { background: #fef2f2; color: #b91c1c; border: 1px solid #fca5a5; }
     }
     .partial-tag { font-size: 0.68rem; font-weight: 700; color: #2563eb; margin-top: 2px; }
+    .pending-due-cell { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+    .pending-due-link-btn {
+      display: inline-flex; align-items: center; gap: 3px;
+      border: none; background: transparent; padding: 1px 4px; border-radius: 5px; cursor: pointer;
+      color: #dc2626; font-weight: 800; font-size: 0.86rem; font-family: inherit;
+      text-decoration: underline; text-decoration-style: dashed; text-underline-offset: 3px;
+      transition: background 0.14s ease, color 0.14s ease;
+      mat-icon { font-size: 13px; width: 13px; height: 13px; color: #b91c1c; }
+      &:hover { background: #fef2f2; color: #991b1b; }
+    }
+    .family-bill-pill {
+      display: inline-flex; align-items: center; gap: 3px;
+      border: 1px solid #86efac; background: #ecfdf5; color: #166534;
+      border-radius: 999px; padding: 1px 7px; font-size: 0.67rem; font-weight: 700;
+      cursor: pointer; white-space: nowrap; transition: background 0.14s ease;
+      mat-icon { font-size: 12px; width: 12px; height: 12px; color: #15803d; }
+      &:hover { background: #dcfce7; border-color: #4ade80; }
+    }
 
     .row-actions { display: inline-flex; align-items: center; gap: 6px; }
     .act-btn {
       height: 29px; line-height: 27px; padding: 0 9px; font-size: 0.74rem; border-radius: 7px;
       mat-icon { font-size: 15px; width: 15px; height: 15px; margin-right: 3px; }
+      &.slip { color: #b91c1c; border-color: #fecaca; background: #fef2f2; }
       &.profile { color: #2563eb; border-color: #bfdbfe; }
       &.fees { color: #0f766e; border-color: #99f6e4; }
     }
@@ -916,6 +959,32 @@ export class PendingDuesSnapshotDialogComponent implements OnInit, OnDestroy {
       return list[hash % list.length];
     }
     return 'linear-gradient(135deg,#64748b,#475569)';
+  }
+
+  openDueSlip(s: PendingDueStudentRow, combinedFamily = false): void {
+    const slipRef = this.dialog.open(FeeDueReceiptDialogComponent, {
+      width: '840px',
+      maxWidth: '96vw',
+      panelClass: 'receipt-dialog-panel',
+      data: {
+        studentId: s.id,
+        studentName: s.studentName,
+        rollNumber: s.rollNumber || '',
+        batchName: s.groupLabel,
+        parentWhatsAppPhone: s.parentWhatsAppPhone || '',
+        includeAllStudentInvoices: true,
+        initialCombinedFamilyMode: combinedFamily,
+        instituteName: this.instituteName,
+        branchName: this.activeBranchName || this.authService.getCurrentBranchName(),
+        autoShareWhatsApp: false
+      }
+    });
+
+    slipRef.afterClosed().subscribe((res) => {
+      if (res === 'COLLECT_NOW') {
+        this.openStudentInFees(s);
+      }
+    });
   }
 
   openStudent360(s: PendingDueStudentRow): void {

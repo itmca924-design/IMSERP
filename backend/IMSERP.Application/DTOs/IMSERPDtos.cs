@@ -1812,7 +1812,10 @@ public record StudentInvoiceLedgerGroupDto(
     decimal TotalPaid,
     decimal TotalDue,
     List<LedgerInvoiceDetailDto> Invoices,
-    List<LedgerPaymentDetailDto> Payments
+    List<LedgerPaymentDetailDto> Payments,
+    bool HasSiblings = false,
+    List<SiblingFeeSummaryDto>? SiblingsInfo = null,
+    decimal FamilyTotalDue = 0m
 );
 
 public record AllInvoicesKpiDto(

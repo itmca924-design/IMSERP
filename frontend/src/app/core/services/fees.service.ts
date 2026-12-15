@@ -176,6 +176,9 @@ export interface StudentInvoiceLedgerGroup {
   totalDue: number;
   invoices: LedgerInvoiceDetail[];
   payments: LedgerPaymentDetail[];
+  hasSiblings?: boolean;
+  siblingsInfo?: BulkSiblingDueInfo[];
+  familyTotalDue?: number;
 }
 
 export interface ClassDueSummaryItem {

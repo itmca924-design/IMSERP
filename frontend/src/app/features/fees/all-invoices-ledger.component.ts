@@ -290,6 +290,33 @@ interface PaymentDateGroup {
                             <span><mat-icon class="mini-icon">apartment</mat-icon> {{ stu.branchName }}</span>
                           }
                         </div>
+                        @if (stu.hasSiblings && stu.siblingsInfo && stu.siblingsInfo.length > 0) {
+                          <div class="stu-sibling-row" (click)="$event.stopPropagation()">
+                            <button
+                              type="button"
+                              class="stu-sibling-badge"
+                              (click)="onSiblingChipClick(stu); $event.stopPropagation()"
+                              [matTooltip]="getSiblingTooltip(stu)">
+                              <mat-icon class="sib-ic">family_restroom</mat-icon>
+                              <span class="sib-text">
+                                <strong>Sibling:</strong>
+                                @for (sib of stu.siblingsInfo; track sib.studentId; let isLast = $last) {
+                                  {{ sib.studentName }}@if (sib.className) { ({{ sib.className }}) }@if (sib.balanceDue > 0) { <em class="sib-due"> • ₹{{ sib.balanceDue | number:'1.0-0' }}</em> }@if (!isLast) {, }
+                                }
+                              </span>
+                            </button>
+                            @if (hasSiblingPendingDues(stu) && (stu.familyTotalDue || 0) > 0) {
+                              <button
+                                type="button"
+                                class="stu-family-total-pill"
+                                (click)="openStudentArrearSlip(stu, true); $event.stopPropagation()"
+                                matTooltip="Combined Pending Dues of student + siblings. Click for Combined Family Demand Bill">
+                                <mat-icon>receipt_long</mat-icon>
+                                <span>Family: ₹{{ stu.familyTotalDue | number:'1.0-0' }}</span>
+                              </button>
+                            }
+                          </div>
+                        }
                       </div>
                     </div>
 
@@ -307,12 +334,21 @@ interface PaymentDateGroup {
                         <span class="fin-lbl">Paid</span>
                         <strong class="fin-val text-green">₹{{ stu.totalPaid | number:'1.0-2' }}</strong>
                       </div>
-                      <div class="fin-pill due-pill">
-                        <span class="fin-lbl">Due</span>
-                        <strong class="fin-val" [class.text-red]="stu.totalDue > 0" [class.text-green]="stu.totalDue <= 0">
-                          ₹{{ stu.totalDue | number:'1.0-2' }}
-                        </strong>
-                      </div>
+                      @if (stu.totalDue > 0) {
+                        <button
+                          type="button"
+                          class="fin-pill due-pill due-pill-btn"
+                          (click)="openStudentArrearSlip(stu); $event.stopPropagation()"
+                          matTooltip="Click to view & print Arrear Dues / Combined Family Demand Slip">
+                          <span class="fin-lbl due-lbl-row">Due <mat-icon>open_in_new</mat-icon></span>
+                          <strong class="fin-val text-red due-link-val">₹{{ stu.totalDue | number:'1.0-2' }}</strong>
+                        </button>
+                      } @else {
+                        <div class="fin-pill due-pill">
+                          <span class="fin-lbl">Due</span>
+                          <strong class="fin-val text-green">₹{{ stu.totalDue | number:'1.0-2' }}</strong>
+                        </div>
+                      }
                     </div>
                   </div>
                 </mat-expansion-panel-header>
@@ -327,10 +363,16 @@ interface PaymentDateGroup {
                         <span>Generated Invoices ({{ stu.invoices.length }})</span>
                       </div>
                       @if (stu.totalDue > 0) {
-                        <button mat-flat-button color="primary" type="button" class="collect-all-btn" (click)="openCollectFee(stu)">
-                          <mat-icon>payments</mat-icon>
-                          Collect Due (₹{{ stu.totalDue | number:'1.0-2' }})
-                        </button>
+                        <div class="sub-header-actions">
+                          <button mat-flat-button color="warn" type="button" class="collect-all-btn" (click)="openStudentArrearSlip(stu)">
+                            <mat-icon>receipt_long</mat-icon>
+                            Arrear Due Slip
+                          </button>
+                          <button mat-flat-button color="primary" type="button" class="collect-all-btn" (click)="openCollectFee(stu)">
+                            <mat-icon>payments</mat-icon>
+                            Collect Due (₹{{ stu.totalDue | number:'1.0-2' }})
+                          </button>
+                        </div>
                       }
                     </div>
 
@@ -382,7 +424,20 @@ interface PaymentDateGroup {
                               </td>
                               <td class="text-right nowrap-col font-medium">₹{{ inv.totalAmount | number:'1.2-2' }}</td>
                               <td class="text-right nowrap-col text-green font-medium">₹{{ inv.paidAmount | number:'1.2-2' }}</td>
-                              <td class="text-right nowrap-col font-semibold" [class.text-red]="inv.dueAmount > 0">₹{{ inv.dueAmount | number:'1.2-2' }}</td>
+                              <td class="text-right nowrap-col font-semibold">
+                                @if (inv.dueAmount > 0 && inv.status !== 'Cancelled') {
+                                  <button
+                                    type="button"
+                                    class="due-cell-link"
+                                    (click)="openDueSlipModal(stu, inv)"
+                                    matTooltip="Click for Arrear Dues / This Invoice Demand Slip (Print & QR)">
+                                    <span>₹{{ inv.dueAmount | number:'1.2-2' }}</span>
+                                    <mat-icon>open_in_new</mat-icon>
+                                  </button>
+                                } @else {
+                                  <span [class.text-red]="inv.dueAmount > 0">₹{{ inv.dueAmount | number:'1.2-2' }}</span>
+                                }
+                              </td>
                               <td class="text-center nowrap-col status-column">
                                 <span class="status-badge" [ngClass]="'status-' + inv.status.toLowerCase()">
                                   {{ inv.status }}
@@ -394,6 +449,9 @@ interface PaymentDateGroup {
                                     <mat-icon>visibility</mat-icon>
                                   </button>
                                   @if (inv.dueAmount > 0 && inv.status !== 'Cancelled') {
+                                    <button mat-icon-button color="warn" type="button" matTooltip="Arrear / Fee Due Demand Slip" (click)="openDueSlipModal(stu, inv)">
+                                      <mat-icon>receipt</mat-icon>
+                                    </button>
                                     <button mat-icon-button color="accent" type="button" matTooltip="Collect Fee" (click)="openCollectFee(stu, inv)">
                                       <mat-icon>payments</mat-icon>
                                     </button>
@@ -744,6 +802,62 @@ interface PaymentDateGroup {
       span { display: inline-flex; align-items: center; gap: 4px; }
       .mini-icon { font-size: 14px; width: 14px; height: 14px; color: #94a3b8; }
     }
+    .stu-sibling-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .stu-sibling-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      border: 1px solid #fde047;
+      background: #fefce8;
+      color: #854d0e;
+      font-size: 0.73rem;
+      font-weight: 500;
+      font-family: inherit;
+      cursor: pointer;
+      max-width: 100%;
+      text-align: left;
+      transition: background 0.14s ease, border-color 0.14s ease;
+      .sib-ic {
+        font-size: 14px;
+        width: 14px;
+        height: 14px;
+        color: #ca8a04;
+        flex-shrink: 0;
+      }
+      .sib-text {
+        line-height: 1.3;
+        word-break: break-word;
+      }
+      strong { font-weight: 700; color: #713f12; margin-right: 3px; }
+      .sib-due { font-style: normal; font-weight: 700; color: #b91c1c; }
+      &:hover { background: #fef9c3; border-color: #eab308; }
+    }
+    .stu-family-total-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid #86efac;
+      background: #ecfdf5;
+      color: #166534;
+      font-size: 0.72rem;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.14s ease, border-color 0.14s ease;
+      mat-icon { font-size: 13px; width: 13px; height: 13px; color: #15803d; }
+      &:hover { background: #dcfce7; border-color: #4ade80; }
+    }
 
     .stu-financials {
       display: flex;
@@ -763,6 +877,32 @@ interface PaymentDateGroup {
     }
     .fin-lbl { font-size: 0.68rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.03em; }
     .fin-val { font-size: 0.86rem; font-weight: 700; color: #0f172a; }
+    .due-pill-btn {
+      cursor: pointer;
+      font-family: inherit;
+      background: #fef2f2;
+      border-color: #fecaca;
+      transition: transform 0.12s ease, box-shadow 0.14s ease, background 0.14s ease;
+      &:hover {
+        background: #fee2e2;
+        border-color: #fca5a5;
+        transform: translateY(-1px);
+        box-shadow: 0 2px 6px rgba(220, 38, 38, 0.15);
+      }
+      .due-lbl-row {
+        display: inline-flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 3px;
+        color: #b91c1c;
+        mat-icon { font-size: 11px; width: 11px; height: 11px; color: #dc2626; }
+      }
+      .due-link-val {
+        text-decoration: underline;
+        text-decoration-style: dashed;
+        text-underline-offset: 2px;
+      }
+    }
 
     /* Expanded Body */
     .panel-body {
@@ -796,6 +936,12 @@ interface PaymentDateGroup {
       font-size: 0.92rem;
       color: #1e3a8a;
       mat-icon { font-size: 18px; width: 18px; height: 18px; color: #2563eb; }
+    }
+    .sub-header-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
     }
     .collect-all-btn {
       height: 34px;
@@ -909,14 +1055,14 @@ interface PaymentDateGroup {
       position: sticky;
       right: 0;
       z-index: 2;
-      min-width: 92px;
+      min-width: 120px;
       border-left: 1px solid #e2e8f0;
       box-shadow: -6px 0 10px -8px rgba(15, 23, 42, 0.35);
     }
     .ledger-table th.status-column,
     .ledger-table td.status-column {
       position: sticky;
-      right: 92px;
+      right: 120px;
       z-index: 2;
       min-width: 92px;
       border-left: 1px solid #e2e8f0;
@@ -948,6 +1094,33 @@ interface PaymentDateGroup {
     .font-semibold { font-weight: 600; }
     .text-green { color: #059669 !important; }
     .text-red { color: #dc2626 !important; }
+    .due-cell-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      border: none;
+      background: transparent;
+      padding: 2px 5px;
+      border-radius: 5px;
+      cursor: pointer;
+      color: #dc2626;
+      font-weight: 700;
+      font-size: inherit;
+      font-family: inherit;
+      text-decoration: underline;
+      text-decoration-style: dashed;
+      text-underline-offset: 3px;
+      &:hover {
+        background: #fef2f2;
+        color: #991b1b;
+      }
+      mat-icon {
+        font-size: 13px;
+        width: 13px;
+        height: 13px;
+        color: #b91c1c;
+      }
+    }
     .cancelled-row { opacity: 0.6; background: #fafafa; }
 
     .inv-no { font-weight: 700; color: #1d4ed8; }
@@ -1006,6 +1179,7 @@ interface PaymentDateGroup {
       .filter-grid { grid-template-columns: 1fr; }
       .stu-financials { width: 100%; justify-content: flex-start; }
       .fin-pill { flex: 1 1 42%; text-align: left; }
+      .due-pill-btn .due-lbl-row { justify-content: flex-start; }
       .sub-section { margin: 0 4px; padding: 10px; }
       .daily-summary {
         grid-template-columns: 1fr;
@@ -1512,8 +1686,66 @@ export class AllInvoicesLedgerComponent implements OnInit, OnDestroy {
     });
   }
 
+  hasSiblingPendingDues(stu: StudentInvoiceLedgerGroup): boolean {
+    return !!stu.hasSiblings && (stu.siblingsInfo || []).some(s => (s.balanceDue || 0) > 0);
+  }
+
+  getSiblingTooltip(stu: StudentInvoiceLedgerGroup): string {
+    const names = (stu.siblingsInfo || [])
+      .map(s => {
+        const cls = s.className ? ` (${s.className})` : '';
+        const due = s.balanceDue > 0 ? ` - Due ₹${Math.round(s.balanceDue)}` : ' - Paid';
+        return `${s.studentName}${cls}${due}`;
+      })
+      .join(', ');
+    if (stu.totalDue > 0 || this.hasSiblingPendingDues(stu)) {
+      return `Family Siblings: ${names} — Click to view Combined Family Demand Bill`;
+    }
+    return `Family Siblings: ${names} — Click to filter this family`;
+  }
+
+  onSiblingChipClick(stu: StudentInvoiceLedgerGroup): void {
+    if (stu.totalDue > 0 || this.hasSiblingPendingDues(stu)) {
+      this.openStudentArrearSlip(stu, this.hasSiblingPendingDues(stu));
+      return;
+    }
+    const digits = (stu.parentWhatsAppPhone || '').replace(/\D/g, '');
+    const last10 = digits.length > 10 ? digits.slice(-10) : digits;
+    if (last10) {
+      this.filterForm.patchValue({ searchTerm: last10 });
+    }
+  }
+
+  openStudentArrearSlip(stu: StudentInvoiceLedgerGroup, combinedFamily = false): void {
+    const firstUnpaid = stu.invoices.find(i => i.dueAmount > 0 && i.status !== 'Cancelled') || stu.invoices[0];
+    const slipRef = this.dialog.open(FeeDueReceiptDialogComponent, {
+      width: '840px',
+      maxWidth: '96vw',
+      panelClass: 'receipt-dialog-panel',
+      data: {
+        studentId: stu.studentId,
+        invoiceId: firstUnpaid?.id,
+        studentName: stu.studentName,
+        rollNumber: stu.rollNumber,
+        batchName: this.currentScope === 'school' ? null : stu.batchName,
+        parentWhatsAppPhone: stu.parentWhatsAppPhone,
+        includeAllStudentInvoices: true,
+        initialCombinedFamilyMode: combinedFamily,
+        instituteName: this.authService.getInstituteName(),
+        branchName: stu.branchName || this.authService.getCurrentBranchName(),
+        autoShareWhatsApp: false
+      }
+    });
+
+    slipRef.afterClosed().subscribe((res) => {
+      if (res === 'COLLECT_NOW') {
+        this.openCollectFee(stu);
+      }
+    });
+  }
+
   openDueSlipModal(stu: StudentInvoiceLedgerGroup, inv: LedgerInvoiceDetail): void {
-    this.dialog.open(FeeDueReceiptDialogComponent, {
+    const slipRef = this.dialog.open(FeeDueReceiptDialogComponent, {
       width: '840px',
       maxWidth: '96vw',
       panelClass: 'receipt-dialog-panel',
@@ -1524,6 +1756,7 @@ export class AllInvoicesLedgerComponent implements OnInit, OnDestroy {
         rollNumber: stu.rollNumber,
         batchName: this.currentScope === 'school' ? null : stu.batchName,
         parentWhatsAppPhone: stu.parentWhatsAppPhone,
+        includeAllStudentInvoices: true,
         invoice: {
           ...inv,
           studentId: stu.studentId,
@@ -1537,6 +1770,12 @@ export class AllInvoicesLedgerComponent implements OnInit, OnDestroy {
         instituteName: this.authService.getInstituteName(),
         branchName: stu.branchName || this.authService.getCurrentBranchName(),
         autoShareWhatsApp: false
+      }
+    });
+
+    slipRef.afterClosed().subscribe((res) => {
+      if (res === 'COLLECT_NOW') {
+        this.openCollectFee(stu, inv);
       }
     });
   }
