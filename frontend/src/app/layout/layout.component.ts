@@ -265,7 +265,7 @@ export interface BreadcrumbItem {
                       [class.sunday]="day.isSunday"
                       [class.holiday]="day.holiday"
                       [matTooltip]="getCalendarDayTooltip(day)"
-                      matTooltipPosition="right" matButton="filled">
+                      matTooltipPosition="right">
                       {{ day.day }}
                     </button>
                   }
@@ -327,7 +327,7 @@ export interface BreadcrumbItem {
                         [class.sunday]="day.isSunday"
                         [class.holiday]="day.holiday"
                         [matTooltip]="getCalendarDayTooltip(day)"
-                        matTooltipPosition="right" matButton="filled">
+                        matTooltipPosition="right">
                         {{ day.day }}
                       </button>
                     }
@@ -1564,22 +1564,63 @@ export interface BreadcrumbItem {
         font-weight: 700;
       }
       .calendar-day {
+        appearance: none;
+        -webkit-appearance: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         min-width: 0;
         height: 25px;
         border: 1px solid #e2e8f0;
         border-radius: 5px;
         background: #ffffff;
         color: #334155;
+        font-family: inherit;
         font-size: 0.68rem;
-        cursor: default;
+        font-weight: 600;
+        cursor: pointer;
         padding: 0;
-        transition: background 0.15s ease;
+        transition: background 0.15s ease, transform 0.12s ease;
 
-        &.today { border-color: #3b82f6; background: #eff6ff; color: #1d4ed8; font-weight: 800; }
-        &.holiday { background: #fef3c7; color: #92400e; border-color: #fcd34d; font-weight: 700; }
-        &.sunday { background: #fef2f2; color: #991b1b; border-color: #fecaca; }
-        &.saturday { background: #f5f3ff; color: #5b21b6; border-color: #ddd6fe; }
-        &.holiday.sunday, &.holiday.saturday { border-width: 2px; }
+        &:hover {
+          filter: brightness(0.96);
+        }
+
+        &.saturday {
+          background: #eef2ff;
+          color: #4338ca;
+          border-color: #c7d2fe;
+        }
+        &.sunday {
+          background: #fee2e2;
+          color: #b91c1c;
+          border-color: #fca5a5;
+        }
+        &.holiday {
+          background: #fef3c7;
+          color: #92400e;
+          border-color: #f59e0b;
+          font-weight: 800;
+          box-shadow: inset 0 -2px 0 #d97706;
+        }
+        &.today {
+          background: #2563eb;
+          color: #ffffff;
+          border-color: #1d4ed8;
+          font-weight: 800;
+        }
+        &.today.holiday {
+          background: #fef3c7;
+          color: #92400e;
+          border-color: #f59e0b;
+          box-shadow: 0 0 0 2px #2563eb, inset 0 -2px 0 #d97706;
+        }
+        &.holiday.sunday {
+          border-top-color: #ef4444;
+        }
+        &.holiday.saturday {
+          border-top-color: #6366f1;
+        }
       }
       .calendar-legend {
         gap: 10px;
@@ -1587,10 +1628,10 @@ export interface BreadcrumbItem {
         color: #64748b;
         font-size: 0.62rem;
         span { display: inline-flex; align-items: center; gap: 4px; }
-        i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+        i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
         .holiday-dot { background: #f59e0b; }
         .sunday-dot { background: #ef4444; }
-        .saturday-dot { background: #818cf8; }
+        .saturday-dot { background: #6366f1; }
       }
     }
 
@@ -3522,6 +3563,66 @@ export interface BreadcrumbItem {
         border-top: none !important;
         padding: 10px 12px !important;
         background: #ffffff !important;
+
+        .calendar-controls, .calendar-legend {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+        }
+        .calendar-controls {
+          color: #334155;
+          font-size: 0.78rem;
+          margin-bottom: 4px;
+          button { width: 24px; height: 24px; line-height: 24px; padding: 0; color: #64748b; }
+          mat-icon { font-size: 18px; width: 18px; height: 18px; line-height: 18px; }
+        }
+        .calendar-weekdays, .calendar-grid {
+          display: grid;
+          grid-template-columns: repeat(7, 1fr);
+          gap: 3px;
+        }
+        .calendar-weekdays {
+          margin: 4px 0 3px;
+          text-align: center;
+          color: #64748b;
+          font-size: 0.62rem;
+          font-weight: 700;
+        }
+        .calendar-day {
+          appearance: none;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          min-width: 0;
+          height: 25px;
+          border: 1px solid #e2e8f0;
+          border-radius: 5px;
+          background: #ffffff;
+          color: #334155;
+          font-family: inherit;
+          font-size: 0.68rem;
+          font-weight: 600;
+          padding: 0;
+          cursor: pointer;
+
+          &.saturday { background: #eef2ff; color: #4338ca; border-color: #c7d2fe; }
+          &.sunday { background: #fee2e2; color: #b91c1c; border-color: #fca5a5; }
+          &.holiday { background: #fef3c7; color: #92400e; border-color: #f59e0b; font-weight: 800; box-shadow: inset 0 -2px 0 #d97706; }
+          &.today { background: #2563eb; color: #ffffff; border-color: #1d4ed8; font-weight: 800; }
+          &.today.holiday { background: #fef3c7; color: #92400e; border-color: #f59e0b; box-shadow: 0 0 0 2px #2563eb, inset 0 -2px 0 #d97706; }
+        }
+        .calendar-legend {
+          justify-content: flex-start;
+          gap: 10px;
+          margin-top: 8px;
+          color: #64748b;
+          font-size: 0.62rem;
+          span { display: inline-flex; align-items: center; gap: 4px; }
+          i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+          .holiday-dot { background: #f59e0b; }
+          .sunday-dot { background: #ef4444; }
+          .saturday-dot { background: #6366f1; }
+        }
       }
     }
   `],
@@ -4274,6 +4375,9 @@ export class LayoutComponent implements OnInit {
     });
     this.loadMenu(true);
     this.loadCalendarHolidays();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('imserp-holidays-updated', this.onHolidaysUpdated);
+    }
     this.idleTimeout.startMonitoring();
     this.presenceService.init();
     this.chatService.initHub();
@@ -4412,6 +4516,7 @@ export class LayoutComponent implements OnInit {
       window.removeEventListener('appinstalled', this.onAppInstalled);
       window.removeEventListener('online', this.onWindowOnline);
       window.removeEventListener('offline', this.onWindowOffline);
+      window.removeEventListener('imserp-holidays-updated', this.onHolidaysUpdated);
     }
     this.routerSub?.unsubscribe();
     this.menuSub?.unsubscribe();
@@ -4426,6 +4531,10 @@ export class LayoutComponent implements OnInit {
     this.calendarYear = next.getFullYear();
     this.loadCalendarHolidays();
   }
+
+  private onHolidaysUpdated = (): void => {
+    this.loadCalendarHolidays();
+  };
 
   loadCalendarHolidays(): void {
     this.menuService.getHolidayCalendar(this.calendarYear, this.calendarMonth + 1).subscribe({

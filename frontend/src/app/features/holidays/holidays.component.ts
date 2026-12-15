@@ -1,4 +1,4 @@
-import { Component, OnInit, ViewChild, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, ViewChild, ElementRef, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
@@ -88,7 +88,7 @@ import { API_BASE, HolidayDto } from '../teachers/teacher.models';
     
       <!-- Add/Edit Drawer Card -->
       @if (showForm) {
-        <mat-card class="form-drawer-card mat-elevation-z2">
+        <mat-card #holidayFormCard class="form-drawer-card mat-elevation-z2">
           <div class="form-header">
             <div class="form-header-title">
               <mat-icon color="primary">{{ isEditing ? 'edit_calendar' : 'add_circle' }}</mat-icon>
@@ -308,6 +308,14 @@ import { API_BASE, HolidayDto } from '../teachers/teacher.models';
       border: 1px solid #e2e8f0; box-shadow: 0 1px 3px rgba(0,0,0,0.04);
       transition: transform 0.15s ease, box-shadow 0.15s ease;
       &:hover { transform: translateY(-2px); box-shadow: 0 6px 14px rgba(0,0,0,0.06); }
+    }
+    .form-drawer-card {
+      scroll-margin-top: 20px;
+      animation: holidayFormReveal 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @keyframes holidayFormReveal {
+      0% { opacity: 0; transform: translateY(-10px); }
+      100% { opacity: 1; transform: translateY(0); }
     }
     .kpi-icon {
       width: 44px; height: 44px; border-radius: 10px; display: flex; align-items: center; justify-content: center;
@@ -573,8 +581,10 @@ export class HolidaysComponent implements OnInit {
 
   @ViewChild(MatPaginator) paginator!: MatPaginator;
   @ViewChild(MatSort) sort!: MatSort;
+  @ViewChild('holidayFormCard', { read: ElementRef }) holidayFormCard?: ElementRef<HTMLElement>;
 
   constructor(
+    private hostEl: ElementRef<HTMLElement>,
     private http: HttpClient,
     private confirmDialog: ConfirmDialogService
   ) {}
@@ -691,6 +701,7 @@ export class HolidaysComponent implements OnInit {
       isActive: true
     };
     this.showForm = true;
+    this.scrollToTopAnimated();
   }
 
   onStartDateChange(): void {
@@ -711,6 +722,28 @@ export class HolidaysComponent implements OnInit {
       isActive: item.isActive
     };
     this.showForm = true;
+    this.scrollToTopAnimated();
+  }
+
+  private scrollToTopAnimated(): void {
+    setTimeout(() => {
+      const formEl = this.holidayFormCard?.nativeElement;
+      const scrollContainer =
+        (this.hostEl.nativeElement.closest('mat-sidenav-content') as HTMLElement | null) ||
+        (this.hostEl.nativeElement.closest('.main-content') as HTMLElement | null) ||
+        (document.querySelector('mat-sidenav-content') as HTMLElement | null) ||
+        (document.querySelector('.main-content') as HTMLElement | null);
+
+      if (scrollContainer && scrollContainer.scrollTop > 0) {
+        scrollContainer.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      if (window.scrollY > 0) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      if (formEl && typeof formEl.scrollIntoView === 'function') {
+        formEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }, 30);
   }
 
   closeForm(): void {
@@ -732,6 +765,7 @@ export class HolidaysComponent implements OnInit {
           this.closeForm();
           this.loadHolidays();
           this.loadSummary();
+          window.dispatchEvent(new CustomEvent('imserp-holidays-updated'));
           this.confirmDialog.alert('Holiday Updated', 'Holiday record updated successfully.', 'success');
         },
         error: (err) => {
@@ -747,6 +781,7 @@ export class HolidaysComponent implements OnInit {
           this.closeForm();
           this.loadHolidays();
           this.loadSummary();
+          window.dispatchEvent(new CustomEvent('imserp-holidays-updated'));
           this.confirmDialog.alert('Holiday Added', 'New holiday added to the academic calendar.', 'success');
         },
         error: (err) => {
@@ -772,6 +807,7 @@ export class HolidaysComponent implements OnInit {
             next: () => {
               this.loadHolidays();
               this.loadSummary();
+              window.dispatchEvent(new CustomEvent('imserp-holidays-updated'));
               this.confirmDialog.alert('Deleted', 'Holiday removed from calendar.', 'success');
             },
             error: () => {
