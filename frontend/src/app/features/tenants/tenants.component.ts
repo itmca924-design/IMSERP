@@ -4601,73 +4601,79 @@ export class TenantsComponent implements OnInit {
 
       this.tenantService.updateTenant(targetId, updateDto).subscribe({
         next: (res: any) => {
+          const finalizeTenantSave = () => {
+            this.formSaving = false;
+            const idx = this.tenants.findIndex(t => t.id === targetId);
+            if (idx !== -1) {
+              this.tenants[idx] = {
+                ...this.tenants[idx],
+                ...updateDto,
+                id: targetId,
+                profilePhoto: res?.profilePhoto || updateDto.profilePhoto
+              };
+            }
+            this.authService.updateTenantProfile(
+              res?.profilePhoto || updateDto.profilePhoto,
+              updateDto.name,
+              res?.code,
+              res?.officialSeal || updateDto.officialSeal,
+              res?.digitalSignature || updateDto.digitalSignature,
+              res?.officialSealsJson || updateDto.officialSealsJson,
+              res?.digitalSignaturesJson || updateDto.digitalSignaturesJson
+            );
+            this.closeModal();
+            this.loadTenants();
+            this.confirmDialog.alert(
+              'Institute Settings Saved',
+              'Institute profile, WhatsApp automation, and Dynamic UPI Gateway settings have been saved successfully.',
+              'success'
+            );
+          };
+
           if (this.isSuperAdmin) {
             this.tenantService.updateWhatsAppAutomation(targetId, {
-            whatsAppPhoneNumberId: val.whatsAppPhoneId?.trim() || null,
-            whatsAppBusinessAccountId: val.whatsAppWabaId?.trim() || null,
-            whatsAppCloudApiToken: val.whatsAppAccessToken?.trim() || null,
-            feeDueRemindersEnabled: val.feeDueRemindersEnabled !== false,
-            dailyAbsenteeAlertEnabled: val.dailyAbsenteeAlertEnabled !== false,
-            whatsAppFeeReceiptsEnabled: val.whatsAppFeeReceiptsEnabled !== false,
-            feeDueVoiceNoteEnabled: val.feeDueVoiceNoteEnabled !== false,
-            skipSundaysForWhatsApp: val.skipSundaysForWhatsApp !== false,
-            feeDueReminderStartDay: Number(val.feeDueReminderStartDay) || 5,
-            feeDueReminderEndDay: Number(val.feeDueReminderEndDay) || 10,
-            feeDueReminderStartTime: val.feeDueReminderStartTime || '09:00',
-            feeDueReminderEndTime: val.feeDueReminderEndTime || '11:00',
-            feeDueReminderFrequencyMode: val.feeDueReminderFrequencyMode || 'OncePerWindow',
-            whatsAppDailyMessageLimit: Number(val.whatsAppDailyMessageLimit ?? 250),
-            whatsAppFeeReminderTemplateName: val.whatsAppFeeReminderTemplateName?.trim() || null,
-            whatsAppFeeReminderTemplateLanguage: val.whatsAppFeeReminderTemplateLanguage?.trim() || 'en',
-            whatsAppAbsentAlertTemplateName: val.whatsAppAbsentAlertTemplateName?.trim() || null,
-            whatsAppAbsentAlertTemplateLanguage: val.whatsAppAbsentAlertTemplateLanguage?.trim() || 'en',
-            whatsAppFeeReceiptTemplateName: val.whatsAppFeeReceiptTemplateName?.trim() || null,
-            whatsAppFeeReceiptTemplateLanguage: val.whatsAppFeeReceiptTemplateLanguage?.trim() || 'en',
-            whatsAppFeeReceiptLinkTemplateName: val.whatsAppFeeReceiptLinkTemplateName?.trim() || null,
-            whatsAppFeeReceiptLinkTemplateLanguage: val.whatsAppFeeReceiptLinkTemplateLanguage?.trim() || 'en',
-            whatsAppFeeDueVoiceTemplateName: val.whatsAppFeeDueVoiceTemplateName?.trim() || null,
-            whatsAppFeeDueVoiceTemplateLanguage: val.whatsAppFeeDueVoiceTemplateLanguage?.trim() || 'en',
-            whatsAppAutoPilotInvoiceTemplateName: val.whatsAppAutoPilotInvoiceTemplateName?.trim() || null,
-            whatsAppAutoPilotInvoiceTemplateLanguage: val.whatsAppAutoPilotInvoiceTemplateLanguage?.trim() || 'en',
-            whatsAppFeeReceiptLinkEnabled: val.whatsAppFeeReceiptLinkEnabled !== false,
-            whatsAppAutoPilotInvoiceAlertEnabled: val.whatsAppAutoPilotInvoiceAlertEnabled !== false,
-            whatsAppDemandBillOnPrintEnabled: val.whatsAppDemandBillOnPrintEnabled === true,
-            whatsAppDemandBillTemplateName: val.whatsAppDemandBillTemplateName?.trim() || null,
-            whatsAppDemandBillTemplateLanguage: val.whatsAppDemandBillTemplateLanguage?.trim() || 'en'
-          }).subscribe({
-            error: (waErr: any) => {
-              const msg = waErr?.error?.message || 'WhatsApp automation settings validation failed.';
-              this.confirmDialog.alert('WhatsApp Settings Validation', msg, 'warning');
-            }
-          });
+              whatsAppPhoneNumberId: val.whatsAppPhoneId?.trim() || null,
+              whatsAppBusinessAccountId: val.whatsAppWabaId?.trim() || null,
+              whatsAppCloudApiToken: val.whatsAppAccessToken?.trim() || null,
+              feeDueRemindersEnabled: val.feeDueRemindersEnabled !== false,
+              dailyAbsenteeAlertEnabled: val.dailyAbsenteeAlertEnabled !== false,
+              whatsAppFeeReceiptsEnabled: val.whatsAppFeeReceiptsEnabled !== false,
+              feeDueVoiceNoteEnabled: val.feeDueVoiceNoteEnabled !== false,
+              skipSundaysForWhatsApp: val.skipSundaysForWhatsApp !== false,
+              feeDueReminderStartDay: Number(val.feeDueReminderStartDay) || 5,
+              feeDueReminderEndDay: Number(val.feeDueReminderEndDay) || 10,
+              feeDueReminderStartTime: val.feeDueReminderStartTime || '09:00',
+              feeDueReminderEndTime: val.feeDueReminderEndTime || '11:00',
+              feeDueReminderFrequencyMode: val.feeDueReminderFrequencyMode || 'OncePerWindow',
+              whatsAppDailyMessageLimit: Number(val.whatsAppDailyMessageLimit ?? 250),
+              whatsAppFeeReminderTemplateName: val.whatsAppFeeReminderTemplateName?.trim() || null,
+              whatsAppFeeReminderTemplateLanguage: val.whatsAppFeeReminderTemplateLanguage?.trim() || 'en',
+              whatsAppAbsentAlertTemplateName: val.whatsAppAbsentAlertTemplateName?.trim() || null,
+              whatsAppAbsentAlertTemplateLanguage: val.whatsAppAbsentAlertTemplateLanguage?.trim() || 'en',
+              whatsAppFeeReceiptTemplateName: val.whatsAppFeeReceiptTemplateName?.trim() || null,
+              whatsAppFeeReceiptTemplateLanguage: val.whatsAppFeeReceiptTemplateLanguage?.trim() || 'en',
+              whatsAppFeeReceiptLinkTemplateName: val.whatsAppFeeReceiptLinkTemplateName?.trim() || null,
+              whatsAppFeeReceiptLinkTemplateLanguage: val.whatsAppFeeReceiptLinkTemplateLanguage?.trim() || 'en',
+              whatsAppFeeDueVoiceTemplateName: val.whatsAppFeeDueVoiceTemplateName?.trim() || null,
+              whatsAppFeeDueVoiceTemplateLanguage: val.whatsAppFeeDueVoiceTemplateLanguage?.trim() || 'en',
+              whatsAppAutoPilotInvoiceTemplateName: val.whatsAppAutoPilotInvoiceTemplateName?.trim() || null,
+              whatsAppAutoPilotInvoiceTemplateLanguage: val.whatsAppAutoPilotInvoiceTemplateLanguage?.trim() || 'en',
+              whatsAppFeeReceiptLinkEnabled: val.whatsAppFeeReceiptLinkEnabled !== false,
+              whatsAppAutoPilotInvoiceAlertEnabled: val.whatsAppAutoPilotInvoiceAlertEnabled !== false,
+              whatsAppDemandBillOnPrintEnabled: val.whatsAppDemandBillOnPrintEnabled === true,
+              whatsAppDemandBillTemplateName: val.whatsAppDemandBillTemplateName?.trim() || null,
+              whatsAppDemandBillTemplateLanguage: val.whatsAppDemandBillTemplateLanguage?.trim() || 'en'
+            }).subscribe({
+              next: () => finalizeTenantSave(),
+              error: (waErr: any) => {
+                this.formSaving = false;
+                const msg = waErr?.error?.message || 'WhatsApp automation settings validation failed.';
+                this.confirmDialog.alert('WhatsApp Settings Validation', msg, 'warning');
+              }
+            });
+          } else {
+            finalizeTenantSave();
           }
-          this.formSaving = false;
-          // Optimistically update tenant card in list
-          const idx = this.tenants.findIndex(t => t.id === targetId);
-          if (idx !== -1) {
-            this.tenants[idx] = {
-              ...this.tenants[idx],
-              ...updateDto,
-              id: targetId,
-              profilePhoto: res?.profilePhoto || updateDto.profilePhoto
-            };
-          }
-          this.authService.updateTenantProfile(
-            res?.profilePhoto || updateDto.profilePhoto,
-            updateDto.name,
-            res?.code,
-            res?.officialSeal || updateDto.officialSeal,
-            res?.digitalSignature || updateDto.digitalSignature,
-            res?.officialSealsJson || updateDto.officialSealsJson,
-            res?.digitalSignaturesJson || updateDto.digitalSignaturesJson
-          );
-          this.closeModal();
-          this.loadTenants();
-          this.confirmDialog.alert(
-            'Institute Settings Saved',
-            'Institute profile and Dynamic UPI Gateway settings have been saved successfully.',
-            'success'
-          );
         },
         error: (err) => {
           this.formSaving = false;

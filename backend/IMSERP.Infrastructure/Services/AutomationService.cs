@@ -57,8 +57,14 @@ public class AutomationService : IAutomationService
         if (dto.WhatsAppCloudApiToken != null) settings.WhatsAppCloudApiToken = dto.WhatsAppCloudApiToken.Trim();
         if (dto.WhatsAppPhoneNumberId != null) settings.WhatsAppPhoneNumberId = dto.WhatsAppPhoneNumberId.Trim();
         if (dto.WhatsAppBusinessAccountId != null) settings.WhatsAppBusinessAccountId = dto.WhatsAppBusinessAccountId.Trim();
-        settings.FeeDueReminderStartDay = Math.Clamp(dto.FeeDueReminderStartDay > 0 ? dto.FeeDueReminderStartDay : 5, 1, 28);
-        settings.FeeDueReminderEndDay = Math.Clamp(dto.FeeDueReminderEndDay > 0 ? dto.FeeDueReminderEndDay : 10, 1, 28);
+        if (dto.FeeDueReminderStartDay.HasValue)
+        {
+            settings.FeeDueReminderStartDay = Math.Clamp(dto.FeeDueReminderStartDay.Value > 0 ? dto.FeeDueReminderStartDay.Value : 5, 1, 28);
+        }
+        if (dto.FeeDueReminderEndDay.HasValue)
+        {
+            settings.FeeDueReminderEndDay = Math.Clamp(dto.FeeDueReminderEndDay.Value > 0 ? dto.FeeDueReminderEndDay.Value : 10, 1, 28);
+        }
         if (!string.IsNullOrWhiteSpace(dto.FeeDueReminderStartTime) && TimeSpan.TryParse(dto.FeeDueReminderStartTime.Trim(), out _))
         {
             settings.FeeDueReminderStartTime = dto.FeeDueReminderStartTime.Trim();
@@ -71,9 +77,18 @@ public class AutomationService : IAutomationService
         {
             settings.FeeDueReminderFrequencyMode = NormalizeReminderFrequencyMode(dto.FeeDueReminderFrequencyMode);
         }
-        settings.WhatsAppDailyMessageLimit = Math.Max(0, dto.WhatsAppDailyMessageLimit);
-        settings.WhatsAppFeeReminderTemplateName = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReminderTemplateName) ? null : dto.WhatsAppFeeReminderTemplateName.Trim();
-        settings.WhatsAppFeeReminderTemplateLanguage = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReminderTemplateLanguage) ? "en_US" : dto.WhatsAppFeeReminderTemplateLanguage.Trim();
+        if (dto.WhatsAppDailyMessageLimit.HasValue)
+        {
+            settings.WhatsAppDailyMessageLimit = Math.Max(0, dto.WhatsAppDailyMessageLimit.Value);
+        }
+        if (dto.WhatsAppFeeReminderTemplateName != null)
+        {
+            settings.WhatsAppFeeReminderTemplateName = string.IsNullOrWhiteSpace(dto.WhatsAppFeeReminderTemplateName) ? null : dto.WhatsAppFeeReminderTemplateName.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(dto.WhatsAppFeeReminderTemplateLanguage))
+        {
+            settings.WhatsAppFeeReminderTemplateLanguage = dto.WhatsAppFeeReminderTemplateLanguage.Trim();
+        }
         settings.BiometricSyncEnabled = dto.BiometricSyncEnabled;
         settings.LateFeeAutoComputeEnabled = dto.LateFeeAutoComputeEnabled;
         settings.LateFeeDailyRate = Math.Max(0, dto.LateFeeDailyRate);
@@ -1778,7 +1793,9 @@ public class AutomationService : IAutomationService
     private async Task<AutomationSettings> GetOrCreateSettingsEntityAsync(Guid tenantId)
     {
         var settings = await _db.AutomationSettings
-            .FirstOrDefaultAsync(s => s.TenantId == tenantId);
+            .Where(s => s.TenantId == tenantId)
+            .OrderByDescending(s => s.UpdatedAt)
+            .FirstOrDefaultAsync();
 
         if (settings == null)
         {
