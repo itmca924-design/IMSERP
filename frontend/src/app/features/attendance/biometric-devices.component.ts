@@ -2431,7 +2431,7 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
   // Server-Side Paged Directory State
   pagedPeople: MappingPerson[] = [];
   totalRecords = 0;
-  pageSize = 25;
+  pageSize = 10;
   pageIndex = 0;
   sortBy = 'name';
   sortDir: 'asc' | 'desc' = 'asc';
@@ -3364,6 +3364,10 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
 
   private renderConsolidatedEnrollmentSheet(printWindow: Window, allRecords: MappingPerson[]): void {
     const statusFilter = (this.filterForm.get('mappingStatus')?.value || 'all').toLowerCase();
+    const searchName = (this.filterForm.get('searchName')?.value || '').trim().toLowerCase();
+    const searchCode = (this.filterForm.get('searchCode')?.value || '').trim().toLowerCase();
+    const searchGroup = (this.filterForm.get('searchGroup')?.value || '').trim().toLowerCase();
+
     const matchesStatus = (p: MappingPerson): boolean => {
       if (statusFilter === 'mapped') return !!p.biometricUserId;
       if (statusFilter === 'unmapped') return !p.biometricUserId;
@@ -3372,21 +3376,43 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
       return true;
     };
 
+    const matchesSearch = (p: MappingPerson): boolean => {
+      if (searchName) {
+        const hay = `${p.name || ''} ${p.parentName || ''} ${p.mobileNumber || ''}`.toLowerCase();
+        if (!hay.includes(searchName)) return false;
+      }
+      if (searchCode) {
+        const codeHay = `${p.code || ''} ${p.biometricUserId || ''} ${p.suggestedBiometricId || ''}`.toLowerCase();
+        if (!codeHay.includes(searchCode)) return false;
+      }
+      if (searchGroup) {
+        const grpHay = `${p.className || ''} ${p.sectionName || ''} ${p.batchName || ''} ${p.staffRoleLabel || ''}`.toLowerCase();
+        if (!grpHay.includes(searchGroup)) return false;
+      }
+      return true;
+    };
+
     const selectedClass = this.mapping.className?.trim();
     const selectedSection = this.mapping.sectionName?.trim();
     const selectedBatch = this.mapping.batchName?.trim();
 
-    const studentsList = allRecords.filter(p => {
-      if (p.personType !== 'Student') return false;
-      if (selectedClass && p.className?.trim() !== selectedClass) return false;
-      if (selectedSection && p.sectionName?.trim() !== selectedSection) return false;
-      if (selectedBatch && p.batchName?.trim() !== selectedBatch) return false;
-      return matchesStatus(p);
-    });
+    const studentsList = this.activeCategory === 'Teacher'
+      ? []
+      : allRecords.filter(p => {
+          if (p.personType !== 'Student') return false;
+          if (this.activeCategory === 'School' && p.stream !== 'School') return false;
+          if (this.activeCategory === 'Coaching' && p.stream !== 'Coaching') return false;
+          if (this.activeCategory === 'Hybrid' && p.stream !== 'Both') return false;
+          if (selectedClass && p.className?.trim() !== selectedClass) return false;
+          if (selectedSection && p.sectionName?.trim() !== selectedSection) return false;
+          if (selectedBatch && p.batchName?.trim() !== selectedBatch) return false;
+          return matchesStatus(p) && matchesSearch(p);
+        });
 
-    const staffList = allRecords.filter(p =>
-      (p.personType === 'Teacher' || p.personType === 'User') && matchesStatus(p)
-    );
+    const includeStaff = this.activeCategory === 'Teacher' || (!selectedClass && !selectedSection && !selectedBatch && !searchGroup);
+    const staffList = includeStaff
+      ? allRecords.filter(p => (p.personType === 'Teacher' || p.personType === 'User') && matchesStatus(p) && matchesSearch(p))
+      : [];
 
     const combinedList = [...studentsList, ...staffList];
     if (!combinedList.length) {
@@ -3401,20 +3427,98 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
 
+    const getClassOrderRank = (label: string): number => {
+      const lower = label.toLowerCase();
+      if (lower.includes('play') || /\bpg\b/.test(lower)) return -40;
+      if (lower.includes('nursery') || /\bnur\b/.test(lower)) return -30;
+      if (lower.includes('lkg') || lower.includes('l.k.g') || lower.includes('lower kg')) return -20;
+      if (lower.includes('ukg') || lower.includes('u.k.g') || lower.includes('upper kg')) return -10;
+      if (lower.includes('prep')) return -5;
+      const numMatch = lower.match(/\b(\d{1,2})\b/);
+      if (numMatch) return parseInt(numMatch[1], 10);
+      return 1000;
+    };
+
+    const getStudentGroupLabel = (p: MappingPerson): string => {
+      if (this.activeCategory === 'Coaching' && p.batchName) {
+        return p.className ? `${p.className} · ${p.batchName}` : p.batchName;
+      }
+      if (p.className) {
+        return p.sectionName ? `${p.className} - ${p.sectionName}` : p.className;
+      }
+      return p.batchName || 'Unassigned Class';
+    };
+
+    const sortPeopleByRollAndName = (a: MappingPerson, b: MappingPerson): number => {
+      const rollA = parseInt((a.code || '').trim(), 10);
+      const rollB = parseInt((b.code || '').trim(), 10);
+      const numA = !isNaN(rollA) && /^\d+$/.test((a.code || '').trim());
+      const numB = !isNaN(rollB) && /^\d+$/.test((b.code || '').trim());
+      if (numA && numB && rollA !== rollB) return rollA - rollB;
+      return (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' });
+    };
+
+    const classGroupMap = new Map<string, MappingPerson[]>();
+    for (const s of studentsList) {
+      const key = getStudentGroupLabel(s);
+      const arr = classGroupMap.get(key) || [];
+      arr.push(s);
+      classGroupMap.set(key, arr);
+    }
+
+    const sortedClassGroups = Array.from(classGroupMap.entries())
+      .sort(([labelA], [labelB]) => {
+        const rankDiff = getClassOrderRank(labelA) - getClassOrderRank(labelB);
+        if (rankDiff !== 0) return rankDiff;
+        return labelA.localeCompare(labelB, undefined, { numeric: true, sensitivity: 'base' });
+      })
+      .map(([label, items]) => ({
+        title: label,
+        badge: 'CLASS / SECTION',
+        isStaff: false,
+        items: [...items].sort(sortPeopleByRollAndName)
+      }));
+
+    if (staffList.length) {
+      sortedClassGroups.push({
+        title: 'Teachers, Admin & Staff',
+        badge: 'FACULTY & STAFF',
+        isStaff: true,
+        items: [...staffList].sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' }))
+      });
+    }
+
+    const user = this.authService.currentUser();
+    const activeBranchId = this.authService.selectedBranchId() || user?.branchId;
+    const branchObj = user?.branches?.find(b => b.id === activeBranchId);
+    const branchName = esc(branchObj?.name || user?.branchName || '');
+    const branchAddrParts = branchObj
+      ? [branchObj.address, branchObj.city, branchObj.state ? (branchObj.pincode ? `${branchObj.state} - ${branchObj.pincode}` : branchObj.state) : branchObj.pincode].filter(Boolean)
+      : [];
+    const branchAddress = esc(branchAddrParts.join(', '));
+    const instituteName = esc(this.authService.getInstituteName() || 'Institution');
+    const logoUrl = this.authService.getInstituteLogoUrl();
+    const modelsSummary = esc(this.registeredModelsSummary);
+    const dateStr = new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' });
+    const enrolledCount = combinedList.filter(x => x.isThumbEnrolled).length;
+    const pendingCount = combinedList.length - enrolledCount;
+    const summaryLabel = `${sortedClassGroups.length} Group(s) · Students (${studentsList.length})${staffList.length ? ' + Staff (' + staffList.length + ')' : ''}`;
+    const docTitle = `Classwise Biometric & RFID Enrollment Checklist — Total (${combinedList.length})`;
+
     const buildRows = (items: MappingPerson[]): string => items.map((p, index) => {
       const codeOrRoll = esc(p.code) || '—';
       const affiliation = p.batchName
         ? `Batch: ${esc(p.batchName)}`
         : (p.className
-          ? `Class: ${esc(p.className)}${p.sectionName ? ' - ' + esc(p.sectionName) : ''}`
+          ? `${esc(p.className)}${p.sectionName ? ' - ' + esc(p.sectionName) : ''}`
           : (esc(p.staffRoleLabel) || 'Teacher'));
       const deviceId = esc(p.biometricUserId || p.suggestedBiometricId) || '—';
       const statusBadge = p.biometricUserId
         ? '<span style="color:#15803d; font-weight:bold;">[MAPPED]</span>'
         : '<span style="color:#b45309;">[SUGGESTED]</span>';
       const thumbCell = p.isThumbEnrolled
-        ? '<td style="text-align:center; padding: 7px 5px; border: 1px solid #cbd5e1; font-size: 14px; font-weight: 800; color: #15803d; background: #f0fdf4;">[ &#10003; ]</td>'
-        : '<td style="text-align:center; padding: 7px 5px; border: 1px solid #cbd5e1; font-size: 15px; color: #475569;">[ &nbsp; ]</td>';
+        ? '<td style="text-align:center; padding: 6px 5px; border: 1px solid #cbd5e1; font-size: 13px; font-weight: 800; color: #15803d; background: #f0fdf4;">[ &#10003; ]</td>'
+        : '<td style="text-align:center; padding: 6px 5px; border: 1px solid #cbd5e1; font-size: 14px; color: #475569;">[ &nbsp; ]</td>';
 
       const subMetaParts = p.personType === 'Student'
         ? [p.parentName ? `C/O: ${esc(p.parentName)}` : '', esc(p.mobileNumber)]
@@ -3423,65 +3527,96 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
 
       return `
         <tr>
-          <td style="text-align:center; padding: 7px 5px; border: 1px solid #cbd5e1;">${index + 1}</td>
-          <td style="padding: 7px 8px; border: 1px solid #cbd5e1;">
+          <td style="text-align:center; padding: 6px 5px; border: 1px solid #cbd5e1;">${index + 1}</td>
+          <td style="padding: 6px 8px; border: 1px solid #cbd5e1;">
             <div style="font-weight: 600;">${esc(p.name)}</div>
-            ${subMetaLine ? `<div style="font-size: 10px; color: #475569; margin-top: 2px;">${subMetaLine}</div>` : ''}
+            ${subMetaLine ? `<div style="font-size: 9.5px; color: #475569; margin-top: 2px;">${subMetaLine}</div>` : ''}
           </td>
-          <td style="text-align:center; padding: 7px 5px; border: 1px solid #cbd5e1;">${codeOrRoll}</td>
-          <td style="padding: 7px 6px; border: 1px solid #cbd5e1;">${affiliation}</td>
-          <td style="text-align:center; padding: 7px 6px; border: 1px solid #cbd5e1; font-size: 14px; font-weight: bold; color: #1e3a8a;">
-            ${deviceId} <small style="font-size: 10px; font-weight: normal; margin-left: 4px;">${statusBadge}</small>
+          <td style="text-align:center; padding: 6px 5px; border: 1px solid #cbd5e1;">${codeOrRoll}</td>
+          <td style="padding: 6px 6px; border: 1px solid #cbd5e1;">${affiliation}</td>
+          <td style="text-align:center; padding: 6px 6px; border: 1px solid #cbd5e1; font-size: 13px; font-weight: bold; color: #1e3a8a;">
+            ${deviceId} <small style="font-size: 9.5px; font-weight: normal; margin-left: 3px;">${statusBadge}</small>
           </td>
           ${thumbCell}
-          <td style="padding: 7px 6px; border: 1px solid #cbd5e1; color: #94a3b8;">____________________</td>
+          <td style="padding: 6px 6px; border: 1px solid #cbd5e1; color: #94a3b8;">____________________</td>
         </tr>
       `;
     }).join('');
 
-    let rowsHtml = '';
-    if (studentsList.length) {
-      rowsHtml += `
-        <tr class="section-banner">
-          <td colspan="7">STUDENTS ENROLLMENT DIRECTORY (${studentsList.length})</td>
-        </tr>
-        ${buildRows(studentsList)}
-      `;
-    }
-    if (staffList.length) {
-      rowsHtml += `
-        <tr class="section-banner staff-banner">
-          <td colspan="7">TEACHERS, ADMIN &amp; STAFF ENROLLMENT DIRECTORY (${staffList.length})</td>
-        </tr>
-        ${buildRows(staffList)}
-      `;
-    }
+    const buildLetterhead = (groupTitle?: string): string => `
+      <div class="sheet-letterhead">
+        <div class="lh-left">
+          ${logoUrl ? `<img src="${esc(logoUrl)}" class="lh-logo" alt="Logo" />` : ''}
+          <div class="lh-text">
+            <h2>${instituteName}</h2>
+            ${(branchName || branchAddress) ? `<p class="lh-branch">${branchName}${branchName && branchAddress ? ' · ' : ''}${branchAddress}</p>` : ''}
+            <p class="lh-doc">BIOMETRIC &amp; RFID ENROLLMENT CHECKLIST${groupTitle ? ' · <strong>' + esc(groupTitle) + '</strong>' : ' · <strong>CLASSWISE DIRECTORY</strong>'}</p>
+          </div>
+        </div>
+        <div class="lh-right">
+          <div>Date: <strong>${dateStr} (IST)</strong></div>
+          <div>Device: <strong>${modelsSummary}</strong></div>
+        </div>
+      </div>
+    `;
 
-    const instituteName = esc(this.authService.getInstituteName() || '');
-    const modelsSummary = esc(this.registeredModelsSummary);
-    const summaryLabel = `Students (${studentsList.length}) + Teachers & Staff (${staffList.length})`;
-    const title = `Biometric & RFID Complete Enrollment Checklist — ${summaryLabel} · Total (${combinedList.length})`;
-    const dateStr = new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' });
-    const enrolledCount = combinedList.filter(x => x.isThumbEnrolled).length;
-    const pendingCount = combinedList.length - enrolledCount;
+    const sectionsHtml = sortedClassGroups.map((grp, idx) => {
+      const grpEnrolled = grp.items.filter(x => x.isThumbEnrolled).length;
+      const grpPending = grp.items.length - grpEnrolled;
+      const codeColLabel = grp.isStaff ? 'Emp Code' : 'Roll / Adm No';
+
+      return `
+        <section class="class-section-block ${idx > 0 ? 'subsequent-block' : ''}">
+          <div class="block-letterhead">${buildLetterhead(grp.title)}</div>
+          <div class="class-banner ${grp.isStaff ? 'staff-banner' : ''}">
+            <div class="cb-left">
+              <span class="cb-tag">${grp.badge}</span>
+              <span class="cb-title">${esc(grp.title)}</span>
+            </div>
+            <div class="cb-stats">
+              <span>Total: <strong>${grp.items.length}</strong></span>
+              <span class="cb-sep">|</span>
+              <span style="color:#15803d;">Enrolled [&#10003;]: <strong>${grpEnrolled}</strong></span>
+              <span class="cb-sep">|</span>
+              <span style="color:#b45309;">Pending [ ]: <strong>${grpPending}</strong></span>
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 30px;">#</th>
+                <th>Full Name</th>
+                <th style="width: 82px;">${codeColLabel}</th>
+                <th style="width: 135px;">Class / Batch / Role</th>
+                <th style="width: 130px;">Biometric Device ID</th>
+                <th style="width: 60px;">Thumb [&#10003;]</th>
+                <th style="width: 135px;">RFID Card Number</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${buildRows(grp.items)}
+            </tbody>
+          </table>
+          <div class="class-footer">
+            <span><strong>${esc(grp.title)}</strong> — Total: <strong>${grp.items.length}</strong> · Enrolled: <strong style="color:#15803d;">${grpEnrolled}</strong> · Pending: <strong>${grpPending}</strong></span>
+            <span>Verified By (Class Teacher / Operator Sign): ________________________</span>
+          </div>
+        </section>
+      `;
+    }).join('');
 
     const printHtml = `
       <!DOCTYPE html>
       <html>
       <head>
-        <title>${title}</title>
+        <title>${esc(docTitle)}</title>
         <style>
           @page { size: A4 portrait; margin: 10mm; }
           * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
           body { font-family: 'Segoe UI', Arial, sans-serif; margin: 0; padding: 0; background: #f1f5f9; color: #0f172a; font-size: 11px; }
           .no-print-toolbar {
-            position: sticky;
-            top: 0;
-            z-index: 100;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
+            position: sticky; top: 0; z-index: 100;
+            display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
             padding: 10px 24px;
             background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
             border-bottom: 1px solid #bfdbfe;
@@ -3493,7 +3628,12 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
             padding: 5px 12px; border-radius: 8px; box-shadow: 0 2px 5px rgba(37, 99, 235, 0.25);
           }
           .toolbar-meta { font-size: 12px; color: #1e3a8a; font-weight: 600; }
-          .toolbar-actions { display: flex; align-items: center; gap: 10px; }
+          .toolbar-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+          .toggle-page-label {
+            display: inline-flex; align-items: center; gap: 6px;
+            background: #ffffff; border: 1px solid #bfdbfe; color: #1e3a8a;
+            padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer;
+          }
           .btn-print-now {
             background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
             color: #ffffff; border: none; padding: 8px 18px; border-radius: 999px;
@@ -3512,77 +3652,99 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
             padding: 20px 24px; border-radius: 12px; border: 1px solid #e2e8f0;
             box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
           }
-          .header { text-align: center; border-bottom: 2px solid #2563eb; padding-bottom: 8px; margin-bottom: 10px; }
-          .header h2 { margin: 0 0 4px 0; color: #1e3a8a; font-size: 15px; text-transform: uppercase; }
-          .header p { margin: 0; color: #475569; font-size: 11px; }
-          .instructions { background: #f1f5f9; padding: 6px 10px; border-radius: 4px; margin-bottom: 10px; font-size: 10.5px; border-left: 3px solid #2563eb; }
-          table { width: 100%; border-collapse: collapse; margin-top: 6px; }
-          th { background: #e2e8f0; color: #1e293b; font-weight: 700; padding: 7px 5px; border: 1px solid #cbd5e1; font-size: 10.5px; }
-          tr:nth-child(even) { background-color: #f8fafc; }
-          tr.section-banner td {
-            background: #eff6ff !important;
-            color: #1e3a8a;
-            font-weight: 800;
-            font-size: 11px;
-            letter-spacing: 0.04em;
-            padding: 7px 10px;
-            border: 1px solid #bfdbfe;
-            text-align: left;
+          .instructions {
+            background: #f1f5f9; padding: 6px 10px; border-radius: 4px;
+            margin-bottom: 12px; font-size: 10.5px; border-left: 3px solid #2563eb;
           }
-          tr.section-banner.staff-banner td {
-            background: #ecfdf5 !important;
-            color: #065f46;
+          .class-section-block { margin-bottom: 16px; }
+          .block-letterhead { display: none; }
+          body.page-per-class .top-letterhead { display: none; }
+          body.page-per-class .block-letterhead { display: block; }
+          body.page-per-class .class-section-block.subsequent-block {
+            page-break-before: always;
+            break-before: page;
+            padding-top: 4px;
+          }
+          .sheet-letterhead {
+            display: flex; align-items: center; justify-content: space-between; gap: 14px;
+            border-bottom: 2px solid #2563eb; padding-bottom: 8px; margin-bottom: 10px;
+          }
+          .lh-left { display: flex; align-items: center; gap: 10px; }
+          .lh-logo { width: 42px; height: 42px; object-fit: contain; border-radius: 6px; border: 1px solid #e2e8f0; padding: 2px; }
+          .lh-text h2 { margin: 0 0 2px 0; color: #1e3a8a; font-size: 15px; text-transform: uppercase; letter-spacing: 0.02em; }
+          .lh-branch { margin: 0 0 2px 0; color: #475569; font-size: 10.5px; }
+          .lh-doc { margin: 0; color: #1e40af; font-size: 11px; }
+          .lh-right { text-align: right; font-size: 10px; color: #475569; line-height: 1.5; white-space: nowrap; }
+          .class-banner {
+            display: flex; align-items: center; justify-content: space-between; gap: 10px;
+            background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+            border: 1px solid #bfdbfe; border-radius: 6px 6px 0 0; padding: 6px 12px;
+            page-break-after: avoid; break-after: avoid;
+          }
+          .class-banner.staff-banner {
+            background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%);
             border-color: #a7f3d0;
           }
-          .footer { margin-top: 16px; display: flex; justify-content: space-between; font-size: 10.5px; color: #64748b; }
+          .cb-left { display: flex; align-items: center; gap: 8px; }
+          .cb-tag {
+            background: #2563eb; color: #ffffff; font-size: 9.5px; font-weight: 700;
+            padding: 2px 7px; border-radius: 4px; letter-spacing: 0.04em;
+          }
+          .staff-banner .cb-tag { background: #059669; }
+          .cb-title { font-size: 13px; font-weight: 800; color: #1e3a8a; }
+          .staff-banner .cb-title { color: #065f46; }
+          .cb-stats { font-size: 11px; color: #334155; display: flex; align-items: center; gap: 6px; }
+          .cb-sep { color: #94a3b8; }
+          table { width: 100%; border-collapse: collapse; margin-top: 0; }
+          thead { display: table-header-group; }
+          tr { page-break-inside: avoid; break-inside: avoid; }
+          th { background: #e2e8f0; color: #1e293b; font-weight: 700; padding: 6px 5px; border: 1px solid #cbd5e1; font-size: 10.5px; }
+          tr:nth-child(even) { background-color: #f8fafc; }
+          .class-footer {
+            margin-top: 8px; padding-top: 6px; border-top: 1px dashed #cbd5e1;
+            display: flex; justify-content: space-between; align-items: center;
+            font-size: 10px; color: #475569; page-break-inside: avoid; break-inside: avoid;
+          }
+          .grand-footer {
+            margin-top: 14px; padding: 8px 12px; background: #f8fafc;
+            border: 1px solid #e2e8f0; border-radius: 6px;
+            display: flex; justify-content: space-between; font-size: 10.5px; color: #334155;
+          }
           @media print {
             .no-print-toolbar { display: none !important; }
             body { background: #ffffff !important; padding: 0 !important; }
             .sheet-container { max-width: 100% !important; margin: 0 !important; padding: 0 !important; border: none !important; box-shadow: none !important; }
+            .class-section-block { margin-bottom: 16px; }
           }
         </style>
       </head>
       <body>
         <div class="no-print-toolbar">
           <div class="toolbar-left">
-            <span class="toolbar-badge">${instituteName ? instituteName + ' · ' : ''}Total ${combinedList.length} (${studentsList.length} Students + ${staffList.length} Staff)</span>
-            <span class="toolbar-meta">Thumb Enrolled [✓]: <strong style="color:#15803d;">${enrolledCount}</strong> &nbsp;|&nbsp; Pending [ ]: <strong>${pendingCount}</strong></span>
+            <span class="toolbar-badge">${instituteName} · ${esc(summaryLabel)}</span>
+            <span class="toolbar-meta">Thumb Enrolled [&#10003;]: <strong style="color:#15803d;">${enrolledCount}</strong> &nbsp;|&nbsp; Pending [ ]: <strong>${pendingCount}</strong></span>
           </div>
           <div class="toolbar-actions">
+            <label class="toggle-page-label">
+              <input type="checkbox" onchange="document.body.classList.toggle('page-per-class', this.checked)" />
+              1 Class Per Page
+            </label>
             <button type="button" class="btn-print-now" onclick="window.print()">&#128424; Print Checklist / Save PDF</button>
             <button type="button" class="btn-close-tab" onclick="window.close()">&#10005; Close</button>
           </div>
         </div>
         <div class="sheet-container">
-          <div class="header">
-            <h2>${title}</h2>
-            <p>${instituteName ? '<strong>' + instituteName + '</strong> · ' : ''}Generated on ${dateStr} (IST) · Device Model: ${modelsSummary}</p>
-          </div>
+          <div class="top-letterhead">${buildLetterhead()}</div>
           <div class="instructions">
-            <strong>Enrollment Checklist:</strong>
+            <strong>Enrollment Checklist Instructions:</strong>
             1. Go to Biometric Machine &gt; Add User &gt; Enter <strong>Biometric Device ID</strong>.
             2. Enroll Student / Staff Face, Fingerprint or tap RFID card.
-            3. Tick [✓] for biometric enrolled or write down the 10-digit Card Number.
+            3. Tick [&#10003;] for biometric enrolled or note the 10-digit RFID Card Number.
           </div>
-          <table>
-            <thead>
-              <tr>
-                <th style="width: 30px;">#</th>
-                <th>Full Name</th>
-                <th style="width: 82px;">Roll / Emp Code</th>
-                <th style="width: 135px;">Class / Batch / Role</th>
-                <th style="width: 130px;">Biometric Device ID</th>
-                <th style="width: 60px;">Thumb [✓]</th>
-                <th style="width: 135px;">RFID Card Number</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rowsHtml}
-            </tbody>
-          </table>
-          <div class="footer">
-            <span>Students: <strong>${studentsList.length}</strong> · Teachers &amp; Staff: <strong>${staffList.length}</strong> · Total: <strong>${combinedList.length}</strong> · Thumb Enrolled [✓]: <strong style="color:#15803d;">${enrolledCount}</strong> · Pending [ ]: <strong>${pendingCount}</strong></span>
-            <span>Verified By (Operator Signature): ______________________________</span>
+          ${sectionsHtml}
+          <div class="grand-footer">
+            <span>Grand Total: <strong>${combinedList.length}</strong> (${studentsList.length} Students across ${classGroupMap.size} Classes${staffList.length ? ' + ' + staffList.length + ' Staff' : ''})</span>
+            <span>Thumb Enrolled [&#10003;]: <strong style="color:#15803d;">${enrolledCount}</strong> · Pending [ ]: <strong>${pendingCount}</strong></span>
           </div>
         </div>
         <script>
