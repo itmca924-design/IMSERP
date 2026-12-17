@@ -3,6 +3,8 @@ import {
   OnInit,
   ChangeDetectionStrategy,
   ChangeDetectorRef,
+  ViewChild,
+  ElementRef,
   inject,
   effect
 } from '@angular/core';
@@ -751,16 +753,33 @@ interface EventOption {
                   <mat-form-field appearance="outline" subscriptSizing="dynamic" class="compact-field">
                     <mat-label>Target {{ unitLabel }}</mat-label>
                     <mat-select formControlName="targetHouseId">
-                      <mat-option value="">Unassign {{ unitLabel }}</mat-option>
+                      <mat-option value="">-- Select {{ unitLabel }} --</mat-option>
                       @for (h of houses; track h.id) {
                         <mat-option [value]="h.id">{{ h.name }}</mat-option>
                       }
                     </mat-select>
                   </mat-form-field>
-                  <button type="button" color="primary" matButton="filled" class="action-btn" [disabled]="selectedHouseStudentIds.size === 0" (click)="assignSelectedStudentsToHouse()">
+                  <button
+                    type="button"
+                    color="primary"
+                    matButton="filled"
+                    class="action-btn"
+                    [disabled]="selectedHouseStudentIds.size === 0 || !houseAssignForm.get('targetHouseId')?.value"
+                    (click)="assignSelectedStudentsToHouse()">
                     <mat-icon>how_to_reg</mat-icon>
                     <span>Assign {{ unitLabel }}</span>
                   </button>
+                  @if (anySelectedStudentHasHouse) {
+                    <button
+                      type="button"
+                      color="primary"
+                      matButton="filled"
+                      class="action-btn"
+                      (click)="unassignSelectedStudentsFromHouse()">
+                      <mat-icon>person_remove</mat-icon>
+                      <span>Unassign {{ unitLabel }}</span>
+                    </button>
+                  }
                 </div>
 
                 <div class="grid-hint-bar">
@@ -921,6 +940,7 @@ interface EventOption {
                       <mat-form-field appearance="outline" subscriptSizing="dynamic" class="pick-area-field">
                         <mat-label>Add from Activities / Clubs</mat-label>
                         <mat-select formControlName="pickedArea" (selectionChange)="onPickActivityArea($event.value)">
+                          <mat-option value="">-- Select Activity / Club --</mat-option>
                           @for (pa of pickableActivityAreas; track pa) {
                             <mat-option [value]="pa">{{ pa }}</mat-option>
                           }
@@ -969,7 +989,7 @@ interface EventOption {
                     <p>No active school students match the selected Class/Section filter.</p>
                   </div>
                 } @else {
-                  <div class="table-responsive" [formGroup]="coScholasticForm">
+                  <div #coScholasticTableWrap class="table-responsive" [formGroup]="coScholasticForm">
                     <table appResizableTable class="erp-table" formArrayName="rows">
                       <thead>
                         <tr>
@@ -2197,8 +2217,10 @@ export class ActivitiesComponent implements OnInit {
   private route = inject(ActivatedRoute);
   private cdr = inject(ChangeDetectorRef);
 
+  @ViewChild('coScholasticTableWrap') coScholasticTableWrap?: ElementRef<HTMLDivElement>;
   readonly divisionMode: 'School' | 'Coaching' =
     this.route.snapshot.data['divisionMode'] === 'coaching' ? 'Coaching' : 'School';
+  pickableActivityAreas: string[] = [];
 
   activityCategories: string[] = ['Sports', 'Cultural', 'Arts', 'Club', 'Literary', 'STEM', 'NCC / Scouts', 'Other'];
   readonly practiceDayOptions = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -2352,7 +2374,7 @@ export class ActivitiesComponent implements OnInit {
     return this.dedupeSections(this.allSections.filter(s => s.classId === cid));
   }
 
-  get pickableActivityAreas(): string[] {
+  private refreshPickableActivityAreas(): void {
     const existing = new Set((this.coScholasticMatrix?.areas || []).map(a => a.trim().toLowerCase()));
     const pool = [
       ...this.activities.map(a => a.title),
@@ -2373,7 +2395,7 @@ export class ActivitiesComponent implements OnInit {
         result.push(clean);
       }
     }
-    return result;
+    this.pickableActivityAreas = result;
   }
 
   get allHouseStudentsSelected(): boolean {
@@ -2382,6 +2404,10 @@ export class ActivitiesComponent implements OnInit {
 
   get anyHouseStudentSelected(): boolean {
     return this.houseStudents.some(s => this.selectedHouseStudentIds.has(s.studentId));
+  }
+
+  get anySelectedStudentHasHouse(): boolean {
+    return this.houseStudents.some(s => this.selectedHouseStudentIds.has(s.studentId) && !!s.houseId);
   }
 
   get allEligibleSelected(): boolean {
@@ -2701,8 +2727,11 @@ export class ActivitiesComponent implements OnInit {
         if (cats && cats.length > 0) {
           this.activityCategories = cats;
         }
+        this.refreshPickableActivityAreas();
       },
-      error: () => {}
+      error: () => {
+        this.refreshPickableActivityAreas();
+      }
     });
     this.coService.getSummary(this.branchFilter, this.divisionMode).subscribe({
       next: (s) => { this.summary = s; },
@@ -2733,6 +2762,7 @@ export class ActivitiesComponent implements OnInit {
     }).subscribe({
       next: (list) => {
         this.activities = list || [];
+        this.refreshPickableActivityAreas();
         if (clearLoader) this.loading = false;
         const currentActId = this.rosterControlForm.get('activityId')?.value;
         if (currentActId) {
@@ -2955,7 +2985,11 @@ export class ActivitiesComponent implements OnInit {
 
   assignSelectedStudentsToHouse(): void {
     if (this.selectedHouseStudentIds.size === 0) return;
-    const targetHouseId = this.houseAssignForm.get('targetHouseId')?.value || null;
+    const targetHouseId = this.houseAssignForm.get('targetHouseId')?.value;
+    if (!targetHouseId) {
+      this.confirmDialog.alert(`Select ${this.unitLabel}`, `Please select a ${this.unitLabel.toLowerCase()} first.`, 'warning');
+      return;
+    }
     this.coService.assignStudentsToHouse(Array.from(this.selectedHouseStudentIds), targetHouseId, this.divisionMode).subscribe({
       next: (res) => {
         this.confirmDialog.alert(`${this.unitLabel} Updated`, res?.message || `${this.unitLabel} assignments updated successfully.`, 'success');
@@ -2965,6 +2999,28 @@ export class ActivitiesComponent implements OnInit {
       error: (err) => {
         this.confirmDialog.alert('Error', err?.error?.message || `Failed to assign ${this.unitLabel.toLowerCase()}.`, 'danger');
       }
+    });
+  }
+
+  unassignSelectedStudentsFromHouse(): void {
+    if (!this.anySelectedStudentHasHouse) return;
+    const count = this.selectedHouseStudentIds.size;
+    this.confirmDialog.danger(
+      `Unassign ${this.unitLabel}`,
+      `Remove assigned ${this.unitLabel.toLowerCase()} from the selected ${count} student(s)?`,
+      'Unassign'
+    ).subscribe(ok => {
+      if (!ok) return;
+      this.coService.assignStudentsToHouse(Array.from(this.selectedHouseStudentIds), null, this.divisionMode).subscribe({
+        next: (res) => {
+          this.confirmDialog.alert(`${this.unitLabel} Removed`, res?.message || `${this.unitLabel} removed from selected students.`, 'success');
+          this.selectedHouseStudentIds.clear();
+          this.loadAllData();
+        },
+        error: (err) => {
+          this.confirmDialog.alert('Error', err?.error?.message || `Failed to unassign ${this.unitLabel.toLowerCase()}.`, 'danger');
+        }
+      });
     });
   }
 
@@ -3384,13 +3440,9 @@ export class ActivitiesComponent implements OnInit {
   }
 
   onPickActivityArea(areaName: string): void {
-    if (!areaName) return;
-    if (!this.coScholasticMatrix) {
-      this.newAreaForm.patchValue({ areaName, pickedArea: '' });
-      return;
-    }
-    this.newAreaForm.patchValue({ areaName, pickedArea: '' });
-    this.addCoScholasticArea();
+    const clean = (areaName || '').trim();
+    this.newAreaForm.patchValue({ pickedArea: clean, areaName: clean }, { emitEvent: false });
+    this.cdr.markForCheck();
   }
 
   // ── Report Card Co-Scholastic Assessment Matrix ──────────────────────────
@@ -3404,6 +3456,7 @@ export class ActivitiesComponent implements OnInit {
       next: (res) => {
         this.coScholasticMatrix = res;
         this.rebuildCoScholasticForm();
+        this.refreshPickableActivityAreas();
         this.cdr.markForCheck();
       },
       error: (err) => {
@@ -3498,7 +3551,15 @@ export class ActivitiesComponent implements OnInit {
     rowsArr.controls.forEach(ctrl => {
       (ctrl as FormGroup).addControl(`area_${newIdx}`, this.fb.control(''));
     });
-    this.newAreaForm.reset({ areaName: '' });
+    this.newAreaForm.reset({ pickedArea: '', areaName: '' });
+    this.refreshPickableActivityAreas();
+    this.cdr.markForCheck();
+    setTimeout(() => {
+      const wrap = this.coScholasticTableWrap?.nativeElement;
+      if (wrap) {
+        wrap.scrollTo({ left: wrap.scrollWidth, behavior: 'smooth' });
+      }
+    }, 60);
   }
 
   openFinalReportCards(): void {

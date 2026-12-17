@@ -85,6 +85,9 @@
     2. **School Division Only**: Operates strictly on School students (`IsSchoolStudent = true`), academic classes (कक्षा), sections, and school-specific fee heads/dues.
     3. **Coaching Division Only**: Operates strictly on Coaching students (`IsCoachingStudent = true`), adhering to the strict Academic Class ➔ Coaching Batches cascading hierarchy.
   - All transaction modules, fee ledgers, recovery agents, reports, and analytical dashboards MUST cleanly provide this tri-modal division scope selector (`All/Hybrid`, `School`, `Coaching`) with user-friendly, responsive controls and dynamic tag indicators.
+- **Standard Uniform Action Button Design Rule (Strict UI Rule)**:
+  - ALL action buttons across pages, control strips, toolbars, and cards MUST use the uniform rounded / pill filled Angular Material styling (`color="primary" matButton="filled" class="action-btn"`, matching `Assign House`, `Load Sheet`, `Roster`, `Attendance`, `Add Area Column`).
+  - NEVER mix boxy/outlined or inconsistent button styles alongside standard primary action buttons in toolbars or bulk-action strips.
 
 
 
