@@ -116,9 +116,9 @@ export class AuthService {
   private isModuleEnabled(moduleKey: string, flag: boolean | undefined, fallback: boolean): boolean {
     const user = this.currentUser();
     if (!user) return false;
-    if (user.licensedModules) {
+    if (user.licensedModules !== null && user.licensedModules !== undefined) {
       const parts = user.licensedModules.toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
-      if (parts.length > 0 && !parts.includes(moduleKey)) {
+      if (!parts.includes(moduleKey)) {
         return false;
       }
     }
@@ -137,9 +137,9 @@ export class AuthService {
     if (!user) return false;
 
     const normalized = moduleKey.toLowerCase().replace(/^has/, '').replace(/module$/, '');
-    if (user.licensedModules && normalized !== 'inventory') {
+    if (user.licensedModules !== null && user.licensedModules !== undefined && normalized !== 'inventory') {
       const parts = user.licensedModules.toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
-      if (parts.length > 0 && !parts.includes(normalized)) {
+      if (!parts.includes(normalized)) {
         return false;
       }
     }

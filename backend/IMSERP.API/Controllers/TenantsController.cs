@@ -668,7 +668,7 @@ public class TenantsController : ControllerBase
             return StatusCode(StatusCodes.Status403Forbidden, new { message = "You can only update your own institute profile." });
         }
 
-        var tenant = await _dbContext.Tenants.FirstOrDefaultAsync(t => t.Id == id);
+        var tenant = await _dbContext.Tenants.IgnoreQueryFilters().FirstOrDefaultAsync(t => t.Id == id);
         if (tenant == null) return NotFound(new { message = "Institute not found." });
 
         tenant.Name = dto.Name.Trim();
@@ -828,6 +828,7 @@ public class TenantsController : ControllerBase
             tenant.HasHostelModule,
             tenant.HasLibraryModule,
             tenant.HasTransportModule,
+            tenant.LicensedModules,
             tenant.SubscriptionPlan,
             tenant.SubscriptionStatus,
             tenant.MaxBranchesLimit,
@@ -853,7 +854,7 @@ public class TenantsController : ControllerBase
     {
         var isSuperAdmin = string.Equals(_currentUser.UserRole, nameof(UserRole.SuperAdmin), StringComparison.OrdinalIgnoreCase);
 
-        var tenant = await _dbContext.Tenants.FirstOrDefaultAsync(t => t.Id == id);
+        var tenant = await _dbContext.Tenants.IgnoreQueryFilters().FirstOrDefaultAsync(t => t.Id == id);
         if (tenant == null) return NotFound(new { message = "Institute not found." });
 
         if (!isSuperAdmin)
@@ -863,7 +864,24 @@ public class TenantsController : ControllerBase
                 return StatusCode(StatusCodes.Status403Forbidden, new { message = "You can only update module settings for your own institute." });
             }
 
-            var licensed = (tenant.LicensedModules ?? "School,Coaching,Hostel,Library,Transport")
+            // Strictly resolve licensed modules from DB entitlements — never assume unsubscribed modules
+            var resolvedEntitlements = MenuController.ResolveTenantModuleEntitlements(
+                tenant.HasSchoolModule,
+                tenant.HasCoachingModule,
+                tenant.HasHostelModule,
+                tenant.HasLibraryModule,
+                tenant.HasTransportModule,
+                tenant.LicensedModules);
+            var effectiveLicensedCsv = !string.IsNullOrWhiteSpace(tenant.LicensedModules)
+                ? tenant.LicensedModules
+                : BuildLicensedModulesCsv(
+                    resolvedEntitlements.HasSchool,
+                    resolvedEntitlements.HasCoaching,
+                    resolvedEntitlements.HasHostel,
+                    resolvedEntitlements.HasLibrary,
+                    resolvedEntitlements.HasTransport);
+
+            var licensed = effectiveLicensedCsv
                 .Split(',', StringSplitOptions.RemoveEmptyEntries)
                 .Select(s => s.Trim().ToLowerInvariant())
                 .ToHashSet();

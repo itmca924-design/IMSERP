@@ -1094,6 +1094,81 @@ public class MenuController : ControllerBase
             Console.WriteLine($"[Menu Warning] Academic routine auto-seed notice: {ex.Message}");
         }
     }
+
+    private static bool _quickSettingsMenuSeeded = false;
+
+    public static async Task EnsureQuickSettingsMenuItemsSeededAsync(IIMSERPDbContext dbContext)
+    {
+        if (_quickSettingsMenuSeeded) return;
+
+        try
+        {
+            var quickItems = new (string Title, string Route, string Icon, int SortOrder, bool RestrictedByDefault)[]
+            {
+                ("Quick Settings: General", "/settings/quick/general", "school", 901, false),
+                ("Quick Settings: Modules (SaaS)", "/settings/quick/modules", "hub", 902, true),
+                ("Quick Settings: Automation Triggers", "/settings/quick/automation", "bolt", 903, true),
+                ("Quick Settings: Theme & Layout", "/settings/quick/appearance", "palette", 904, false),
+                ("Quick Settings: Diagnostics & Shortcuts", "/settings/quick/shortcuts", "grid_view", 905, false)
+            };
+
+            var allRoles = await dbContext.Roles.IgnoreQueryFilters().ToListAsync();
+
+            foreach (var item in quickItems)
+            {
+                var existing = await dbContext.MenuItems.IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(m => m.RouteUrl == item.Route);
+
+                if (existing == null)
+                {
+                    existing = new IMSERP.Domain.Entities.MenuItem
+                    {
+                        Id = Guid.NewGuid(),
+                        ParentId = null,
+                        Title = item.Title,
+                        RouteUrl = item.Route,
+                        Icon = item.Icon,
+                        SortOrder = item.SortOrder,
+                        Module = "Settings",
+                        IsActive = true
+                    };
+                    dbContext.MenuItems.Add(existing);
+                    await dbContext.SaveChangesAsync();
+                }
+
+                foreach (var role in allRoles)
+                {
+                    var hasPerm = await dbContext.RolePermissions.IgnoreQueryFilters()
+                        .AnyAsync(rp => rp.RoleId == role.Id && rp.MenuItemId == existing.Id);
+
+                    if (!hasPerm)
+                    {
+                        var normRole = string.Concat((role.Name ?? string.Empty).Where(char.IsLetterOrDigit)).ToLowerInvariant();
+                        bool isSuperAdminRole = normRole == "superadmin";
+                        bool allow = item.RestrictedByDefault ? isSuperAdminRole : true;
+
+                        dbContext.RolePermissions.Add(new IMSERP.Domain.Entities.RolePermission
+                        {
+                            Id = Guid.NewGuid(),
+                            RoleId = role.Id,
+                            MenuItemId = existing.Id,
+                            CanView = allow,
+                            CanCreate = allow,
+                            CanEdit = allow,
+                            CanDelete = isSuperAdminRole
+                        });
+                    }
+                }
+                await dbContext.SaveChangesAsync();
+            }
+
+            _quickSettingsMenuSeeded = true;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[Menu Warning] Quick settings permission auto-seed notice: {ex.Message}");
+        }
+    }
 }
 
 public sealed record SaveMenuItemRequest(

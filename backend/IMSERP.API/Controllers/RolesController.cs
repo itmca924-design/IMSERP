@@ -49,6 +49,7 @@ public class RolesController : ControllerBase
             }
 
             await MenuController.EnsureCoachingMenuItemsSeededAsync(_dbContext);
+            await MenuController.EnsureQuickSettingsMenuItemsSeededAsync(_dbContext);
 
             var roles = await rolesQuery
                 .AsNoTracking()
@@ -136,6 +137,7 @@ public class RolesController : ControllerBase
                 .CountAsync(u => u.RoleId == id);
 
             await MenuController.EnsureCoachingMenuItemsSeededAsync(_dbContext);
+            await MenuController.EnsureQuickSettingsMenuItemsSeededAsync(_dbContext);
 
             var tenantFilter = await GetTenantMenuVisibilityFilterAsync(role.TenantId);
             var activeMenuItems = await _dbContext.MenuItems
@@ -256,6 +258,8 @@ public class RolesController : ControllerBase
             {
                 var pDto = dto.Permissions?.FirstOrDefault(p => p.MenuItemId == menu.Id);
                 var isAttendancePermission = menu.RouteUrl?.StartsWith("/attendance/permissions/", StringComparison.OrdinalIgnoreCase) == true;
+                var isRestrictedQuickSetting = menu.RouteUrl == "/settings/quick/modules" || menu.RouteUrl == "/settings/quick/automation";
+                var isDefaultHidden = isAttendancePermission || isRestrictedQuickSetting;
                 var isManual = menu.RouteUrl == "/attendance/permissions/manual";
                 var isCorrection = menu.RouteUrl == "/attendance/permissions/correction";
 
@@ -263,10 +267,10 @@ public class RolesController : ControllerBase
                 {
                     RoleId = role.Id,
                     MenuItemId = menu.Id,
-                    CanView = pDto?.CanView ?? ((isManual && hasAttendanceCreate) || (isCorrection && hasAttendanceEdit) || !isAttendancePermission),
-                    CanCreate = pDto?.CanCreate ?? ((isManual && hasAttendanceCreate) || !isAttendancePermission),
-                    CanEdit = pDto?.CanEdit ?? ((isCorrection && hasAttendanceEdit) || !isAttendancePermission),
-                    CanDelete = pDto?.CanDelete ?? !isAttendancePermission
+                    CanView = pDto?.CanView ?? ((isManual && hasAttendanceCreate) || (isCorrection && hasAttendanceEdit) || !isDefaultHidden),
+                    CanCreate = pDto?.CanCreate ?? ((isManual && hasAttendanceCreate) || !isDefaultHidden),
+                    CanEdit = pDto?.CanEdit ?? ((isCorrection && hasAttendanceEdit) || !isDefaultHidden),
+                    CanDelete = pDto?.CanDelete ?? !isDefaultHidden
                 });
             }
 
@@ -419,6 +423,7 @@ public class RolesController : ControllerBase
     {
         try
         {
+            await MenuController.EnsureQuickSettingsMenuItemsSeededAsync(_dbContext);
             var user = await _dbContext.Users
                 .AsNoTracking()
                 .FirstOrDefaultAsync(u => u.Id == _currentUser.UserId && u.TenantId == _currentUser.TenantId);

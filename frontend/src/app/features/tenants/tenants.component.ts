@@ -54,7 +54,7 @@ import { environment } from '../../../environments/environment';
         </div>
         @if (isSuperAdmin) {
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-            <button color="primary" class="add-btn" (click)="openBiometricModelsCatalog()" matButton="outlined">
+            <button color="primary" class="add-btn" (click)="openBiometricModelsCatalog()" matButton="filled">
               <mat-icon>devices</mat-icon>
               <span>Biometric Models Catalog</span>
             </button>
@@ -1665,7 +1665,7 @@ import { environment } from '../../../environments/environment';
                                   }
                                   <div class="footer-right-actions">
                                     <button type="button" (click)="onCancel()" matButton="filled">{{ (isEditing && activeModalTab !== 'profile') ? 'Back' : 'Cancel' }}</button>
-                                    <button type="submit" color="primary" [disabled]="tenantForm.invalid || formSaving" (click)="saveTenant()" matButton="filled" [class.app-button-update]="isEditing">
+                                    <button type="submit" color="primary" [disabled]="formSaving" matButton="filled" [class.app-button-update]="isEditing">
                                       @if (formSaving) {
                                         <mat-spinner diameter="18" style="display:inline-block; margin-right:6px;"></mat-spinner>
                                       }
@@ -3785,7 +3785,7 @@ export class TenantsComponent implements OnInit {
         this.filterTenants();
         this.loading = false;
         const currentTenantId = this.authService.currentUser()?.tenantId;
-        const current = this.tenants.find(t => t.id === currentTenantId || t.id === this.editingId);
+        const current = currentTenantId ? this.tenants.find(t => t.id === currentTenantId) : undefined;
         if (current && current.profilePhoto) {
           this.authService.updateTenantProfile(current.profilePhoto, current.name, current.code);
         }
@@ -3885,15 +3885,23 @@ export class TenantsComponent implements OnInit {
 
   isTenantModuleActive(t: TenantDto, moduleKey: 'school' | 'coaching' | 'hostel' | 'library' | 'transport'): boolean {
     const currentUser = this.authService.currentUser();
-    // If this card is for the currently signed-in tenant, dynamically track authService signals!
-    if (currentUser && (currentUser.tenantId === t.id || currentUser.tenantCode === t.code)) {
+    // If this card is strictly for the currently signed-in tenant (match by tenantId only), dynamically track authService signals
+    if (currentUser && currentUser.tenantId === t.id) {
       if (moduleKey === 'school') return this.authService.hasSchoolModule();
       if (moduleKey === 'coaching') return this.authService.hasCoachingModule();
       if (moduleKey === 'hostel') return this.authService.hasHostelModule();
       if (moduleKey === 'library') return this.authService.hasLibraryModule();
       if (moduleKey === 'transport') return this.authService.hasTransportModule();
     }
-    // For other tenants in the list
+    // Respect LicensedModules CSV strictly when populated (matches backend MenuController)
+    if (t.licensedModules !== null && t.licensedModules !== undefined) {
+      const licensedSet = new Set(
+        t.licensedModules.split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+      );
+      if (!licensedSet.has(moduleKey)) {
+        return false;
+      }
+    }
     if (moduleKey === 'school') return t.hasSchoolModule ?? true;
     if (moduleKey === 'coaching') return t.hasCoachingModule ?? true;
     if (moduleKey === 'hostel') return !!t.hasHostelModule;
@@ -4114,6 +4122,8 @@ export class TenantsComponent implements OnInit {
 
   closeModal(): void {
     this.showModal = false;
+    this.isEditing = false;
+    this.editingId = undefined;
     this.formSaving = false;
     this.formError = '';
     this.profilePhotoPreview = null;
@@ -4521,9 +4531,57 @@ export class TenantsComponent implements OnInit {
     return { startDay, endDay, cycleLabel, summary, isTimeInvalid: false };
   }
 
+  private handleInvalidTenantForm(): void {
+    this.tenantForm.markAllAsTouched();
+    const tabMap: Record<string, { tab: 'profile' | 'upi' | 'whatsapp' | 'modules'; label: string }> = {
+      name: { tab: 'profile', label: 'Institute Name' },
+      code: { tab: 'profile', label: 'Institute Code' },
+      email: { tab: 'profile', label: 'Email Address' },
+      adminUsername: { tab: 'profile', label: 'Administrator Username' },
+      adminPassword: { tab: 'profile', label: 'Administrator Password' },
+      bankAccountNumber: { tab: 'upi', label: 'Settlement Bank Account Number (9–18 digits)' },
+      confirmAccountNumber: { tab: 'upi', label: 'Confirm Bank Account Number' },
+      bankIfscCode: { tab: 'upi', label: 'Bank IFSC Code (11 chars e.g. SBIN0001234)' },
+      feeDueReminderStartDay: { tab: 'whatsapp', label: 'Reminder Window Start Day (1–28)' },
+      feeDueReminderEndDay: { tab: 'whatsapp', label: 'Reminder Window End Day (1–28)' },
+      whatsAppDailyMessageLimit: { tab: 'whatsapp', label: '24-Hour Daily Message Cap' }
+    };
+
+    const invalidLabels: string[] = [];
+    let firstTab: 'profile' | 'upi' | 'whatsapp' | 'modules' | null = null;
+    for (const key of Object.keys(this.tenantForm.controls)) {
+      const ctrl = this.tenantForm.get(key);
+      if (ctrl && ctrl.invalid) {
+        const meta = tabMap[key];
+        if (meta) {
+          if (!firstTab) firstTab = meta.tab;
+          invalidLabels.push(meta.label);
+        } else {
+          invalidLabels.push(key);
+        }
+      }
+    }
+
+    if (firstTab && this.isEditing) {
+      this.activeModalTab = firstTab;
+    }
+    const detail = invalidLabels.length > 0
+      ? `Please fix: ${invalidLabels.join(', ')}.`
+      : 'Please check highlighted fields across the form tabs before saving.';
+    this.formError = detail;
+    this.confirmDialog.alert('Validation Required', detail, 'warning');
+  }
+
   saveTenant(): void {
-    if (this.tenantForm.invalid) return;
+    if (this.formSaving) return;
+    if (this.tenantForm.invalid) {
+      this.handleInvalidTenantForm();
+      return;
+    }
     if (this.isDispatchTimeRangeInvalid()) {
+      if (this.isEditing) {
+        this.activeModalTab = 'whatsapp';
+      }
       this.confirmDialog.alert(
         'Invalid Dispatch Time Window',
         'Dispatch End Time (IST) must be later than Dispatch Start Time (IST). Please adjust the time range before saving.',
@@ -4538,6 +4596,13 @@ export class TenantsComponent implements OnInit {
     const targetId = this.editingId || this.authService.currentUser()?.tenantId;
 
     if (this.isEditing && targetId) {
+      const licensedModulesList: string[] = [];
+      if (val.hasSchoolModule) licensedModulesList.push('School');
+      if (val.hasCoachingModule) licensedModulesList.push('Coaching');
+      if (val.hasHostelModule) licensedModulesList.push('Hostel');
+      if (val.hasLibraryModule) licensedModulesList.push('Library');
+      if (val.hasTransportModule) licensedModulesList.push('Transport');
+
       const updateDto: UpdateTenantDto = {
         name: val.name?.trim() || '',
         email: val.email?.trim() || null,
@@ -4567,11 +4632,12 @@ export class TenantsComponent implements OnInit {
         bankAccountHolderName: val.bankAccountHolderName?.trim() || null,
         bankAccountType: val.bankAccountType?.trim() || 'Current',
         bankBranch: val.bankBranch?.trim() || null,
-        hasSchoolModule: val.hasSchoolModule,
-        hasCoachingModule: val.hasCoachingModule,
-        hasHostelModule: val.hasHostelModule,
-        hasLibraryModule: val.hasLibraryModule,
-        hasTransportModule: val.hasTransportModule,
+        hasSchoolModule: !!val.hasSchoolModule,
+        hasCoachingModule: !!val.hasCoachingModule,
+        hasHostelModule: !!val.hasHostelModule,
+        hasLibraryModule: !!val.hasLibraryModule,
+        hasTransportModule: !!val.hasTransportModule,
+        licensedModules: this.isSuperAdmin ? licensedModulesList.join(',') : undefined,
         subscriptionPlan: val.subscriptionPlan,
         subscriptionStatus: val.subscriptionStatus,
         maxStudentsLimit: val.maxStudentsLimit ? Number(val.maxStudentsLimit) : undefined,
@@ -4581,37 +4647,30 @@ export class TenantsComponent implements OnInit {
         allowCustomerBiometricDeviceManage: this.isSuperAdmin ? !!val.allowCustomerBiometricDeviceManage : undefined
       };
 
-      // Realtime instantaneous reflection on the sidebar header right when clicking Save Changes!
-      this.authService.updateTenantProfile(this.profilePhotoPreview, updateDto.name, undefined, this.officialSealPreview, this.digitalSignaturePreview);
-      if (this.authService.currentUser()?.tenantId === targetId) {
-        this.authService.updateTenantModules({
-          hasSchoolModule: val.hasSchoolModule,
-          hasCoachingModule: val.hasCoachingModule,
-          hasHostelModule: val.hasHostelModule,
-          hasLibraryModule: val.hasLibraryModule,
-          hasTransportModule: val.hasTransportModule
-        });
-        this.authService.updateSubscription({
-          subscriptionPlan: val.subscriptionPlan,
-          subscriptionStatus: val.subscriptionStatus,
-          maxStudentsLimit: val.maxStudentsLimit ? Number(val.maxStudentsLimit) : undefined,
-          maxBranchesLimit: val.maxBranchesLimit ? Number(val.maxBranchesLimit) : undefined
-        });
-      }
-
       this.tenantService.updateTenant(targetId, updateDto).subscribe({
         next: (res: any) => {
-          const finalizeTenantSave = () => {
-            this.formSaving = false;
-            const idx = this.tenants.findIndex(t => t.id === targetId);
-            if (idx !== -1) {
-              this.tenants[idx] = {
-                ...this.tenants[idx],
-                ...updateDto,
-                id: targetId,
-                profilePhoto: res?.profilePhoto || updateDto.profilePhoto
-              };
-            }
+          const resolvedModules = {
+            hasSchoolModule: res?.hasSchoolModule ?? !!val.hasSchoolModule,
+            hasCoachingModule: res?.hasCoachingModule ?? !!val.hasCoachingModule,
+            hasHostelModule: res?.hasHostelModule ?? !!val.hasHostelModule,
+            hasLibraryModule: res?.hasLibraryModule ?? !!val.hasLibraryModule,
+            hasTransportModule: res?.hasTransportModule ?? !!val.hasTransportModule,
+            licensedModules: res?.licensedModules ?? updateDto.licensedModules
+          };
+
+          const idx = this.tenants.findIndex(t => t.id === targetId);
+          if (idx !== -1) {
+            this.tenants[idx] = {
+              ...this.tenants[idx],
+              ...updateDto,
+              ...resolvedModules,
+              id: targetId,
+              profilePhoto: res?.profilePhoto || updateDto.profilePhoto
+            };
+            this.filterTenants();
+          }
+
+          if (this.authService.currentUser()?.tenantId === targetId) {
             this.authService.updateTenantProfile(
               res?.profilePhoto || updateDto.profilePhoto,
               updateDto.name,
@@ -4621,11 +4680,22 @@ export class TenantsComponent implements OnInit {
               res?.officialSealsJson || updateDto.officialSealsJson,
               res?.digitalSignaturesJson || updateDto.digitalSignaturesJson
             );
+            this.authService.updateTenantModules(resolvedModules);
+            this.authService.updateSubscription({
+              subscriptionPlan: val.subscriptionPlan,
+              subscriptionStatus: val.subscriptionStatus,
+              maxStudentsLimit: val.maxStudentsLimit ? Number(val.maxStudentsLimit) : undefined,
+              maxBranchesLimit: val.maxBranchesLimit ? Number(val.maxBranchesLimit) : undefined
+            });
+          }
+
+          const finalizeTenantSave = () => {
+            this.formSaving = false;
             this.closeModal();
             this.loadTenants();
             this.confirmDialog.alert(
               'Institute Settings Saved',
-              'Institute profile, WhatsApp automation, and Dynamic UPI Gateway settings have been saved successfully.',
+              'Institute profile, WhatsApp automation, Dynamic UPI Gateway, and Modules & Licensing settings have been saved successfully.',
               'success'
             );
           };
@@ -4667,8 +4737,14 @@ export class TenantsComponent implements OnInit {
               next: () => finalizeTenantSave(),
               error: (waErr: any) => {
                 this.formSaving = false;
+                this.loadTenants();
+                this.activeModalTab = 'whatsapp';
                 const msg = waErr?.error?.message || 'WhatsApp automation settings validation failed.';
-                this.confirmDialog.alert('WhatsApp Settings Validation', msg, 'warning');
+                this.confirmDialog.alert(
+                  'Modules Saved, Check WhatsApp Tab',
+                  `Profile & Module licensing saved to database, but WhatsApp Automation returned: ${msg}`,
+                  'warning'
+                );
               }
             });
           } else {
@@ -4677,7 +4753,9 @@ export class TenantsComponent implements OnInit {
         },
         error: (err) => {
           this.formSaving = false;
-          this.formError = err?.error?.message || 'Failed to update institute details.';
+          const msg = err?.error?.message || 'Failed to update institute details.';
+          this.formError = msg;
+          this.confirmDialog.alert('Save Failed', msg, 'danger');
         }
       });
     } else {

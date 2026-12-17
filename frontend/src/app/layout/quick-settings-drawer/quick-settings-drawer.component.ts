@@ -64,7 +64,7 @@ export class QuickSettingsDrawerComponent implements OnInit {
   }
 
   canViewTab(routeUrl: string): boolean {
-    if (this.authService.isSuperAdmin() || this.authService.isAdmin()) {
+    if (this.authService.isSuperAdmin()) {
       return true;
     }
     const perm = this.userPermissions[routeUrl];
