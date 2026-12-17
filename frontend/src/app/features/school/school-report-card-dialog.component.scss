@@ -1796,3 +1796,63 @@
     break-after: page !important;
   }
 }
+
+.rc-house-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid #2563eb;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: #f8fafc;
+}
+.rc-house-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.rc-coscholastic-section {
+  margin: 8px 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  overflow: hidden;
+  break-inside: avoid;
+}
+.rc-coscholastic-header {
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-bottom: 1px solid #bfdbfe;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.rc-coscholastic-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 1px;
+  background: #e2e8f0;
+}
+.rc-coscholastic-cell {
+  background: #ffffff;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 10px;
+  font-size: 0.74rem;
+}
+.rc-coscholastic-cell .cs-area {
+  color: #334155;
+  font-weight: 600;
+}
+.rc-coscholastic-cell .cs-grade {
+  background: #dbeafe;
+  color: #1e3a8a;
+  font-weight: 800;
+  padding: 1px 7px;
+  border-radius: 4px;
+}

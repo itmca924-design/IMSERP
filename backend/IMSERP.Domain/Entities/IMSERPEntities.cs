@@ -458,6 +458,11 @@ public class Student
     [ForeignKey("TransportAllocationId")]
     public TransportAllocation? TransportAllocation { get; set; }
 
+    public Guid? HouseId { get; set; }
+
+    [ForeignKey("HouseId")]
+    public SchoolHouse? House { get; set; }
+
     public ICollection<FeeInvoice> FeeInvoices { get; set; } = new List<FeeInvoice>();
     public ICollection<TestMarks> TestMarks { get; set; } = new List<TestMarks>();
     public ICollection<StudentAttendance> Attendances { get; set; } = new List<StudentAttendance>();
@@ -3747,6 +3752,129 @@ public class StaffDepartment
 
     [ForeignKey("BranchId")]
     public Branch? Branch { get; set; }
+}
+
+// =========================================================================
+// CO-CURRICULAR ACTIVITIES, HOUSES, PARTICIPANT ROSTER & CO-SCHOLASTIC GRADES
+// =========================================================================
+
+public class SchoolHouse
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? BranchId { get; set; }
+    public string DivisionScope { get; set; } = "School"; // "School" | "Coaching"
+    public string Name { get; set; } = string.Empty;
+    public string ColorHex { get; set; } = "#2563eb";
+    public string? Motto { get; set; }
+    public Guid? CoordinatorTeacherId { get; set; }
+    public string? CoordinatorName { get; set; }
+    public int BonusPoints { get; set; } = 0;
+    public bool IsActive { get; set; } = true;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    [ForeignKey("BranchId")]
+    public Branch? Branch { get; set; }
+}
+
+public class CoCurricularActivity
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? BranchId { get; set; }
+    public string DivisionScope { get; set; } = "School"; // "School" | "Coaching"
+    public string Title { get; set; } = string.Empty;
+    public string Category { get; set; } = "Sports";
+    public string ActivityType { get; set; } = "Club";
+    public Guid? SchoolEventId { get; set; }
+    public Guid? CoachTeacherId { get; set; }
+    public string? CoachName { get; set; }
+    public string? ScheduleText { get; set; }
+    public string? Venue { get; set; }
+    public int? MaxCapacity { get; set; }
+    public string? AcademicSession { get; set; }
+    public string? Description { get; set; }
+    public bool IsActive { get; set; } = true;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    [ForeignKey("BranchId")]
+    public Branch? Branch { get; set; }
+
+    [ForeignKey("SchoolEventId")]
+    public SchoolEvent? SchoolEvent { get; set; }
+
+    public ICollection<StudentActivityEnrollment> Enrollments { get; set; } = new List<StudentActivityEnrollment>();
+    public ICollection<StudentActivityAttendance> Attendances { get; set; } = new List<StudentActivityAttendance>();
+}
+
+public class StudentActivityEnrollment
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? BranchId { get; set; }
+    public Guid ActivityId { get; set; }
+    public Guid StudentId { get; set; }
+    public string RoleTitle { get; set; } = "Participant";
+    public string Status { get; set; } = "Active";
+    public string? PerformanceGrade { get; set; }
+    public int HousePointsEarned { get; set; } = 0;
+    public string? Remarks { get; set; }
+    public DateTime EnrolledAt { get; set; } = DateTime.UtcNow;
+
+    [ForeignKey("BranchId")]
+    public Branch? Branch { get; set; }
+
+    [ForeignKey("ActivityId")]
+    public CoCurricularActivity? Activity { get; set; }
+
+    [ForeignKey("StudentId")]
+    public Student? Student { get; set; }
+}
+
+public class StudentActivityAttendance
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? BranchId { get; set; }
+    public Guid ActivityId { get; set; }
+    public Guid StudentId { get; set; }
+    public DateTime SessionDate { get; set; }
+    public string Status { get; set; } = "Present";
+    public string? Remarks { get; set; }
+    public string? MarkedBy { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    [ForeignKey("BranchId")]
+    public Branch? Branch { get; set; }
+
+    [ForeignKey("ActivityId")]
+    public CoCurricularActivity? Activity { get; set; }
+
+    [ForeignKey("StudentId")]
+    public Student? Student { get; set; }
+}
+
+public class StudentCoScholasticGrade
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? BranchId { get; set; }
+    public Guid StudentId { get; set; }
+    public Guid? ClassId { get; set; }
+    public Guid? SectionId { get; set; }
+    public string AcademicYear { get; set; } = string.Empty;
+    public string ExamType { get; set; } = "Annual Exam";
+    public string AreaName { get; set; } = string.Empty;
+    public string Grade { get; set; } = "A";
+    public string? Remarks { get; set; }
+    public string? UpdatedBy { get; set; }
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    [ForeignKey("BranchId")]
+    public Branch? Branch { get; set; }
+
+    [ForeignKey("StudentId")]
+    public Student? Student { get; set; }
 }
 
 

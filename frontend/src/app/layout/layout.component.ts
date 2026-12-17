@@ -3949,6 +3949,7 @@ export class LayoutComponent implements OnInit {
     { title: 'Student Promotion', route: '/students/promotion', icon: 'trending_up' },
     { title: 'Test Exams & Marks Entry', route: '/tests', icon: 'quiz' },
     { title: 'Coaching Tests & Test Series', route: '/coaching/tests', icon: 'quiz' },
+    { title: 'Batch Activities & Clubs', route: '/coaching/activities', icon: 'sports_kabaddi' },
     { title: 'Library Books Catalog', route: '/library/books', icon: 'local_library' },
     { title: 'Book Issue & Return Desk', route: '/library/circulation', icon: 'sync_alt' },
     { title: 'Library Shifts & Plans', route: '/library/plans', icon: 'schedule' },
@@ -4848,7 +4849,7 @@ export class LayoutComponent implements OnInit {
       if (!hasSchool && !hasCoaching && lower.includes('/school/homework')) {
         return false;
       }
-      if (!hasSchool && (lower.includes('/school/classes') || lower.includes('/school/exams') || lower.includes('/students/promotion') || lower.includes('/school/notices'))) {
+      if (!hasSchool && (lower.includes('/school/classes') || lower.includes('/school/exams') || lower.includes('/students/promotion') || lower.includes('/school/notices') || lower === '/activities')) {
         return false;
       }
       if (!hasCoaching && (lower === '/batches' || lower === '/coaching' || lower.includes('/coaching/') || lower.startsWith('/study-materials'))) {

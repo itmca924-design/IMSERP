@@ -146,6 +146,11 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
     public DbSet<SubscriptionPlanConfig> SubscriptionPlanConfigs => Set<SubscriptionPlanConfig>();
     public DbSet<SubscriptionRenewalRequest> SubscriptionRenewalRequests => Set<SubscriptionRenewalRequest>();
     public DbSet<CustomFieldDefinition> CustomFieldDefinitions => Set<CustomFieldDefinition>();
+    public DbSet<SchoolHouse> SchoolHouses => Set<SchoolHouse>();
+    public DbSet<CoCurricularActivity> CoCurricularActivities => Set<CoCurricularActivity>();
+    public DbSet<StudentActivityEnrollment> StudentActivityEnrollments => Set<StudentActivityEnrollment>();
+    public DbSet<StudentActivityAttendance> StudentActivityAttendances => Set<StudentActivityAttendance>();
+    public DbSet<StudentCoScholasticGrade> StudentCoScholasticGrades => Set<StudentCoScholasticGrade>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -245,6 +250,74 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
             (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
 
         modelBuilder.Entity<CustomFieldDefinition>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+
+        modelBuilder.Entity<Student>(entity =>
+        {
+            entity.HasOne(s => s.House)
+                .WithMany()
+                .HasForeignKey(s => s.HouseId)
+                .IsRequired(false)
+                .OnDelete(DeleteBehavior.NoAction);
+        });
+
+        modelBuilder.Entity<CoCurricularActivity>(entity =>
+        {
+            entity.HasOne(a => a.SchoolEvent)
+                .WithMany()
+                .HasForeignKey(a => a.SchoolEventId)
+                .IsRequired(false)
+                .OnDelete(DeleteBehavior.NoAction);
+        });
+
+        modelBuilder.Entity<StudentActivityEnrollment>(entity =>
+        {
+            entity.HasOne(e => e.Activity)
+                .WithMany(a => a.Enrollments)
+                .HasForeignKey(e => e.ActivityId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.Student)
+                .WithMany()
+                .HasForeignKey(e => e.StudentId)
+                .OnDelete(DeleteBehavior.NoAction);
+        });
+
+        modelBuilder.Entity<StudentActivityAttendance>(entity =>
+        {
+            entity.HasOne(a => a.Activity)
+                .WithMany(act => act.Attendances)
+                .HasForeignKey(a => a.ActivityId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(a => a.Student)
+                .WithMany()
+                .HasForeignKey(a => a.StudentId)
+                .OnDelete(DeleteBehavior.NoAction);
+        });
+
+        modelBuilder.Entity<StudentCoScholasticGrade>(entity =>
+        {
+            entity.HasOne(g => g.Student)
+                .WithMany()
+                .HasForeignKey(g => g.StudentId)
+                .OnDelete(DeleteBehavior.NoAction);
+        });
+
+        modelBuilder.Entity<SchoolHouse>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<CoCurricularActivity>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<StudentActivityEnrollment>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<StudentActivityAttendance>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<StudentCoScholasticGrade>().HasQueryFilter(x =>
             (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
             (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
 

@@ -21,6 +21,7 @@ public sealed class DynamicMenuPermissionFilter : IAsyncActionFilter
             ["BiometricDevices"] = "/attendance/devices",
             ["Branches"] = "/branches",
             ["Chat"] = "/chat",
+            ["CoCurricular"] = "/activities",
             ["CustomFields"] = "/students",
             ["Dashboard"] = "/dashboard",
             ["Events"] = "/events",
@@ -114,6 +115,17 @@ public sealed class DynamicMenuPermissionFilter : IAsyncActionFilter
                            action.ControllerName.Equals("CoachingAiExam", StringComparison.OrdinalIgnoreCase)))
         {
             var altRoutes = new[] { "/coaching/tests", "/tests", "/school/exams" };
+            foreach (var altRoute in altRoutes)
+            {
+                permitted = operations.Length == 1
+                    ? await _permissions.HasPermissionAsync(altRoute, operations[0], cancellationToken)
+                    : await _permissions.HasAnyPermissionAsync(altRoute, cancellationToken, operations);
+                if (permitted) break;
+            }
+        }
+        else if (!permitted && action.ControllerName.Equals("CoCurricular", StringComparison.OrdinalIgnoreCase))
+        {
+            var altRoutes = new[] { "/activities", "/coaching/activities" };
             foreach (var altRoute in altRoutes)
             {
                 permitted = operations.Length == 1

@@ -2721,6 +2721,7 @@ public class SchoolController : ControllerBase
         }
 
         var students = await studentsQuery
+            .Include(s => s.House)
             .OrderBy(s => s.SchoolRollNumber != null && s.SchoolRollNumber != "" ? s.SchoolRollNumber : s.RollNumber)
             .ThenBy(s => s.StudentName)
             .ToListAsync();
@@ -2944,6 +2945,7 @@ public class SchoolController : ControllerBase
         }
 
         var students = await studentsQuery
+            .Include(s => s.House)
             .OrderBy(s => s.SchoolRollNumber != null && s.SchoolRollNumber != "" ? s.SchoolRollNumber : s.RollNumber)
             .ThenBy(s => s.StudentName)
             .Select(s => new BlankAwardSheetItemDto(
@@ -3022,6 +3024,7 @@ public class SchoolController : ControllerBase
         }
 
         var students = await studentsQuery
+            .Include(s => s.House)
             .OrderBy(s => s.SchoolRollNumber != null && s.SchoolRollNumber != "" ? s.SchoolRollNumber : s.RollNumber)
             .ThenBy(s => s.StudentName)
             .ToListAsync();
@@ -3432,6 +3435,7 @@ public class SchoolController : ControllerBase
         }
 
         var students = await studentsQuery
+            .Include(s => s.House)
             .OrderBy(s => s.SchoolRollNumber != null && s.SchoolRollNumber != "" ? s.SchoolRollNumber : s.RollNumber)
             .ThenBy(s => s.StudentName)
             .ToListAsync();
@@ -3598,9 +3602,26 @@ public class SchoolController : ControllerBase
             .Select((item, index) => new { item.Student.Id, Rank = index + 1 })
             .ToDictionary(x => x.Id, x => x.Rank);
 
+        // Batch load Co-Scholastic Report Card Grades for these students
+        var evalStudentIds = evaluatedStudents.Select(x => x.Student.Id).ToList();
+        var coScholasticList = await _db.StudentCoScholasticGrades
+            .AsNoTracking()
+            .Where(g => evalStudentIds.Contains(g.StudentId) &&
+                        g.AcademicYear == academicYear &&
+                        (string.IsNullOrWhiteSpace(examType) || g.ExamType == examType))
+            .OrderBy(g => g.AreaName)
+            .ToListAsync();
+        var coScholasticByStudent = coScholasticList
+            .GroupBy(g => g.StudentId)
+            .ToDictionary(
+                g => g.Key,
+                g => g.Select(x => new ReportCardCoScholasticItemDto(x.AreaName, x.Grade, x.Remarks)).ToList()
+            );
+
         var studentResults = evaluatedStudents.Select(item =>
         {
             scoreRankings.TryGetValue(item.Student.Id, out int studentRank);
+            coScholasticByStudent.TryGetValue(item.Student.Id, out var studentCoScholastic);
             var roll = !string.IsNullOrWhiteSpace(item.Student.SchoolRollNumber) 
                 ? item.Student.SchoolRollNumber 
                 : (!string.IsNullOrWhiteSpace(item.Student.RollNumber) ? item.Student.RollNumber : "N/A");
@@ -3630,7 +3651,10 @@ public class SchoolController : ControllerBase
                 item.Student.Section?.Name,
                 item.SubjectDetails,
                 item.Student.Section?.ClassTeacher?.FullName,
-                item.Student.ProfilePhoto
+                item.Student.ProfilePhoto,
+                item.Student.House?.Name,
+                item.Student.House?.ColorHex,
+                studentCoScholastic
             );
         }).ToList();
 

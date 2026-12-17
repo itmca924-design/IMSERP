@@ -136,6 +136,11 @@ public interface IIMSERPDbContext
     DbSet<FeePromiseToPay> FeePromisesToPay { get; }
     DbSet<CustomFieldDefinition> CustomFieldDefinitions { get; }
     DbSet<SubscriptionPlanConfig> SubscriptionPlanConfigs { get; }
+    DbSet<SchoolHouse> SchoolHouses { get; }
+    DbSet<CoCurricularActivity> CoCurricularActivities { get; }
+    DbSet<StudentActivityEnrollment> StudentActivityEnrollments { get; }
+    DbSet<StudentActivityAttendance> StudentActivityAttendances { get; }
+    DbSet<StudentCoScholasticGrade> StudentCoScholasticGrades { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

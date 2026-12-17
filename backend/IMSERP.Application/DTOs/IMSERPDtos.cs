@@ -3957,7 +3957,10 @@ public record ConsolidatedStudentResultDto(
     string? SectionName,
     List<ConsolidatedSubjectDetailDto> SubjectDetails,
     string? ClassTeacherName = null,
-    string? PhotoUrl = null
+    string? PhotoUrl = null,
+    string? HouseName = null,
+    string? HouseColorHex = null,
+    List<ReportCardCoScholasticItemDto>? CoScholasticGrades = null
 );
 
 public record ConsolidatedClassResultDto(
@@ -7901,6 +7904,228 @@ public record SaveStaffDepartmentDto(
     string? Description = null,
     Guid? BranchId = null,
     bool IsActive = true
+);
+
+// ==========================================
+// CO-CURRICULAR ACTIVITIES, HOUSES & CO-SCHOLASTIC GRADES DTOs
+// ==========================================
+public record ReportCardCoScholasticItemDto(
+    string AreaName,
+    string Grade,
+    string? Remarks = null
+);
+
+public record SchoolHouseDto(
+    Guid Id,
+    Guid TenantId,
+    Guid? BranchId,
+    string? BranchName,
+    string Name,
+    string ColorHex,
+    string? Motto,
+    Guid? CoordinatorTeacherId,
+    string? CoordinatorName,
+    int BonusPoints,
+    int EarnedActivityPoints,
+    int TotalPoints,
+    int MemberCount,
+    bool IsActive,
+    DateTime CreatedAt,
+    string DivisionScope = "School"
+);
+
+public record SaveSchoolHouseDto(
+    string Name,
+    string ColorHex = "#2563eb",
+    string? Motto = null,
+    Guid? CoordinatorTeacherId = null,
+    string? CoordinatorName = null,
+    int BonusPoints = 0,
+    Guid? BranchId = null,
+    bool IsActive = true,
+    string DivisionScope = "School"
+);
+
+public record HouseStudentRowDto(
+    Guid StudentId,
+    string StudentName,
+    string? RollNumber,
+    string? AdmissionNumber,
+    string? ClassName,
+    string? SectionName,
+    string? BatchName,
+    bool IsSchoolStudent,
+    bool IsCoachingStudent,
+    Guid? HouseId,
+    string? HouseName,
+    string? HouseColorHex,
+    string? ProfilePhoto,
+    string? ParentName = null,
+    string? ParentWhatsAppPhone = null
+);
+
+public record BulkAssignHouseDto(
+    List<Guid> StudentIds,
+    Guid? HouseId
+);
+
+public record CoCurricularActivityDto(
+    Guid Id,
+    Guid TenantId,
+    Guid? BranchId,
+    string? BranchName,
+    string Title,
+    string Category,
+    string ActivityType,
+    Guid? SchoolEventId,
+    string? SchoolEventTitle,
+    Guid? CoachTeacherId,
+    string? CoachName,
+    string? ScheduleText,
+    string? Venue,
+    int? MaxCapacity,
+    string? AcademicSession,
+    string? Description,
+    int ParticipantCount,
+    int SessionDatesCount,
+    bool IsActive,
+    DateTime CreatedAt,
+    string DivisionScope = "School"
+);
+
+public record SaveCoCurricularActivityDto(
+    string Title,
+    string Category = "Sports",
+    string ActivityType = "Club",
+    Guid? SchoolEventId = null,
+    Guid? CoachTeacherId = null,
+    string? CoachName = null,
+    string? ScheduleText = null,
+    string? Venue = null,
+    int? MaxCapacity = null,
+    string? AcademicSession = null,
+    string? Description = null,
+    Guid? BranchId = null,
+    bool IsActive = true,
+    string DivisionScope = "School"
+);
+
+public record ActivityParticipantDto(
+    Guid EnrollmentId,
+    Guid ActivityId,
+    Guid StudentId,
+    string StudentName,
+    string? RollNumber,
+    string? AdmissionNumber,
+    string? ClassName,
+    string? SectionName,
+    string? BatchName,
+    string? HouseName,
+    string? HouseColorHex,
+    string RoleTitle,
+    string Status,
+    string? PerformanceGrade,
+    int HousePointsEarned,
+    string? Remarks,
+    DateTime EnrolledAt,
+    int PresentSessions,
+    int TotalSessions,
+    string? ParentName = null,
+    string? ParentWhatsAppPhone = null
+);
+
+public record EnrollActivityStudentsDto(
+    List<Guid> StudentIds,
+    string RoleTitle = "Participant"
+);
+
+public record UpdateActivityParticipantDto(
+    string RoleTitle,
+    string Status,
+    string? PerformanceGrade,
+    int HousePointsEarned,
+    string? Remarks
+);
+
+public record ActivityAttendanceRowDto(
+    Guid StudentId,
+    string StudentName,
+    string? RollNumber,
+    string? ClassName,
+    string? SectionName,
+    string? HouseName,
+    string? HouseColorHex,
+    string RoleTitle,
+    string Status,
+    string? Remarks,
+    int PresentSessions,
+    int TotalSessions,
+    string? AttendanceSource = null,
+    string? CheckInTime = null,
+    string? ParentName = null,
+    string? ParentWhatsAppPhone = null
+);
+
+public record SaveActivityAttendanceItemDto(
+    Guid StudentId,
+    string Status,
+    string? Remarks = null
+);
+
+public record SaveActivityAttendanceDto(
+    DateTime SessionDate,
+    List<SaveActivityAttendanceItemDto> Items
+);
+
+public record CoScholasticGradeCellDto(
+    string AreaName,
+    string Grade,
+    string? Remarks = null
+);
+
+public record StudentCoScholasticRowDto(
+    Guid StudentId,
+    string StudentName,
+    string? RollNumber,
+    string? AdmissionNumber,
+    string? ClassName,
+    string? SectionName,
+    string? HouseName,
+    string? HouseColorHex,
+    List<CoScholasticGradeCellDto> Grades
+);
+
+public record CoScholasticMatrixDto(
+    Guid ClassId,
+    string ClassName,
+    string AcademicYear,
+    string ExamType,
+    List<string> Areas,
+    List<StudentCoScholasticRowDto> Students
+);
+
+public record SaveStudentCoScholasticItemDto(
+    Guid StudentId,
+    string AreaName,
+    string Grade,
+    string? Remarks = null
+);
+
+public record SaveClassCoScholasticGradesDto(
+    Guid ClassId,
+    Guid? SectionId,
+    string AcademicYear,
+    string ExamType,
+    List<SaveStudentCoScholasticItemDto> Items
+);
+
+public record CoCurricularSummaryDto(
+    int TotalHouses,
+    int ActiveActivities,
+    int TotalEnrollments,
+    int LinkedEventsCount,
+    decimal OverallAttendancePct,
+    int CoScholasticAssessmentsCount
 );
 
 

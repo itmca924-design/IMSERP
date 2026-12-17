@@ -183,9 +183,18 @@
               </tr>
               <tr>
                 <td class="b-lbl">SCHOOL NAME / विद्यालय का नाम:</td>
-                <td class="b-val school-name" colspan="3">
+                <td class="b-val school-name" [attr.colspan]="st.houseName ? 1 : 3">
                   <strong>{{ instituteName | uppercase }} (CODE: {{ getRollCode() }})</strong>
                 </td>
+                @if (st.houseName) {
+                  <td class="b-lbl">HOUSE / सदन:</td>
+                  <td class="b-val">
+                    <span class="rc-house-pill" [style.border-color]="st.houseColorHex || '#2563eb'" [style.color]="st.houseColorHex || '#1e3a8a'">
+                      <span class="rc-house-dot" [style.background]="st.houseColorHex || '#2563eb'"></span>
+                      {{ st.houseName | uppercase }}
+                    </span>
+                  </td>
+                }
               </tr>
             </table>
           </div>
@@ -264,6 +273,20 @@
               <span class="div-hindi-title">{{ getBsebDivision(st).hi }}</span>
             </div>
           </div>
+          <!-- BSEB Co-Scholastic & Extra-Curricular Assessment (when recorded) -->
+          @if (st.coScholasticGrades && st.coScholasticGrades.length > 0) {
+            <div class="rc-coscholastic-section">
+              <div class="rc-coscholastic-header">CO-SCHOLASTIC &amp; EXTRA-CURRICULAR ASSESSMENT / सह-शैक्षिक मूल्यांकन</div>
+              <div class="rc-coscholastic-grid">
+                @for (cs of st.coScholasticGrades; track cs.areaName) {
+                  <div class="rc-coscholastic-cell">
+                    <span class="cs-area">{{ cs.areaName }}</span>
+                    <span class="cs-grade">{{ cs.grade }}</span>
+                  </div>
+                }
+              </div>
+            </div>
+          }
           <!-- BSEB Regulation / Footnotes -->
           <div class="bseb-footnote-bar">
             <span class="note-item"><strong>* D</strong> = Distinction (75% or above)</span>
@@ -759,6 +782,17 @@
               <div class="bio-row"><span class="lbl">Roll Number:</span><span class="val"><strong>{{ st.rollNumber }}</strong></span></div>
               <div class="bio-row"><span class="lbl">Admission / SR No:</span><span class="val">{{ st.admissionNumber }}</span></div>
               <div class="bio-row"><span class="lbl">Annual Attendance:</span><span class="val"><strong>{{ st.presentDays }} / {{ st.totalAttendanceDays }} Days ({{ st.attendancePercentage }}%)</strong></span></div>
+              @if (st.houseName) {
+                <div class="bio-row">
+                  <span class="lbl">Campus House:</span>
+                  <span class="val">
+                    <span class="rc-house-pill" [style.border-color]="st.houseColorHex || '#2563eb'" [style.color]="st.houseColorHex || '#1e3a8a'">
+                      <span class="rc-house-dot" [style.background]="st.houseColorHex || '#2563eb'"></span>
+                      {{ st.houseName }}
+                    </span>
+                  </span>
+                </div>
+              }
             </div>
           </div>
           <!-- Subject-wise Marks Table -->
@@ -843,6 +877,20 @@
               </div>
             </div>
           </div>
+          <!-- Co-Scholastic & Extra-Curricular Assessment (when recorded) -->
+          @if (st.coScholasticGrades && st.coScholasticGrades.length > 0) {
+            <div class="rc-coscholastic-section">
+              <div class="rc-coscholastic-header">Co-Scholastic &amp; Extra-Curricular Activities Assessment</div>
+              <div class="rc-coscholastic-grid">
+                @for (cs of st.coScholasticGrades; track cs.areaName) {
+                  <div class="rc-coscholastic-cell">
+                    <span class="cs-area">{{ cs.areaName }}</span>
+                    <span class="cs-grade">{{ cs.grade }}</span>
+                  </div>
+                }
+              </div>
+            </div>
+          }
           <!-- Grading Scale Legend & Remarks -->
           <div class="rc-footer-info-grid">
             <div class="grading-scale-card">

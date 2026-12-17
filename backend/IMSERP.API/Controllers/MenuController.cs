@@ -28,6 +28,7 @@ public class MenuController : ControllerBase
     {
         await EnsureCoachingMenuItemsSeededAsync(_dbContext);
         await EnsureAcademicRoutineMenuItemsSeededAsync(_dbContext);
+        await EnsureCoCurricularMenuItemSeededAsync(_dbContext);
 
         var userId = _currentUser.UserId;
         var tenantId = _currentUser.TenantId;
@@ -150,7 +151,10 @@ public class MenuController : ControllerBase
 
         var topLevelNodes = allowedItems.Where(m => m.ParentId == null).OrderBy(m => m.SortOrder).ToList();
 
-        var result = topLevelNodes.Select(parent => MapMenuItemToDto(parent, allowedItems)).ToList();
+        var result = topLevelNodes
+            .Select(parent => MapMenuItemToDto(parent, allowedItems))
+            .Where(dto => !string.IsNullOrEmpty(dto.RouteUrl) || dto.Children.Count > 0)
+            .ToList();
 
         return Ok(result);
     }
@@ -806,6 +810,7 @@ public class MenuController : ControllerBase
             disabledRoutes.Add("/tests");
             disabledRoutes.Add("/students/promotion");
             disabledRoutes.Add("/fee-heads");
+            disabledRoutes.Add("/activities");
         }
         if (!entitlements.HasCoaching)
         {
@@ -819,6 +824,7 @@ public class MenuController : ControllerBase
             disabledRoutes.Add("/coaching/fee-vouchers");
             disabledRoutes.Add("/coaching/all-invoices");
             disabledRoutes.Add("/coaching/analytics");
+            disabledRoutes.Add("/coaching/activities");
             disabledRoutes.Add("/study-materials");
         }
         if (!entitlements.HasHostel)
@@ -903,7 +909,8 @@ public class MenuController : ControllerBase
                 ("Batch Timetable & Routine", "/coaching/timetable", "calendar_view_week", 6),
                 ("Coaching Student ID Cards", "/coaching/id-cards", "badge", 7),
                 ("Batch Fee Vouchers & Dues", "/coaching/fee-vouchers", "receipt_long", 8),
-                ("Coaching Analytics & Reports", "/coaching/analytics", "insights", 9)
+                ("Coaching Analytics & Reports", "/coaching/analytics", "insights", 9),
+                ("Batch Activities & Clubs", "/coaching/activities", "sports_kabaddi", 10)
             };
 
             var allRoles = await dbContext.Roles.IgnoreQueryFilters().ToListAsync();
@@ -945,15 +952,34 @@ public class MenuController : ControllerBase
 
                     if (!hasPerm)
                     {
-                        var rName = (role.Name ?? "").ToLower();
-                        bool isAdmin = rName.Contains("admin") || rName.Contains("principal") || rName.Contains("director") || rName.Contains("owner") || rName.Contains("manager");
-                        bool isTeacher = rName.Contains("teacher") || rName.Contains("faculty");
-                        bool isAccountant = rName.Contains("account") || rName.Contains("cashier");
+                        var normRole = string.Concat((role.Name ?? string.Empty).Where(char.IsLetterOrDigit)).ToLowerInvariant();
+                        bool isSuperAdminRole = normRole == nameof(UserRole.SuperAdmin).ToLowerInvariant();
 
-                        bool canView = isAdmin || isTeacher || (isAccountant && (item.Route == "/batches" || item.Route == "/coaching/fee-vouchers" || item.Route == "/coaching/analytics"));
-                        bool canCreate = isAdmin || isTeacher || (isAccountant && item.Route == "/coaching/fee-vouchers");
-                        bool canEdit = isAdmin || isTeacher || (isAccountant && item.Route == "/coaching/fee-vouchers");
-                        bool canDelete = isAdmin;
+                        bool canView;
+                        bool canCreate;
+                        bool canEdit;
+                        bool canDelete;
+
+                        if (string.Equals(item.Route, "/coaching/activities", StringComparison.OrdinalIgnoreCase))
+                        {
+                            // Zero hardcoded role grants: controlled 100% dynamically via Roles & Permissions
+                            canView = isSuperAdminRole;
+                            canCreate = isSuperAdminRole;
+                            canEdit = isSuperAdminRole;
+                            canDelete = isSuperAdminRole;
+                        }
+                        else
+                        {
+                            var rName = (role.Name ?? "").ToLower();
+                            bool isAdmin = rName.Contains("admin") || rName.Contains("principal") || rName.Contains("director") || rName.Contains("owner") || rName.Contains("manager");
+                            bool isTeacher = rName.Contains("teacher") || rName.Contains("faculty");
+                            bool isAccountant = rName.Contains("account") || rName.Contains("cashier");
+
+                            canView = isAdmin || isTeacher || (isAccountant && (item.Route == "/batches" || item.Route == "/coaching/fee-vouchers" || item.Route == "/coaching/analytics"));
+                            canCreate = isAdmin || isTeacher || (isAccountant && item.Route == "/coaching/fee-vouchers");
+                            canEdit = isAdmin || isTeacher || (isAccountant && item.Route == "/coaching/fee-vouchers");
+                            canDelete = isAdmin;
+                        }
 
                         dbContext.RolePermissions.Add(new IMSERP.Domain.Entities.RolePermission
                         {
@@ -1167,6 +1193,232 @@ public class MenuController : ControllerBase
         catch (Exception ex)
         {
             Console.WriteLine($"[Menu Warning] Quick settings permission auto-seed notice: {ex.Message}");
+        }
+    }
+
+    private static bool _coCurricularMenuSeeded = false;
+    private static readonly SemaphoreSlim _coCurricularSeedLock = new(1, 1);
+
+    public static async Task EnsureCoCurricularMenuItemSeededAsync(IIMSERPDbContext dbContext)
+    {
+        if (_coCurricularMenuSeeded) return;
+
+        await _coCurricularSeedLock.WaitAsync();
+        try
+        {
+            if (_coCurricularMenuSeeded) return;
+
+            var parentCandidates = await dbContext.MenuItems.IgnoreQueryFilters()
+                .Where(m => m.ParentId == null && (m.Module == "Activities" || m.Title == "Activities"))
+                .OrderBy(m => m.TenantId == null ? 0 : 1)
+                .ThenBy(m => m.SortOrder)
+                .ToListAsync();
+
+            var activitiesParent = parentCandidates.FirstOrDefault();
+            bool isMigratingModule = activitiesParent == null || parentCandidates.Count > 1;
+
+            if (activitiesParent == null)
+            {
+                activitiesParent = new IMSERP.Domain.Entities.MenuItem
+                {
+                    Id = Guid.NewGuid(),
+                    ParentId = null,
+                    Title = "Activities",
+                    RouteUrl = null,
+                    Icon = "sports_kabaddi",
+                    SortOrder = 6,
+                    Module = "Activities",
+                    IsActive = true,
+                    TenantId = null,
+                    BranchId = null
+                };
+                dbContext.MenuItems.Add(activitiesParent);
+                await dbContext.SaveChangesAsync();
+            }
+            else
+            {
+                bool parentChanged = false;
+                if (activitiesParent.Module != "Activities")
+                {
+                    activitiesParent.Module = "Activities";
+                    isMigratingModule = true;
+                    parentChanged = true;
+                }
+                if (activitiesParent.Title != "Activities")
+                {
+                    activitiesParent.Title = "Activities";
+                    parentChanged = true;
+                }
+                if (activitiesParent.TenantId != null || activitiesParent.BranchId != null)
+                {
+                    activitiesParent.TenantId = null;
+                    activitiesParent.BranchId = null;
+                    isMigratingModule = true;
+                    parentChanged = true;
+                }
+                if (!activitiesParent.IsActive)
+                {
+                    activitiesParent.IsActive = true;
+                    parentChanged = true;
+                }
+                if (parentChanged)
+                {
+                    await dbContext.SaveChangesAsync();
+                }
+
+                if (parentCandidates.Count > 1)
+                {
+                    var duplicateParentIds = parentCandidates.Skip(1).Select(p => p.Id).ToList();
+                    var orphanChildren = await dbContext.MenuItems.IgnoreQueryFilters()
+                        .Where(m => m.ParentId.HasValue && duplicateParentIds.Contains(m.ParentId.Value))
+                        .ToListAsync();
+                    foreach (var child in orphanChildren)
+                    {
+                        child.ParentId = activitiesParent.Id;
+                    }
+
+                    var dupParentPerms = await dbContext.RolePermissions.IgnoreQueryFilters()
+                        .Where(rp => duplicateParentIds.Contains(rp.MenuItemId))
+                        .ToListAsync();
+                    if (dupParentPerms.Count > 0)
+                    {
+                        dbContext.RolePermissions.RemoveRange(dupParentPerms);
+                    }
+                    dbContext.MenuItems.RemoveRange(parentCandidates.Skip(1));
+                    await dbContext.SaveChangesAsync();
+                }
+            }
+
+            var childCandidates = await dbContext.MenuItems.IgnoreQueryFilters()
+                .Where(m => m.RouteUrl == "/activities")
+                .OrderBy(m => m.TenantId == null ? 0 : 1)
+                .ThenBy(m => m.SortOrder)
+                .ToListAsync();
+
+            var existing = childCandidates.FirstOrDefault();
+
+            if (existing == null)
+            {
+                isMigratingModule = true;
+                existing = new IMSERP.Domain.Entities.MenuItem
+                {
+                    Id = Guid.NewGuid(),
+                    ParentId = activitiesParent.Id,
+                    Title = "Clubs, Houses & Activities",
+                    RouteUrl = "/activities",
+                    Icon = "sports_kabaddi",
+                    SortOrder = 1,
+                    Module = "Activities",
+                    IsActive = true,
+                    TenantId = null,
+                    BranchId = null
+                };
+                dbContext.MenuItems.Add(existing);
+                await dbContext.SaveChangesAsync();
+            }
+            else
+            {
+                bool childChanged = false;
+                if (existing.ParentId != activitiesParent.Id)
+                {
+                    existing.ParentId = activitiesParent.Id;
+                    childChanged = true;
+                }
+                if (!string.Equals(existing.Module, "Activities", StringComparison.OrdinalIgnoreCase))
+                {
+                    existing.Module = "Activities";
+                    isMigratingModule = true;
+                    childChanged = true;
+                }
+                if (existing.TenantId != null || existing.BranchId != null)
+                {
+                    existing.TenantId = null;
+                    existing.BranchId = null;
+                    isMigratingModule = true;
+                    childChanged = true;
+                }
+                if (existing.Title != "Clubs, Houses & Activities")
+                {
+                    existing.Title = "Clubs, Houses & Activities";
+                    childChanged = true;
+                }
+                if (existing.SortOrder != 1)
+                {
+                    existing.SortOrder = 1;
+                    childChanged = true;
+                }
+                if (!existing.IsActive)
+                {
+                    existing.IsActive = true;
+                    childChanged = true;
+                }
+                if (childChanged)
+                {
+                    await dbContext.SaveChangesAsync();
+                }
+
+                if (childCandidates.Count > 1)
+                {
+                    isMigratingModule = true;
+                    var dupChildIds = childCandidates.Skip(1).Select(c => c.Id).ToList();
+                    var dupChildPerms = await dbContext.RolePermissions.IgnoreQueryFilters()
+                        .Where(rp => dupChildIds.Contains(rp.MenuItemId))
+                        .ToListAsync();
+                    if (dupChildPerms.Count > 0)
+                    {
+                        dbContext.RolePermissions.RemoveRange(dupChildPerms);
+                    }
+                    dbContext.MenuItems.RemoveRange(childCandidates.Skip(1));
+                    await dbContext.SaveChangesAsync();
+                }
+            }
+
+            var trackedMenuIds = new[] { activitiesParent.Id, existing.Id };
+            var existingPermissions = await dbContext.RolePermissions.IgnoreQueryFilters()
+                .Where(rp => trackedMenuIds.Contains(rp.MenuItemId))
+                .ToListAsync();
+
+            var allRoles = await dbContext.Roles.IgnoreQueryFilters().ToListAsync();
+            foreach (var role in allRoles)
+            {
+                var normRole = string.Concat((role.Name ?? string.Empty).Where(char.IsLetterOrDigit)).ToLowerInvariant();
+                bool isSuperAdminRole = normRole == nameof(UserRole.SuperAdmin).ToLowerInvariant();
+
+                foreach (var menuId in trackedMenuIds)
+                {
+                    var perm = existingPermissions.FirstOrDefault(rp => rp.RoleId == role.Id && rp.MenuItemId == menuId);
+                    if (perm == null)
+                    {
+                        dbContext.RolePermissions.Add(new IMSERP.Domain.Entities.RolePermission
+                        {
+                            Id = Guid.NewGuid(),
+                            RoleId = role.Id,
+                            MenuItemId = menuId,
+                            CanView = isSuperAdminRole,
+                            CanCreate = isSuperAdminRole,
+                            CanEdit = isSuperAdminRole,
+                            CanDelete = isSuperAdminRole
+                        });
+                    }
+                    else if (isMigratingModule)
+                    {
+                        perm.CanView = isSuperAdminRole;
+                        perm.CanCreate = isSuperAdminRole;
+                        perm.CanEdit = isSuperAdminRole;
+                        perm.CanDelete = isSuperAdminRole;
+                    }
+                }
+            }
+            await dbContext.SaveChangesAsync();
+            _coCurricularMenuSeeded = true;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[Menu Warning] Co-curricular menu auto-seed notice: {ex.Message}");
+        }
+        finally
+        {
+            _coCurricularSeedLock.Release();
         }
     }
 }

@@ -156,6 +156,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/coaching/coaching-analytics.component').then(m => m.CoachingAnalyticsComponent)
       },
       {
+        path: 'coaching/activities',
+        data: { divisionMode: 'coaching' },
+        loadComponent: () => import('./features/activities/activities.component').then(m => m.ActivitiesComponent)
+      },
+      {
         path: 'rooms',
         loadComponent: () => import('./features/rooms/rooms.component').then(m => m.RoomsComponent)
       },
@@ -207,6 +212,11 @@ export const routes: Routes = [
       {
         path: 'events',
         loadComponent: () => import('./features/events/events.component').then(m => m.EventsComponent)
+      },
+      {
+        path: 'activities',
+        data: { divisionMode: 'school' },
+        loadComponent: () => import('./features/activities/activities.component').then(m => m.ActivitiesComponent)
       },
       {
         path: 'school/homework',

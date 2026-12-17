@@ -1,5 +1,6 @@
 import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { RouterModule } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
@@ -19,6 +20,7 @@ import { EventGalleryDialogComponent } from './event-gallery-dialog.component';
   standalone: true,
   imports: [
     CommonModule,
+    RouterModule,
     FormsModule,
     MatDialogModule,
     MatButtonModule,
@@ -47,6 +49,10 @@ import { EventGalleryDialogComponent } from './event-gallery-dialog.component';
         </div>
     
         <div class="header-actions">
+          <button color="primary" matButton="outlined" routerLink="/activities">
+            <mat-icon>sports_kabaddi</mat-icon>
+            <span>Clubs &amp; Participants</span>
+          </button>
           <button class="refresh-btn" (click)="loadEvents()" [disabled]="loading" matButton="filled">
             <mat-icon [class.spin]="loading">refresh</mat-icon>
             <span>Refresh</span>

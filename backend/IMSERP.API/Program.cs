@@ -2550,6 +2550,153 @@ using (var scope = app.Services.CreateScope())
                         END
                     END
 
+                    -- Deduplicate & normalize standalone 'Activities' module + '/activities' ('Clubs, Houses & Activities') globally
+                    BEGIN
+                        DECLARE @ActNeedsReset BIT = 0;
+                        DECLARE @ActParentCount INT = (SELECT COUNT(*) FROM MenuItems WHERE ParentId IS NULL AND (Module = 'Activities' OR Title = 'Activities'));
+                        DECLARE @ActChildCount INT = (SELECT COUNT(*) FROM MenuItems WHERE RouteUrl = '/activities');
+
+                        IF @ActParentCount <> 1 OR @ActChildCount <> 1
+                            SET @ActNeedsReset = 1;
+
+                        IF EXISTS (
+                            SELECT 1 FROM MenuItems
+                            WHERE (RouteUrl = '/activities' AND (Module <> 'Activities' OR TenantId IS NOT NULL OR BranchId IS NOT NULL OR Title <> 'Clubs, Houses & Activities'))
+                               OR (ParentId IS NULL AND (Module = 'Activities' OR Title = 'Activities') AND (TenantId IS NOT NULL OR BranchId IS NOT NULL OR Module <> 'Activities'))
+                        )
+                            SET @ActNeedsReset = 1;
+
+                        DECLARE @CanonicalActParentId UNIQUEIDENTIFIER = (
+                            SELECT TOP 1 Id FROM MenuItems
+                            WHERE ParentId IS NULL AND (Module = 'Activities' OR Title = 'Activities')
+                            ORDER BY CASE WHEN TenantId IS NULL THEN 0 ELSE 1 END, SortOrder, Id
+                        );
+
+                        IF @CanonicalActParentId IS NULL
+                        BEGIN
+                            SET @CanonicalActParentId = NEWID();
+                            INSERT INTO MenuItems (Id, Title, RouteUrl, Icon, ParentId, SortOrder, Module, IsActive, TenantId, BranchId)
+                            VALUES (@CanonicalActParentId, 'Activities', NULL, 'sports_kabaddi', NULL, 6, 'Activities', 1, NULL, NULL);
+                            SET @ActNeedsReset = 1;
+                        END
+                        ELSE
+                        BEGIN
+                            UPDATE MenuItems
+                            SET Title = 'Activities',
+                                RouteUrl = NULL,
+                                Icon = 'sports_kabaddi',
+                                ParentId = NULL,
+                                SortOrder = 6,
+                                Module = 'Activities',
+                                IsActive = 1,
+                                TenantId = NULL,
+                                BranchId = NULL
+                            WHERE Id = @CanonicalActParentId;
+
+                            UPDATE MenuItems
+                            SET ParentId = @CanonicalActParentId
+                            WHERE ParentId IN (
+                                SELECT Id FROM MenuItems
+                                WHERE ParentId IS NULL AND (Module = 'Activities' OR Title = 'Activities') AND Id <> @CanonicalActParentId
+                            );
+
+                            DELETE FROM RolePermissions
+                            WHERE MenuItemId IN (
+                                SELECT Id FROM MenuItems
+                                WHERE ParentId IS NULL AND (Module = 'Activities' OR Title = 'Activities') AND Id <> @CanonicalActParentId
+                            );
+
+                            DELETE FROM MenuItems
+                            WHERE ParentId IS NULL AND (Module = 'Activities' OR Title = 'Activities') AND Id <> @CanonicalActParentId;
+                        END
+
+                        DECLARE @CanonicalActChildId UNIQUEIDENTIFIER = (
+                            SELECT TOP 1 Id FROM MenuItems
+                            WHERE RouteUrl = '/activities'
+                            ORDER BY CASE WHEN TenantId IS NULL THEN 0 ELSE 1 END, SortOrder, Id
+                        );
+
+                        IF @CanonicalActChildId IS NULL
+                        BEGIN
+                            SET @CanonicalActChildId = NEWID();
+                            INSERT INTO MenuItems (Id, Title, RouteUrl, Icon, ParentId, SortOrder, Module, IsActive, TenantId, BranchId)
+                            VALUES (@CanonicalActChildId, 'Clubs, Houses & Activities', '/activities', 'sports_kabaddi', @CanonicalActParentId, 1, 'Activities', 1, NULL, NULL);
+                            SET @ActNeedsReset = 1;
+                        END
+                        ELSE
+                        BEGIN
+                            UPDATE MenuItems
+                            SET Title = 'Clubs, Houses & Activities',
+                                RouteUrl = '/activities',
+                                Icon = 'sports_kabaddi',
+                                ParentId = @CanonicalActParentId,
+                                SortOrder = 1,
+                                Module = 'Activities',
+                                IsActive = 1,
+                                TenantId = NULL,
+                                BranchId = NULL
+                            WHERE Id = @CanonicalActChildId;
+
+                            DELETE FROM RolePermissions
+                            WHERE MenuItemId IN (SELECT Id FROM MenuItems WHERE RouteUrl = '/activities' AND Id <> @CanonicalActChildId);
+
+                            DELETE FROM MenuItems
+                            WHERE RouteUrl = '/activities' AND Id <> @CanonicalActChildId;
+                        END
+
+                        IF @ActNeedsReset = 1 AND EXISTS (SELECT 1 FROM Roles)
+                        BEGIN
+                            DELETE FROM RolePermissions WHERE MenuItemId IN (@CanonicalActParentId, @CanonicalActChildId);
+
+                            INSERT INTO RolePermissions (Id, RoleId, MenuItemId, CanView, CanCreate, CanEdit, CanDelete)
+                            SELECT
+                                NEWID(),
+                                r.Id,
+                                m.Id,
+                                CASE WHEN REPLACE(LOWER(ISNULL(r.Name, '')), ' ', '') = 'superadmin' THEN 1 ELSE 0 END,
+                                CASE WHEN REPLACE(LOWER(ISNULL(r.Name, '')), ' ', '') = 'superadmin' THEN 1 ELSE 0 END,
+                                CASE WHEN REPLACE(LOWER(ISNULL(r.Name, '')), ' ', '') = 'superadmin' THEN 1 ELSE 0 END,
+                                CASE WHEN REPLACE(LOWER(ISNULL(r.Name, '')), ' ', '') = 'superadmin' THEN 1 ELSE 0 END
+                            FROM Roles r
+                            CROSS JOIN (VALUES (@CanonicalActParentId), (@CanonicalActChildId)) m(Id);
+                        END
+                    END
+
+                    -- Add DivisionScope isolation column to SchoolHouses & CoCurricularActivities + seed Coaching Activities menu safely
+                    BEGIN
+                        IF OBJECT_ID('dbo.SchoolHouses') IS NOT NULL AND COL_LENGTH('dbo.SchoolHouses', 'DivisionScope') IS NULL
+                            ALTER TABLE dbo.SchoolHouses ADD DivisionScope NVARCHAR(20) NOT NULL CONSTRAINT DF_SchoolHouses_DivisionScope DEFAULT 'School';
+
+                        IF OBJECT_ID('dbo.CoCurricularActivities') IS NOT NULL AND COL_LENGTH('dbo.CoCurricularActivities', 'DivisionScope') IS NULL
+                            ALTER TABLE dbo.CoCurricularActivities ADD DivisionScope NVARCHAR(20) NOT NULL CONSTRAINT DF_CoCurricularActivities_DivisionScope DEFAULT 'School';
+
+                        DECLARE @CoachOpParentId UNIQUEIDENTIFIER = (
+                            SELECT TOP 1 Id FROM MenuItems
+                            WHERE ParentId IS NULL AND Module = 'Coaching'
+                            ORDER BY SortOrder, Id
+                        );
+                        IF @CoachOpParentId IS NOT NULL AND NOT EXISTS (SELECT 1 FROM MenuItems WHERE RouteUrl = '/coaching/activities')
+                        BEGIN
+                            DECLARE @CoachActMenuId UNIQUEIDENTIFIER = NEWID();
+                            INSERT INTO MenuItems (Id, Title, RouteUrl, Icon, ParentId, SortOrder, Module, IsActive, TenantId, BranchId)
+                            VALUES (@CoachActMenuId, 'Batch Activities & Clubs', '/coaching/activities', 'sports_kabaddi', @CoachOpParentId, 10, 'Coaching', 1, NULL, NULL);
+
+                            IF EXISTS (SELECT 1 FROM Roles)
+                            BEGIN
+                                INSERT INTO RolePermissions (Id, RoleId, MenuItemId, CanView, CanCreate, CanEdit, CanDelete)
+                                SELECT
+                                    NEWID(),
+                                    r.Id,
+                                    @CoachActMenuId,
+                                    CASE WHEN REPLACE(LOWER(ISNULL(r.Name, '')), ' ', '') = 'superadmin' THEN 1 ELSE 0 END,
+                                    CASE WHEN REPLACE(LOWER(ISNULL(r.Name, '')), ' ', '') = 'superadmin' THEN 1 ELSE 0 END,
+                                    CASE WHEN REPLACE(LOWER(ISNULL(r.Name, '')), ' ', '') = 'superadmin' THEN 1 ELSE 0 END,
+                                    CASE WHEN REPLACE(LOWER(ISNULL(r.Name, '')), ' ', '') = 'superadmin' THEN 1 ELSE 0 END
+                                FROM Roles r;
+                            END
+                        END
+                    END
+
                     -- Critical Performance Indexes for Fast Menu Routing & User Lookups
                     IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_RolePermissions_RoleId_CanView' AND object_id = OBJECT_ID('RolePermissions'))
                     BEGIN
@@ -2761,6 +2908,103 @@ using (var scope = app.Services.CreateScope())
                             [UpdatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE()
                         );
                         CREATE INDEX IX_StaffDepartments_Tenant_Branch ON dbo.StaffDepartments ([TenantId], [BranchId]);
+                    END
+                    -- Co-Curricular Activities, Houses, Enrollments, Attendance & Report Card Co-Scholastic Grades
+                    IF OBJECT_ID('dbo.SchoolHouses', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE dbo.SchoolHouses (
+                            [Id] UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            [TenantId] UNIQUEIDENTIFIER NOT NULL,
+                            [BranchId] UNIQUEIDENTIFIER NULL,
+                            [Name] NVARCHAR(120) NOT NULL,
+                            [ColorHex] NVARCHAR(20) NOT NULL DEFAULT '#2563eb',
+                            [Motto] NVARCHAR(250) NULL,
+                            [CoordinatorTeacherId] UNIQUEIDENTIFIER NULL,
+                            [CoordinatorName] NVARCHAR(150) NULL,
+                            [BonusPoints] INT NOT NULL DEFAULT 0,
+                            [IsActive] BIT NOT NULL DEFAULT 1,
+                            [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_SchoolHouses_Tenant_Branch ON dbo.SchoolHouses ([TenantId], [BranchId]);
+                    END
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Students') AND name = 'HouseId')
+                    BEGIN
+                        ALTER TABLE dbo.Students ADD HouseId UNIQUEIDENTIFIER NULL;
+                    END
+                    IF OBJECT_ID('dbo.CoCurricularActivities', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE dbo.CoCurricularActivities (
+                            [Id] UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            [TenantId] UNIQUEIDENTIFIER NOT NULL,
+                            [BranchId] UNIQUEIDENTIFIER NULL,
+                            [Title] NVARCHAR(180) NOT NULL,
+                            [Category] NVARCHAR(60) NOT NULL DEFAULT 'Sports',
+                            [ActivityType] NVARCHAR(60) NOT NULL DEFAULT 'Club',
+                            [SchoolEventId] UNIQUEIDENTIFIER NULL,
+                            [CoachTeacherId] UNIQUEIDENTIFIER NULL,
+                            [CoachName] NVARCHAR(150) NULL,
+                            [ScheduleText] NVARCHAR(180) NULL,
+                            [Venue] NVARCHAR(180) NULL,
+                            [MaxCapacity] INT NULL,
+                            [AcademicSession] NVARCHAR(40) NULL,
+                            [Description] NVARCHAR(1000) NULL,
+                            [IsActive] BIT NOT NULL DEFAULT 1,
+                            [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_CoCurricularActivities_Tenant_Branch ON dbo.CoCurricularActivities ([TenantId], [BranchId]);
+                    END
+                    IF OBJECT_ID('dbo.StudentActivityEnrollments', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE dbo.StudentActivityEnrollments (
+                            [Id] UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            [TenantId] UNIQUEIDENTIFIER NOT NULL,
+                            [BranchId] UNIQUEIDENTIFIER NULL,
+                            [ActivityId] UNIQUEIDENTIFIER NOT NULL,
+                            [StudentId] UNIQUEIDENTIFIER NOT NULL,
+                            [RoleTitle] NVARCHAR(80) NOT NULL DEFAULT 'Participant',
+                            [Status] NVARCHAR(40) NOT NULL DEFAULT 'Active',
+                            [PerformanceGrade] NVARCHAR(16) NULL,
+                            [HousePointsEarned] INT NOT NULL DEFAULT 0,
+                            [Remarks] NVARCHAR(400) NULL,
+                            [EnrolledAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_StudentActivityEnrollments_Tenant_Activity ON dbo.StudentActivityEnrollments ([TenantId], [ActivityId]);
+                        CREATE UNIQUE INDEX UX_StudentActivityEnrollments_Activity_Student ON dbo.StudentActivityEnrollments ([ActivityId], [StudentId]);
+                    END
+                    IF OBJECT_ID('dbo.StudentActivityAttendances', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE dbo.StudentActivityAttendances (
+                            [Id] UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            [TenantId] UNIQUEIDENTIFIER NOT NULL,
+                            [BranchId] UNIQUEIDENTIFIER NULL,
+                            [ActivityId] UNIQUEIDENTIFIER NOT NULL,
+                            [StudentId] UNIQUEIDENTIFIER NOT NULL,
+                            [SessionDate] DATETIME2 NOT NULL,
+                            [Status] NVARCHAR(30) NOT NULL DEFAULT 'Present',
+                            [Remarks] NVARCHAR(300) NULL,
+                            [MarkedBy] NVARCHAR(150) NULL,
+                            [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_StudentActivityAttendances_Tenant_Activity_Date ON dbo.StudentActivityAttendances ([TenantId], [ActivityId], [SessionDate]);
+                    END
+                    IF OBJECT_ID('dbo.StudentCoScholasticGrades', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE dbo.StudentCoScholasticGrades (
+                            [Id] UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            [TenantId] UNIQUEIDENTIFIER NOT NULL,
+                            [BranchId] UNIQUEIDENTIFIER NULL,
+                            [StudentId] UNIQUEIDENTIFIER NOT NULL,
+                            [ClassId] UNIQUEIDENTIFIER NULL,
+                            [SectionId] UNIQUEIDENTIFIER NULL,
+                            [AcademicYear] NVARCHAR(40) NOT NULL,
+                            [ExamType] NVARCHAR(80) NOT NULL,
+                            [AreaName] NVARCHAR(150) NOT NULL,
+                            [Grade] NVARCHAR(16) NOT NULL DEFAULT 'A',
+                            [Remarks] NVARCHAR(300) NULL,
+                            [UpdatedBy] NVARCHAR(150) NULL,
+                            [UpdatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_StudentCoScholasticGrades_Tenant_Class ON dbo.StudentCoScholasticGrades ([TenantId], [ClassId], [AcademicYear], [ExamType]);
                     END
                     IF OBJECT_ID('dbo.SmartBellSettings', 'U') IS NULL
                     BEGIN

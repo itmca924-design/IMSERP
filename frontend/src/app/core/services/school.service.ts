@@ -483,6 +483,9 @@ export interface ConsolidatedStudentResultDto {
   subjectDetails: ConsolidatedSubjectDetailDto[];
   classTeacherName?: string;
   photoUrl?: string | null;
+  houseName?: string | null;
+  houseColorHex?: string | null;
+  coScholasticGrades?: Array<{ areaName: string; grade: string; remarks?: string | null }> | null;
 }
 
 export interface ConsolidatedClassResultDto {
