@@ -5921,4 +5921,14 @@ button.utr-copy-btn {
   mat-icon { font-size: 16px; width: 16px; height: 16px; color: #d97706; flex-shrink: 0; }
 }
 
+.responsive-dialog-panel {
+  --mat-dialog-container-max-width: 96vw;
+  max-width: 96vw !important;
+
+  .mat-mdc-dialog-surface {
+    overflow: hidden !important;
+    border-radius: 14px !important;
+  }
+}
+
 

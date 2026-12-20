@@ -9,7 +9,8 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatRadioModule } from '@angular/material/radio';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { API_BASE, HolidayDto, LeaveDto, RequestLeaveCancellationDto, ReviewLeaveCancellationDto } from './teacher.models';
+import { API_BASE, AttendanceSettingsDto, HolidayDto, LeaveDto, RequestLeaveCancellationDto, ReviewLeaveCancellationDto } from './teacher.models';
+import { isWeeklyOffDate } from '../../shared/utils/weekly-off.util';
 
 // ─── Calendar Day Model ───────────────────────────────────────────────────────
 interface CalDay {
@@ -681,7 +682,15 @@ export class RequestLeaveCancellationDialogComponent implements OnInit {
     @Inject(MAT_DIALOG_DATA) public data: { leave: LeaveDto; holidays?: HolidayDto[] }
   ) {}
 
+  teacherWeeklyOffPattern = 'SundayOnly';
+
   ngOnInit() {
+    this.http.get<AttendanceSettingsDto>(`${API_BASE}/attendance/settings`).subscribe({
+      next: s => {
+        this.teacherWeeklyOffPattern = s?.teacherWeeklyOffPattern || 'SundayOnly';
+      },
+      error: () => {}
+    });
     this.leave = this.data.leave;
     if (this.data.holidays && this.data.holidays.length > 0) {
       this.holidays = this.data.holidays;
@@ -830,7 +839,7 @@ export class RequestLeaveCancellationDialogComponent implements OnInit {
       check.setDate(check.getDate() + 1);
       while (check < next) {
         const iso = this.toISO(check);
-        const isSun = check.getDay() === 0;
+        const isSun = isWeeklyOffDate(check, this.teacherWeeklyOffPattern);
         const isH = this.holidays.some(h => {
           const s = (h.startDate || '').split('T')[0];
           const e = (h.endDate || '').split('T')[0] || s;

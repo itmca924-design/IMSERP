@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using IMSERP.Application.DTOs;
 using IMSERP.Application.Interfaces;
+using IMSERP.Domain.Common;
 using IMSERP.Domain.Entities;
 using IMSERP.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -135,22 +136,15 @@ public class AutomationService : IAutomationService
 
         var istZone = GetIstTimeZone();
         var today = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istZone).Date;
-        if (settings.SkipSundaysForWhatsApp && today.DayOfWeek == DayOfWeek.Sunday)
-        {
-            return new RunAutomationJobResultDto(
-                JobName: "Fee Due Auto-Reminders",
-                Success: true,
-                Message: "Skipped: Automated WhatsApp fee reminders are paused on Sundays.",
-                ProcessedCount: 0,
-                ExecutedAt: DateTime.UtcNow
-            );
-        }
-        if (settings.SkipSundaysForWhatsApp && today.DayOfWeek == DayOfWeek.Sunday)
+        var attSettings = await _db.AttendanceSettings.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.TenantId == tenantId);
+        var weeklyOffPattern = attSettings?.StudentWeeklyOffPattern ?? "SundayOnly";
+        if (settings.SkipSundaysForWhatsApp && WeeklyOffHelper.IsWeeklyOff(today, weeklyOffPattern))
         {
             return new RunAutomationJobResultDto(
                 JobName: "Daily Absentee Alert",
                 Success: true,
-                Message: "Skipped: Automated WhatsApp absentee alerts are paused on Sundays.",
+                Message: $"Skipped: Automated WhatsApp absentee alerts are paused on Weekly Off ({today:dddd}).",
                 ProcessedCount: 0,
                 ExecutedAt: DateTime.UtcNow
             );
@@ -313,12 +307,15 @@ public class AutomationService : IAutomationService
 
             var istZone = GetIstTimeZone();
             var today = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istZone).Date;
-            if (settings.SkipSundaysForWhatsApp && today.DayOfWeek == DayOfWeek.Sunday)
+            var attSettings = await _db.AttendanceSettings.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.TenantId == tenantId);
+            var weeklyOffPattern = attSettings?.StudentWeeklyOffPattern ?? "SundayOnly";
+            if (settings.SkipSundaysForWhatsApp && WeeklyOffHelper.IsWeeklyOff(today, weeklyOffPattern))
             {
                 return new RunAutomationJobResultDto(
                     JobName: "Fee Due Auto-Reminders",
                     Success: true,
-                    Message: "Skipped: Automated WhatsApp fee reminders are paused on Sundays.",
+                    Message: $"Skipped: Automated WhatsApp fee reminders are paused on Weekly Off ({today:dddd}).",
                     ProcessedCount: 0,
                     ExecutedAt: DateTime.UtcNow
                 );
@@ -400,7 +397,7 @@ public class AutomationService : IAutomationService
             // shift the final Wave 2 day to Saturday (still inside StartDay..EndDay) so the final reminder is not lost.
             var effectiveCycleEndIst = (frequencyMode == "StartAndEndOnly" &&
                                         settings.SkipSundaysForWhatsApp &&
-                                        cycleEndIst.DayOfWeek == DayOfWeek.Sunday &&
+                                        WeeklyOffHelper.IsWeeklyOff(cycleEndIst, weeklyOffPattern) &&
                                         cycleEndIst.AddDays(-1) > cycleStartIst)
                 ? cycleEndIst.AddDays(-1)
                 : cycleEndIst;

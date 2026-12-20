@@ -147,8 +147,8 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
             </div>
             <div class="toggle-card">
               <div class="toggle-info">
-                <strong>Exclude Sundays from Leave Count (Weekly Off)</strong>
-                <p>When enabled, Sundays falling within the leave period are treated as week-off and will NOT be deducted from the leave quota.</p>
+                <strong>Exclude Weekly Off Days from Leave Count (School Policy)</strong>
+                <p>When enabled, configured weekly off days (e.g. Sunday, Monday, etc.) falling within the leave period are treated as week-off and will NOT be deducted from the leave quota.</p>
               </div>
               <mat-slide-toggle formControlName="excludeSundaysFromLeaveCount" color="primary"></mat-slide-toggle>
             </div>

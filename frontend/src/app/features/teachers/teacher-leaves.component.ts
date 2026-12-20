@@ -19,6 +19,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import {
   API_BASE,
+  AttendanceSettingsDto,
   TeacherDto,
   LeaveDto,
   TeacherAttendanceRegularizationDto,
@@ -26,6 +27,7 @@ import {
   LeavePolicySettingsDto,
   HolidayDto
 } from './teacher.models';
+import { isWeeklyOffDate } from '../../shared/utils/weekly-off.util';
 import {
   ApplyTeacherRegularizationDialogComponent,
   ReviewTeacherRegularizationDialogComponent
@@ -392,7 +394,7 @@ export class RejectTeacherLeaveDialogComponent {
                   <div class="date-pill sunday-pill">
                     <span class="pill-badge pill-sunday">☀️ Week-Off</span>
                     <span class="pill-date">{{s | date:'dd MMM'}}:</span>
-                    <strong class="pill-name">Sunday</strong>
+                    <strong class="pill-name">{{s | date:'EEEE'}}</strong>
                   </div>
                 }
               </div>
@@ -404,7 +406,7 @@ export class RejectTeacherLeaveDialogComponent {
                 </div>
                 <span class="b-math">−</span>
                 <div class="b-item">
-                  <span class="b-lbl">Holidays & Sundays</span>
+                  <span class="b-lbl">Holidays & Weekly Offs</span>
                   <span class="b-val text-exempt">{{holidaysInRange.length + sundaysInRange.length}} Days Exempt</span>
                 </div>
                 <span class="b-math">=</span>
@@ -420,7 +422,7 @@ export class RejectTeacherLeaveDialogComponent {
           @if (calendarDays > 0 && deductibleDays === 0 && !form.hasError('dateRangeInvalid')) {
             <div class="zero-deductible-notice">
               <mat-icon>info</mat-icon>
-              <span>All selected dates fall on official holidays/Sundays. Therefore, <strong>0 days</strong> will be deducted from your leave quota.</span>
+              <span>All selected dates fall on official holidays / weekly offs. Therefore, <strong>0 days</strong> will be deducted from your leave quota.</span>
             </div>
           }
     
@@ -957,8 +959,17 @@ export class ApplyTeacherLeaveDialogComponent implements OnInit {
     this.form.patchValue({ leaveType: 'UnpaidLeave' });
   }
 
+  teacherWeeklyOffPattern = 'SundayOnly';
+
   ngOnInit() {
     this.hasLinkedProfile = !!(this.myProfile?.id);
+    this.http.get<AttendanceSettingsDto>(`${API_BASE}/attendance/settings`).subscribe({
+      next: s => {
+        this.teacherWeeklyOffPattern = s?.teacherWeeklyOffPattern || 'SundayOnly';
+        this.calcDays();
+      },
+      error: () => {}
+    });
 
     if (this.isTeacherSelf || this.hasLinkedProfile) {
       this.applyMode = 'self';
@@ -1208,7 +1219,7 @@ export class ApplyTeacherLeaveDialogComponent implements OnInit {
       const d = String(cur.getDate()).padStart(2, '0');
       const dateStr = `${y}-${m}-${d}`;
 
-      const isSunday = cur.getDay() === 0;
+      const isSunday = isWeeklyOffDate(cur, this.teacherWeeklyOffPattern);
       const matched = this.holidays.find(h => {
         const hStart = (h.startDate || '').split('T')[0];
         const hEnd = (h.endDate || '').split('T')[0] || hStart;

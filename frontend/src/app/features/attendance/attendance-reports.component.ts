@@ -12,12 +12,13 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { Subject } from 'rxjs';
 import { debounceTime, distinctUntilChanged, takeUntil } from 'rxjs/operators';
-import { API_BASE } from '../teachers/teacher.models';
+import { API_BASE, AttendanceSettingsDto } from '../teachers/teacher.models';
 import { AuthService } from '../../core/services/auth.service';
 import { MenuService, MenuItem } from '../../core/services/menu.service';
 import { SchoolService, SchoolClassDto, SchoolSectionDto } from '../../core/services/school.service';
 import { BatchDto } from '../../core/services/batches.service';
 import { AttendanceReportPrintDialogComponent, ReportPrintRow } from './attendance-report-print-dialog.component';
+import { isWeeklyOffDate } from '../../shared/utils/weekly-off.util';
 
 interface ReportRow {
   personId: string;
@@ -352,8 +353,31 @@ export class AttendanceReportsComponent implements OnInit, OnDestroy {
       this.loadBatches();
       this.loadSchoolClasses();
     }
+    this.loadAttendanceSettings();
     this.loadHolidays();
     this.loadReport();
+  }
+
+  attendanceSettings: AttendanceSettingsDto | null = null;
+
+  loadAttendanceSettings(): void {
+    this.http.get<AttendanceSettingsDto>(`${this.api}/attendance/settings`).subscribe({
+      next: s => {
+        this.attendanceSettings = s || null;
+        this.resetDailyCaches();
+      },
+      error: () => { this.attendanceSettings = null; }
+    });
+  }
+
+  getActiveWeeklyOffPattern(): string {
+    if (this.reportType === 'teacher') {
+      return this.attendanceSettings?.teacherWeeklyOffPattern || 'SundayOnly';
+    }
+    if (this.studentFilterMode === 'coaching' || this.studentStreamMode === 'coaching') {
+      return this.attendanceSettings?.coachingWeeklyOffPattern || 'SundayOnly';
+    }
+    return this.attendanceSettings?.studentWeeklyOffPattern || 'SundayOnly';
   }
 
   loadTeacherClassSection(): void {
@@ -596,7 +620,10 @@ export class AttendanceReportsComponent implements OnInit, OnDestroy {
     if (this.report?.totalWorkingDaysInMonth) return this.report.totalWorkingDaysInMonth;
     if (this.report?.rows?.length) return this.report.rows[0].totalWorkingDays;
     const dm = this.getDaysInMonth(); let s = 0;
-    for (let d = 1; d <= dm; d++) { if (new Date(this.selectedYear, this.selectedMonth - 1, d).getDay() === 0) s++; }
+    const pattern = this.getActiveWeeklyOffPattern();
+    for (let d = 1; d <= dm; d++) {
+      if (isWeeklyOffDate(new Date(this.selectedYear, this.selectedMonth - 1, d), pattern)) s++;
+    }
     return Math.max(0, dm - s);
   }
 
@@ -828,7 +855,31 @@ export class AttendanceReportsComponent implements OnInit, OnDestroy {
   getWeeklyPattern(row: ReportRow): Array<{ name: string; present: number; total: number; pct: number }> {
     if (this.weeklyPatternCache[row.personId]) return this.weeklyPatternCache[row.personId];
     const days = this.getDailyMatrix(row);
-    const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const pattern = this.getActiveWeeklyOffPattern();
+    const dayIndexMap: Array<{ dowIdx: number; name: string }> = [
+      { dowIdx: 1, name: 'Mon' },
+      { dowIdx: 2, name: 'Tue' },
+      { dowIdx: 3, name: 'Wed' },
+      { dowIdx: 4, name: 'Thu' },
+      { dowIdx: 5, name: 'Fri' },
+      { dowIdx: 6, name: 'Sat' },
+      { dowIdx: 0, name: 'Sun' }
+    ];
+    const fixedOffCheck = (idx: number) => {
+      // Sample date aligned to specific DayOfWeek (Sun=2026-12-06 .. Sat=2026-12-12)
+      if (pattern === 'SaturdaySunday') return idx === 0 || idx === 6;
+      if (pattern === 'SundayFriday') return idx === 0 || idx === 5;
+      if (pattern === 'SundayOnly' || pattern === 'SecondFourthSaturday') return idx === 0;
+      if (pattern === 'MondayOnly') return idx === 1;
+      if (pattern === 'TuesdayOnly') return idx === 2;
+      if (pattern === 'WednesdayOnly') return idx === 3;
+      if (pattern === 'ThursdayOnly') return idx === 4;
+      if (pattern === 'FridayOnly') return idx === 5;
+      if (pattern === 'SaturdayOnly') return idx === 6;
+      if (pattern === 'NoWeeklyOff') return false;
+      return idx === 0;
+    };
+    const dayNames = dayIndexMap.filter(x => !fixedOffCheck(x.dowIdx)).map(x => x.name);
     const map: { [k: string]: { present: number; total: number } } = {};
     for (const name of dayNames) map[name] = { present: 0, total: 0 };
 
@@ -930,10 +981,11 @@ export class AttendanceReportsComponent implements OnInit, OnDestroy {
     const totalDays = this.getDaysInMonth();
     const daysArr: DailyDayItem[] = [];
     const weekdays = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+    const pattern = this.getActiveWeeklyOffPattern();
     for (let d = 1; d <= totalDays; d++) {
       const dateObj = new Date(this.selectedYear, this.selectedMonth - 1, d);
       const dayOfWeek = weekdays[dateObj.getDay()];
-      const isSunday = dateObj.getDay() === 0;
+      const isOffDay = isWeeklyOffDate(dateObj, pattern);
 
       // Check Holiday
       const ymd = `${this.selectedYear}-${String(this.selectedMonth).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
@@ -944,22 +996,7 @@ export class AttendanceReportsComponent implements OnInit, OnDestroy {
       });
       const hTitle = matchedHoliday ? (matchedHoliday.title || matchedHoliday.name) : undefined;
 
-      if (isSunday) {
-        const lbl = hTitle
-          ? `${d} ${this.months[this.selectedMonth - 1]} (${dayOfWeek}): Sunday • Holiday: ${hTitle}`
-          : `${d} ${this.months[this.selectedMonth - 1]} (${dayOfWeek}): Sunday (Weekly Off)`;
-        daysArr.push({
-          day: d,
-          dayOfWeek,
-          isSunday: true,
-          status: 'OFF',
-          label: lbl,
-          statusText: hTitle ? `Sunday (${hTitle})` : 'Sunday (Weekly Off)',
-          holidayTitle: hTitle
-        });
-        continue;
-      }
-
+      // Always resolve actual attendance/biometric record first so punches on working Sundays or even Off days never vanish
       const rec = records.find(r => {
         let rY: number, rM: number, rD: number;
         if (typeof r.attendanceDate === 'string' && r.attendanceDate.length >= 10) {
@@ -999,6 +1036,9 @@ export class AttendanceReportsComponent implements OnInit, OnDestroy {
         const durStr = duration ? ` (${duration})` : '';
 
         let fullLabel = `${d} ${this.months[this.selectedMonth - 1]} (${dayOfWeek}): ${statusText}${sourceStr}${inTimeStr}${outTimeStr}${durStr}`;
+        if (isOffDay && code !== 'H') {
+          fullLabel += ' [Weekly Off Punch]';
+        }
         if (hTitle && code !== 'H') {
           fullLabel += ` [Holiday: ${hTitle}]`;
         }
@@ -1006,7 +1046,7 @@ export class AttendanceReportsComponent implements OnInit, OnDestroy {
         daysArr.push({
           day: d,
           dayOfWeek,
-          isSunday: false,
+          isSunday: isOffDay,
           status: code,
           label: fullLabel,
           statusText: statusText,
@@ -1016,6 +1056,19 @@ export class AttendanceReportsComponent implements OnInit, OnDestroy {
           checkOutTime: checkOut,
           workDuration: duration || undefined,
           captureSource: sl || undefined
+        });
+      } else if (isOffDay) {
+        const lbl = hTitle
+          ? `${d} ${this.months[this.selectedMonth - 1]} (${dayOfWeek}): Weekly Off • Holiday: ${hTitle}`
+          : `${d} ${this.months[this.selectedMonth - 1]} (${dayOfWeek}): Weekly Off`;
+        daysArr.push({
+          day: d,
+          dayOfWeek,
+          isSunday: true,
+          status: 'OFF',
+          label: lbl,
+          statusText: hTitle ? `Weekly Off (${hTitle})` : 'Weekly Off',
+          holidayTitle: hTitle
         });
       } else if (matchedHoliday) {
         daysArr.push({
@@ -1080,9 +1133,10 @@ export class AttendanceReportsComponent implements OnInit, OnDestroy {
     const now = new Date();
     const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
+    const pattern = this.getActiveWeeklyOffPattern();
     return Array.from({length: this.getDaysInMonth()}, (_, i) => {
       const d = i+1; const dt = new Date(this.selectedYear, this.selectedMonth-1, d);
-      const dow = wd[dt.getDay()]; const sun = dt.getDay()===0;
+      const dow = wd[dt.getDay()]; const off = isWeeklyOffDate(dt, pattern);
       const ymd = `${this.selectedYear}-${String(this.selectedMonth).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
       const matchedH = this.holidays.find(h => {
         const start = (h.startDate || '').split('T')[0];
@@ -1090,21 +1144,21 @@ export class AttendanceReportsComponent implements OnInit, OnDestroy {
         return ymd >= start && ymd <= end;
       });
       const hTitle = matchedH ? (matchedH.title || matchedH.name) : undefined;
-      const isH = !sun && !!matchedH;
+      const isH = !off && !!matchedH;
       const isPast = ymd < todayStr;
       const isToday = ymd === todayStr;
 
       const isPrior = !!(row.joiningDate && ymd < row.joiningDate.split('T')[0]);
-      const cellStatus = sun ? 'OFF' : (isH ? 'H' : (isPrior ? '-' : '-'));
-      const cellText = sun ? 'Weekly Off' : (isH ? `Holiday: ${hTitle}` : (isPrior ? 'Prior to Joining' : (isPast ? 'Not Marked / No Session' : (isToday ? 'Not Marked Yet' : 'Upcoming'))));
+      const cellStatus = off ? 'OFF' : (isH ? 'H' : (isPrior ? '-' : '-'));
+      const cellText = off ? 'Weekly Off' : (isH ? `Holiday: ${hTitle}` : (isPrior ? 'Prior to Joining' : (isPast ? 'Not Marked / No Session' : (isToday ? 'Not Marked Yet' : 'Upcoming'))));
 
       return {
         day: d,
         dayOfWeek: dow,
-        isSunday: sun,
+        isSunday: off,
         status: cellStatus,
-        label: sun
-          ? (hTitle ? `${d} ${this.months[this.selectedMonth-1]} (${dow}): Sunday • ${hTitle}` : `${d} ${this.months[this.selectedMonth-1]} (${dow}): Sunday (Weekly Off)`)
+        label: off
+          ? (hTitle ? `${d} ${this.months[this.selectedMonth-1]} (${dow}): Weekly Off • ${hTitle}` : `${d} ${this.months[this.selectedMonth-1]} (${dow}): Weekly Off`)
           : (isH ? `${d} ${this.months[this.selectedMonth-1]} (${dow}): Holiday - ${hTitle}` : `${d} ${this.months[this.selectedMonth-1]} (${dow}): ${cellText}`),
         statusText: cellText,
         holidayTitle: hTitle

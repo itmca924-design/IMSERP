@@ -2959,9 +2959,10 @@ using (var scope = app.Services.CreateScope())
                         CREATE INDEX IX_StaffDesignations_Tenant_Branch ON dbo.StaffDesignations ([TenantId], [BranchId]);
 
                         INSERT INTO dbo.StaffDesignations ([Id], [TenantId], [BranchId], [Name], [Code], [Description], [IsActive], [CreatedAt], [UpdatedAt])
-                        SELECT DISTINCT NEWID(), tr.TenantId, NULL, LTRIM(RTRIM(tr.Designation)), NULL, N'Existing Staff Designation', 1, GETUTCDATE(), GETUTCDATE()
+                        SELECT NEWID(), tr.TenantId, NULL, LTRIM(RTRIM(tr.Designation)), NULL, N'Existing Staff Designation', 1, GETUTCDATE(), GETUTCDATE()
                         FROM dbo.Teachers tr
-                        WHERE tr.Designation IS NOT NULL AND LTRIM(RTRIM(tr.Designation)) <> N'';
+                        WHERE tr.Designation IS NOT NULL AND LTRIM(RTRIM(tr.Designation)) <> N''
+                        GROUP BY tr.TenantId, LTRIM(RTRIM(tr.Designation));
 
                         INSERT INTO dbo.StaffDesignations ([Id], [TenantId], [BranchId], [Name], [Code], [Description], [IsActive], [CreatedAt], [UpdatedAt])
                         SELECT NEWID(), t.Id, NULL, v.Name, v.Code, v.Description, 1, GETUTCDATE(), GETUTCDATE()
@@ -2988,6 +2989,16 @@ using (var scope = app.Services.CreateScope())
                               WHERE d.TenantId = t.Id AND LOWER(LTRIM(RTRIM(d.Name))) = LOWER(v.Name)
                           );
                     END
+                    ;WITH DesigDedup AS (
+                        SELECT Id, ROW_NUMBER() OVER (PARTITION BY TenantId, BranchId, LOWER(LTRIM(RTRIM(Name))) ORDER BY CreatedAt ASC, Id ASC) AS rn
+                        FROM dbo.StaffDesignations
+                    )
+                    DELETE FROM DesigDedup WHERE rn > 1;
+                    ;WITH ClsDedup AS (
+                        SELECT Id, ROW_NUMBER() OVER (PARTITION BY TenantId, BranchId, LOWER(LTRIM(RTRIM(Name))) ORDER BY CreatedAt ASC, Id ASC) AS rn
+                        FROM dbo.StaffClassifications
+                    )
+                    DELETE FROM ClsDedup WHERE rn > 1;
                     -- Co-Curricular Activities, Houses, Enrollments, Attendance & Report Card Co-Scholastic Grades
                     IF OBJECT_ID('dbo.SchoolHouses', 'U') IS NULL
                     BEGIN

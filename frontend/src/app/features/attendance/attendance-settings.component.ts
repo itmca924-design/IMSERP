@@ -15,6 +15,9 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { AttendanceSettingsDto, API_BASE } from '../teachers/teacher.models';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
+import { AuthService } from '../../core/services/auth.service';
+import { WEEKLY_OFF_OPTIONS } from '../../shared/utils/weekly-off.util';
+import { getModuleScopeInfo, ModuleScopeInfo } from '../../shared/utils/module-scope.util';
 
 @Component({
   selector: 'app-attendance-settings',
@@ -131,6 +134,7 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
               </div>
             </mat-tab>
             <!-- ================= TAB 2: STUDENT SETTINGS ================= -->
+            @if (moduleScope.hasSchool) {
             <mat-tab>
               <ng-template mat-tab-label>
                 <mat-icon class="tab-icon">school</mat-icon>
@@ -216,9 +220,15 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
                           <h4 class="fine-title">Monthly Student Absence Fine Policy</h4>
                           <p class="fine-subtitle">Auto-calculate &amp; bill absence penalty in Monthly Fee Invoices &amp; Receipts.</p>
                           <div class="applicable-tags">
-                            <span class="app-tag school"><mat-icon>school</mat-icon> School Classes</span>
-                            <span class="app-tag coaching"><mat-icon>menu_book</mat-icon> Coaching Batches</span>
-                            <span class="app-tag hybrid"><mat-icon>auto_awesome</mat-icon> Hybrid Students</span>
+                            @if (moduleScope.hasSchool) {
+                              <span class="app-tag school"><mat-icon>school</mat-icon> School Classes</span>
+                            }
+                            @if (moduleScope.hasCoaching) {
+                              <span class="app-tag coaching"><mat-icon>menu_book</mat-icon> Coaching Batches</span>
+                            }
+                            @if (moduleScope.isHybrid) {
+                              <span class="app-tag hybrid"><mat-icon>auto_awesome</mat-icon> Hybrid Students</span>
+                            }
                           </div>
                         </div>
                       </div>
@@ -261,15 +271,15 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
                           <div class="col-full fine-live-preview">
                             <mat-icon class="preview-icon">verified</mat-icon>
                             <div class="preview-content">
-                              <strong style="color: #1e3a8a;">Live Rule Preview (School, Coaching &amp; Hybrid): </strong>
+                              <strong style="color: #1e3a8a;">Live Rule Preview ({{ moduleScope.scopeTitle }}): </strong>
                               @if (settings.absenceFineMode === 'PerBlock') {
                                 <span>
-                                  Agar student (Class, Coaching ya Hybrid) month me <strong>{{ settings.absenceFineDaysThreshold || 3 }} din</strong> absent hoga toh <strong>₹{{ (settings.absenceFineAmount || 10) }}</strong>, agar <strong>{{ (settings.absenceFineDaysThreshold || 3) * 2 }} din</strong> absent hoga toh <strong>₹{{ (settings.absenceFineAmount || 10) * 2 }}</strong>, aur <strong>{{ (settings.absenceFineDaysThreshold || 3) * 3 }} din</strong> par <strong>₹{{ (settings.absenceFineAmount || 10) * 3 }}</strong> fine monthly fee receipt me auto-add hoga.
+                                  Agar student ({{ moduleScope.studentLabel }}) month me <strong>{{ settings.absenceFineDaysThreshold || 3 }} din</strong> absent hoga toh <strong>₹{{ (settings.absenceFineAmount || 10) }}</strong>, agar <strong>{{ (settings.absenceFineDaysThreshold || 3) * 2 }} din</strong> absent hoga toh <strong>₹{{ (settings.absenceFineAmount || 10) * 2 }}</strong>, aur <strong>{{ (settings.absenceFineDaysThreshold || 3) * 3 }} din</strong> par <strong>₹{{ (settings.absenceFineAmount || 10) * 3 }}</strong> fine monthly fee receipt me auto-add hoga.
                                 </span>
                               }
                               @if (settings.absenceFineMode === 'Flat') {
                                 <span>
-                                  Agar student (Class, Coaching ya Hybrid) month me <strong>{{ settings.absenceFineDaysThreshold || 3 }}+ din</strong> absent hoga, toh uske monthly bill me flat <strong>₹{{ settings.absenceFineAmount || 10 }}</strong> attendance fine auto-add hoga.
+                                  Agar student ({{ moduleScope.studentLabel }}) month me <strong>{{ settings.absenceFineDaysThreshold || 3 }}+ din</strong> absent hoga, toh uske monthly bill me flat <strong>₹{{ settings.absenceFineAmount || 10 }}</strong> attendance fine auto-add hoga.
                                 </span>
                               }
                             </div>
@@ -281,7 +291,9 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
                 </div>
               </div>
             </mat-tab>
+            }
             <!-- ================= TAB 3: COACHING BATCHES SHIFT ================= -->
+            @if (moduleScope.hasCoaching) {
             <mat-tab>
               <ng-template mat-tab-label>
                 <mat-icon class="tab-icon">menu_book</mat-icon>
@@ -312,9 +324,9 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
                   <mat-form-field appearance="outline" class="col-half">
                     <mat-label>Coaching Weekly Off Pattern</mat-label>
                     <mat-select [(ngModel)]="settings.coachingWeeklyOffPattern">
-                      <mat-option value="SundayOnly">6-Day Week: Sunday Only Off (Mon – Sat Batches)</mat-option>
-                      <mat-option value="SaturdaySunday">5-Day Week: Saturday & Sunday Off (Mon – Fri Batches)</mat-option>
-                      <mat-option value="SecondFourthSaturday">CBSE/ICSE: 2nd & 4th Saturday + All Sundays Off</mat-option>
+                      @for (opt of weeklyOffOptions; track opt.value) {
+                        <mat-option [value]="opt.value">{{ opt.label }}</mat-option>
+                      }
                     </mat-select>
                     <mat-icon matPrefix>event_available</mat-icon>
                     <mat-hint>Configures active batch days vs weekly off days.</mat-hint>
@@ -418,6 +430,7 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
                 </div>
               </div>
             </mat-tab>
+            }
           </mat-tab-group>
           <div class="card-footer-actions">
             <button color="primary" class="save-btn app-button-save" (click)="saveSettings()" [disabled]="saving" matButton="filled">
@@ -803,6 +816,7 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
 })
 export class AttendanceSettingsComponent implements OnInit {
   private api = API_BASE;
+  readonly weeklyOffOptions = WEEKLY_OFF_OPTIONS;
   loading = true;
   saving = false;
 
@@ -834,9 +848,17 @@ export class AttendanceSettingsComponent implements OnInit {
     coachingEveningGraceMinutes: 15
   };
 
+  get moduleScope(): ModuleScopeInfo {
+    return getModuleScopeInfo(
+      this.authService.hasSchoolModule(),
+      this.authService.hasCoachingModule()
+    );
+  }
+
   constructor(
     private http: HttpClient,
-    private confirmDialog: ConfirmDialogService
+    private confirmDialog: ConfirmDialogService,
+    private authService: AuthService
   ) {}
 
   ngOnInit(): void {
@@ -856,11 +878,13 @@ export class AttendanceSettingsComponent implements OnInit {
           teacherGracePeriodMinutes: res.teacherGracePeriodMinutes ?? 15,
           teacherHalfDayThresholdMinutes: res.teacherHalfDayThresholdMinutes ?? 240,
           teacherAllowedLateDaysPerMonth: res.teacherAllowedLateDaysPerMonth ?? 3,
+          teacherWeeklyOffPattern: res.teacherWeeklyOffPattern || 'SundayOnly',
           studentShiftStartTime: res.studentShiftStartTime || '08:00',
           studentShiftEndTime: res.studentShiftEndTime || '14:00',
           studentGracePeriodMinutes: res.studentGracePeriodMinutes ?? 15,
           studentHalfDayThresholdMinutes: res.studentHalfDayThresholdMinutes ?? 240,
           studentAllowedLateDaysPerMonth: res.studentAllowedLateDaysPerMonth ?? 3,
+          studentWeeklyOffPattern: res.studentWeeklyOffPattern || 'SundayOnly',
           enableStudentAbsenceFine: res.enableStudentAbsenceFine ?? true,
           absenceFineDaysThreshold: res.absenceFineDaysThreshold ?? 3,
           absenceFineAmount: res.absenceFineAmount ?? 10,

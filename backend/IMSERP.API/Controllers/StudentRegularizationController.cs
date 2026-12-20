@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using IMSERP.Application.DTOs;
 using IMSERP.Application.Interfaces;
+using IMSERP.Domain.Common;
 using IMSERP.Domain.Entities;
 using IMSERP.Domain.Enums;
 
@@ -248,8 +249,13 @@ public class StudentRegularizationController : ControllerBase
         if (dto.AttendanceDate.Date > DateTime.UtcNow.Date)
             return BadRequest(new { message = "Cannot regularize attendance for a future date." });
 
-        if (dto.AttendanceDate.DayOfWeek == DayOfWeek.Sunday)
-            return BadRequest(new { message = "Attendance cannot be regularized on a Sunday / Weekly Off." });
+        var attSettings = await _db.AttendanceSettings.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.TenantId == tenantId);
+        var weeklyOffPattern = (!student.IsSchoolStudent && student.IsCoachingStudent)
+            ? (attSettings?.CoachingWeeklyOffPattern ?? "SundayOnly")
+            : (attSettings?.StudentWeeklyOffPattern ?? "SundayOnly");
+        if (WeeklyOffHelper.IsWeeklyOff(dto.AttendanceDate, weeklyOffPattern))
+            return BadRequest(new { message = $"Attendance cannot be regularized on a configured Weekly Off ({dto.AttendanceDate:dddd})." });
 
         // Check if an existing request is pending for this student on this date
         var alreadyPending = await _db.StudentAttendanceRegularizations.AnyAsync(r =>

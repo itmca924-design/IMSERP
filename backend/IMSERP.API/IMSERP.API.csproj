@@ -20,6 +20,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\IMSERP.Domain\Common\*.cs" Link="Domain\Common\%(FileName)%(Extension)" />
     <Compile Include="..\IMSERP.Domain\Entities\*.cs" Link="Domain\Entities\%(FileName)%(Extension)" />
     <Compile Include="..\IMSERP.Domain\Enums\*.cs" Link="Domain\Enums\%(FileName)%(Extension)" />
     <Compile Include="..\IMSERP.Application\DTOs\*.cs" Link="Application\DTOs\%(FileName)%(Extension)" />

@@ -12,6 +12,8 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { QuickSettingsService } from '../../core/services/quick-settings.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
+import { AuthService } from '../../core/services/auth.service';
+import { getModuleScopeInfo, ModuleScopeInfo } from '../../shared/utils/module-scope.util';
 
 @Component({
   selector: 'app-fee-policy-dialog',
@@ -66,9 +68,15 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
                   <h3 class="card-title">Monthly Student Late Fine Policy</h3>
                   <p class="card-subtitle">Auto-calculate &amp; apply overdue fee penalty across receipts, due slips &amp; online portal.</p>
                   <div class="applicable-tags">
-                    <span class="app-tag school"><mat-icon>school</mat-icon> School Classes</span>
-                    <span class="app-tag coaching"><mat-icon>menu_book</mat-icon> Coaching Batches</span>
-                    <span class="app-tag hybrid"><mat-icon>auto_awesome</mat-icon> Hybrid Students</span>
+                    @if (moduleScope.hasSchool) {
+                      <span class="app-tag school"><mat-icon>school</mat-icon> School Classes</span>
+                    }
+                    @if (moduleScope.hasCoaching) {
+                      <span class="app-tag coaching"><mat-icon>menu_book</mat-icon> Coaching Batches</span>
+                    }
+                    @if (moduleScope.isHybrid) {
+                      <span class="app-tag hybrid"><mat-icon>auto_awesome</mat-icon> Hybrid Students</span>
+                    }
                   </div>
                 </div>
               </div>
@@ -144,7 +152,7 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
                   <div class="col-full rule-live-preview">
                     <div class="preview-badge">
                       <mat-icon>verified</mat-icon>
-                      <strong>Live Rule Preview (School, Coaching &amp; Hybrid):</strong>
+                      <strong>Live Rule Preview ({{ moduleScope.scopeTitle }}):</strong>
                     </div>
                     <div class="preview-text">
                       @if (policyForm.get('lateFineMode')?.value === 'MonthlySlab') {
@@ -831,6 +839,14 @@ export class FeePolicyDialogComponent implements OnInit {
   private fb = inject(FormBuilder);
   private quickSettingsService = inject(QuickSettingsService);
   private confirmDialog = inject(ConfirmDialogService);
+  private authService = inject(AuthService);
+
+  get moduleScope(): ModuleScopeInfo {
+    return getModuleScopeInfo(
+      this.authService.hasSchoolModule(),
+      this.authService.hasCoachingModule()
+    );
+  }
 
   readonly saving = signal<boolean>(false);
   readonly runningJob = signal<boolean>(false);

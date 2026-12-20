@@ -67,11 +67,10 @@ export interface StaffClassificationMasterDialogResult {
             <span>{{ editingId ? 'Edit Classification Details' : 'Add New Staff Classification' }}</span>
           </div>
 
-          <div class="form-row">
+          <div class="form-row form-row-primary">
             <mat-form-field appearance="outline" class="field-name" subscriptSizing="dynamic">
               <mat-label>Classification Name *</mat-label>
-              <input matInput formControlName="name" placeholder="e.g. Teaching Faculty, Administrative, Lab Staff" />
-              <mat-icon matSuffix color="primary">badge</mat-icon>
+              <input matInput formControlName="name" placeholder="e.g. Teaching Faculty, Administrative" />
               @if (clsForm.get('name')?.hasError('required') && clsForm.get('name')?.touched) {
                 <mat-error>Classification name is required</mat-error>
               }
@@ -80,7 +79,6 @@ export interface StaffClassificationMasterDialogResult {
             <mat-form-field appearance="outline" class="field-code" subscriptSizing="dynamic">
               <mat-label>Emp Code Prefix</mat-label>
               <input matInput formControlName="codePrefix" placeholder="e.g. TCH, ADM" maxlength="10" />
-              <mat-icon matSuffix>tag</mat-icon>
             </mat-form-field>
 
             <mat-form-field appearance="outline" class="field-type" subscriptSizing="dynamic">
@@ -245,22 +243,26 @@ export interface StaffClassificationMasterDialogResult {
     .dialog-content { padding: 16px 20px !important; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
     .crud-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
     .crud-card-title { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; font-weight: 700; color: #1e3a8a; mat-icon { font-size: 18px; width: 18px; height: 18px; color: #2563eb; } }
-    .form-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; }
-    .field-name { flex: 2 1 200px; min-width: 170px; }
-    .field-code { flex: 0.8 1 110px; min-width: 100px; }
-    .field-type { flex: 1.2 1 150px; min-width: 140px; }
-    .field-branch { flex: 1.2 1 150px; min-width: 140px; }
-    .field-desc { flex: 2 1 220px; min-width: 180px; }
-    .form-row-secondary { align-items: center; }
+    .form-row { display: grid; gap: 12px; align-items: center; width: 100%; }
+    .form-row-primary {
+      grid-template-columns: minmax(220px, 2fr) minmax(135px, 0.9fr) minmax(175px, 1.2fr) minmax(180px, 1.2fr);
+      @media (max-width: 860px) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      @media (max-width: 540px) { grid-template-columns: minmax(0, 1fr); }
+    }
+    .form-row-secondary {
+      grid-template-columns: minmax(220px, 1fr) auto auto;
+      @media (max-width: 720px) { grid-template-columns: minmax(0, 1fr); }
+    }
+    .field-name, .field-code, .field-type, .field-branch, .field-desc { width: 100%; min-width: 0; }
     .toggle-wrap { padding: 0 4px; flex-shrink: 0; }
-    .form-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+    .form-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
     .action-btn { border-radius: 999px !important; font-weight: 600 !important; display: inline-flex; align-items: center; gap: 6px; }
     .cancel-edit-btn { background: #64748b !important; color: #fff !important; }
     .toolbar-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
     .search-field { flex: 1 1 260px; }
     .count-pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; font-size: 0.78rem; font-weight: 700; white-space: nowrap; mat-icon { font-size: 16px; width: 16px; height: 16px; } }
     .table-responsive { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid #e2e8f0; border-radius: 10px; background: #ffffff; }
-    .master-table { width: 100%; border-collapse: collapse; min-width: 580px; font-size: 0.84rem; }
+    .master-table { width: 100%; border-collapse: collapse; min-width: 680px; font-size: 0.84rem; }
     .master-table th { text-align: left; padding: 10px 12px; background: #f1f5f9; color: #475569; font-weight: 700; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 1px solid #e2e8f0; white-space: nowrap; }
     .master-table td { padding: 10px 12px; border-bottom: 1px solid #f1f5f9; color: #0f172a; vertical-align: middle; }
     .master-table tbody tr:last-child td { border-bottom: none; }
@@ -334,7 +336,7 @@ export class StaffClassificationMasterDialogComponent implements OnInit, OnDestr
   }
 
   loadBranches(): void {
-    this.branchService.getBranches(true).subscribe({
+    this.branchService.getBranches().subscribe({
       next: (list) => {
         this.branches = (list || []).filter(b => b.isActive);
         this.cdr.markForCheck();

@@ -16,6 +16,8 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
 import { AuthService } from '../../core/services/auth.service';
 import { RequestStudentLeaveCancellationDialogComponent, ReviewStudentLeaveCancellationDialogComponent } from './student-leave-cancel-dialog.component';
 import { environment } from '../../../environments/environment';
+import { AttendanceSettingsDto } from '../teachers/teacher.models';
+import { isWeeklyOffDate } from '../../shared/utils/weekly-off.util';
 
 const API_BASE = environment.apiUrl;
 
@@ -1265,13 +1267,11 @@ export class StudentLeavesComponent implements OnInit {
           <div class="cal-grid" (mouseleave)="onCalendarMouseLeave()">
             <!-- Days of Week Header -->
             <div class="cal-dow-row">
-              <div class="cal-dow-cell sun-head">SUN (OFF)</div>
-              <div class="cal-dow-cell">MON</div>
-              <div class="cal-dow-cell">TUE</div>
-              <div class="cal-dow-cell">WED</div>
-              <div class="cal-dow-cell">THU</div>
-              <div class="cal-dow-cell">FRI</div>
-              <div class="cal-dow-cell">SAT</div>
+              @for (h of calHeaders; track h.dow) {
+                <div class="cal-dow-cell" [class.sun-head]="isHeaderWeeklyOff(h.dow)">
+                  {{ h.label }}{{ isHeaderWeeklyOff(h.dow) ? ' (OFF)' : '' }}
+                </div>
+              }
             </div>
 
             <!-- Weeks -->
@@ -1301,7 +1301,7 @@ export class StudentLeavesComponent implements OnInit {
 
                     <div class="cell-pill-stack">
                       @if (cell.isSunday) {
-                        <span class="pill-badge pill-sun">Sunday Off</span>
+                        <span class="pill-badge pill-sun">Weekly Off</span>
                       }
                       @if (cell.holiday) {
                         <span class="pill-badge pill-holiday" [title]="cell.holiday.title">🎉 {{cell.holiday.title}}</span>
@@ -1321,7 +1321,7 @@ export class StudentLeavesComponent implements OnInit {
           <!-- Color Legend -->
           <div class="cal-legend-bar">
             <span class="legend-unit"><span class="leg-dot dot-range"></span> Selected Range</span>
-            <span class="legend-unit"><span class="leg-dot dot-sunday"></span> Sunday (Weekly Off)</span>
+            <span class="legend-unit"><span class="leg-dot dot-sunday"></span> Weekly Off</span>
             <span class="legend-unit"><span class="leg-dot dot-holiday"></span> Public Holiday</span>
             <span class="legend-unit"><span class="leg-dot dot-preapplied"></span> Pre-Applied Leave</span>
             <span class="legend-unit"><span class="leg-dot dot-working"></span> Working Day</span>
@@ -1335,7 +1335,7 @@ export class StudentLeavesComponent implements OnInit {
                 <span class="m-val">{{totalSpanDays}} {{totalSpanDays > 1 ? 'Days' : 'Day'}}</span>
               </div>
               <div class="metric-card rose-tint">
-                <span class="m-label">Sundays (Excluded)</span>
+                <span class="m-label">Weekly Offs (Excluded)</span>
                 <span class="m-val">-{{rangeSundaysCount}}</span>
               </div>
               <div class="metric-card purple-tint">
@@ -1630,8 +1630,35 @@ export class ApplyStudentLeaveDialogComponent implements OnInit {
     this.toDateStr = todayStr;
 
     this.loadMetadata();
+    this.loadAttendanceSettings();
     this.loadHolidays();
     this.loadStudents();
+  }
+
+  studentWeeklyOffPattern = 'SundayOnly';
+  readonly calHeaders = [
+    { dow: 0, label: 'SUN' },
+    { dow: 1, label: 'MON' },
+    { dow: 2, label: 'TUE' },
+    { dow: 3, label: 'WED' },
+    { dow: 4, label: 'THU' },
+    { dow: 5, label: 'FRI' },
+    { dow: 6, label: 'SAT' }
+  ];
+
+  isHeaderWeeklyOff(dowIdx: number): boolean {
+    return isWeeklyOffDate(new Date(2026, 11, 6 + dowIdx), this.studentWeeklyOffPattern);
+  }
+
+  loadAttendanceSettings(): void {
+    this.http.get<AttendanceSettingsDto>(`${API_BASE}/attendance/settings`).subscribe({
+      next: s => {
+        this.studentWeeklyOffPattern = s?.studentWeeklyOffPattern || 'SundayOnly';
+        this.recalculateRange();
+        this.buildCalendar();
+      },
+      error: () => {}
+    });
   }
 
   loadMetadata(): void {
@@ -1877,7 +1904,7 @@ export class ApplyStudentLeaveDialogComponent implements OnInit {
       const curStr = this.formatDate(d);
       this.totalSpanDays++;
 
-      const isSun = d.getDay() === 0;
+      const isSun = isWeeklyOffDate(d, this.studentWeeklyOffPattern);
       const holiday = this.holidayDatesMap.get(curStr);
       const existing = this.activeStudentLeavesMap.get(curStr);
 
@@ -1901,7 +1928,7 @@ export class ApplyStudentLeaveDialogComponent implements OnInit {
         .join(', ');
       this.dateError = `Selected date range overlaps with existing leave application for this student: ${leaveDesc}. Please select non-overlapping dates.`;
     } else if (this.netWorkingDays === 0) {
-      this.dateError = 'Selected date range contains only Sundays or declared Public Holidays (no working batch/class days to sanction).';
+      this.dateError = 'Selected date range contains only Weekly Offs or declared Public Holidays (no working batch/class days to sanction).';
     }
   }
 
@@ -1967,7 +1994,7 @@ export class ApplyStudentLeaveDialogComponent implements OnInit {
     isSelecting: boolean
   ): any {
     const dStr = this.formatDate(d);
-    const isSunday = d.getDay() === 0;
+    const isSunday = isWeeklyOffDate(d, this.studentWeeklyOffPattern);
     const holiday = this.holidayDatesMap.get(dStr) || null;
     const existingLeave = this.activeStudentLeavesMap.get(dStr) || null;
 
@@ -1995,7 +2022,7 @@ export class ApplyStudentLeaveDialogComponent implements OnInit {
   getCellTooltip(cell: any): string {
     const parts: string[] = [this.formatPrettyDate(cell.dateStr)];
     if (cell.isToday) parts.push('(Today)');
-    if (cell.isSunday) parts.push('Weekly Off (Sunday - not counted in leave)');
+    if (cell.isSunday) parts.push('Weekly Off (not counted in leave)');
     if (cell.holiday) parts.push(`Public Holiday: ${cell.holiday.title} (not counted in leave)`);
     if (cell.existingLeave) parts.push(`Pre-applied Leave: ${cell.existingLeave.leaveCategory} [${cell.existingLeave.status}]`);
     return parts.join(' • ');

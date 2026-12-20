@@ -12,6 +12,8 @@ import { MatRadioModule } from '@angular/material/radio';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { StudentLeaveDto } from './student-leaves.component';
 import { environment } from '../../../environments/environment';
+import { AttendanceSettingsDto } from '../teachers/teacher.models';
+import { isWeeklyOffDate } from '../../shared/utils/weekly-off.util';
 
 const API_BASE = environment.apiUrl;
 
@@ -578,7 +580,16 @@ export class RequestStudentLeaveCancellationDialogComponent implements OnInit {
     });
   }
 
+  studentWeeklyOffPattern = 'SundayOnly';
+
   ngOnInit() {
+    this.http.get<AttendanceSettingsDto>(`${API_BASE}/attendance/settings`).subscribe({
+      next: s => {
+        this.studentWeeklyOffPattern = s?.studentWeeklyOffPattern || 'SundayOnly';
+        this.buildCalendar();
+      },
+      error: () => {}
+    });
     this.loadHolidaysAndBuild();
   }
 
@@ -707,7 +718,7 @@ export class RequestStudentLeaveCancellationDialogComponent implements OnInit {
     for (let d = 1; d <= daysInMonth; d++) {
       const dt = new Date(year, month, d);
       const dtStr = this.getLocalDateString(dt);
-      const isSun = dt.getDay() === 0;
+      const isSun = isWeeklyOffDate(dt, this.studentWeeklyOffPattern);
       const isSat = dt.getDay() === 6;
 
       const isInsideLeave = dt >= leaveFrom && dt <= leaveTo;

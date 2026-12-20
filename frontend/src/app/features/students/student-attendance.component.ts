@@ -28,6 +28,7 @@ import { AttendanceShiftSettingsDialogComponent } from '../../shared/components/
 import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.directive';
 import { ClassAttendanceReportDialogComponent } from './class-attendance-report-dialog.component';
 import { StudentMonthlySlipDialogComponent } from './student-monthly-slip-dialog.component';
+import { isWeeklyOffDate } from '../../shared/utils/weekly-off.util';
 import { MonthlyBulkAttendanceDialogComponent } from './monthly-bulk-attendance-dialog.component';
 
 interface StudentItem {
@@ -6380,21 +6381,8 @@ Regards,
 
   isWeeklyOff(day: CalendarDay | Date): boolean {
     const date: Date = day instanceof Date ? day : new Date(`${day.dateStr}T00:00:00`);
-    const p = this.attendanceSettings?.studentWeeklyOffPattern || 'SundayOnly';
-    const dayOfWeek = date.getDay(); // 0 = Sun, 6 = Sat
-    if (dayOfWeek === 0) return true; // Sunday is always off
-
-    if (p === 'SaturdaySunday') {
-      return dayOfWeek === 6; // Every Saturday is off
-    }
-
-    if (p === 'SecondFourthSaturday' && dayOfWeek === 6) {
-      const dayOfMonth = date.getDate();
-      const saturdayIndex = Math.ceil(dayOfMonth / 7);
-      return saturdayIndex === 2 || saturdayIndex === 4;
-    }
-
-    return false;
+    const pattern = this.attendanceSettings?.studentWeeklyOffPattern || 'SundayOnly';
+    return isWeeklyOffDate(date, pattern);
   }
 
   isDateSelectable(day: CalendarDay): boolean {

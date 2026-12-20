@@ -789,10 +789,10 @@
                               <div class="metric-card metric-off"
                                 [class.metric-active]="statusFilterMap[row.personId] === 'OFF'"
                                 (click)="toggleStatusFilter(row.personId, 'OFF')"
-                                matTooltip="Click to highlight Sundays / Rest Days">
+                                matTooltip="Click to highlight Weekly Off & Rest Days">
                                 <div class="metric-top">
                                   <span class="metric-dot dot-off"></span>
-                                  <span class="metric-name">Sundays / Off</span>
+                                  <span class="metric-name">Weekly Offs</span>
                                   @if (statusFilterMap[row.personId] === 'OFF') {
                                     <span class="filter-clear-ic">&times;</span>
                                   }

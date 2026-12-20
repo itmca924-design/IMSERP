@@ -152,7 +152,7 @@ export interface FeeReminderDispatchDialogData {
       }
 
       <!-- Dialog Body -->
-      <div class="modal-body">
+      <div class="modal-body" [class.is-bulk-body]="isBulkMode">
         @if (!isGroupDispatchMode) {
         <!-- Message Type Selector (Agentic AI Toggle) -->
         <div class="msg-type-card">
@@ -493,7 +493,30 @@ export interface FeeReminderDispatchDialogData {
 
         <!-- ─── BULK MODE VIEW ─── -->
         @if (isBulkMode) {
-          <div class="bulk-card-wrap">
+          <div class="bulk-card-wrap" [formGroup]="bulkFilterForm">
+            <!-- Smart Filter & Search Toolbar (Reactive Form) -->
+            <div class="bulk-filter-toolbar">
+              <div class="bulk-search-box">
+                <mat-icon class="search-ic">search</mat-icon>
+                <input
+                  type="text"
+                  formControlName="searchTerm"
+                  placeholder="Search student, class, roll, invoice or phone..."
+                  aria-label="Search defaulters" />
+                @if (bulkFilterForm.get('searchTerm')?.value) {
+                  <button type="button" class="clear-search-btn" (click)="clearBulkSearch()" aria-label="Clear search">
+                    <mat-icon>close</mat-icon>
+                  </button>
+                }
+              </div>
+
+              @if (sentTodayCount > 0) {
+                <mat-slide-toggle formControlName="hideSentToday" color="primary" class="pending-only-toggle">
+                  <span class="toggle-txt">Pending Only ({{ studentList.length - sentTodayCount }})</span>
+                </mat-slide-toggle>
+              }
+            </div>
+
             <!-- Summary Action Bar -->
             <div class="bulk-summary-bar">
               <div class="select-all-box">
@@ -501,11 +524,14 @@ export interface FeeReminderDispatchDialogData {
                   [checked]="isAllSelected"
                   [indeterminate]="isPartiallySelected"
                   (change)="toggleSelectAll($event.checked)">
-                  <strong>Select All Defaulters</strong>
+                  <strong>Select All{{ filteredStudentList.length < studentList.length ? ' Shown' : ' Defaulters' }}</strong>
                 </mat-checkbox>
                 <span class="counter-badge">
                   {{ selectedCount }} of {{ studentList.length }} Selected
                 </span>
+                @if (filteredStudentList.length < studentList.length) {
+                  <span class="filtered-badge">{{ filteredStudentList.length }} Shown</span>
+                }
               </div>
               <div class="total-due-chip">
                 <span>Selected Dues:</span>
@@ -535,10 +561,13 @@ export interface FeeReminderDispatchDialogData {
                   </tr>
                 </thead>
                 <tbody>
-                  @for (s of studentList; track s.invoiceNumber || s.studentName) {
+                  @for (s of filteredStudentList; track s.invoiceNumber || s.studentName) {
+                    @let invParts = splitInvoiceParts(s.invoiceNumber);
                     <tr [class.selected-row]="s.selected" [class.dispatched-row]="s.dispatched || s.alreadyRemindedToday">
                       <td class="cb-td">
-                        <mat-checkbox [(ngModel)]="s.selected" (change)="onStudentSelectChange()"></mat-checkbox>
+                        <mat-checkbox
+                          [checked]="!!s.selected"
+                          (change)="toggleBulkStudent(s, $event.checked)"></mat-checkbox>
                       </td>
                       <td class="stu-col">
                         <div class="stu-info-flex">
@@ -553,7 +582,7 @@ export interface FeeReminderDispatchDialogData {
                               </span>
                             }
                           </div>
-                          <small class="stu-roll">Roll: {{ s.rollNumber || 'N/A' }} • {{ s.className || 'General' }}</small>
+                          <small class="stu-roll">Roll: {{ s.rollNumber || 'N/A' }} • {{ cleanClassLabel(s.className) || 'General' }}</small>
                           @if (s.alreadyRemindedToday) {
                             <span class="already-today-tag">
                               <mat-icon>done_all</mat-icon> Sent Today
@@ -562,7 +591,12 @@ export interface FeeReminderDispatchDialogData {
                         </div>
                       </td>
                       <td class="inv-col">
-                        <span class="inv-tag">#{{ s.invoiceNumber }}</span>
+                        <div class="inv-stack">
+                          <span class="inv-tag">#{{ invParts.main }}</span>
+                          @if (invParts.extra) {
+                            <span class="inv-extra-chip">{{ invParts.extra }}</span>
+                          }
+                        </div>
                       </td>
                       <td class="due-col text-right">
                         <div class="due-col-stack">
@@ -590,11 +624,19 @@ export interface FeeReminderDispatchDialogData {
                           class="dispatch-wa-btn"
                           (click)="sendSingleFromBulk(s)"
                           [disabled]="!s.parentWhatsAppPhone"
-                          [matTooltip]="(s.alreadyRemindedToday || s.dispatched) ? 'Send another WhatsApp reminder' : 'Open in WhatsApp Web with pre-filled message'"
+                          [matTooltip]="(s.alreadyRemindedToday || s.dispatched) ? 'Re-send WhatsApp reminder' : 'Send WhatsApp reminder'"
                           matButton="filled">
                           <mat-icon>{{ (s.alreadyRemindedToday || s.dispatched) ? 'done_all' : 'chat' }}</mat-icon>
                           <span>{{ (s.alreadyRemindedToday || s.dispatched) ? 'Re-send' : 'Send' }}</span>
                         </button>
+                      </td>
+                    </tr>
+                  }
+                  @if (filteredStudentList.length === 0) {
+                    <tr>
+                      <td colspan="6" class="bulk-empty-filter-cell">
+                        No students match your current filter.
+                        <button type="button" class="bulk-clear-inline-btn" (click)="clearBulkFilters()">Reset Filters</button>
                       </td>
                     </tr>
                   }
@@ -804,75 +846,91 @@ export interface FeeReminderDispatchDialogData {
 
       <!-- Dialog Footer Actions -->
       <div class="modal-footer">
-        <button type="button" class="cancel-btn" (click)="dialogRef.close()" matButton="outlined">
-          Close
-        </button>
-
-        @if (!isGroupDispatchMode && !isBulkMode && targetSingle) {
-          <button
-            type="button"
-            class="open-wa-btn"
-            (click)="dispatchSingleWhatsApp(targetSingle)"
-            [disabled]="!targetSingle.parentWhatsAppPhone"
-            matTooltip="Launch WhatsApp Web or Desktop App"
-            matButton="filled">
-            <mat-icon>chat</mat-icon>
-            <span>Open in WhatsApp</span>
-          </button>
-        }
-
         @if (!isGroupDispatchMode && isBulkMode) {
-          <button
-            type="button"
-            class="open-wa-btn"
-            (click)="dispatchFirstSelected()"
-            [disabled]="selectedCount === 0"
-            matTooltip="Start sending to selected students in order"
-            matButton="filled">
-            <mat-icon>send</mat-icon>
-            <span>Start Dispatch ({{ selectedCount }})</span>
-          </button>
+          <div class="footer-meta-hint">
+            <mat-icon>verified_user</mat-icon>
+            <span><strong>{{ selectedWithPhoneCount }}</strong> ready with valid WhatsApp</span>
+          </div>
         }
 
-        @if (isGroupDispatchMode) {
-          <button
-            type="button"
-            class="copy-footer-btn"
-            (click)="copyGroupMessage()"
-            [disabled]="selectedGroupCount === 0"
-            matButton="outlined">
-            <mat-icon>content_copy</mat-icon>
-            <span>Copy Group Message</span>
+        <div class="footer-btn-group">
+          <button type="button" class="cancel-btn" (click)="dialogRef.close()" matButton="outlined">
+            Close
           </button>
-          <button
-            type="button"
-            class="open-wa-btn"
-            (click)="shareGroupOnWhatsApp()"
-            [disabled]="selectedGroupCount === 0 || !groupForm.get('messageText')?.value?.trim()"
-            matTooltip="Opens WhatsApp where you can pick your Class Group and hit Send"
-            matButton="filled">
-            <mat-icon>groups</mat-icon>
-            <span>Choose Group &amp; Send ({{ selectedGroupCount }})</span>
-          </button>
-        }
+
+          @if (!isGroupDispatchMode && !isBulkMode && targetSingle) {
+            <button
+              type="button"
+              class="open-wa-btn"
+              (click)="dispatchSingleWhatsApp(targetSingle)"
+              [disabled]="!targetSingle.parentWhatsAppPhone"
+              matTooltip="Launch WhatsApp Web or Desktop App"
+              matButton="filled">
+              <mat-icon>chat</mat-icon>
+              <span>Open in WhatsApp</span>
+            </button>
+          }
+
+          @if (!isGroupDispatchMode && isBulkMode) {
+            <button
+              type="button"
+              class="open-wa-btn"
+              (click)="dispatchFirstSelected()"
+              [disabled]="selectedWithPhoneCount === 0"
+              matTooltip="Start sending to selected students in order"
+              matButton="filled">
+              <mat-icon>send</mat-icon>
+              <span>Start Dispatch ({{ selectedWithPhoneCount }})</span>
+            </button>
+          }
+
+          @if (isGroupDispatchMode) {
+            <button
+              type="button"
+              class="copy-footer-btn"
+              (click)="copyGroupMessage()"
+              [disabled]="selectedGroupCount === 0"
+              matButton="outlined">
+              <mat-icon>content_copy</mat-icon>
+              <span>Copy Group Message</span>
+            </button>
+            <button
+              type="button"
+              class="open-wa-btn"
+              (click)="shareGroupOnWhatsApp()"
+              [disabled]="selectedGroupCount === 0 || !groupForm.get('messageText')?.value?.trim()"
+              matTooltip="Opens WhatsApp where you can pick your Class Group and hit Send"
+              matButton="filled">
+              <mat-icon>groups</mat-icon>
+              <span>Choose Group &amp; Send ({{ selectedGroupCount }})</span>
+            </button>
+          }
+        </div>
       </div>
     </div>
   `,
   styles: [`
+    :host {
+      display: block;
+      width: 100%;
+    }
+
     .dispatch-dialog-wrap {
       display: flex;
       flex-direction: column;
       width: 100%;
-      max-width: 820px;
-      min-width: 320px;
+      max-width: 100%;
+      max-height: 92vh;
+      min-width: 0;
       background: #ffffff;
-      border-radius: 12px;
+      border-radius: inherit;
       overflow: hidden;
       box-sizing: border-box;
     }
 
     /* Strict AGENTS.md Header */
     .modal-header {
+      flex-shrink: 0;
       background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
       border-bottom: 1px solid #bfdbfe;
       padding: 14px 20px;
@@ -960,15 +1018,44 @@ export interface FeeReminderDispatchDialogData {
     }
 
     .modal-body {
-      padding: 18px 22px;
+      flex: 1 1 auto;
+      min-height: 0;
+      padding: 14px 20px;
       display: flex;
       flex-direction: column;
-      gap: 16px;
-      max-height: calc(88vh - 125px);
+      gap: 12px;
       overflow-y: auto;
       box-sizing: border-box;
 
-      &::-webkit-scrollbar { width: 6px; }
+      &.is-bulk-body {
+        overflow-y: hidden;
+
+        .bulk-card-wrap {
+          flex: 1 1 auto;
+          min-height: 0;
+        }
+
+        .bulk-list-container {
+          flex: 1 1 auto;
+          min-height: 180px;
+          max-height: none;
+        }
+
+        @media (max-width: 640px), (max-height: 560px) {
+          overflow-y: auto;
+
+          .bulk-card-wrap {
+            flex: none;
+          }
+
+          .bulk-list-container {
+            flex: none;
+            max-height: 280px;
+          }
+        }
+      }
+
+      &::-webkit-scrollbar { width: 5px; }
       &::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 6px; }
       scrollbar-width: thin;
       scrollbar-color: #cbd5e1 #f8fafc;
@@ -1780,14 +1867,89 @@ export interface FeeReminderDispatchDialogData {
       display: flex;
       flex-direction: column;
       gap: 10px;
+      width: 100%;
+      min-width: 0;
+
+      .bulk-filter-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+
+        .bulk-search-box {
+          flex: 1 1 260px;
+          min-width: 0;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          height: 38px;
+          padding: 0 12px;
+          background: #ffffff;
+          border: 1.5px solid #cbd5e1;
+          border-radius: 999px;
+          box-sizing: border-box;
+          transition: border-color 0.16s ease, box-shadow 0.16s ease;
+
+          &:focus-within {
+            border-color: #2563eb;
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+          }
+
+          .search-ic {
+            font-size: 18px;
+            width: 18px;
+            height: 18px;
+            color: #64748b;
+            flex-shrink: 0;
+          }
+
+          input {
+            flex: 1;
+            min-width: 0;
+            border: none;
+            outline: none;
+            background: transparent;
+            font-size: 0.84rem;
+            color: #0f172a;
+            font-family: inherit;
+          }
+
+          .clear-search-btn {
+            border: none;
+            background: #f1f5f9;
+            color: #64748b;
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            padding: 0;
+
+            mat-icon { font-size: 14px; width: 14px; height: 14px; }
+            &:hover { background: #e2e8f0; color: #0f172a; }
+          }
+        }
+
+        .pending-only-toggle {
+          flex-shrink: 0;
+          .toggle-txt {
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: #334155;
+          }
+        }
+      }
 
       .bulk-summary-bar {
         display: flex;
         justify-content: space-between;
         align-items: center;
-        background: #f1f5f9;
+        background: #f8fafc;
         border: 1px solid #e2e8f0;
-        border-radius: 8px;
+        border-radius: 10px;
         padding: 8px 14px;
         flex-wrap: wrap;
         gap: 8px;
@@ -1795,14 +1957,24 @@ export interface FeeReminderDispatchDialogData {
         .select-all-box {
           display: flex;
           align-items: center;
+          flex-wrap: wrap;
           gap: 10px;
 
           .counter-badge {
             background: #e0f2fe;
             color: #0369a1;
-            padding: 2px 8px;
-            border-radius: 6px;
+            padding: 2px 10px;
+            border-radius: 999px;
             font-size: 0.76rem;
+            font-weight: 700;
+          }
+
+          .filtered-badge {
+            background: #fef3c7;
+            color: #b45309;
+            padding: 2px 9px;
+            border-radius: 999px;
+            font-size: 0.74rem;
             font-weight: 700;
           }
         }
@@ -1837,13 +2009,14 @@ export interface FeeReminderDispatchDialogData {
 
       .bulk-list-container {
         border: 1px solid #e2e8f0;
-        border-radius: 8px;
-        overflow-x: auto;
-        max-height: 280px;
+        border-radius: 10px;
+        overflow: auto;
+        max-height: 330px;
 
-        &::-webkit-scrollbar { height: 6px; width: 6px; }
+        &::-webkit-scrollbar { height: 5px; width: 5px; }
         &::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 6px; }
         scrollbar-width: thin;
+        scrollbar-color: #cbd5e1 #f8fafc;
       }
 
       .bulk-table {
@@ -1852,8 +2025,11 @@ export interface FeeReminderDispatchDialogData {
         font-size: 0.82rem;
 
         th {
+          position: sticky;
+          top: 0;
+          z-index: 2;
           background: #f8fafc;
-          padding: 8px 10px;
+          padding: 9px 10px;
           color: #475569;
           font-weight: 700;
           border-bottom: 1.5px solid #e2e8f0;
@@ -1982,10 +2158,34 @@ export interface FeeReminderDispatchDialogData {
           }
         }
 
+        .inv-stack {
+          display: inline-flex;
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 3px;
+        }
+
         .inv-tag {
-          font-family: monospace;
-          color: #475569;
-          font-size: 0.75rem;
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          color: #334155;
+          background: #f8fafc;
+          border: 1px solid #e2e8f0;
+          padding: 2px 7px;
+          border-radius: 6px;
+          font-size: 0.74rem;
+          font-weight: 600;
+          white-space: nowrap;
+        }
+
+        .inv-extra-chip {
+          font-size: 0.66rem;
+          font-weight: 700;
+          color: #1d4ed8;
+          background: #eff6ff;
+          border: 1px solid #bfdbfe;
+          padding: 1px 6px;
+          border-radius: 999px;
+          white-space: nowrap;
         }
 
         .due-col-stack {
@@ -2056,46 +2256,92 @@ export interface FeeReminderDispatchDialogData {
         }
 
         .dispatch-wa-btn {
-          background: #25d366;
+          background: #16a34a;
           color: #ffffff;
-          padding: 4px 8px;
-          font-size: 0.72rem;
+          padding: 5px 12px;
+          font-size: 0.75rem;
           font-weight: 600;
-          border-radius: 6px;
+          border-radius: 999px;
           border: none;
           cursor: pointer;
           display: inline-flex;
           align-items: center;
-          gap: 3px;
+          gap: 4px;
+          white-space: nowrap;
+          transition: background-color 0.16s ease, transform 0.16s ease;
 
-          mat-icon { font-size: 14px; width: 14px; height: 14px; }
-          &:hover { background: #1eb855; }
+          mat-icon { font-size: 15px; width: 15px; height: 15px; }
+          &:hover:not(:disabled) { background: #15803d; transform: translateY(-1px); }
           &:disabled { background: #e2e8f0; color: #94a3b8; cursor: not-allowed; }
+        }
+
+        .bulk-empty-filter-cell {
+          text-align: center;
+          padding: 22px 12px !important;
+          color: #64748b;
+          font-size: 0.84rem;
+        }
+
+        .bulk-clear-inline-btn {
+          margin-left: 8px;
+          border: 1px solid #bfdbfe;
+          background: #eff6ff;
+          color: #1d4ed8;
+          border-radius: 999px;
+          padding: 3px 10px;
+          font-size: 0.75rem;
+          font-weight: 600;
+          cursor: pointer;
+          &:hover { background: #dbeafe; }
         }
       }
     }
 
     .modal-footer {
+      flex-shrink: 0;
       border-top: 1px solid #e2e8f0;
       padding: 12px 20px;
       display: flex;
       justify-content: flex-end;
       align-items: center;
+      flex-wrap: wrap;
       gap: 10px;
       background: #f8fafc;
 
+      .footer-meta-hint {
+        margin-right: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.78rem;
+        color: #475569;
+
+        mat-icon { font-size: 16px; width: 16px; height: 16px; color: #16a34a; }
+        strong { color: #0f172a; }
+      }
+
+      .footer-btn-group {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
       .cancel-btn {
-        color: #64748b;
+        color: #475569;
         border-color: #cbd5e1;
+        border-radius: 999px;
       }
 
       .open-wa-btn {
-        background: #25d366;
+        background: #16a34a;
         color: #ffffff;
         font-weight: 700;
-        box-shadow: 0 2px 6px rgba(37, 211, 102, 0.3);
+        border-radius: 999px;
+        box-shadow: 0 2px 6px rgba(22, 163, 74, 0.28);
 
-        &:hover { background: #1eb855; }
+        &:hover:not(:disabled) { background: #15803d; }
+        &:disabled { background: #cbd5e1; color: #64748b; box-shadow: none; }
       }
     }
 
@@ -2276,13 +2522,26 @@ export interface FeeReminderDispatchDialogData {
       }
 
       .modal-footer {
-        flex-direction: column-reverse;
+        flex-direction: column;
+        align-items: stretch;
         gap: 8px;
         padding: 10px 14px;
 
-        button {
-          width: 100% !important;
-          justify-content: center !important;
+        .footer-meta-hint {
+          margin-right: 0;
+          justify-content: center;
+        }
+
+        .footer-btn-group {
+          display: flex;
+          flex-direction: column-reverse;
+          width: 100%;
+          gap: 8px;
+
+          button {
+            width: 100% !important;
+            justify-content: center !important;
+          }
         }
       }
 
@@ -2659,7 +2918,8 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
   loadedLedger: StudentLedger | null = null;
   private initialSingleSnapshot: FeeReminderDispatchItem | null = null;
 
-  // Class Group Message (Manual) state & Reactive Form
+  // Class Group Message (Manual) & Bulk Defaulter Filter Reactive Forms
+  bulkFilterForm: FormGroup;
   groupForm: FormGroup;
   schoolClasses: SchoolClassDto[] = [];
   batches: BatchDto[] = [];
@@ -2731,6 +2991,11 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
       this.initialSingleSnapshot = { ...data.invoice };
       this.dueScope = this.hasFamilySiblings(data.invoice) ? 'family_total' : 'current';
     }
+
+    this.bulkFilterForm = this.fb.group({
+      searchTerm: [''],
+      hideSentToday: [false]
+    });
 
     this.groupForm = this.fb.group({
       academicScope: ['All'],
@@ -2829,6 +3094,7 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
     }
 
     this.setupGroupFormListeners();
+    this.bulkFilterForm.valueChanges.subscribe(() => this.cdr.markForCheck());
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       this.loadVoices();
@@ -3714,17 +3980,43 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
     }
   }
 
+  get filteredStudentList(): FeeReminderDispatchItem[] {
+    const q = (this.bulkFilterForm?.get('searchTerm')?.value || '').trim().toLowerCase();
+    const hideSent = !!this.bulkFilterForm?.get('hideSentToday')?.value;
+    const digits = q.replace(/\D/g, '');
+    return this.studentList.filter(s => {
+      if (hideSent && (s.alreadyRemindedToday || s.dispatched)) return false;
+      if (!q) return true;
+      return (s.studentName || '').toLowerCase().includes(q) ||
+        (s.className || '').toLowerCase().includes(q) ||
+        (s.rollNumber || '').toLowerCase().includes(q) ||
+        (s.invoiceNumber || '').toLowerCase().includes(q) ||
+        (digits.length >= 3 && (s.parentWhatsAppPhone || '').replace(/\D/g, '').includes(digits)) ||
+        (s.parentWhatsAppPhone || '').toLowerCase().includes(q);
+    });
+  }
+
+  get sentTodayCount(): number {
+    return this.studentList.filter(s => s.alreadyRemindedToday || s.dispatched).length;
+  }
+
   get isAllSelected(): boolean {
-    return this.studentList.length > 0 && this.studentList.every(s => s.selected);
+    const visible = this.filteredStudentList;
+    return visible.length > 0 && visible.every(s => !!s.selected);
   }
 
   get isPartiallySelected(): boolean {
-    const count = this.selectedCount;
-    return count > 0 && count < this.studentList.length;
+    const visible = this.filteredStudentList;
+    const count = visible.filter(s => !!s.selected).length;
+    return count > 0 && count < visible.length;
   }
 
   get selectedCount(): number {
     return this.studentList.filter(s => s.selected).length;
+  }
+
+  get selectedWithPhoneCount(): number {
+    return this.studentList.filter(s => s.selected && !!s.parentWhatsAppPhone).length;
   }
 
   get selectedTotalDue(): number {
@@ -3732,8 +4024,30 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
   }
 
   toggleSelectAll(checked: boolean): void {
-    this.studentList.forEach(s => s.selected = checked);
+    this.filteredStudentList.forEach(s => s.selected = checked);
     this.cdr.markForCheck();
+  }
+
+  toggleBulkStudent(s: FeeReminderDispatchItem, checked: boolean): void {
+    s.selected = checked;
+    this.cdr.markForCheck();
+  }
+
+  clearBulkSearch(): void {
+    this.bulkFilterForm.patchValue({ searchTerm: '' });
+  }
+
+  clearBulkFilters(): void {
+    this.bulkFilterForm.patchValue({ searchTerm: '', hideSentToday: false });
+  }
+
+  splitInvoiceParts(invNo?: string): { main: string; extra?: string } {
+    const raw = (invNo || 'INV').trim();
+    const match = raw.match(/^(.*?)\s*\(\+(\d+)(?:\s*more)?\)$/i);
+    if (match) {
+      return { main: match[1].trim(), extra: `+${match[2]} bills` };
+    }
+    return { main: raw };
   }
 
   onStudentSelectChange(): void {

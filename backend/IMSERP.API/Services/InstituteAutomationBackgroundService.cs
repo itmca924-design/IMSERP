@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using IMSERP.Application.Interfaces;
+using IMSERP.Domain.Common;
 using IMSERP.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -82,8 +83,14 @@ public class InstituteAutomationBackgroundService : BackgroundService
                         }
                     }
 
-                    // 2. Daily Absentee Alert (Target: 10:30 AM IST, respects per-tenant SkipSundaysForWhatsApp)
-                    if (settings.DailyAbsenteeAlertEnabled && !(settings.SkipSundaysForWhatsApp && nowIst.DayOfWeek == DayOfWeek.Sunday))
+                    var attSettings = await db.AttendanceSettings.AsNoTracking()
+                        .FirstOrDefaultAsync(s => s.TenantId == tenantId, stoppingToken);
+                    var weeklyOffPattern = attSettings?.StudentWeeklyOffPattern ?? "SundayOnly";
+                    bool isTenantWeeklyOff = settings.SkipSundaysForWhatsApp &&
+                                             WeeklyOffHelper.IsWeeklyOff(nowIst, weeklyOffPattern);
+
+                    // 2. Daily Absentee Alert (Target: 10:30 AM IST, respects per-tenant SkipSundaysForWhatsApp & WeeklyOffPattern)
+                    if (settings.DailyAbsenteeAlertEnabled && !isTenantWeeklyOff)
                     {
                         var targetTime = TimeSpan.FromHours(10).Add(TimeSpan.FromMinutes(30));
                         if (TimeSpan.TryParse(settings.DailyAbsenteeAlertTime, out var parsedTime))
@@ -115,8 +122,8 @@ public class InstituteAutomationBackgroundService : BackgroundService
                         }
                     }
 
-                    // 3. Fee Due Auto-Reminders (Dynamic per-tenant IST dispatch window, respects per-tenant SkipSundaysForWhatsApp)
-                    if (settings.FeeDueRemindersEnabled && !(settings.SkipSundaysForWhatsApp && nowIst.DayOfWeek == DayOfWeek.Sunday))
+                    // 3. Fee Due Auto-Reminders (Dynamic per-tenant IST dispatch window, respects per-tenant SkipSundaysForWhatsApp & WeeklyOffPattern)
+                    if (settings.FeeDueRemindersEnabled && !isTenantWeeklyOff)
                     {
                         var dueStartTime = TimeSpan.TryParse(settings.FeeDueReminderStartTime, out var parsedStart)
                             ? parsedStart

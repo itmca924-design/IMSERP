@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using IMSERP.Application.DTOs;
 using IMSERP.Application.Interfaces;
+using IMSERP.Domain.Common;
 using IMSERP.Domain.Entities;
 using IMSERP.Domain.Enums;
 
@@ -382,10 +383,14 @@ public class StudentLeavesController : ControllerBase
             .Where(h => h.TenantId == tenantId && h.IsActive && h.StartDate.Date <= to && h.EndDate.Date >= from)
             .ToListAsync();
 
+        var attSettings = await _db.AttendanceSettings.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.TenantId == tenantId);
+        var weeklyOffPattern = attSettings?.StudentWeeklyOffPattern ?? "SundayOnly";
+
         var workingDays = 0;
         for (var cur = from; cur <= to; cur = cur.AddDays(1))
         {
-            if (cur.DayOfWeek == DayOfWeek.Sunday) continue;
+            if (WeeklyOffHelper.IsWeeklyOff(cur, weeklyOffPattern)) continue;
             if (holidays.Any(h => cur >= h.StartDate.Date && cur <= h.EndDate.Date)) continue;
             workingDays++;
         }
@@ -513,10 +518,14 @@ public class StudentLeavesController : ControllerBase
                 .Where(h => h.TenantId == tenantId && h.IsActive && h.StartDate.Date <= to && h.EndDate.Date >= from)
                 .ToListAsync();
 
+            var attSettings = await _db.AttendanceSettings.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.TenantId == tenantId);
+            var weeklyOffPattern = attSettings?.StudentWeeklyOffPattern ?? "SundayOnly";
+
             for (var cur = from; cur <= to; cur = cur.AddDays(1))
             {
-                // Skip Sundays if not a working day
-                if (cur.DayOfWeek == DayOfWeek.Sunday) continue;
+                // Skip configured Weekly Off
+                if (WeeklyOffHelper.IsWeeklyOff(cur, weeklyOffPattern)) continue;
 
                 // Skip Public Holidays
                 if (holidays.Any(h => cur >= h.StartDate.Date && cur <= h.EndDate.Date)) continue;

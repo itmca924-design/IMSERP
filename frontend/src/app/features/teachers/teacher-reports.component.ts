@@ -17,6 +17,7 @@ import { MatMenuModule } from '@angular/material/menu';
 import { environment } from '../../../environments/environment';
 import {
   API_BASE,
+  AttendanceSettingsDto,
   TeacherWorkloadReportDto,
   TeacherWorkloadSummaryItemDto,
   AttendanceReportDto,
@@ -27,6 +28,7 @@ import {
   MasterTimetableReportDto
 } from './teacher.models';
 import { AuthService } from '../../core/services/auth.service';
+import { isWeeklyOffDate } from '../../shared/utils/weekly-off.util';
 
 
 @Component({
@@ -2804,7 +2806,15 @@ export class TeacherReportsComponent implements OnInit {
     }
   }
 
+  teacherWeeklyOffPattern = 'SundayOnly';
+
   ngOnInit() {
+    this.http.get<AttendanceSettingsDto>(`${this.api}/attendance/settings`).subscribe({
+      next: s => {
+        this.teacherWeeklyOffPattern = s?.teacherWeeklyOffPattern || 'SundayOnly';
+      },
+      error: () => {}
+    });
     this.loadTeacherPhotosMap();
     this.route.queryParams.subscribe(params => {
       const tabParam = params['tab'];
@@ -3375,20 +3385,9 @@ export class TeacherReportsComponent implements OnInit {
     for (let d = 1; d <= totalDays; d++) {
       const dateObj = new Date(this.attendanceYear, this.attendanceMonth - 1, d);
       const dayOfWeek = weekdays[dateObj.getDay()];
-      const isSunday = dateObj.getDay() === 0;
+      const isOffDay = isWeeklyOffDate(dateObj, this.teacherWeeklyOffPattern);
 
-      if (isSunday) {
-        daysArr.push({
-          day: d,
-          dayOfWeek,
-          isSunday: true,
-          status: 'OFF',
-          label: `${d} ${this.months[this.attendanceMonth - 1]} (${dayOfWeek}): Sunday (Off)`
-        });
-        continue;
-      }
-
-      // Check record
+      // Check record first so punches on working Sundays or off days never vanish
       const rec = records.find(r => {
         const rDate = new Date(r.attendanceDate);
         return rDate.getDate() === d && (rDate.getMonth() + 1) === this.attendanceMonth && rDate.getFullYear() === this.attendanceYear;
@@ -3410,9 +3409,17 @@ export class TeacherReportsComponent implements OnInit {
         daysArr.push({
           day: d,
           dayOfWeek,
-          isSunday: false,
+          isSunday: isOffDay,
           status: code,
           label: `${d} ${this.months[this.attendanceMonth - 1]} (${dayOfWeek}): ${statusText}${rec.checkInTime ? ' • In: ' + rec.checkInTime : ''}`
+        });
+      } else if (isOffDay) {
+        daysArr.push({
+          day: d,
+          dayOfWeek,
+          isSunday: true,
+          status: 'OFF',
+          label: `${d} ${this.months[this.attendanceMonth - 1]} (${dayOfWeek}): Weekly Off`
         });
       } else {
         daysArr.push({
@@ -3440,7 +3447,7 @@ export class TeacherReportsComponent implements OnInit {
         const dayNum = parseInt(dStr, 10);
         const dateObj = new Date(this.attendanceYear, this.attendanceMonth - 1, dayNum);
         const dayOfWeek = weekdays[dateObj.getDay()];
-        const isSunday = dateObj.getDay() === 0;
+        const isSunday = isWeeklyOffDate(dateObj, this.teacherWeeklyOffPattern);
         return {
           day: dayNum,
           dayOfWeek,

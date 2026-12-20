@@ -19,6 +19,7 @@ import { AttendanceShiftSettingsDialogComponent } from '../../shared/components/
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { LocalDatetimePipe } from '../../shared/pipes/local-datetime.pipe';
 import { AuthService } from '../../core/services/auth.service';
+import { isWeeklyOffDate } from '../../shared/utils/weekly-off.util';
 
 export interface CalendarDayItem {
   dayNumber: number;
@@ -1871,21 +1872,8 @@ export class TeacherAttendanceComponent implements OnInit {
   // ================= UNIFIED MULTI-DATE SELECTION METHODS =================
   isWeeklyOffDay(d: CalendarDayItem | Date): boolean {
     const date: Date = d instanceof Date ? d : new Date(`${d.dateStr}T00:00:00`);
-    const p = this.attendanceSettings?.teacherWeeklyOffPattern || 'SundayOnly';
-    const dayOfWeek = date.getDay(); // 0 = Sun, 6 = Sat
-    if (dayOfWeek === 0) return true; // Sunday is always weekly off
-
-    if (p === 'SaturdaySunday') {
-      return dayOfWeek === 6; // Every Saturday is off
-    }
-
-    if (p === 'SecondFourthSaturday' && dayOfWeek === 6) {
-      const dayOfMonth = date.getDate();
-      const saturdayIndex = Math.ceil(dayOfMonth / 7);
-      return saturdayIndex === 2 || saturdayIndex === 4;
-    }
-
-    return false;
+    const pattern = this.attendanceSettings?.teacherWeeklyOffPattern || 'SundayOnly';
+    return isWeeklyOffDate(date, pattern);
   }
 
   isSelectableWorkingDay(d: CalendarDayItem): boolean {
@@ -2355,7 +2343,8 @@ export class TeacherAttendanceComponent implements OnInit {
         status = 'Holiday';
       } else if (isOff) {
         status = 'Holiday';
-        holidayTitle = holidayTitle || (isSunday ? 'Sunday (Weekly Off)' : 'Saturday (Weekly Off)');
+        const fullDayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        holidayTitle = holidayTitle || `${fullDayNames[d.getDay()]} (Weekly Off)`;
       } else if (dateStr < todayStr) {
         status = 'Absent';
       }

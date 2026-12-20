@@ -18,10 +18,12 @@ import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import {
   API_BASE,
+  AttendanceSettingsDto,
   TeacherDto,
   TeacherAttendanceRegularizationDto,
   LeavePolicySettingsDto
 } from './teacher.models';
+import { isWeeklyOffDate } from '../../shared/utils/weekly-off.util';
 
 // ═══════════════════════════════════════════════════════════════════
 // APPLY ATTENDANCE REGULARIZATION DIALOG
@@ -759,12 +761,14 @@ export class ApplyTeacherRegularizationDialogComponent implements OnInit {
   dateMode: 'single' | 'range' = 'single';
   selectedDatesList: Date[] = [];
   skippedSundayCount = 0;
+  weeklyOffPattern = 'SundayOnly';
 
   getSmartDefaultDate(): string {
     const d = new Date();
-    // If today is Sunday (day 0), default to Saturday (previous day)
-    if (d.getDay() === 0) {
+    let guard = 0;
+    while (isWeeklyOffDate(d, this.weeklyOffPattern) && guard < 7) {
       d.setDate(d.getDate() - 1);
+      guard++;
     }
     return d.toISOString().split('T')[0];
   }
@@ -786,12 +790,12 @@ export class ApplyTeacherRegularizationDialogComponent implements OnInit {
       return;
     }
     const dateStr = this.formatDate(d);
-    const day = d.getDay(); // 0 is Sunday
+    const day = d.getDay();
     const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     this.selectedDayName = dayNames[day];
     this.selectedDateFormatted = `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
-    this.isSundaySelected = (day === 0);
+    this.isSundaySelected = isWeeklyOffDate(d, this.weeklyOffPattern);
 
     const existing = this.existingRegularizations.find(r => r.attendanceDate.startsWith(dateStr));
     if (existing) {
@@ -857,7 +861,7 @@ export class ApplyTeacherRegularizationDialogComponent implements OnInit {
     const cur = new Date(start);
     while (cur <= end) {
       const dStr = this.formatDate(cur);
-      if (cur.getDay() === 0) {
+      if (isWeeklyOffDate(cur, this.weeklyOffPattern)) {
         sundayCount++;
       } else {
         const existing = this.existingRegularizations.find(r => r.attendanceDate.startsWith(dStr));
@@ -952,6 +956,15 @@ export class ApplyTeacherRegularizationDialogComponent implements OnInit {
       requestedCheckOut: ['15:30'],
       reason: ['', [Validators.required, Validators.minLength(5)]],
       attachmentUrl: ['']
+    });
+
+    this.http.get<AttendanceSettingsDto>(`${API_BASE}/attendance/settings`).subscribe({
+      next: s => {
+        this.weeklyOffPattern = s?.teacherWeeklyOffPattern || 'SundayOnly';
+        this.checkOccurrenceDate(this.form.get('attendanceDate')?.value);
+        if (this.dateMode === 'range') this.recomputeRangeDates();
+      },
+      error: () => {}
     });
 
     this.checkOccurrenceDate(defaultDate);

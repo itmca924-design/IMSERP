@@ -1,7 +1,7 @@
 import { Component, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators, AbstractControl, ValidationErrors } from '@angular/forms';
+import { HttpClient, HttpBackend, HttpParams } from '@angular/common/http';
 import { RouterModule, ActivatedRoute } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
@@ -16,17 +16,50 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
-import { API_BASE, StaffDepartmentDto, TeacherDto, TeacherLeaveBalancesSummaryDto } from './teacher.models';
+import { API_BASE, StaffClassificationDto, StaffDepartmentDto, StaffDesignationDto, TeacherDto, TeacherLeaveBalancesSummaryDto } from './teacher.models';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { TeacherIdCardDialogComponent } from './teacher-id-card-dialog.component';
 import { TeacherDocumentsDialogComponent } from './teacher-documents-dialog.component';
 import { DepartmentMasterDialogComponent, DepartmentMasterDialogResult } from './department-master-dialog.component';
+import { StaffClassificationMasterDialogComponent, StaffClassificationMasterDialogResult } from './staff-classification-master-dialog.component';
+import { StaffDesignationMasterDialogComponent, StaffDesignationMasterDialogResult } from './staff-designation-master-dialog.component';
 import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { AuthService } from '../../core/services/auth.service';
 import { LocationService, PostOfficeItem } from '../../core/services/location.service';
 import { MapAddressPickerDialogComponent, MapPickedAddress } from '../../shared/components/smart-address/map-address-picker-dialog.component';
 import { UppercaseAutocorrectDirective } from '../../shared/directives/uppercase-autocorrect.directive';
 import { environment } from '../../../environments/environment';
+
+const RBI_BANK_RULES: Record<string, { name: string; lengths: number[]; short: string }> = {
+  SBIN: { name: 'State Bank of India (SBI)', lengths: [11, 17], short: 'SBI' },
+  HDFC: { name: 'HDFC Bank', lengths: [14], short: 'HDFC' },
+  ICIC: { name: 'ICICI Bank', lengths: [12], short: 'ICICI' },
+  PUNB: { name: 'Punjab National Bank (PNB)', lengths: [16], short: 'PNB' },
+  BARB: { name: 'Bank of Baroda', lengths: [14], short: 'BOB' },
+  UTIB: { name: 'Axis Bank', lengths: [15], short: 'Axis' },
+  CNRB: { name: 'Canara Bank', lengths: [13, 12, 16], short: 'Canara' },
+  UBIN: { name: 'Union Bank of India', lengths: [15], short: 'Union Bank' },
+  KKBK: { name: 'Kotak Mahindra Bank', lengths: [10, 14], short: 'Kotak' },
+  INDB: { name: 'IndusInd Bank', lengths: [12], short: 'IndusInd' },
+  BKID: { name: 'Bank of India', lengths: [15], short: 'BOI' },
+  IDIB: { name: 'Indian Bank', lengths: [9, 10, 11, 12, 17], short: 'Indian Bank' },
+  CBIN: { name: 'Central Bank of India', lengths: [10], short: 'CBI' },
+  IBKL: { name: 'IDBI Bank', lengths: [12, 13, 14, 16], short: 'IDBI' },
+  YESB: { name: 'Yes Bank', lengths: [15], short: 'Yes Bank' },
+  FDRL: { name: 'Federal Bank', lengths: [14], short: 'Federal' },
+  IOBA: { name: 'Indian Overseas Bank', lengths: [15], short: 'IOB' },
+  MAHB: { name: 'Bank of Maharashtra', lengths: [11], short: 'BOM' },
+  UCBA: { name: 'UCO Bank', lengths: [14], short: 'UCO' },
+  PSIB: { name: 'Punjab & Sind Bank', lengths: [14], short: 'PSB' },
+  AIRP: { name: 'Airtel Payments Bank', lengths: [10], short: 'Airtel PB' },
+  PYTM: { name: 'Paytm Payments Bank', lengths: [12], short: 'Paytm PB' },
+  IPOS: { name: 'India Post Payments Bank', lengths: [12], short: 'IPPB' },
+  DBSS: { name: 'DBS Bank India', lengths: [12, 14], short: 'DBS' },
+  IDFB: { name: 'IDFC FIRST Bank', lengths: [11], short: 'IDFC' },
+  SIBL: { name: 'South Indian Bank', lengths: [16], short: 'SIB' },
+  KARB: { name: 'Karnataka Bank', lengths: [16], short: 'Karnataka Bank' },
+  KVBL: { name: 'Karur Vysya Bank', lengths: [16], short: 'KVB' }
+};
 
 @Component({
   selector: 'app-teacher-profiles',
@@ -87,16 +120,23 @@ import { environment } from '../../../environments/environment';
           <mat-icon>badge</mat-icon>
           <span>Staff Classification &amp; Employment Details (पद, श्रेणी एवं रोजगार विवरण)</span>
         </div>
-        <!-- Classification -->
+        <!-- Classification (dynamically populated from Staff Classification Master DB) -->
         <mat-form-field appearance="outline">
           <mat-label>Staff Classification *</mat-label>
-          <mat-select formControlName="staffType" (selectionChange)="onStaffTypeChange($event.value)">
-            <mat-option [value]="1">Teaching Faculty (Teacher / Lecturer)</mat-option>
-            <mat-option [value]="2">Administrative &amp; Management (Admin / Principal)</mat-option>
-            <mat-option [value]="3">HR &amp; Operations</mat-option>
-            <mat-option [value]="4">Accounts &amp; Finance (Accountant / Cashier)</mat-option>
-            <mat-option [value]="5">Support &amp; Facility Staff (Librarian / Lab / Front Office)</mat-option>
+          <mat-select formControlName="classificationId" (selectionChange)="onClassificationChange($event.value)" placeholder="Select classification">
+            @for (cls of classificationList; track cls.id) {
+              <mat-option [value]="cls.id">{{ cls.name }}</mat-option>
+            }
           </mat-select>
+          <button type="button" mat-icon-button matSuffix
+                  (mousedown)="$event.stopPropagation()"
+                  (click)="openClassificationMasterDialog($event)"
+                  matTooltip="Manage Staff Classifications (Add / Edit / Delete)"
+                  aria-label="Manage Staff Classifications"
+                  style="color:#2563eb;">
+            <mat-icon style="font-size:20px;">add_circle</mat-icon>
+          </button>
+          <mat-hint>Select from list or click + to manage</mat-hint>
         </mat-form-field>
         <!-- Employee Code – Auto Generated (Approach 1: Category Specific) -->
         <mat-form-field appearance="outline">
@@ -135,30 +175,37 @@ import { environment } from '../../../environments/environment';
           <mat-label>Department *</mat-label>
           <input matInput formControlName="department" [appUppercaseAutocorrect]="'english-text'" [matAutocomplete]="deptAuto" placeholder="Select or enter department">
           <button type="button" mat-icon-button matSuffix
+                  (mousedown)="$event.stopPropagation()"
                   (click)="openDepartmentMasterDialog($event)"
                   matTooltip="Manage Departments (Add / Edit / Delete)"
                   aria-label="Manage Departments"
                   style="color:#2563eb;">
-            <mat-icon style="font-size:19px;">apartment</mat-icon>
+            <mat-icon style="font-size:20px;">add_circle</mat-icon>
           </button>
           <mat-autocomplete #deptAuto="matAutocomplete">
             @for (d of filteredDepartments; track d) {
               <mat-option [value]="d">{{ d }}</mat-option>
             }
           </mat-autocomplete>
-          <mat-hint>Select from list or click icon to manage</mat-hint>
+          <mat-hint>Select from list or click + to manage</mat-hint>
         </mat-form-field>
-        <!-- Designation (with smooth Material autocomplete) -->
+        <!-- Designation (dynamically populated from Designation Master DB) -->
         <mat-form-field appearance="outline">
           <mat-label>Designation *</mat-label>
-          <input matInput formControlName="designation" [appUppercaseAutocorrect]="'english-text'" [matAutocomplete]="desigAuto" placeholder="e.g. PGT Physics, Accountant, HR Manager">
-          <mat-icon matSuffix style="color:#64748b;font-size:18px">work_outline</mat-icon>
-          <mat-autocomplete #desigAuto="matAutocomplete">
-            @for (des of filteredDesignations; track des) {
+          <mat-select formControlName="designation" placeholder="Select designation">
+            @for (des of designationOptions; track des) {
               <mat-option [value]="des">{{ des }}</mat-option>
             }
-          </mat-autocomplete>
-          <mat-hint>Official post / title</mat-hint>
+          </mat-select>
+          <button type="button" mat-icon-button matSuffix
+                  (mousedown)="$event.stopPropagation()"
+                  (click)="openDesignationMasterDialog($event)"
+                  matTooltip="Manage Designations (Add / Edit / Delete)"
+                  aria-label="Manage Designations"
+                  style="color:#2563eb;">
+            <mat-icon style="font-size:20px;">add_circle</mat-icon>
+          </button>
+          <mat-hint>Select from list or click + to manage</mat-hint>
         </mat-form-field>
         <!-- Employment Type -->
         <mat-form-field appearance="outline">
@@ -376,32 +423,65 @@ import { environment } from '../../../environments/environment';
         <mat-form-field appearance="outline">
           <mat-label>Bank Name</mat-label>
           <input matInput formControlName="bankName" [appUppercaseAutocorrect]="'english-text'" [matAutocomplete]="bankAuto" placeholder="e.g. State Bank of India, HDFC Bank">
-          <mat-icon matSuffix style="color:#64748b;font-size:18px">account_balance</mat-icon>
+          <mat-icon matSuffix style="color:#64748b;font-size:18px;width:18px;height:18px;margin-right:8px;">account_balance</mat-icon>
           <mat-autocomplete #bankAuto="matAutocomplete">
             @for (b of filteredBanks; track b) {
               <mat-option [value]="b">{{ b }}</mat-option>
             }
           </mat-autocomplete>
-          <mat-hint>Select or type bank name</mat-hint>
+          <mat-hint>Select, type, or auto-fill via IFSC</mat-hint>
         </mat-form-field>
         <mat-form-field appearance="outline">
           <mat-label>Bank Account Number</mat-label>
-          <input matInput formControlName="bankAccountNumber" placeholder="e.g. 302918239401">
-          <mat-hint>Account for salary credit</mat-hint>
+          <input matInput formControlName="bankAccountNumber" inputmode="numeric" maxlength="18" (input)="onBankAccountInput($event)" placeholder="e.g. 302918239401">
+          @if (isBankAccountValidFormat) {
+            <mat-icon matSuffix style="color:#16a34a;font-size:18px;width:18px;height:18px;margin-right:8px;" matTooltip="Valid account number format">check_circle</mat-icon>
+          } @else if (teacherForm.get('bankAccountNumber')?.invalid && (teacherForm.get('bankAccountNumber')?.dirty || teacherForm.get('bankAccountNumber')?.touched)) {
+            <mat-icon matSuffix style="color:#dc2626;font-size:18px;width:18px;height:18px;margin-right:8px;">error</mat-icon>
+          }
+          <mat-hint [style.color]="bankAccountHintColor">{{ bankAccountStatusHint }}</mat-hint>
+          @if (teacherForm.get('bankAccountNumber')?.hasError('invalidAccountLength')) {
+            <mat-error>Must be 9–18 numeric digits</mat-error>
+          }
+          @if (teacherForm.get('bankAccountNumber')?.hasError('dummyAccount')) {
+            <mat-error>Invalid repeating or sequential number</mat-error>
+          }
         </mat-form-field>
         <mat-form-field appearance="outline">
           <mat-label>Bank IFSC Code</mat-label>
           <input matInput formControlName="bankIfscCode" [appUppercaseAutocorrect]="'code'" placeholder="e.g. SBIN0001234" maxlength="11">
-          <mat-hint>11-character IFSC</mat-hint>
+          @if (ifscChecking) {
+            <mat-spinner matSuffix diameter="16" style="margin-right:8px;"></mat-spinner>
+          } @else if (ifscVerified) {
+            <mat-icon matSuffix style="color:#16a34a;font-size:18px;width:18px;height:18px;margin-right:8px;" matTooltip="Verified in RBI IFSC directory">verified</mat-icon>
+          }
+          <mat-hint [style.color]="ifscVerified ? '#15803d' : ''">{{ ifscBranchInfo || '11-character IFSC (auto-fills bank)' }}</mat-hint>
+          @if (teacherForm.get('bankIfscCode')?.hasError('pattern')) {
+            <mat-error>Invalid IFSC format (e.g. SBIN0001234)</mat-error>
+          }
+          @if (teacherForm.get('bankIfscCode')?.hasError('ifscNotFound')) {
+            <mat-error>IFSC code not found in RBI directory</mat-error>
+          }
         </mat-form-field>
         <mat-form-field appearance="outline">
           <mat-label>Bank Account Holder Name</mat-label>
-          <input matInput formControlName="bankAccountHolder" [appUppercaseAutocorrect]="'title-name'" placeholder="Name as per bank passbook">
+          <input matInput formControlName="bankAccountHolder" [appUppercaseAutocorrect]="'title-name'" (input)="onBankHolderManualInput()" placeholder="Name as per bank passbook">
+          @if (teacherForm.get('fullName')?.value?.trim() && teacherForm.get('bankAccountHolder')?.value?.trim() !== teacherForm.get('fullName')?.value?.trim()) {
+            <button type="button" mat-icon-button matSuffix
+                    (mousedown)="$event.stopPropagation()"
+                    (click)="syncHolderFromStaffName($event)"
+                    matTooltip="Copy Staff Full Name"
+                    aria-label="Copy Staff Full Name"
+                    style="color:#2563eb;">
+              <mat-icon style="font-size:18px;">person_add</mat-icon>
+            </button>
+          }
+          <mat-hint>{{ holderAutoFilled ? 'Auto-filled from Staff Name (verify with passbook)' : 'Name as per bank passbook' }}</mat-hint>
         </mat-form-field>
         <mat-form-field appearance="outline">
-          <mat-label>UPI ID (for 0₹ Salary QR Pay)</mat-label>
+          <mat-label>UPI ID (Salary QR)</mat-label>
           <input matInput formControlName="upiId" placeholder="e.g. name@ybl, name@okicici, 9876543210@sbi">
-          <mat-icon matSuffix style="color:#2563eb;font-size:18px">qr_code_2</mat-icon>
+          <mat-icon matSuffix style="color:#2563eb;font-size:18px;width:18px;height:18px;margin-right:8px;">qr_code_2</mat-icon>
           <mat-hint>Optional: Enables instant 0₹ scan &amp; pay salary QR</mat-hint>
           @if (teacherForm.get('upiId')?.hasError('pattern')) {
             <mat-error>Invalid UPI ID format (e.g. name&#64;bank)</mat-error>
@@ -889,59 +969,64 @@ import { environment } from '../../../environments/environment';
       <mat-card class="teacher-card mat-elevation-z2"
         [class.selected-card]="selectedTeacher?.id === t.id"
         (click)="selectTeacher(t)">
-        <div class="card-avatar" [class.has-photo]="!!t.photoUrl && !imgLoadErrors[t.id]">
-          @if (t.photoUrl && !imgLoadErrors[t.id]) {
-            <img
-              [src]="getPhotoUrl(t.photoUrl)"
-              [alt]="t.fullName"
-              class="card-photo-img"
-              (error)="imgLoadErrors[t.id] = true">
+        <div class="card-top-strip">
+          <span class="emp-code">{{t.employeeCode}}</span>
+          <span class="staff-mini-pill" [class.non-teach]="!isTeachingStaff(t)">
+            {{ isTeachingStaff(t) ? 'Faculty' : (t.designation || 'Staff') }}
+          </span>
+          @if (t.hasLoginAccount) {
+            <span class="login-badge-chip" [matTooltip]="'ERP Login Active (@' + (t.username || '') + ')'">
+              <mat-icon>vpn_key</mat-icon>
+            </span>
           }
-          @if (!t.photoUrl || imgLoadErrors[t.id]) {
-            <div class="card-initials-badge">
-              {{getInitials(t.fullName)}}
-            </div>
-          }
-          @if (t.photoUrl && !imgLoadErrors[t.id]) {
-            <button class="card-photo-zoom-btn"
-              (click)="$event.stopPropagation(); openPhotoPreview(t.photoUrl, t.fullName)"
-              matTooltip="View Full Photo" mat-icon-button>
-              <mat-icon style="font-size:16px;width:16px;height:16px;line-height:16px;">zoom_in</mat-icon>
+          @if (!t.hasLoginAccount && canCreateStaff && t.isActive) {
+            <button class="card-create-login-btn"
+              (click)="$event.stopPropagation(); openCreateAccountDialog(t)"
+              matTooltip="Create ERP Login account for this staff member" matButton="filled">
+              <mat-icon>person_add_alt</mat-icon> + Login
             </button>
           }
+          <span class="active-dot" [class.active]="t.isActive" [class.inactive]="!t.isActive"></span>
         </div>
         <div class="card-body">
-          <div class="card-top">
-            <span class="emp-code">{{t.employeeCode}}</span>
-            <span class="staff-mini-pill" [class.non-teach]="!isTeachingStaff(t)">
-              {{ isTeachingStaff(t) ? 'Faculty' : (t.designation || 'Staff') }}
-            </span>
-            <!-- Active login key icon -->
-            @if (t.hasLoginAccount) {
-              <span class="login-badge-chip" [matTooltip]="'ERP Login Active (@' + (t.username || '') + ')'">
-                <mat-icon>vpn_key</mat-icon>
-              </span>
-            }
-            <!-- Not created login: show + Login button -->
-            @if (!t.hasLoginAccount && canCreateStaff && t.isActive) {
-              <button class="card-create-login-btn"
-                (click)="$event.stopPropagation(); openCreateAccountDialog(t)"
-                matTooltip="Create ERP Login account for this staff member" matButton="filled">
-                <mat-icon>person_add_alt</mat-icon> + Login
-              </button>
-            }
-            <span class="active-dot" [class.active]="t.isActive" [class.inactive]="!t.isActive"></span>
+          <div class="card-profile-row">
+            <div class="card-avatar-circle" [class.has-photo]="!!t.photoUrl && !imgLoadErrors[t.id]">
+              @if (t.photoUrl && !imgLoadErrors[t.id]) {
+                <img
+                  [src]="getPhotoUrl(t.photoUrl)"
+                  [alt]="t.fullName"
+                  class="card-photo-img"
+                  (click)="$event.stopPropagation(); openPhotoPreview(t.photoUrl, t.fullName)"
+                  (error)="imgLoadErrors[t.id] = true"
+                  matTooltip="Click to view full photo">
+                <button class="card-photo-zoom-btn"
+                  (click)="$event.stopPropagation(); openPhotoPreview(t.photoUrl, t.fullName)"
+                  matTooltip="View Full Photo" mat-icon-button>
+                  <mat-icon>zoom_in</mat-icon>
+                </button>
+              }
+              @if (!t.photoUrl || imgLoadErrors[t.id]) {
+                <div class="card-initials-badge">
+                  {{getInitials(t.fullName)}}
+                </div>
+              }
+            </div>
+            <div class="card-profile-info">
+              <h4 [matTooltip]="t.fullName">{{t.fullName}}</h4>
+              @if (isTeachingStaff(t)) {
+                <p class="spec">{{t.specialization || 'Teaching Faculty'}}</p>
+              }
+              @if (!isTeachingStaff(t)) {
+                <p class="spec non-teach-spec">{{t.designation || 'Staff'}} @if (t.department) {
+                  <span>({{t.department}})</span>
+                }</p>
+              }
+              @if (t.qualification) {
+                <p class="qual" [matTooltip]="t.qualification">{{t.qualification}}</p>
+              }
+            </div>
           </div>
-          <h4>{{t.fullName}}</h4>
-          @if (isTeachingStaff(t)) {
-            <p class="spec">{{t.specialization || 'Teaching Faculty'}}</p>
-          }
-          @if (!isTeachingStaff(t)) {
-            <p class="spec non-teach-spec">{{t.designation || 'Staff'}} @if (t.department) {
-              <span>({{t.department}})</span>
-            }</p>
-          }
-          <p class="qual">{{t.qualification || ''}}</p>
+          <div class="card-details-stack">
           <!-- Class Teacher Pill (if assigned) -->
           @if (isTeachingStaff(t) && t.classTeacherOf) {
             <div class="card-class-teacher-pill" [matTooltip]="'Designated Class Teacher: ' + t.classTeacherOf">
@@ -977,6 +1062,7 @@ import { environment } from '../../../environments/environment';
             <span><mat-icon>work_history</mat-icon>{{t.experienceYears}}y exp</span>
           </div>
           <div class="card-phone"><mat-icon>phone</mat-icon>{{t.phoneNumber}}</div>
+          </div>
           <!-- Quick Action Buttons -->
           <div class="card-footer-actions">
             @if (canEditStaff && t.isActive) {
@@ -1695,7 +1781,7 @@ import { environment } from '../../../environments/environment';
       display: flex; justify-content: flex-end; gap: 10px;
     }
     /* Teacher Grid */
-    .teachers-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:16px; }
+    .teachers-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:16px; align-items:stretch; }
     .teacher-card {
       border-radius: 14px;
       cursor: pointer;
@@ -1704,6 +1790,9 @@ import { environment } from '../../../environments/environment';
       overflow: hidden;
       border: 1px solid #e2e8f0;
       background: #ffffff;
+      display: flex;
+      flex-direction: column;
+      height: 100%;
       &:hover {
         transform: translateY(-3px);
         box-shadow: 0 10px 25px -5px rgba(37, 99, 235, 0.15) !important;
@@ -1714,15 +1803,35 @@ import { environment } from '../../../environments/environment';
         box-shadow: 0 8px 20px -3px rgba(37, 99, 235, 0.2) !important;
       }
     }
-    .card-avatar {
-      height: 140px;
+    .card-top-strip {
       background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+      border-bottom: 1px solid #bfdbfe;
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .card-profile-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+      min-width: 0;
+    }
+    .card-avatar-circle {
+      width: 68px;
+      height: 68px;
+      border-radius: 50%;
+      background: #eff6ff;
+      border: 2.5px solid #ffffff;
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.18);
       display: flex;
       align-items: center;
       justify-content: center;
-      overflow: hidden;
+      overflow: visible;
       position: relative;
-      border-bottom: 1px solid #bfdbfe;
+      flex-shrink: 0;
       &.has-photo {
         background: #f8fafc;
       }
@@ -1730,38 +1839,65 @@ import { environment } from '../../../environments/environment';
     .card-photo-img {
       width: 100%;
       height: 100%;
+      border-radius: 50%;
       object-fit: cover;
-      object-position: top center;
+      object-position: center 20%;
       display: block;
       transition: transform 0.25s ease;
     }
     .teacher-card:hover .card-photo-img {
-      transform: scale(1.04);
+      transform: scale(1.06);
     }
     .card-initials-badge {
-      width: 68px;
-      height: 68px;
+      width: 100%;
+      height: 100%;
       border-radius: 50%;
       background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 60%, #3b82f6 100%);
-      border: 3px solid #ffffff;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 1.6rem;
+      font-size: 1.35rem;
       font-weight: 700;
       color: #ffffff;
-      box-shadow: 0 6px 16px rgba(37, 99, 235, 0.28);
     }
     .card-photo-zoom-btn {
-      position: absolute; top: 8px; right: 8px; width: 28px !important; height: 28px !important;
-      background: rgba(15, 23, 42, 0.6) !important; color: #ffffff !important; border-radius: 50%;
+      position: absolute; bottom: -2px; right: -2px; width: 22px !important; height: 22px !important;
+      padding: 0 !important;
+      background: #2563eb !important; color: #ffffff !important; border: 2px solid #ffffff !important; border-radius: 50%;
       display: flex; align-items: center; justify-content: center; opacity: 0;
-      transition: opacity 0.2s ease, background 0.2s ease;
-      mat-icon { font-size: 16px; width: 16px; height: 16px; line-height: 16px; }
-      &:hover { background: rgba(37, 99, 235, 0.9) !important; }
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.25);
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      mat-icon { font-size: 12px !important; width: 12px !important; height: 12px !important; line-height: 12px !important; }
+      &:hover { background: #1d4ed8 !important; transform: scale(1.08); }
     }
     .teacher-card:hover .card-photo-zoom-btn {
       opacity: 1;
+    }
+    .card-profile-info {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      h4 {
+        font-size: 1rem;
+        font-weight: 700;
+        margin: 0;
+        color: #1e293b;
+        line-height: 1.25;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .spec { font-size: .78rem; color: #1976d2; font-weight: 600; margin: 0; line-height: 1.3; }
+      .qual { font-size: .73rem; color: #64748b; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    }
+    .card-details-stack {
+      display: flex;
+      flex-direction: column;
+      flex: 1 1 auto;
+      margin-bottom: 10px;
     }
     .photo-lightbox-backdrop {
       position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
@@ -1786,9 +1922,8 @@ import { environment } from '../../../environments/environment';
       padding: 16px; display: flex; align-items: center; justify-content: center; background: #0f172a;
       .lightbox-full-img { max-width: 100%; max-height: 70vh; object-fit: contain; border-radius: 6px; }
     }
-    .card-body { padding:14px; }
-    .card-top { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:6px; flex-wrap:wrap; }
-    .emp-code { font-size:.78rem; font-weight:700; color:#1976d2; background:#e3f2fd; padding:2px 8px; border-radius:8px; }
+    .card-body { padding:14px; display:flex; flex-direction:column; flex:1 1 auto; min-width:0; }
+    .emp-code { font-size:.76rem; font-weight:700; color:#1e40af; background:#ffffff; border:1px solid #bfdbfe; padding:2px 8px; border-radius:8px; }
     .active-dot { width:10px; height:10px; border-radius:50%; margin-left:auto; &.active{background:#4caf50;} &.inactive{background:#f44336;} }
     .card-create-login-btn {
       height: 22px !important;
@@ -1871,7 +2006,7 @@ import { environment } from '../../../environments/environment';
       display: flex;
       align-items: center;
       gap: 6px;
-      margin-top: 10px;
+      margin-top: auto;
       padding-top: 10px;
       border-top: 1px dashed #e2e8f0;
 
@@ -2282,15 +2417,9 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
     'Kotak Mahindra Bank', 'IndusInd Bank', 'Bank of India', 'Indian Bank',
     'Central Bank of India', 'IDBI Bank', 'Yes Bank', 'Federal Bank'
   ];
+  classificationList: StaffClassificationDto[] = [];
   departmentList: string[] = [];
-  designationList: string[] = [
-    'PGT (Post Graduate Teacher)', 'TGT (Trained Graduate Teacher)', 'PRT (Primary Teacher)',
-    'Head of Department (HOD)', 'Senior Lecturer / Faculty', 'Assistant Teacher',
-    'Principal', 'Vice Principal', 'Academic Coordinator',
-    'HR Manager', 'Chief Accountant', 'Accountant', 'Cashier / Billing Clerk',
-    'Front Desk Executive', 'Librarian', 'Lab Assistant', 'IT Administrator',
-    'Transport Supervisor', 'Security / Guard', 'Peon / Attendant'
-  ];
+  designationList: string[] = [];
 
   get filteredBanks(): string[] {
     const q = (this.teacherForm?.get('bankName')?.value || '').toLowerCase().trim();
@@ -2302,10 +2431,22 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
     if (!q) return this.departmentList;
     return this.departmentList.filter(d => d.toLowerCase().includes(q));
   }
-  get filteredDesignations(): string[] {
-    const q = (this.teacherForm?.get('designation')?.value || '').toLowerCase().trim();
-    if (!q) return this.designationList;
-    return this.designationList.filter(d => d.toLowerCase().includes(q));
+  get designationOptions(): string[] {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const current = (this.teacherForm?.get('designation')?.value || '').trim();
+    for (const d of this.designationList) {
+      const val = (d || '').trim();
+      const key = val.toLowerCase();
+      if (val && !seen.has(key)) {
+        seen.add(key);
+        out.push(val);
+      }
+    }
+    if (current && !seen.has(current.toLowerCase())) {
+      out.unshift(current);
+    }
+    return out;
   }
 
   // Duplicate check state
@@ -2320,6 +2461,17 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
   pinQuickMeta = '';
   private skipNextPinLookupPin = '';
   private addressPinSub?: Subscription;
+
+  // Smart Bank / IFSC validation state
+  ifscChecking = false;
+  ifscVerified = false;
+  ifscBranchInfo = '';
+  holderAutoFilled = false;
+  holderManuallyEdited = false;
+  private skipNextIfscLookup = '';
+  private bankIfscSub?: Subscription;
+  private bankAccSub?: Subscription;
+  private rawHttp!: HttpClient;
 
   get totalPages() { return Math.ceil(this.totalCount / this.pageSize); }
   get hasDuplicates() { return this.phoneDuplicate || this.whatsAppDuplicate || this.emailDuplicate; }
@@ -2355,13 +2507,16 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
 
   constructor(
     private http: HttpClient,
+    private httpBackend: HttpBackend,
     private fb: FormBuilder,
     private confirmDialog: ConfirmDialogService,
     private dialog: MatDialog,
     public authService: AuthService,
     private locationService: LocationService,
     private route: ActivatedRoute
-  ) { }
+  ) {
+    this.rawHttp = new HttpClient(this.httpBackend);
+  }
 
   /** True when the logged-in user is only a Teacher (self-service mode) */
   get isTeacherRole(): boolean { return this.authService.isTeacher(); }
@@ -2405,9 +2560,12 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
   ngOnInit() {
     this.initForm();
     this.setupAddressPinListener();
+    this.setupBankListeners();
     this.loadTeachers();
     this.loadRoles();
+    this.loadClassifications();
     this.loadDepartments();
+    this.loadDesignations();
     this.route.queryParams.subscribe(params => {
       const tid = params['teacherId'];
       if (tid && this.teachers.length > 0) {
@@ -2421,6 +2579,179 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
 
   ngOnDestroy() {
     this.addressPinSub?.unsubscribe();
+    this.bankIfscSub?.unsubscribe();
+    this.bankAccSub?.unsubscribe();
+  }
+
+  private bankAccountValidator(ctrl: AbstractControl): ValidationErrors | null {
+    const raw = (ctrl.value || '').toString().trim();
+    if (!raw) return null;
+    if (!/^[0-9]{9,18}$/.test(raw)) {
+      return { invalidAccountLength: true };
+    }
+    if (/^(\d)\1+$/.test(raw) || '01234567890123456789'.includes(raw) || '98765432109876543210'.includes(raw)) {
+      return { dummyAccount: true };
+    }
+    return null;
+  }
+
+  private getActiveBankRule(): { name: string; lengths: number[]; short: string } | null {
+    const ifsc = (this.teacherForm?.get('bankIfscCode')?.value || '').toString().trim().toUpperCase();
+    if (ifsc.length >= 4 && RBI_BANK_RULES[ifsc.slice(0, 4)]) {
+      return RBI_BANK_RULES[ifsc.slice(0, 4)];
+    }
+    const bName = (this.teacherForm?.get('bankName')?.value || '').toString().trim().toLowerCase();
+    if (!bName) return null;
+    for (const key of Object.keys(RBI_BANK_RULES)) {
+      const rule = RBI_BANK_RULES[key];
+      if (bName.includes(rule.short.toLowerCase()) || rule.name.toLowerCase().includes(bName)) {
+        return rule;
+      }
+    }
+    return null;
+  }
+
+  get isBankAccountValidFormat(): boolean {
+    const ctrl = this.teacherForm?.get('bankAccountNumber');
+    const val = (ctrl?.value || '').toString().trim();
+    return !!val && !!ctrl?.valid;
+  }
+
+  get bankAccountHintColor(): string {
+    if (!this.isBankAccountValidFormat) return '';
+    const rule = this.getActiveBankRule();
+    const len = (this.teacherForm?.get('bankAccountNumber')?.value || '').toString().trim().length;
+    if (rule && !rule.lengths.includes(len)) return '#b45309';
+    return '#15803d';
+  }
+
+  get bankAccountStatusHint(): string {
+    const val = (this.teacherForm?.get('bankAccountNumber')?.value || '').toString().trim();
+    if (!val) return 'Account for salary credit (9–18 digits)';
+    if (!this.isBankAccountValidFormat) return 'Enter 9–18 numeric digits';
+    const rule = this.getActiveBankRule();
+    if (rule) {
+      if (rule.lengths.includes(val.length)) {
+        return `✓ Valid ${val.length}-digit ${rule.short} account format`;
+      }
+      return `✓ Format valid (note: ${rule.short} usually uses ${rule.lengths.join(' or ')} digits)`;
+    }
+    return `✓ Valid ${val.length}-digit bank account format`;
+  }
+
+  onBankAccountInput(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const digits = (input.value || '').replace(/\D/g, '').slice(0, 18);
+    if (digits !== input.value) {
+      input.value = digits;
+      this.teacherForm.get('bankAccountNumber')?.setValue(digits);
+    }
+  }
+
+  onBankHolderManualInput(): void {
+    this.holderManuallyEdited = true;
+    this.holderAutoFilled = false;
+  }
+
+  syncHolderFromStaffName(event?: Event): void {
+    event?.stopPropagation();
+    const staffName = (this.teacherForm?.get('fullName')?.value || '').toString().trim();
+    if (!staffName) return;
+    this.teacherForm.patchValue({ bankAccountHolder: staffName });
+    this.holderAutoFilled = true;
+    this.holderManuallyEdited = false;
+  }
+
+  private setupBankListeners(): void {
+    const accCtrl = this.teacherForm?.get('bankAccountNumber');
+    const ifscCtrl = this.teacherForm?.get('bankIfscCode');
+
+    if (accCtrl) {
+      this.bankAccSub = accCtrl.valueChanges
+        .pipe(debounceTime(180), distinctUntilChanged())
+        .subscribe((val: string) => {
+          const digits = (val || '').toString().trim();
+          const holderCtrl = this.teacherForm?.get('bankAccountHolder');
+          const staffName = (this.teacherForm?.get('fullName')?.value || '').toString().trim();
+          if (digits.length >= 9 && !this.holderManuallyEdited && holderCtrl && !(holderCtrl.value || '').toString().trim() && staffName) {
+            holderCtrl.setValue(staffName, { emitEvent: false });
+            this.holderAutoFilled = true;
+          }
+        });
+    }
+
+    if (ifscCtrl) {
+      this.bankIfscSub = ifscCtrl.valueChanges
+        .pipe(debounceTime(280), distinctUntilChanged())
+        .subscribe((val: string) => {
+          const clean = (val || '').toString().trim().toUpperCase();
+          if (clean !== val) {
+            ifscCtrl.setValue(clean, { emitEvent: false });
+          }
+
+          if (ifscCtrl.hasError('ifscNotFound')) {
+            const errs = { ...(ifscCtrl.errors || {}) };
+            delete errs['ifscNotFound'];
+            ifscCtrl.setErrors(Object.keys(errs).length > 0 ? errs : null);
+          }
+
+          this.ifscVerified = false;
+          this.ifscChecking = false;
+
+          if (!clean) {
+            this.ifscBranchInfo = '';
+            return;
+          }
+
+          if (clean.length >= 4 && RBI_BANK_RULES[clean.slice(0, 4)]) {
+            const rule = RBI_BANK_RULES[clean.slice(0, 4)];
+            const curBank = (this.teacherForm.get('bankName')?.value || '').toString().trim();
+            if (!curBank) {
+              this.teacherForm.patchValue({ bankName: rule.name }, { emitEvent: false });
+            }
+          }
+
+          if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(clean)) {
+            this.ifscBranchInfo = clean.length < 11 ? `${11 - clean.length} more character(s) needed` : '';
+            return;
+          }
+
+          if (this.skipNextIfscLookup === clean) {
+            this.skipNextIfscLookup = '';
+            return;
+          }
+
+          this.ifscChecking = true;
+          this.rawHttp.get<any>(`https://ifsc.razorpay.com/${clean}`).subscribe({
+            next: (res) => {
+              this.ifscChecking = false;
+              const apiBank = (res?.BANK || '').toString().trim();
+              if (apiBank) {
+                const matchedPreset = this.bankList.find(b =>
+                  b.toLowerCase().includes(apiBank.toLowerCase()) ||
+                  apiBank.toLowerCase().includes(b.replace(/\s*\(.*?\)\s*/g, '').toLowerCase())
+                );
+                this.teacherForm.patchValue({ bankName: matchedPreset || apiBank }, { emitEvent: false });
+              }
+              const parts = [apiBank, res?.BRANCH, res?.CITY].filter(Boolean);
+              this.ifscBranchInfo = parts.length > 0 ? `✓ ${parts.join(' • ')}` : '✓ Valid RBI IFSC';
+              this.ifscVerified = true;
+            },
+            error: (err) => {
+              this.ifscChecking = false;
+              if (err?.status === 404) {
+                ifscCtrl.setErrors({ ...(ifscCtrl.errors || {}), ifscNotFound: true });
+                this.ifscBranchInfo = '';
+                this.ifscVerified = false;
+              } else {
+                const rule = RBI_BANK_RULES[clean.slice(0, 4)];
+                this.ifscBranchInfo = rule ? `✓ Format verified (${rule.name})` : '✓ Valid 11-char IFSC format';
+                this.ifscVerified = true;
+              }
+            }
+          });
+        });
+    }
   }
 
   private setupAddressPinListener(): void {
@@ -2522,6 +2853,118 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
     });
   }
 
+  loadClassifications(selectIdAfterLoad?: string) {
+    let params = new HttpParams();
+    const branchId = this.authService.selectedBranchId();
+    if (branchId) params = params.set('branchId', branchId);
+
+    this.http.get<StaffClassificationDto[]>(`${this.api}/teachers/classifications`, { params }).subscribe({
+      next: (list) => {
+        this.classificationList = (list || []).filter(c => c.isActive);
+        if (!this.teacherForm) return;
+
+        if (selectIdAfterLoad) {
+          this.patchClassificationSelection(selectIdAfterLoad);
+          return;
+        }
+
+        const currentClsId = this.teacherForm.get('classificationId')?.value;
+        if (!currentClsId && this.classificationList.length > 0) {
+          const desiredType = this.editingId && this.selectedTeacher && (this.selectedTeacher.staffType === 'NonTeaching' || this.selectedTeacher.staffType === 2)
+            ? 'NonTeaching'
+            : 'Teaching';
+          const fallback = this.classificationList.find(c => c.baseStaffType === desiredType) || this.classificationList[0];
+          if (fallback) {
+            this.patchClassificationSelection(fallback.id, !this.editingId && this.showForm && !this.allowManualCode);
+          }
+        }
+      },
+      error: () => {
+        this.classificationList = [];
+      }
+    });
+  }
+
+  private patchClassificationSelection(clsId: string, refreshEmpCode: boolean = false) {
+    const cls = this.classificationList.find(c => c.id === clsId);
+    if (!cls || !this.teacherForm) return;
+    const baseTypeNum = cls.baseStaffType === 'NonTeaching' ? 2 : 1;
+    this.teacherForm.patchValue({
+      classificationId: cls.id,
+      staffType: baseTypeNum
+    });
+    if (refreshEmpCode && !this.editingId && !this.allowManualCode) {
+      this.generateEmployeeCode(baseTypeNum, cls.id);
+    }
+  }
+
+  loadDesignations() {
+    let params = new HttpParams();
+    const branchId = this.authService.selectedBranchId();
+    if (branchId) params = params.set('branchId', branchId);
+
+    this.http.get<StaffDesignationDto[]>(`${this.api}/teachers/designations`, { params }).subscribe({
+      next: (list) => {
+        const seen = new Set<string>();
+        const unique: string[] = [];
+        for (const d of (list || []).filter(x => x.isActive)) {
+          const name = (d.name || '').trim();
+          const key = name.toLowerCase();
+          if (name && !seen.has(key)) {
+            seen.add(key);
+            unique.push(name);
+          }
+        }
+        this.designationList = unique;
+      },
+      error: () => {
+        this.designationList = [];
+      }
+    });
+  }
+
+  openClassificationMasterDialog(event?: Event) {
+    event?.stopPropagation();
+    const currentClsId = this.teacherForm?.get('classificationId')?.value;
+    const dialogRef = this.dialog.open(StaffClassificationMasterDialogComponent, {
+      width: '960px',
+      maxWidth: '96vw',
+      maxHeight: '92vh',
+      panelClass: 'responsive-dialog-panel',
+      data: { currentClassificationId: currentClsId }
+    });
+
+    dialogRef.afterClosed().subscribe((res?: StaffClassificationMasterDialogResult) => {
+      if (res?.changed || res?.selectedClassificationId) {
+        this.loadClassifications(res?.selectedClassificationId);
+        if (this.showForm) this.loadTeachers();
+      }
+    });
+  }
+
+  openDesignationMasterDialog(event?: Event) {
+    event?.stopPropagation();
+    const currentDesig = this.teacherForm?.get('designation')?.value;
+    const dialogRef = this.dialog.open(StaffDesignationMasterDialogComponent, {
+      width: '960px',
+      maxWidth: '96vw',
+      maxHeight: '92vh',
+      panelClass: 'responsive-dialog-panel',
+      data: { currentDesignation: currentDesig }
+    });
+
+    dialogRef.afterClosed().subscribe((res?: StaffDesignationMasterDialogResult) => {
+      if (res?.changed || res?.selectedDesignationName) {
+        this.loadDesignations();
+        if (this.showForm) this.loadTeachers();
+      }
+      if (res?.selectedDesignationName && this.teacherForm) {
+        this.teacherForm.patchValue({ designation: res.selectedDesignationName });
+        this.teacherForm.get('designation')?.markAsDirty();
+      }
+    });
+  }
+
   loadDepartments() {
     let params = new HttpParams();
     const branchId = this.authService.selectedBranchId();
@@ -2544,9 +2987,9 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
     event?.stopPropagation();
     const currentDept = this.teacherForm?.get('department')?.value;
     const dialogRef = this.dialog.open(DepartmentMasterDialogComponent, {
-      width: '720px',
+      width: '960px',
       maxWidth: '96vw',
-      maxHeight: '90vh',
+      maxHeight: '92vh',
       panelClass: 'responsive-dialog-panel',
       data: { currentDepartment: currentDept }
     });
@@ -2567,6 +3010,7 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
     const today = new Date().toISOString().split('T')[0];
     this.teacherForm = this.fb.group({
       staffType: [1, Validators.required],
+      classificationId: ['', Validators.required],
       employeeCode: [{ value: '', disabled: false }, Validators.required],
       fullName: ['', Validators.required],
       department: [''],
@@ -2590,8 +3034,8 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
       biometricUserId: [''],
       // Bank & Payroll Details
       bankName: [''],
-      bankAccountNumber: [''],
-      bankIfscCode: [''],
+      bankAccountNumber: ['', [(c: AbstractControl) => this.bankAccountValidator(c)]],
+      bankIfscCode: ['', [Validators.pattern(/^[A-Z]{4}0[A-Z0-9]{6}$/i)]],
       bankAccountHolder: [''],
       upiId: ['', [Validators.pattern(/^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$/)]],
       panNumber: ['', [Validators.pattern(/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/i)]],
@@ -2849,9 +3293,18 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
     });
   }
 
+  onClassificationChange(clsId: string) {
+    const cls = this.classificationList.find(c => c.id === clsId);
+    const typeNum = cls?.baseStaffType === 'NonTeaching' ? 2 : 1;
+    this.teacherForm.patchValue({ staffType: typeNum });
+    if (!this.editingId && !this.allowManualCode) {
+      this.generateEmployeeCode(typeNum, clsId);
+    }
+  }
+
   onStaffTypeChange(type: number) {
     if (!this.editingId && !this.allowManualCode) {
-      this.generateEmployeeCode(type);
+      this.generateEmployeeCode(type, this.teacherForm.get('classificationId')?.value);
     }
   }
 
@@ -2860,14 +3313,19 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
     this.allowManualCode = !this.allowManualCode;
     if (!this.allowManualCode) {
       const type = this.teacherForm.get('staffType')?.value || 1;
-      this.generateEmployeeCode(type);
+      const clsId = this.teacherForm.get('classificationId')?.value;
+      this.generateEmployeeCode(type, clsId);
     }
   }
 
-  generateEmployeeCode(typeVal: number) {
+  generateEmployeeCode(typeVal: number, classificationId?: string) {
     if (this.editingId) return;
     this.codeLoading = true;
-    this.http.get<{ code: string }>(`${this.api}/teachers/next-employee-code?staffType=${typeVal}`).subscribe({
+    let params = new HttpParams().set('staffType', String(typeVal));
+    if (classificationId) {
+      params = params.set('classificationId', classificationId);
+    }
+    this.http.get<{ code: string }>(`${this.api}/teachers/next-employee-code`, { params }).subscribe({
       next: r => { this.teacherForm.patchValue({ employeeCode: r.code }); this.codeLoading = false; },
       error: () => {
         this.codeLoading = false;
@@ -2882,15 +3340,26 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
     this.previewImgError = false;
     this.allowManualCode = false;
     this.clearPinQuickBar();
+    this.ifscChecking = false;
+    this.ifscVerified = false;
+    this.ifscBranchInfo = '';
+    this.holderAutoFilled = false;
+    this.holderManuallyEdited = false;
+    this.skipNextIfscLookup = '';
+    const defaultCls = this.classificationList.find(c => c.baseStaffType === 'Teaching') || this.classificationList[0];
+    const defaultTypeNum = defaultCls?.baseStaffType === 'NonTeaching' ? 2 : 1;
     this.teacherForm.reset({
-      staffType: 1,
+      staffType: defaultTypeNum,
+      classificationId: defaultCls?.id || '',
       gender: 'Male',
       employmentType: 'Permanent',
       experienceYears: 0,
       photoUrl: '',
       joiningDate: new Date().toISOString().split('T')[0]
     });
-    this.generateEmployeeCode(1);
+    this.generateEmployeeCode(defaultTypeNum, defaultCls?.id);
+    if (this.classificationList.length === 0) this.loadClassifications();
+    if (this.designationList.length === 0) this.loadDesignations();
     this.scrollToTop();
   }
 
@@ -2902,9 +3371,21 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
     const existingPin = (t.address || '').match(/\b(\d{6})\b/)?.[1];
     if (existingPin) this.skipNextPinLookupPin = existingPin;
     this.clearPinQuickBar();
+    this.ifscChecking = false;
+    this.ifscVerified = false;
+    this.ifscBranchInfo = '';
+    this.holderAutoFilled = false;
+    this.holderManuallyEdited = !!(t.bankAccountHolder && t.bankAccountHolder.trim());
+    this.skipNextIfscLookup = (t.bankIfscCode || '').trim().toUpperCase();
+    const desiredType = (t.staffType === 'NonTeaching' || t.staffType === 2) ? 'NonTeaching' : 'Teaching';
+    const resolvedClsId = t.classificationId ||
+      this.classificationList.find(c => c.baseStaffType === desiredType)?.id ||
+      this.classificationList[0]?.id ||
+      '';
     this.teacherForm.patchValue({
       ...t,
-      staffType: (t.staffType === 'NonTeaching' || t.staffType === 2) ? 2 : 1,
+      staffType: desiredType === 'NonTeaching' ? 2 : 1,
+      classificationId: resolvedClsId,
       department: t.department || '',
       designation: t.designation || '',
       employmentType: t.employmentType || 'Permanent',
@@ -2988,7 +3469,9 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
 
     this.saving = true;
     const val = { ...this.teacherForm.getRawValue() }; // includes readonly employeeCode
-    val.staffType = val.staffType == 1 ? 'Teaching' : 'NonTeaching';
+    const selectedCls = this.classificationList.find(c => c.id === val.classificationId);
+    val.classificationId = selectedCls?.id || val.classificationId || null;
+    val.staffType = selectedCls?.baseStaffType || (val.staffType == 1 ? 'Teaching' : 'NonTeaching');
     if (val.bankIfscCode) val.bankIfscCode = val.bankIfscCode.trim().toUpperCase();
     if (val.upiId) val.upiId = val.upiId.trim().toLowerCase();
     if (val.panNumber) val.panNumber = val.panNumber.trim().toUpperCase();

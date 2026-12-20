@@ -15,6 +15,9 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { AttendanceSettingsDto, API_BASE } from '../../features/teachers/teacher.models';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
+import { AuthService } from '../../core/services/auth.service';
+import { WEEKLY_OFF_OPTIONS } from '../utils/weekly-off.util';
+import { getModuleScopeInfo, ModuleScopeInfo } from '../utils/module-scope.util';
 
 export interface AttendanceShiftSettingsDialogData {
   initialTab?: 'teacher' | 'student' | 'coaching';
@@ -124,12 +127,12 @@ export interface BatchTimingRow {
                   <mat-form-field appearance="outline" class="col-full">
                     <mat-label>Faculty Weekly Off Pattern</mat-label>
                     <mat-select [(ngModel)]="settings.teacherWeeklyOffPattern">
-                      <mat-option value="SundayOnly">6-Day Week: Sunday Only Off (Mon – Sat Working)</mat-option>
-                      <mat-option value="SaturdaySunday">5-Day Week: Saturday & Sunday Off (Mon – Fri Working)</mat-option>
-                      <mat-option value="SecondFourthSaturday">CBSE/ICSE: 2nd & 4th Saturday + All Sundays Off</mat-option>
+                      @for (opt of weeklyOffOptions; track opt.value) {
+                        <mat-option [value]="opt.value">{{ opt.label }}</mat-option>
+                      }
                     </mat-select>
                     <mat-icon matPrefix>event_available</mat-icon>
-                    <mat-hint>Configures off days vs working days on faculty calendar roster & payroll.</mat-hint>
+                    <mat-hint>Configures off days vs working days on faculty calendar roster &amp; payroll.</mat-hint>
                   </mat-form-field>
                   <!-- Shift Start Time -->
                   <mat-form-field appearance="outline" class="col-half">
@@ -216,12 +219,12 @@ export interface BatchTimingRow {
                   <mat-form-field appearance="outline" class="col-full">
                     <mat-label>Student Weekly Off Pattern</mat-label>
                     <mat-select [(ngModel)]="settings.studentWeeklyOffPattern">
-                      <mat-option value="SundayOnly">6-Day Week: Sunday Only Off (Mon – Sat Classes)</mat-option>
-                      <mat-option value="SaturdaySunday">5-Day Week: Saturday & Sunday Off (Mon – Fri Classes)</mat-option>
-                      <mat-option value="SecondFourthSaturday">CBSE/ICSE: 2nd & 4th Saturday + All Sundays Off</mat-option>
+                      @for (opt of weeklyOffOptions; track opt.value) {
+                        <mat-option [value]="opt.value">{{ opt.label }}</mat-option>
+                      }
                     </mat-select>
                     <mat-icon matPrefix>event_available</mat-icon>
-                    <mat-hint>Configures academic class days vs weekly off days on student calendar.</mat-hint>
+                    <mat-hint>Configures academic class days vs weekly off days on student calendar &amp; biometric reports.</mat-hint>
                   </mat-form-field>
                   <!-- Shift Start Time -->
                   <mat-form-field appearance="outline" class="col-half">
@@ -269,9 +272,15 @@ export interface BatchTimingRow {
                           <h4 class="fine-title">Monthly Student Absence Fine Policy</h4>
                           <p class="fine-subtitle">Auto-calculate &amp; bill absence penalty in Monthly Fee Invoices &amp; Receipts.</p>
                           <div class="applicable-tags">
-                            <span class="app-tag school"><mat-icon>school</mat-icon> School Classes</span>
-                            <span class="app-tag coaching"><mat-icon>menu_book</mat-icon> Coaching Batches</span>
-                            <span class="app-tag hybrid"><mat-icon>auto_awesome</mat-icon> Hybrid Students</span>
+                            @if (moduleScope.hasSchool) {
+                              <span class="app-tag school"><mat-icon>school</mat-icon> School Classes</span>
+                            }
+                            @if (moduleScope.hasCoaching) {
+                              <span class="app-tag coaching"><mat-icon>menu_book</mat-icon> Coaching Batches</span>
+                            }
+                            @if (moduleScope.isHybrid) {
+                              <span class="app-tag hybrid"><mat-icon>auto_awesome</mat-icon> Hybrid Students</span>
+                            }
                           </div>
                         </div>
                       </div>
@@ -314,15 +323,15 @@ export interface BatchTimingRow {
                           <div class="col-full fine-live-preview">
                             <mat-icon class="preview-icon">verified</mat-icon>
                             <div class="preview-content">
-                              <strong style="color: #1e3a8a;">Live Rule Preview (School, Coaching &amp; Hybrid): </strong>
+                              <strong style="color: #1e3a8a;">Live Rule Preview ({{ moduleScope.scopeTitle }}): </strong>
                               @if (settings.absenceFineMode === 'PerBlock') {
                                 <span>
-                                  Agar student (Class, Coaching ya Hybrid) month me <strong>{{ settings.absenceFineDaysThreshold || 3 }} din</strong> absent hoga toh <strong>₹{{ (settings.absenceFineAmount || 10) }}</strong>, agar <strong>{{ (settings.absenceFineDaysThreshold || 3) * 2 }} din</strong> absent hoga toh <strong>₹{{ (settings.absenceFineAmount || 10) * 2 }}</strong>, aur <strong>{{ (settings.absenceFineDaysThreshold || 3) * 3 }} din</strong> par <strong>₹{{ (settings.absenceFineAmount || 10) * 3 }}</strong> fine monthly fee receipt me auto-add hoga.
+                                  Agar student ({{ moduleScope.studentLabel }}) month me <strong>{{ settings.absenceFineDaysThreshold || 3 }} din</strong> absent hoga toh <strong>₹{{ (settings.absenceFineAmount || 10) }}</strong>, agar <strong>{{ (settings.absenceFineDaysThreshold || 3) * 2 }} din</strong> absent hoga toh <strong>₹{{ (settings.absenceFineAmount || 10) * 2 }}</strong>, aur <strong>{{ (settings.absenceFineDaysThreshold || 3) * 3 }} din</strong> par <strong>₹{{ (settings.absenceFineAmount || 10) * 3 }}</strong> fine monthly fee receipt me auto-add hoga.
                                 </span>
                               }
                               @if (settings.absenceFineMode === 'Flat') {
                                 <span>
-                                  Agar student (Class, Coaching ya Hybrid) month me <strong>{{ settings.absenceFineDaysThreshold || 3 }}+ din</strong> absent hoga, toh uske monthly bill me flat <strong>₹{{ settings.absenceFineAmount || 10 }}</strong> attendance fine auto-add hoga.
+                                  Agar student ({{ moduleScope.studentLabel }}) month me <strong>{{ settings.absenceFineDaysThreshold || 3 }}+ din</strong> absent hoga, toh uske monthly bill me flat <strong>₹{{ settings.absenceFineAmount || 10 }}</strong> attendance fine auto-add hoga.
                                 </span>
                               }
                             </div>
@@ -367,9 +376,9 @@ export interface BatchTimingRow {
                   <mat-form-field appearance="outline" class="col-half">
                     <mat-label>Coaching Weekly Off Pattern</mat-label>
                     <mat-select [(ngModel)]="settings.coachingWeeklyOffPattern">
-                      <mat-option value="SundayOnly">6-Day Week: Sunday Only Off (Mon – Sat Batches)</mat-option>
-                      <mat-option value="SaturdaySunday">5-Day Week: Saturday & Sunday Off (Mon – Fri Batches)</mat-option>
-                      <mat-option value="SecondFourthSaturday">CBSE/ICSE: 2nd & 4th Saturday + All Sundays Off</mat-option>
+                      @for (opt of weeklyOffOptions; track opt.value) {
+                        <mat-option [value]="opt.value">{{ opt.label }}</mat-option>
+                      }
                     </mat-select>
                     <mat-icon matPrefix>event_available</mat-icon>
                     <mat-hint>Configures active batch days vs weekly off days.</mat-hint>
@@ -1192,6 +1201,8 @@ export class AttendanceShiftSettingsDialogComponent implements OnInit {
   saving = false;
   activeTabIndex = 0;
 
+  readonly weeklyOffOptions = WEEKLY_OFF_OPTIONS;
+
   settings: AttendanceSettingsDto = {
     studentMode: 'Both',
     teacherMode: 'Both',
@@ -1222,7 +1233,17 @@ export class AttendanceShiftSettingsDialogComponent implements OnInit {
     coachingEveningGraceMinutes: 15
   };
 
+  get moduleScope(): ModuleScopeInfo {
+    return getModuleScopeInfo(
+      this.authService.hasSchoolModule(),
+      this.authService.hasCoachingModule()
+    );
+  }
+
   isTabAllowed(tab: 'teacher' | 'student' | 'coaching'): boolean {
+    const scope = this.moduleScope;
+    if (tab === 'student' && !scope.hasSchool) return false;
+    if (tab === 'coaching' && !scope.hasCoaching) return false;
     if (!this.data?.allowedTabs || this.data.allowedTabs.length === 0) {
       return true;
     }
@@ -1238,7 +1259,8 @@ export class AttendanceShiftSettingsDialogComponent implements OnInit {
     private http: HttpClient,
     public dialogRef: MatDialogRef<AttendanceShiftSettingsDialogComponent>,
     @Inject(MAT_DIALOG_DATA) public data: AttendanceShiftSettingsDialogData,
-    private confirmDialog: ConfirmDialogService
+    private confirmDialog: ConfirmDialogService,
+    private authService: AuthService
   ) {
     const available = this.getAvailableTabs();
     if (data?.initialTab && available.includes(data.initialTab)) {

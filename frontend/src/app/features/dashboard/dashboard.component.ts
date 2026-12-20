@@ -6124,8 +6124,9 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
     const dialogRef = this.dialog.open(FeeReminderDispatchDialogComponent, {
-      width: '860px',
+      width: '920px',
       maxWidth: '96vw',
+      panelClass: 'fee-reminder-dispatch-dialog-panel',
       data: {
         mode: 'bulk',
         invoices: list.map((x: any) => ({

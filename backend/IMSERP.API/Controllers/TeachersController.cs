@@ -1,5 +1,6 @@
 using IMSERP.Application.DTOs;
 using IMSERP.Application.Interfaces;
+using IMSERP.Domain.Common;
 using IMSERP.Domain.Entities;
 using IMSERP.Domain.Enums;
 using IMSERP.API.Helpers;
@@ -215,9 +216,19 @@ public class TeachersController : ControllerBase
             .AnyAsync(route => route == "/teachers/attendance/ph-sun-edit");
     }
 
-    private async Task<bool> IsPublicHolidayOrSundayAsync(DateTime date)
+    private async Task<string> GetTeacherWeeklyOffPatternAsync(Guid? tenantId = null, string? stream = null)
     {
-        if (date.DayOfWeek == DayOfWeek.Sunday) return true;
+        var tid = tenantId ?? _currentUser.TenantId;
+        var settings = await _db.AttendanceSettings.AsNoTracking().FirstOrDefaultAsync(s => s.TenantId == tid);
+        if (string.Equals(stream, "Coaching", StringComparison.OrdinalIgnoreCase))
+            return settings?.CoachingWeeklyOffPattern ?? "SundayOnly";
+        return settings?.TeacherWeeklyOffPattern ?? "SundayOnly";
+    }
+
+    private async Task<bool> IsPublicHolidayOrSundayAsync(DateTime date, string? stream = null)
+    {
+        var weeklyOffPattern = await GetTeacherWeeklyOffPatternAsync(_currentUser.TenantId, stream);
+        if (WeeklyOffHelper.IsWeeklyOff(date, weeklyOffPattern)) return true;
 
         return await _db.Holidays.AsNoTracking()
             .AnyAsync(h => h.IsActive && h.StartDate.Date <= date.Date && h.EndDate.Date >= date.Date);
@@ -1093,11 +1104,12 @@ public class TeachersController : ControllerBase
             .ToListAsync();
 
         int daysInMonth = DateTime.DaysInMonth(now.Year, now.Month);
+        var weeklyOffPattern = await GetTeacherWeeklyOffPatternAsync();
         var offDates = new HashSet<DateTime>();
         for (int d = 1; d <= daysInMonth; d++)
         {
             var date = new DateTime(now.Year, now.Month, d);
-            if (date.DayOfWeek == DayOfWeek.Sunday) offDates.Add(date.Date);
+            if (WeeklyOffHelper.IsWeeklyOff(date, weeklyOffPattern)) offDates.Add(date.Date);
         }
         foreach (var h in declaredHolidays)
         {
@@ -2113,9 +2125,10 @@ public class TeachersController : ControllerBase
 
     private async Task<HashSet<DateTime>> GetAttendanceOffDates(DateTime monthStart, DateTime monthEnd)
     {
+        var weeklyOffPattern = await GetTeacherWeeklyOffPatternAsync();
         var offDates = new HashSet<DateTime>();
         for (var date = monthStart; date <= monthEnd; date = date.AddDays(1))
-            if (date.DayOfWeek == DayOfWeek.Sunday) offDates.Add(date.Date);
+            if (WeeklyOffHelper.IsWeeklyOff(date, weeklyOffPattern)) offDates.Add(date.Date);
 
         var holidays = await _db.Holidays.AsNoTracking()
             .Where(holiday => holiday.IsActive && holiday.StartDate.Date <= monthEnd && holiday.EndDate.Date >= monthStart)
@@ -2210,13 +2223,14 @@ public class TeachersController : ControllerBase
             .Where(h => h.IsActive && h.StartDate.Date <= monthEnd && h.EndDate.Date >= monthStart)
             .ToListAsync();
 
-        // Calculate all Sundays in the month
+        // Calculate all Weekly Off dates in the month using tenant AttendanceSettings
+        var weeklyOffPattern = await GetTeacherWeeklyOffPatternAsync();
         int daysInMonth = DateTime.DaysInMonth(year, month);
         var offDates = new HashSet<DateTime>();
         for (int d = 1; d <= daysInMonth; d++)
         {
             var date = new DateTime(year, month, d);
-            if (date.DayOfWeek == DayOfWeek.Sunday)
+            if (WeeklyOffHelper.IsWeeklyOff(date, weeklyOffPattern))
             {
                 offDates.Add(date.Date);
             }
@@ -2565,8 +2579,11 @@ public class TeachersController : ControllerBase
             // Never mark before teacher joining date
             if (teacher.JoiningDate != default && date < teacher.JoiningDate.Date) continue;
 
-            // Sunday or declared holiday: skip (protect holiday calendar)
-            if (date.DayOfWeek == DayOfWeek.Sunday || holidayDates.Contains(date)) continue;
+            var attSettings = await _db.AttendanceSettings.AsNoTracking().FirstOrDefaultAsync(s => s.TenantId == teacher.TenantId);
+            var weeklyOffPattern = attSettings?.TeacherWeeklyOffPattern ?? "SundayOnly";
+
+            // Weekly Off or declared holiday: skip (protect holiday calendar)
+            if (WeeklyOffHelper.IsWeeklyOff(date, weeklyOffPattern) || holidayDates.Contains(date)) continue;
 
             // Sanctioned approved leave: skip (protect approved leave record)
             if (leaveDates.Contains(date)) continue;
@@ -2576,7 +2593,6 @@ public class TeachersController : ControllerBase
             string? outTime = day.IsPresent ? (!string.IsNullOrWhiteSpace(day.CheckOutTime) ? day.CheckOutTime : (!string.IsNullOrWhiteSpace(dto.DefaultCheckOutTime) ? dto.DefaultCheckOutTime : null)) : null;
             string? remarks = day.Remarks ?? (day.IsPresent ? "Manual Monthly Register (Present)" : "Manual Monthly Register (Absent)");
 
-            var attSettings = await _db.AttendanceSettings.AsNoTracking().FirstOrDefaultAsync(s => s.TenantId == teacher.TenantId);
             if (day.IsPresent)
             {
                 status = EvaluateSmartAttendanceStatus(status, inTime, outTime, attSettings);
@@ -3098,11 +3114,12 @@ public class TeachersController : ControllerBase
             .ToListAsync();
 
         int daysInMonth = DateTime.DaysInMonth(year, month);
+        var weeklyOffPattern = await GetTeacherWeeklyOffPatternAsync(teacher.TenantId);
         var offDates = new HashSet<DateTime>();
         for (int d = 1; d <= daysInMonth; d++)
         {
             var date = new DateTime(year, month, d);
-            if (date.DayOfWeek == DayOfWeek.Sunday) offDates.Add(date.Date);
+            if (WeeklyOffHelper.IsWeeklyOff(date, weeklyOffPattern)) offDates.Add(date.Date);
         }
         foreach (var h in declaredHolidays)
         {
@@ -4435,16 +4452,17 @@ public class TeachersController : ControllerBase
             .Where(h => h.TenantId == tenantId && h.IsActive && h.StartDate.Date <= to && h.EndDate.Date >= from)
             .ToListAsync();
 
+        var weeklyOffPattern = await GetTeacherWeeklyOffPatternAsync(tenantId);
         int holidayCount = 0;
         int sundayCount = 0;
         var holidayNames = new List<string>();
 
         for (var cur = from; cur <= to; cur = cur.AddDays(1))
         {
-            bool isSunday = cur.DayOfWeek == DayOfWeek.Sunday;
+            bool isWeeklyOff = WeeklyOffHelper.IsWeeklyOff(cur, weeklyOffPattern);
             var matchedHoliday = holidays.FirstOrDefault(h => h.StartDate.Date <= cur && h.EndDate.Date >= cur);
 
-            if (isSunday && policy.ExcludeSundaysFromLeaveCount)
+            if (isWeeklyOff && policy.ExcludeSundaysFromLeaveCount)
             {
                 sundayCount++;
             }
@@ -4587,7 +4605,7 @@ public class TeachersController : ControllerBase
             if (balanceItem != null && deductibleDays > balanceItem.AvailableBalance)
             {
                 return BadRequest(new { 
-                    message = $"Insufficient {leaveType} balance. You currently have {balanceItem.AvailableBalance} days available (requested {deductibleDays} working days, {holidayDays} holiday(s) and {sundayDays} Sunday(s) excluded). Please adjust the dates or apply as Unpaid Leave (LWP)." 
+                    message = $"Insufficient {leaveType} balance. You currently have {balanceItem.AvailableBalance} days available (requested {deductibleDays} working days, {holidayDays} holiday(s) and {sundayDays} weekly off(s) excluded). Please adjust the dates or apply as Unpaid Leave (LWP)." 
                 });
             }
         }
@@ -4656,9 +4674,10 @@ public class TeachersController : ControllerBase
                 .Where(h => h.TenantId == tenantId && h.IsActive && h.StartDate.Date <= to && h.EndDate.Date >= from)
                 .ToListAsync();
 
+            var weeklyOffPattern = await GetTeacherWeeklyOffPatternAsync(tenantId);
             for (var cur = from; cur <= to; cur = cur.AddDays(1))
             {
-                if (cur.DayOfWeek == DayOfWeek.Sunday) continue;
+                if (WeeklyOffHelper.IsWeeklyOff(cur, weeklyOffPattern)) continue;
 
                 // Check if date is declared holiday - do NOT overwrite Holiday with Leave!
                 bool isHoliday = holidaysInRange.Any(h => h.StartDate.Date <= cur && h.EndDate.Date >= cur);
@@ -5248,8 +5267,9 @@ public class TeachersController : ControllerBase
         if (dto.AttendanceDate.Date > DateTime.UtcNow.Date)
             return BadRequest(new { message = "Cannot regularize attendance for a future date." });
 
-        if (dto.AttendanceDate.DayOfWeek == DayOfWeek.Sunday)
-            return BadRequest(new { message = "Attendance cannot be regularized on a Sunday / Weekly Off." });
+        var weeklyOffPattern = await GetTeacherWeeklyOffPatternAsync(tenantId);
+        if (WeeklyOffHelper.IsWeeklyOff(dto.AttendanceDate, weeklyOffPattern))
+            return BadRequest(new { message = $"Attendance cannot be regularized on a configured Weekly Off ({dto.AttendanceDate:dddd})." });
 
         var isHoliday = await _db.Holidays.AsNoTracking().AnyAsync(h =>
             h.TenantId == tenantId && h.IsActive &&
@@ -7428,7 +7448,10 @@ public class TeachersController : ControllerBase
             .Select(g => new { ClassificationId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.ClassificationId, x => x.Count);
 
-        var result = classifications.Select(c => new StaffClassificationDto(
+        var result = classifications
+            .GroupBy(c => c.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .Select(c => new StaffClassificationDto(
             c.Id,
             c.TenantId,
             c.BranchId,
@@ -7639,7 +7662,10 @@ public class TeachersController : ControllerBase
 
         var countMap = staffCountsRaw.ToDictionary(x => x.DesigKey, x => x.Count);
 
-        var result = designations.Select(d => new StaffDesignationDto(
+        var result = designations
+            .GroupBy(d => d.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .Select(d => new StaffDesignationDto(
             d.Id,
             d.TenantId,
             d.BranchId,

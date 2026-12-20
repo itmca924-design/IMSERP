@@ -2,6 +2,7 @@ using IMSERP.API.Helpers;
 using IMSERP.API.Services;
 using IMSERP.Application.DTOs;
 using IMSERP.Application.Interfaces;
+using IMSERP.Domain.Common;
 using IMSERP.Domain.Entities;
 using IMSERP.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
@@ -337,9 +338,19 @@ public class StudentsController : ControllerBase
             .AnyAsync(route => route == "/teachers/attendance/ph-sun-edit");
     }
 
-    private async Task<bool> IsPublicHolidayOrSundayAsync(DateTime date)
+    private async Task<string> GetStudentWeeklyOffPatternAsync(Guid? tenantId = null, string? stream = null)
     {
-        if (date.DayOfWeek == DayOfWeek.Sunday) return true;
+        var tid = tenantId ?? _currentUser.TenantId;
+        var settings = await _dbContext.AttendanceSettings.AsNoTracking().FirstOrDefaultAsync(s => s.TenantId == tid);
+        if (string.Equals(stream, "Coaching", StringComparison.OrdinalIgnoreCase))
+            return settings?.CoachingWeeklyOffPattern ?? "SundayOnly";
+        return settings?.StudentWeeklyOffPattern ?? "SundayOnly";
+    }
+
+    private async Task<bool> IsPublicHolidayOrSundayAsync(DateTime date, string? stream = null)
+    {
+        var weeklyOffPattern = await GetStudentWeeklyOffPatternAsync(_currentUser.TenantId, stream);
+        if (WeeklyOffHelper.IsWeeklyOff(date, weeklyOffPattern)) return true;
 
         return await _dbContext.Holidays.AsNoTracking()
             .AnyAsync(holiday => holiday.IsActive && holiday.StartDate.Date <= date.Date && holiday.EndDate.Date >= date.Date);
@@ -784,9 +795,10 @@ public class StudentsController : ControllerBase
 
         var monthStart = new DateTime(year, month, 1);
         var monthEnd = new DateTime(year, month, DateTime.DaysInMonth(year, month));
+        var weeklyOffPattern = await GetStudentWeeklyOffPatternAsync(_currentUser.TenantId, stream);
         var sundayDates = new HashSet<DateTime>();
         for (var date = monthStart; date <= monthEnd; date = date.AddDays(1))
-            if (date.DayOfWeek == DayOfWeek.Sunday) sundayDates.Add(date.Date);
+            if (WeeklyOffHelper.IsWeeklyOff(date, weeklyOffPattern)) sundayDates.Add(date.Date);
 
         var holidayDates = new HashSet<DateTime>();
         var holidays = await _dbContext.Holidays.AsNoTracking()
@@ -1153,10 +1165,11 @@ public class StudentsController : ControllerBase
         int late = evaluatedStatuses.Count(s => s == TeacherAttendanceStatus.Late);
         int half = evaluatedStatuses.Count(s => s == TeacherAttendanceStatus.HalfDay);
 
+        var weeklyOffPattern = await GetStudentWeeklyOffPatternAsync(student.TenantId, stream);
         var offDates = new HashSet<DateTime>();
         for (var date = monthStart; date <= monthEnd; date = date.AddDays(1))
         {
-            if (date.DayOfWeek == DayOfWeek.Sunday) offDates.Add(date.Date);
+            if (WeeklyOffHelper.IsWeeklyOff(date, weeklyOffPattern)) offDates.Add(date.Date);
         }
 
         var holidays = await _dbContext.Holidays.AsNoTracking()
@@ -1519,8 +1532,11 @@ public class StudentsController : ControllerBase
             // Never mark before student admission / joining date
             if (student.JoiningDate != default && date < student.JoiningDate.Date) continue;
 
-            // Sunday or declared holiday: skip
-            if (date.DayOfWeek == DayOfWeek.Sunday || holidayDates.Contains(date)) continue;
+            // Weekly Off or declared holiday: skip
+            var weeklyOffPattern = string.Equals(effectiveScope, "Coaching", StringComparison.OrdinalIgnoreCase)
+                ? (attSettings?.CoachingWeeklyOffPattern ?? "SundayOnly")
+                : (attSettings?.StudentWeeklyOffPattern ?? "SundayOnly");
+            if (WeeklyOffHelper.IsWeeklyOff(date, weeklyOffPattern) || holidayDates.Contains(date)) continue;
 
             // Sanctioned approved leave: skip
             if (leaveDates.Contains(date)) continue;
@@ -2123,10 +2139,11 @@ public class StudentsController : ControllerBase
         int workingDaysCount = 0;
         int futureDaysCount = 0;
 
+        var weeklyOffPattern = await GetStudentWeeklyOffPatternAsync(tenantId);
         for (int day = 1; day <= daysInMonth; day++)
         {
             var dt = new DateTime(targetYear, targetMonth, day);
-            bool isSunday = dt.DayOfWeek == DayOfWeek.Sunday;
+            bool isSunday = WeeklyOffHelper.IsWeeklyOff(dt, weeklyOffPattern);
             bool isHoliday = holidayMap.TryGetValue(dt, out var holidayName);
             bool isFuture = dt.Date > today;
             bool isPastOrToday = !isFuture;
@@ -2237,9 +2254,10 @@ public class StudentsController : ControllerBase
         int sundaysSkipped = 0;
         int holidaysSkipped = 0;
 
+        var weeklyOffPattern = await GetStudentWeeklyOffPatternAsync(tenantId);
         for (var dt = monthStart; dt <= effectiveEnd; dt = dt.AddDays(1))
         {
-            if (dto.ExcludeSundays && dt.DayOfWeek == DayOfWeek.Sunday)
+            if (dto.ExcludeSundays && WeeklyOffHelper.IsWeeklyOff(dt, weeklyOffPattern))
             {
                 sundaysSkipped++;
                 continue;
