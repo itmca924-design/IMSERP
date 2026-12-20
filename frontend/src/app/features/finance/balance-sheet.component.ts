@@ -15,6 +15,7 @@ import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { FinanceService, BalanceSheetReportDto, BalanceSheetItemDto } from '../../core/services/finance.service';
 import { BranchService } from '../../core/services/branch.service';
 import { AuthService } from '../../core/services/auth.service';
+import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shared/components/print-brand-blocks.component';
 
 @Component({
   selector: 'app-balance-sheet',
@@ -32,7 +33,9 @@ import { AuthService } from '../../core/services/auth.service';
     MatTooltipModule,
     MatTabsModule,
     MatCardModule,
-    MatDialogModule
+    MatDialogModule,
+    PrintBrandHeaderComponent,
+    PrintBrandFooterComponent
   ],
   template: `
 <div class="page-container">
@@ -130,12 +133,12 @@ import { AuthService } from '../../core/services/auth.service';
   }
 
   <!-- Printable Header (Visible Only on Print) -->
-  <div class="print-header only-print">
-    <div class="print-title-box">
-      <h2>IMSERP EDUCATIONAL INSTITUTION</h2>
-      <h3>BALANCE SHEET (STATEMENT OF FINANCIAL POSITION)</h3>
-      <p>As of Date: <strong>{{ $safeNavigationMigration(report?.asOfDate) | date:'fullDate' }}</strong> &bull; Campus: <strong>{{ report?.branchName }}</strong> &bull; Division: <strong>{{ selectedAcademicScope === 'All' ? 'Hybrid Consolidated' : (selectedAcademicScope + ' Division') }}</strong></p>
-    </div>
+  <div class="only-print">
+    <app-print-brand-header
+      reportTitle="BALANCE SHEET (STATEMENT OF FINANCIAL POSITION)"
+      [subtitle]="'Campus: ' + (report?.branchName || 'All Campuses') + ' • Division: ' + (selectedAcademicScope === 'All' ? 'Hybrid Consolidated' : (selectedAcademicScope + ' Division'))"
+      [branchId]="selectedBranchId">
+    </app-print-brand-header>
   </div>
 
   <!-- Balanced Status Banner -->
@@ -447,19 +450,12 @@ import { AuthService } from '../../core/services/auth.service';
   }
 
   <!-- Signatures for Print -->
-  <div class="print-signatures only-print">
-    <div class="sig-box">
-      <div class="sig-line"></div>
-      <span>Chartered Accountant / Internal Auditor</span>
-    </div>
-    <div class="sig-box">
-      <div class="sig-line"></div>
-      <span>Chief Financial Officer / Bursar</span>
-    </div>
-    <div class="sig-box">
-      <div class="sig-line"></div>
-      <span>President / Managing Trustee</span>
-    </div>
+  <div class="only-print">
+    <app-print-brand-footer
+      leftLabel="Chartered Accountant / Auditor"
+      centerLabel="Official Seal / Stamp"
+      rightLabel="Authorized Signatory">
+    </app-print-brand-footer>
   </div>
 </div>
 `,

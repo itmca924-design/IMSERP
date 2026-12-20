@@ -58,38 +58,33 @@ public sealed class MenuPermissionService : IMenuPermissionService
             return false;
         }
 
-        var permission = await _dbContext.RolePermissions
+        if (string.IsNullOrWhiteSpace(menuRoute))
+        {
+            return false;
+        }
+
+        var normalizedRoute = menuRoute.Trim().ToLowerInvariant();
+        return await _dbContext.RolePermissions
             .AsNoTracking()
-            .Where(permission =>
+            .AnyAsync(permission =>
                 permission.RoleId == user.RoleId.Value &&
                 permission.Role != null &&
                 permission.Role.IsActive &&
                 permission.Role.TenantId == _currentUser.TenantId &&
                 permission.MenuItem != null &&
                 permission.MenuItem.IsActive &&
-                permission.MenuItem.RouteUrl == menuRoute &&
+                permission.MenuItem.RouteUrl != null &&
+                permission.MenuItem.RouteUrl.Trim().ToLower() == normalizedRoute &&
                 (!permission.MenuItem.TenantId.HasValue ||
                  permission.MenuItem.TenantId == _currentUser.TenantId) &&
                 (!permission.MenuItem.BranchId.HasValue ||
                  !_currentUser.BranchId.HasValue ||
-                 permission.MenuItem.BranchId == _currentUser.BranchId))
-            .Select(permission => new
-            {
-                permission.CanView,
-                permission.CanCreate,
-                permission.CanEdit,
-                permission.CanDelete
-            })
-            .FirstOrDefaultAsync(cancellationToken);
-
-        return permission != null && (operation switch
-        {
-            MenuPermissionOperation.View => permission.CanView,
-            MenuPermissionOperation.Create => permission.CanCreate,
-            MenuPermissionOperation.Edit => permission.CanEdit,
-            MenuPermissionOperation.Delete => permission.CanDelete,
-            _ => false
-        });
+                 permission.MenuItem.BranchId == _currentUser.BranchId) &&
+                (operation == MenuPermissionOperation.View ? permission.CanView :
+                 operation == MenuPermissionOperation.Create ? permission.CanCreate :
+                 operation == MenuPermissionOperation.Edit ? permission.CanEdit :
+                 operation == MenuPermissionOperation.Delete && permission.CanDelete),
+                cancellationToken);
     }
 
     public async Task<bool> HasAnyPermissionAsync(

@@ -1580,10 +1580,10 @@ import { AuthService } from '../../core/services/auth.service';
     .action-btn { border-radius:8px; font-weight:600; display:flex; align-items:center; gap:6px; }
 
     /* Custom Tab Navigation */
-    .report-tabs-wrapper { background:#ffffff; border-radius:14px; border:1px solid #e2e8f0; overflow:hidden; }
-    .custom-tab-nav { display:flex; background:#f8fafc; border-bottom:1px solid #e2e8f0; padding:6px; gap:6px; overflow-x:auto; -webkit-overflow-scrolling:touch; }
-    .tab-pill { border:none; background:transparent; padding:10px 18px; border-radius:8px; font-size:.88rem; font-weight:600; color:#64748b; cursor:pointer; display:flex; align-items:center; gap:8px; white-space:nowrap; transition:all .15s;
-      mat-icon{font-size:20px;width:20px;height:20px;} }
+    .report-tabs-wrapper { background:#ffffff; border-radius:14px; border:1px solid #e2e8f0; overflow:hidden; width:100%; max-width:100%; min-width:0; box-sizing:border-box; }
+    .custom-tab-nav { display:flex; background:#f8fafc; border-bottom:1px solid #e2e8f0; padding:6px; gap:6px; overflow-x:auto; -webkit-overflow-scrolling:touch; width:100%; box-sizing:border-box; }
+    .tab-pill { border:none; background:transparent; padding:10px 18px; border-radius:8px; font-size:.88rem; font-weight:600; color:#64748b; cursor:pointer; display:inline-flex; align-items:center; gap:8px; white-space:nowrap; flex:0 0 auto; flex-shrink:0; height:auto; min-height:40px; transition:all .15s;
+      mat-icon{font-size:20px;width:20px;height:20px;flex-shrink:0;} }
     .tab-pill:hover { background:#f1f5f9; color:#1e293b; }
     .tab-pill.active { background:#fff; color:#1976d2; font-weight:700; box-shadow:0 2px 6px rgba(0,0,0,0.06); }
 
@@ -2331,12 +2331,64 @@ import { AuthService } from '../../core/services/auth.service';
       .refresh-btn { width:100%; justify-content:center; }
     }
 
-    @media (max-width: 480px) {
+    @media (max-width: 640px) {
       .page-title { font-size:1.25rem; }
-      .kpi-grid { grid-template-columns:1fr; }
-      .tab-pill { padding:8px 12px; font-size:.8rem; }
+      .header-actions {
+        width:100%;
+        display:grid;
+        grid-template-columns:repeat(2, minmax(0, 1fr));
+        gap:8px;
+      }
+      .action-btn { width:100%; min-width:0; justify-content:center; padding:0 10px; font-size:.8rem; height:38px; }
+      .custom-tab-nav {
+        display:grid;
+        grid-template-columns:repeat(2, minmax(0, 1fr));
+        gap:6px;
+        padding:8px;
+        overflow-x:visible;
+      }
+      .tab-pill {
+        width:100%;
+        min-width:0 !important;
+        padding:8px 10px !important;
+        font-size:.76rem !important;
+        line-height:1.2 !important;
+        height:auto !important;
+        min-height:38px !important;
+        justify-content:flex-start !important;
+        text-align:left;
+        white-space:normal !important;
+        gap:6px !important;
+        border:1px solid #e2e8f0 !important;
+        background:#ffffff !important;
+        mat-icon { font-size:16px !important; width:16px !important; height:16px !important; flex-shrink:0; }
+        ::ng-deep .mdc-button__label {
+          display:inline-flex;
+          align-items:center;
+          gap:6px;
+          white-space:normal;
+          text-align:left;
+          line-height:1.2;
+        }
+      }
+      .tab-pill.active {
+        background:#eff6ff !important;
+        border-color:#93c5fd !important;
+        color:#1d4ed8 !important;
+      }
+      .tab-content { padding:12px; gap:14px; }
+      .kpi-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
+      .kpi-card {
+        padding:10px 11px;
+        gap:10px;
+        min-width:0;
+        &:nth-child(5):last-child { grid-column:1 / -1; }
+      }
       .modal-kpis { grid-template-columns:1fr; }
       .slot-breakdown-card { flex-direction:column; align-items:flex-start; }
+    }
+    @media (max-width: 340px) {
+      .kpi-grid { grid-template-columns:minmax(0, 1fr); }
     }
 
     /* ====================================================================

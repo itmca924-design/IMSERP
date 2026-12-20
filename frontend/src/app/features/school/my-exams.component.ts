@@ -776,12 +776,21 @@ import { SchoolReportCardDialogComponent } from './school-report-card-dialog.com
         }
 
         @media (max-width: 640px) {
-          flex-direction: column;
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
           gap: 8px;
 
           button {
             width: 100%;
+            min-width: 0;
+            height: 36px;
+            padding: 0 8px;
+            font-size: 0.76rem;
             justify-content: center;
+          }
+
+          .report-card-btn {
+            grid-column: 1 / -1;
           }
         }
 
@@ -1037,16 +1046,20 @@ import { SchoolReportCardDialogComponent } from './school-report-card-dialog.com
 
       .financial-kpis-grid {
         display: grid;
-        grid-template-columns: repeat(4, 1fr);
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: 12px;
 
         @media (max-width: 1024px) {
-          grid-template-columns: repeat(2, 1fr);
+          grid-template-columns: repeat(2, minmax(0, 1fr));
         }
 
         @media (max-width: 640px) {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 8px;
+        }
+
+        @media (max-width: 340px) {
           grid-template-columns: 1fr;
-          gap: 10px;
         }
 
         .kpi-box {
@@ -1057,6 +1070,12 @@ import { SchoolReportCardDialogComponent } from './school-report-card-dialog.com
           display: flex;
           flex-direction: column;
           gap: 2px;
+          min-width: 0;
+          box-sizing: border-box;
+
+          @media (max-width: 640px) {
+            padding: 10px 11px;
+          }
 
           .kpi-label {
             font-size: 0.75rem;
@@ -1064,17 +1083,34 @@ import { SchoolReportCardDialogComponent } from './school-report-card-dialog.com
             font-weight: 600;
             text-transform: uppercase;
             letter-spacing: 0.4px;
+
+            @media (max-width: 640px) {
+              font-size: 0.64rem;
+              letter-spacing: 0.25px;
+              line-height: 1.2;
+            }
           }
 
           .kpi-value {
             font-size: 1.15rem;
             font-weight: 800;
             color: #0f172a;
+            word-break: break-word;
+
+            @media (max-width: 640px) {
+              font-size: 0.98rem;
+              line-height: 1.2;
+            }
           }
 
           .kpi-sub {
             font-size: 0.72rem;
             color: #94a3b8;
+
+            @media (max-width: 640px) {
+              font-size: 0.66rem;
+              line-height: 1.25;
+            }
           }
 
           &.upcoming {

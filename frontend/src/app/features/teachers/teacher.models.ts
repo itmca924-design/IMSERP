@@ -16,6 +16,35 @@ export interface StaffDepartmentDto {
   updatedAt: string;
 }
 
+export interface StaffClassificationDto {
+  id: string;
+  tenantId: string;
+  branchId?: string | null;
+  branchName?: string | null;
+  name: string;
+  codePrefix?: string | null;
+  baseStaffType: 'Teaching' | 'NonTeaching';
+  description?: string | null;
+  isActive: boolean;
+  staffCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StaffDesignationDto {
+  id: string;
+  tenantId: string;
+  branchId?: string | null;
+  branchName?: string | null;
+  name: string;
+  code?: string | null;
+  description?: string | null;
+  isActive: boolean;
+  staffCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface TeacherDto {
   id: string; employeeCode: string; fullName: string; fatherName?: string;
   gender: string; dateOfBirth?: string; qualification?: string; specialization?: string;
@@ -27,6 +56,8 @@ export interface TeacherDto {
   branchId?: string; branchName?: string;
   userId?: string; username?: string; hasLoginAccount?: boolean;
   staffType?: 'Teaching' | 'NonTeaching' | number;
+  classificationId?: string | null;
+  classificationName?: string | null;
   department?: string;
   designation?: string;
   bankName?: string;

@@ -1835,7 +1835,7 @@ export class TeacherAttendanceComponent implements OnInit {
    * Other staff (like Accountant) must submit an Attendance Regularization request for Admin approval.
    */
   get canCorrectAttendance(): boolean {
-    return this.auth.isAdmin() || this.attendancePermissions.canCorrectAttendance;
+    return this.auth.isAdmin() || this.auth.isHR() || this.attendancePermissions.canCorrectAttendance;
   }
 
   selectTodayForMarking(): void {

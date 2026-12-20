@@ -20,7 +20,7 @@ import { filter } from 'rxjs';
         <div class="loader-glass-card">
           <div class="spinner-brand-wrap">
             <mat-spinner diameter="48" strokeWidth="4"></mat-spinner>
-            <mat-icon class="brand-center-icon">school</mat-icon>
+            <mat-icon class="brand-center-icon">{{ loadingService.isOrnamentsContext(currentRouteUrl) ? 'diamond' : 'school' }}</mat-icon>
           </div>
           <div class="loader-text-group">
             <h4 class="loader-title">Please Wait</h4>
@@ -118,6 +118,10 @@ export class AppComponent {
   private router = inject(Router);
   private dialog = inject(MatDialog, { optional: true });
   private brandingService = inject(BrandingService);
+
+  get currentRouteUrl(): string {
+    return this.router.url || '';
+  }
 
   constructor(public loadingService: LoadingService) {
     this.router.events.pipe(

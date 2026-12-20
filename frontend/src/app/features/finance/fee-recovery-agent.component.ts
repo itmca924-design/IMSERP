@@ -1252,6 +1252,116 @@ import { environment } from '../../../environments/environment';
           }
         }
       }
+
+      @media (max-width: 640px) {
+        .engine-card-header {
+          padding: 14px 12px;
+          gap: 12px;
+
+          .engine-header-left {
+            gap: 10px;
+
+            .engine-badge-icon {
+              width: 38px;
+              height: 38px;
+              border-radius: 10px;
+              mat-icon { font-size: 20px; width: 20px; height: 20px; }
+            }
+
+            .engine-info {
+              .engine-title-row { gap: 6px; }
+              .engine-title-row .engine-title { font-size: 0.98rem; }
+              .engine-desc { font-size: 0.78rem; }
+            }
+          }
+
+          .engine-actions {
+            width: 100%;
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+
+            .engine-btn {
+              width: 100%;
+              min-width: 0;
+              justify-content: center;
+              padding: 8px 10px;
+              font-size: 0.76rem;
+              white-space: nowrap;
+            }
+
+            .trigger-now-btn {
+              grid-column: 1 / -1;
+            }
+          }
+        }
+
+        .engine-card-footer {
+          padding: 12px;
+          flex-direction: column;
+          align-items: stretch;
+          gap: 12px;
+
+          .footer-settings-group {
+            width: 100%;
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr);
+            align-items: center;
+            gap: 8px 10px;
+
+            .setting-divider {
+              display: none;
+            }
+
+            .setting-label {
+              font-size: 0.72rem;
+              white-space: nowrap;
+            }
+
+            .gender-toggle-group {
+              width: 100%;
+              display: flex;
+              .gender-pill {
+                flex: 1;
+                text-align: center;
+                padding: 6px 6px;
+                font-size: 0.74rem;
+              }
+            }
+
+            .day-select,
+            .toggle-mini-pill {
+              width: 100%;
+              box-sizing: border-box;
+              text-align: center;
+              padding: 6px 8px;
+              font-size: 0.76rem;
+            }
+          }
+
+          .footer-test-dispatch {
+            width: 100%;
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+
+            .test-phone-input {
+              grid-column: 1 / -1;
+              width: 100%;
+              box-sizing: border-box;
+            }
+
+            .send-test-btn,
+            .direct-wa-btn {
+              width: 100%;
+              min-width: 0;
+              justify-content: center;
+              padding: 8px 10px;
+              font-size: 0.78rem;
+            }
+          }
+        }
+      }
     }
 
     /* Standard IMSERP Executive KPI Grid */

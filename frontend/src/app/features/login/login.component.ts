@@ -174,7 +174,7 @@ import { RegisterTrialDialogComponent } from './register-trial-dialog.component'
 
           <h1 class="hero-main-title">
             Complete Digital Ecosystem for
-            <span class="hero-gradient-text">Schools, Coaching &amp; Campuses</span>
+            <span class="hero-gradient-text">Schools, Coaching, Ornaments &amp; Campuses</span>
           </h1>
 
           <p class="hero-subtitle">
@@ -698,6 +698,9 @@ import { RegisterTrialDialogComponent } from './register-trial-dialog.component'
 
       .hero-gradient-text {
         display: block;
+        font-size: 1.08rem;
+        line-height: 1.3;
+        white-space: nowrap;
         background: linear-gradient(90deg, #60a5fa 0%, #38bdf8 45%, #fbbf24 100%);
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
@@ -1816,7 +1819,12 @@ import { RegisterTrialDialogComponent } from './register-trial-dialog.component'
       }
 
       .hero-main-title {
-        font-size: 1.28rem;
+        font-size: 1.24rem;
+
+        .hero-gradient-text {
+          font-size: 1.04rem;
+          white-space: normal;
+        }
       }
 
       .hero-subtitle {

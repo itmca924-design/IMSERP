@@ -34,6 +34,8 @@ public interface IIMSERPDbContext
     DbSet<WhatsAppLog> WhatsAppLogs { get; }
     DbSet<Teacher> Teachers { get; }
     DbSet<StaffDepartment> StaffDepartments { get; }
+    DbSet<StaffClassification> StaffClassifications { get; }
+    DbSet<StaffDesignation> StaffDesignations { get; }
     DbSet<TeacherBatchAssignment> TeacherBatchAssignments { get; }
     DbSet<TeacherAttendance> TeacherAttendances { get; }
     DbSet<TeacherSalary> TeacherSalaries { get; }
@@ -141,6 +143,25 @@ public interface IIMSERPDbContext
     DbSet<StudentActivityEnrollment> StudentActivityEnrollments { get; }
     DbSet<StudentActivityAttendance> StudentActivityAttendances { get; }
     DbSet<StudentCoScholasticGrade> StudentCoScholasticGrades { get; }
+
+    // Ornaments ERP (Separate 'orn' Schema)
+    DbSet<OrnamentMetalRate> OrnamentMetalRates { get; }
+    DbSet<OrnamentCategory> OrnamentCategories { get; }
+    DbSet<OrnamentRack> OrnamentRacks { get; }
+    DbSet<OrnamentItem> OrnamentItems { get; }
+    DbSet<OrnamentParty> OrnamentParties { get; }
+    DbSet<OrnamentPurchaseOrder> OrnamentPurchaseOrders { get; }
+    DbSet<OrnamentPurchaseOrderItem> OrnamentPurchaseOrderItems { get; }
+    DbSet<OrnamentPurchaseReturn> OrnamentPurchaseReturns { get; }
+    DbSet<OrnamentPurchaseReturnItem> OrnamentPurchaseReturnItems { get; }
+    DbSet<OrnamentSalesOrder> OrnamentSalesOrders { get; }
+    DbSet<OrnamentSalesOrderItem> OrnamentSalesOrderItems { get; }
+    DbSet<OrnamentSaleReturn> OrnamentSaleReturns { get; }
+    DbSet<OrnamentSaleReturnItem> OrnamentSaleReturnItems { get; }
+    DbSet<OrnamentStockMovement> OrnamentStockMovements { get; }
+    DbSet<OrnamentPartyLedger> OrnamentPartyLedgers { get; }
+    DbSet<OrnamentBillSequence> OrnamentBillSequences { get; }
+    DbSet<GeoDirectoryEntry> GeoDirectoryEntries { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

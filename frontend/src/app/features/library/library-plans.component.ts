@@ -266,9 +266,18 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
     `,
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [`
+    :host {
+      display: block;
+      width: 100%;
+      max-width: 100%;
+      overflow-x: clip;
+    }
+
     .library-container {
       padding: 0 0 40px;
       width: 100%;
+      max-width: 100%;
+      min-width: 0;
       box-sizing: border-box;
       display: flex;
       flex-direction: column;
@@ -331,8 +340,9 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
     /* KPI Grid */
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 16px;
+      width: 100%;
 
       .kpi-card {
         background: #ffffff;
@@ -342,6 +352,8 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
         display: flex;
         align-items: center;
         gap: 16px;
+        min-width: 0;
+        box-sizing: border-box;
         box-shadow: 0 1px 3px rgba(0,0,0,0.05);
 
         .kpi-icon-box {
@@ -351,12 +363,15 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
           display: flex;
           align-items: center;
           justify-content: center;
+          flex-shrink: 0;
           mat-icon { font-size: 26px; width: 26px; height: 26px; }
         }
 
         .kpi-content {
           display: flex;
           flex-direction: column;
+          min-width: 0;
+          flex: 1;
 
           .kpi-label {
             font-size: 0.8rem;
@@ -377,6 +392,80 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
         &.active .kpi-icon-box { background: #f0fdf4; color: #16a34a; }
         &.free .kpi-icon-box { background: #faf5ff; color: #9333ea; }
         &.paid .kpi-icon-box { background: #fffbeb; color: #d97706; }
+      }
+    }
+
+    @media (max-width: 1024px) {
+      .kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .library-container {
+        gap: 14px;
+      }
+      .page-header {
+        align-items: stretch;
+        gap: 10px;
+        .page-title {
+          font-size: 1.25rem;
+          gap: 8px;
+          .title-icon { font-size: 24px; width: 24px; height: 24px; flex-shrink: 0; }
+        }
+        .page-subtitle {
+          font-size: 0.8rem;
+        }
+        .header-actions {
+          width: 100%;
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 8px;
+          .link-btn, .action-btn {
+            width: 100%;
+            min-width: 0;
+            justify-content: center;
+            font-size: 0.8rem;
+            padding: 0 10px;
+            height: 38px;
+          }
+          .action-btn {
+            grid-column: 1 / -1;
+          }
+        }
+      }
+      .kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        .kpi-card {
+          padding: 10px 11px;
+          gap: 10px;
+          .kpi-icon-box {
+            width: 36px;
+            height: 36px;
+            border-radius: 8px;
+            mat-icon { font-size: 20px; width: 20px; height: 20px; }
+          }
+          .kpi-content {
+            .kpi-label { font-size: 0.65rem; letter-spacing: 0.25px; line-height: 1.25; }
+            .kpi-value { font-size: 1.15rem; line-height: 1.2; }
+          }
+        }
+      }
+      .table-card .table-card-header {
+        padding: 12px 14px;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .custom-plans-table {
+        min-width: 620px;
+      }
+    }
+
+    @media (max-width: 340px) {
+      .kpi-grid {
+        grid-template-columns: 1fr;
       }
     }
 

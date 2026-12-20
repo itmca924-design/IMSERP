@@ -11,6 +11,7 @@ import { MatCardModule } from '@angular/material/card';
 import { FinanceService, ProfitLossReportDto } from '../../core/services/finance.service';
 import { BranchService } from '../../core/services/branch.service';
 import { AuthService } from '../../core/services/auth.service';
+import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shared/components/print-brand-blocks.component';
 
 @Component({
   selector: 'app-profit-loss',
@@ -24,7 +25,9 @@ import { AuthService } from '../../core/services/auth.service';
     MatFormFieldModule,
     MatProgressBarModule,
     MatTooltipModule,
-    MatCardModule
+    MatCardModule,
+    PrintBrandHeaderComponent,
+    PrintBrandFooterComponent
   ],
   template: `
 <div class="page-container" [formGroup]="filterForm">
@@ -123,12 +126,12 @@ import { AuthService } from '../../core/services/auth.service';
   }
 
   <!-- Printable Header (Visible Only on Print) -->
-  <div class="print-header only-print">
-    <div class="print-title-box">
-      <h2>IMSERP EDUCATIONAL INSTITUTION</h2>
-      <h3>PROFIT &amp; LOSS STATEMENT (INCOME &amp; EXPENDITURE A/C)</h3>
-      <p>Financial Period: <strong>{{ report?.financialYear }}</strong> ({{ $safeNavigationMigration(report?.fromDate) | date:'mediumDate' }} to {{ $safeNavigationMigration(report?.toDate) | date:'mediumDate' }}) &bull; Campus: <strong>{{ report?.branchName }}</strong> &bull; Scope: <strong>{{ selectedAcademicScope === 'All' ? 'Hybrid Consolidated' : (selectedAcademicScope + ' Division') }}</strong></p>
-    </div>
+  <div class="only-print">
+    <app-print-brand-header
+      reportTitle="PROFIT &amp; LOSS STATEMENT (INCOME &amp; EXPENDITURE A/C)"
+      [subtitle]="'FY: ' + (report?.financialYear || '') + ' • Campus: ' + (report?.branchName || 'All Campuses') + ' • Scope: ' + (selectedAcademicScope === 'All' ? 'Hybrid Consolidated' : (selectedAcademicScope + ' Division'))"
+      [branchId]="filterForm.get('branchId')?.value">
+    </app-print-brand-header>
   </div>
 
   <!-- KPI Metrics Grid -->
@@ -400,27 +403,29 @@ import { AuthService } from '../../core/services/auth.service';
   }
 
   <!-- Signature Row (Print Only) -->
-  <div class="print-signatures only-print">
-    <div class="sig-box">
-      <div class="sig-line"></div>
-      <span>Prepared By (Accountant)</span>
-    </div>
-    <div class="sig-box">
-      <div class="sig-line"></div>
-      <span>Verified By (Finance Head)</span>
-    </div>
-    <div class="sig-box">
-      <div class="sig-line"></div>
-      <span>Authorized Signatory (Director / Principal)</span>
-    </div>
+  <div class="only-print">
+    <app-print-brand-footer
+      leftLabel="Prepared By (Accountant)"
+      centerLabel="Official Seal / Stamp"
+      rightLabel="Authorized Signatory">
+    </app-print-brand-footer>
   </div>
 </div>
 `,
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [`
+    :host {
+      display: block;
+      width: 100%;
+      max-width: 100%;
+      overflow-x: clip;
+    }
+
     .page-container {
       padding: 0 0 40px;
       width: 100%;
+      max-width: 100%;
+      min-width: 0;
       box-sizing: border-box;
       display: flex;
       flex-direction: column;
@@ -834,8 +839,16 @@ import { AuthService } from '../../core/services/auth.service';
     /* Statement Grid */
     .statement-grid {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
       gap: 20px;
+      width: 100%;
+    }
+
+    @media (max-width: 992px) {
+      .statement-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 16px;
+      }
     }
 
     .statement-card {
@@ -843,6 +856,9 @@ import { AuthService } from '../../core/services/auth.service';
       border-radius: 12px;
       border: 1px solid #e2e8f0;
       overflow: hidden;
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
       box-shadow: 0 2px 4px -1px rgba(0, 0, 0, 0.04);
     }
 
@@ -884,6 +900,8 @@ import { AuthService } from '../../core/services/auth.service';
 
     .statement-body {
       padding: 12px 16px;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
     }
 
     .statement-table {
@@ -1168,6 +1186,97 @@ import { AuthService } from '../../core/services/auth.service';
         width: 1px;
         height: 36px;
         background: rgba(0, 0, 0, 0.1);
+      }
+    }
+
+    @media (max-width: 640px) {
+      .page-container {
+        gap: 14px;
+      }
+      .header-card {
+        padding: 12px 14px;
+        gap: 12px;
+      }
+      .page-title {
+        font-size: 18px;
+      }
+      .statement-header {
+        padding: 12px 14px;
+        flex-wrap: wrap;
+        gap: 6px;
+        .card-title-group {
+          min-width: 0;
+          flex: 1 1 auto;
+          h3 { font-size: 13.5px; line-height: 1.3; }
+        }
+        .header-total {
+          font-size: 15px;
+        }
+      }
+      .statement-body {
+        padding: 10px 12px;
+      }
+      .statement-table {
+        th { padding: 7px 6px; font-size: 10px; }
+        td { padding: 8px 6px; font-size: 12px; }
+        .head-title { flex-wrap: wrap; font-size: 12px; line-height: 1.3; }
+        .total-row td { font-size: 12.5px; padding: 10px 6px; }
+      }
+      .summary-balance-strip {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 12px;
+        padding: 14px;
+      }
+      .strip-left {
+        align-items: flex-start;
+        gap: 10px;
+        .strip-icon {
+          font-size: 26px;
+          width: 26px;
+          height: 26px;
+          flex-shrink: 0;
+        }
+        h4 {
+          font-size: 13px;
+          line-height: 1.35;
+          letter-spacing: 0.2px;
+        }
+        p {
+          font-size: 11px;
+          line-height: 1.35;
+        }
+      }
+      .strip-right {
+        text-align: left;
+        padding-top: 8px;
+        border-top: 1px dashed rgba(0, 0, 0, 0.14);
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 6px;
+        .strip-amount {
+          font-size: 20px;
+        }
+        .strip-margin {
+          font-size: 11px;
+        }
+      }
+      .trend-card {
+        padding: 14px 12px;
+      }
+      .trend-table {
+        min-width: 620px;
+      }
+      .trend-footer-banner {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+        padding: 12px 14px;
+        .banner-divider {
+          display: none;
+        }
       }
     }
 

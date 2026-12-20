@@ -682,6 +682,8 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE Tenants ADD HasLibraryModule BIT NOT NULL DEFAULT 1;
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tenants') AND name = 'HasTransportModule')
                         ALTER TABLE Tenants ADD HasTransportModule BIT NOT NULL DEFAULT 1;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tenants') AND name = 'HasOrnamentsModule')
+                        ALTER TABLE Tenants ADD HasOrnamentsModule BIT NOT NULL DEFAULT 0;
 
                     -- TransportAttendances Live Boarding & Tracking Columns
                     IF OBJECT_ID('TransportAttendances') IS NOT NULL
@@ -2909,6 +2911,83 @@ using (var scope = app.Services.CreateScope())
                         );
                         CREATE INDEX IX_StaffDepartments_Tenant_Branch ON dbo.StaffDepartments ([TenantId], [BranchId]);
                     END
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Teachers') AND name = 'ClassificationId')
+                    BEGIN
+                        ALTER TABLE dbo.Teachers ADD ClassificationId UNIQUEIDENTIFIER NULL;
+                    END
+                    IF OBJECT_ID('dbo.StaffClassifications', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE dbo.StaffClassifications (
+                            [Id] UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            [TenantId] UNIQUEIDENTIFIER NOT NULL,
+                            [BranchId] UNIQUEIDENTIFIER NULL,
+                            [Name] NVARCHAR(120) NOT NULL,
+                            [CodePrefix] NVARCHAR(20) NULL,
+                            [BaseStaffType] INT NOT NULL DEFAULT 1,
+                            [Description] NVARCHAR(300) NULL,
+                            [IsActive] BIT NOT NULL DEFAULT 1,
+                            [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            [UpdatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_StaffClassifications_Tenant_Branch ON dbo.StaffClassifications ([TenantId], [BranchId]);
+
+                        INSERT INTO dbo.StaffClassifications ([Id], [TenantId], [BranchId], [Name], [CodePrefix], [BaseStaffType], [Description], [IsActive], [CreatedAt], [UpdatedAt])
+                        SELECT NEWID(), t.Id, NULL, v.Name, v.CodePrefix, v.BaseStaffType, v.Description, 1, GETUTCDATE(), GETUTCDATE()
+                        FROM dbo.Tenants t
+                        CROSS JOIN (VALUES
+                            (N'Teaching Faculty (Teacher / Lecturer)', N'TCH', 1, N'School and Coaching academic faculty members'),
+                            (N'Administrative & Management (Admin / Principal)', N'ADM', 2, N'Principal, Vice Principal, Coordinators and Office Administration'),
+                            (N'HR & Operations', N'HR', 2, N'Human Resources and campus operations'),
+                            (N'Accounts & Finance (Accountant / Cashier)', N'ACC', 2, N'Accounts, fee billing and payroll finance staff'),
+                            (N'Support & Facility Staff (Librarian / Lab / Front Office)', N'SUP', 2, N'Librarian, Lab Assistant, Front Desk, Transport and Support staff')
+                        ) v(Name, CodePrefix, BaseStaffType, Description)
+                        WHERE t.IsActive = 1 AND (t.HasSchoolModule = 1 OR t.HasCoachingModule = 1);
+                    END
+                    IF OBJECT_ID('dbo.StaffDesignations', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE dbo.StaffDesignations (
+                            [Id] UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            [TenantId] UNIQUEIDENTIFIER NOT NULL,
+                            [BranchId] UNIQUEIDENTIFIER NULL,
+                            [Name] NVARCHAR(120) NOT NULL,
+                            [Code] NVARCHAR(40) NULL,
+                            [Description] NVARCHAR(300) NULL,
+                            [IsActive] BIT NOT NULL DEFAULT 1,
+                            [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            [UpdatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_StaffDesignations_Tenant_Branch ON dbo.StaffDesignations ([TenantId], [BranchId]);
+
+                        INSERT INTO dbo.StaffDesignations ([Id], [TenantId], [BranchId], [Name], [Code], [Description], [IsActive], [CreatedAt], [UpdatedAt])
+                        SELECT DISTINCT NEWID(), tr.TenantId, NULL, LTRIM(RTRIM(tr.Designation)), NULL, N'Existing Staff Designation', 1, GETUTCDATE(), GETUTCDATE()
+                        FROM dbo.Teachers tr
+                        WHERE tr.Designation IS NOT NULL AND LTRIM(RTRIM(tr.Designation)) <> N'';
+
+                        INSERT INTO dbo.StaffDesignations ([Id], [TenantId], [BranchId], [Name], [Code], [Description], [IsActive], [CreatedAt], [UpdatedAt])
+                        SELECT NEWID(), t.Id, NULL, v.Name, v.Code, v.Description, 1, GETUTCDATE(), GETUTCDATE()
+                        FROM dbo.Tenants t
+                        CROSS JOIN (VALUES
+                            (N'Principal', N'PRIN', N'Head of Institution'),
+                            (N'Vice Principal', N'VP', N'Deputy Academic and Admin Head'),
+                            (N'Academic Coordinator', N'COORD', N'Wing or Academic Coordinator'),
+                            (N'Head of Department (HOD)', N'HOD', N'Subject Department Head'),
+                            (N'PGT (Post Graduate Teacher)', N'PGT', N'Senior Secondary Faculty'),
+                            (N'TGT (Trained Graduate Teacher)', N'TGT', N'Secondary School Faculty'),
+                            (N'PRT (Primary Teacher)', N'PRT', N'Primary School Faculty'),
+                            (N'Senior Lecturer / Faculty', N'LECT', N'Senior Teaching Faculty'),
+                            (N'Assistant Teacher', N'AT', N'Assistant Teaching Staff'),
+                            (N'HR Manager', N'HRM', N'Human Resources Manager'),
+                            (N'Accountant', N'ACC', N'Accounts and Payroll Officer'),
+                            (N'Front Desk Executive', N'FDE', N'Reception and Admissions Desk'),
+                            (N'Librarian', N'LIB', N'Library Incharge'),
+                            (N'Lab Assistant', N'LAB', N'Laboratory Support Staff')
+                        ) v(Name, Code, Description)
+                        WHERE t.IsActive = 1 AND (t.HasSchoolModule = 1 OR t.HasCoachingModule = 1)
+                          AND NOT EXISTS (
+                              SELECT 1 FROM dbo.StaffDesignations d
+                              WHERE d.TenantId = t.Id AND LOWER(LTRIM(RTRIM(d.Name))) = LOWER(v.Name)
+                          );
+                    END
                     -- Co-Curricular Activities, Houses, Enrollments, Attendance & Report Card Co-Scholastic Grades
                     IF OBJECT_ID('dbo.SchoolHouses', 'U') IS NULL
                     BEGIN
@@ -3029,6 +3108,595 @@ using (var scope = app.Services.CreateScope())
                             PeriodOverTemplateEn NVARCHAR(500) NOT NULL DEFAULT '',
                             UpdatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
                         );
+                    END
+
+                    -- =========================================================================
+                    -- ORNAMENTS ERP MODULE (DEDICATED [orn] SCHEMA - 100% SEPARATE FROM SCHOOL)
+                    -- =========================================================================
+                    IF NOT EXISTS (SELECT 1 FROM sys.schemas WHERE name = N'orn')
+                        EXEC('CREATE SCHEMA [orn]');
+
+                    IF OBJECT_ID('orn.MetalRates', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE orn.MetalRates (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            MetalType NVARCHAR(40) NOT NULL DEFAULT 'Gold',
+                            Purity NVARCHAR(60) NOT NULL DEFAULT '22K (916)',
+                            RatePerGram DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            EffectiveDate DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            UpdatedByName NVARCHAR(150) NULL,
+                            IsActive BIT NOT NULL DEFAULT 1,
+                            CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            UpdatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_Orn_MetalRates_Tenant ON orn.MetalRates (TenantId, BranchId, MetalType, Purity);
+                    END
+
+                    IF OBJECT_ID('orn.Categories', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE orn.Categories (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            Name NVARCHAR(120) NOT NULL,
+                            Code NVARCHAR(40) NULL,
+                            MetalType NVARCHAR(40) NOT NULL DEFAULT 'Gold',
+                            DefaultPurity NVARCHAR(60) NOT NULL DEFAULT '22K (916)',
+                            DefaultHsnCode NVARCHAR(20) NOT NULL DEFAULT '7113',
+                            DefaultGstPercent DECIMAL(18,2) NOT NULL DEFAULT 3.00,
+                            Description NVARCHAR(300) NULL,
+                            IsActive BIT NOT NULL DEFAULT 1,
+                            CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_Orn_Categories_Tenant ON orn.Categories (TenantId, Name);
+                    END
+
+                    IF OBJECT_ID('orn.Racks', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE orn.Racks (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            RackCode NVARCHAR(40) NULL,
+                            Name NVARCHAR(120) NOT NULL,
+                            RackType NVARCHAR(40) NOT NULL DEFAULT 'Display Counter',
+                            Description NVARCHAR(300) NULL,
+                            IsActive BIT NOT NULL DEFAULT 1,
+                            CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            UpdatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_Orn_Racks_Tenant ON orn.Racks (TenantId, BranchId, Name);
+                    END
+
+                    IF OBJECT_ID('orn.Items', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE orn.Items (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            CategoryId UNIQUEIDENTIFIER NULL REFERENCES orn.Categories(Id) ON DELETE SET NULL,
+                            ItemCode NVARCHAR(60) NOT NULL,
+                            HuidCode NVARCHAR(40) NULL,
+                            Barcode NVARCHAR(80) NULL,
+                            ItemName NVARCHAR(200) NOT NULL,
+                            MetalType NVARCHAR(40) NOT NULL DEFAULT 'Gold',
+                            Purity NVARCHAR(60) NOT NULL DEFAULT '22K (916)',
+                            Unit NVARCHAR(20) NOT NULL DEFAULT 'Pcs',
+                            HsnCode NVARCHAR(20) NOT NULL DEFAULT '7113',
+                            DefaultRatePerGram DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            MakingChargeType NVARCHAR(30) NOT NULL DEFAULT 'PerGram',
+                            MakingChargeValue DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            WastagePercent DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            GstPercent DECIMAL(18,2) NOT NULL DEFAULT 3.00,
+                            CurrentQty INT NOT NULL DEFAULT 0,
+                            CurrentGrossWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            CurrentStoneWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            CurrentNetWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            ReorderLevelQty INT NOT NULL DEFAULT 2,
+                            LocationVault NVARCHAR(100) NULL,
+                            IsActive BIT NOT NULL DEFAULT 1,
+                            CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            UpdatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_Orn_Items_Tenant_Code ON orn.Items (TenantId, ItemCode);
+                    END
+                    IF COL_LENGTH('orn.Items', 'RackId') IS NULL
+                        ALTER TABLE orn.Items ADD RackId UNIQUEIDENTIFIER NULL;
+
+                    IF OBJECT_ID('orn.Parties', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE orn.Parties (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            PartyType NVARCHAR(30) NOT NULL DEFAULT 'Customer',
+                            PartyCode NVARCHAR(50) NULL,
+                            FullName NVARCHAR(180) NOT NULL,
+                            CompanyName NVARCHAR(200) NULL,
+                            Mobile NVARCHAR(30) NOT NULL,
+                            WhatsAppPhone NVARCHAR(30) NULL,
+                            Email NVARCHAR(150) NULL,
+                            Address NVARCHAR(400) NULL,
+                            PinCode NVARCHAR(15) NULL,
+                            Country NVARCHAR(100) NULL DEFAULT 'INDIA',
+                            City NVARCHAR(100) NULL,
+                            State NVARCHAR(100) NULL,
+                            District NVARCHAR(100) NULL,
+                            Block NVARCHAR(100) NULL,
+                            Panchayat NVARCHAR(100) NULL,
+                            CityOrVillage NVARCHAR(120) NULL,
+                            HouseStreet NVARCHAR(250) NULL,
+                            Gstin NVARCHAR(30) NULL,
+                            PanNumber NVARCHAR(30) NULL,
+                            CreditLimit DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            OpeningBalance DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            OpeningBalanceType NVARCHAR(10) NOT NULL DEFAULT 'Dr',
+                            CurrentBalance DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            Notes NVARCHAR(400) NULL,
+                            IsActive BIT NOT NULL DEFAULT 1,
+                            CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            UpdatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_Orn_Parties_Tenant ON orn.Parties (TenantId, PartyType, Mobile);
+                    END
+                    IF COL_LENGTH('orn.Parties', 'PinCode') IS NULL ALTER TABLE orn.Parties ADD PinCode NVARCHAR(15) NULL;
+                    IF COL_LENGTH('orn.Parties', 'Country') IS NULL ALTER TABLE orn.Parties ADD Country NVARCHAR(100) NULL DEFAULT 'INDIA';
+                    IF COL_LENGTH('orn.Parties', 'District') IS NULL ALTER TABLE orn.Parties ADD District NVARCHAR(100) NULL;
+                    IF COL_LENGTH('orn.Parties', 'Block') IS NULL ALTER TABLE orn.Parties ADD Block NVARCHAR(100) NULL;
+                    IF COL_LENGTH('orn.Parties', 'Panchayat') IS NULL ALTER TABLE orn.Parties ADD Panchayat NVARCHAR(100) NULL;
+                    IF COL_LENGTH('orn.Parties', 'CityOrVillage') IS NULL ALTER TABLE orn.Parties ADD CityOrVillage NVARCHAR(120) NULL;
+                    IF COL_LENGTH('orn.Parties', 'HouseStreet') IS NULL ALTER TABLE orn.Parties ADD HouseStreet NVARCHAR(250) NULL;
+
+                    IF OBJECT_ID('orn.PurchaseOrders', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE orn.PurchaseOrders (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            SupplierId UNIQUEIDENTIFIER NOT NULL REFERENCES orn.Parties(Id),
+                            PoNumber NVARCHAR(50) NOT NULL,
+                            PoDate DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            SupplierInvoiceNo NVARCHAR(80) NULL,
+                            Status NVARCHAR(30) NOT NULL DEFAULT 'Received',
+                            TotalQty INT NOT NULL DEFAULT 0,
+                            TotalGrossWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            TotalStoneWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            TotalNetWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            SubTotalAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            MakingAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            DiscountAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            GstAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            GrandTotal DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            PaidAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            BalanceAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            PaymentMode NVARCHAR(40) NOT NULL DEFAULT 'Credit',
+                            Remarks NVARCHAR(400) NULL,
+                            CreatedByName NVARCHAR(150) NULL,
+                            CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_Orn_PO_Tenant_Date ON orn.PurchaseOrders (TenantId, PoDate DESC);
+                    END
+
+                    IF OBJECT_ID('orn.PurchaseOrderItems', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE orn.PurchaseOrderItems (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            PurchaseOrderId UNIQUEIDENTIFIER NOT NULL REFERENCES orn.PurchaseOrders(Id) ON DELETE CASCADE,
+                            OrnamentItemId UNIQUEIDENTIFIER NOT NULL REFERENCES orn.Items(Id),
+                            ItemName NVARCHAR(200) NOT NULL,
+                            MetalType NVARCHAR(40) NOT NULL DEFAULT 'Gold',
+                            Purity NVARCHAR(60) NOT NULL DEFAULT '22K (916)',
+                            Qty INT NOT NULL DEFAULT 1,
+                            GrossWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            StoneWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            NetWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            RatePerGram DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            MakingCharges DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            StoneCharges DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            TaxableAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            GstPercent DECIMAL(18,2) NOT NULL DEFAULT 3.00,
+                            GstAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            LineTotal DECIMAL(18,2) NOT NULL DEFAULT 0
+                        );
+                    END
+
+                    IF OBJECT_ID('orn.PurchaseReturns', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE orn.PurchaseReturns (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            SupplierId UNIQUEIDENTIFIER NOT NULL REFERENCES orn.Parties(Id),
+                            PurchaseOrderId UNIQUEIDENTIFIER NULL REFERENCES orn.PurchaseOrders(Id) ON DELETE SET NULL,
+                            PrNumber NVARCHAR(50) NOT NULL,
+                            ReturnDate DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            Reason NVARCHAR(300) NULL,
+                            Status NVARCHAR(30) NOT NULL DEFAULT 'Confirmed',
+                            TotalQty INT NOT NULL DEFAULT 0,
+                            TotalGrossWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            TotalNetWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            SubTotalAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            GstAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            GrandTotal DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            SettlementMode NVARCHAR(40) NOT NULL DEFAULT 'LedgerCredit',
+                            Remarks NVARCHAR(400) NULL,
+                            CreatedByName NVARCHAR(150) NULL,
+                            CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                    END
+
+                    IF OBJECT_ID('orn.PurchaseReturnItems', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE orn.PurchaseReturnItems (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            PurchaseReturnId UNIQUEIDENTIFIER NOT NULL REFERENCES orn.PurchaseReturns(Id) ON DELETE CASCADE,
+                            OrnamentItemId UNIQUEIDENTIFIER NOT NULL REFERENCES orn.Items(Id),
+                            ItemName NVARCHAR(200) NOT NULL,
+                            Purity NVARCHAR(60) NOT NULL DEFAULT '22K (916)',
+                            Qty INT NOT NULL DEFAULT 1,
+                            GrossWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            NetWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            RatePerGram DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            MakingCharges DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            GstPercent DECIMAL(18,2) NOT NULL DEFAULT 3.00,
+                            GstAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            LineTotal DECIMAL(18,2) NOT NULL DEFAULT 0
+                        );
+                    END
+
+                    IF OBJECT_ID('orn.SalesOrders', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE orn.SalesOrders (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            CustomerId UNIQUEIDENTIFIER NOT NULL REFERENCES orn.Parties(Id),
+                            SoNumber NVARCHAR(50) NOT NULL,
+                            InvoiceNumber NVARCHAR(50) NOT NULL,
+                            OrderDate DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            OrderType NVARCHAR(30) NOT NULL DEFAULT 'TaxInvoice',
+                            Status NVARCHAR(30) NOT NULL DEFAULT 'Completed',
+                            TotalQty INT NOT NULL DEFAULT 0,
+                            TotalGrossWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            TotalStoneWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            TotalNetWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            SubTotalAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            MakingAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            DiscountAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            OldGoldExchangeWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            OldGoldExchangeAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            GstAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            GrandTotal DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            PaidAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            BalanceAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            PaymentMode NVARCHAR(40) NOT NULL DEFAULT 'Cash',
+                            TransactionRef NVARCHAR(120) NULL,
+                            SalesPersonName NVARCHAR(150) NULL,
+                            Remarks NVARCHAR(400) NULL,
+                            CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_Orn_SO_Tenant_Date ON orn.SalesOrders (TenantId, OrderDate DESC);
+                    END
+
+                    IF OBJECT_ID('orn.SalesOrderItems', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE orn.SalesOrderItems (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            SalesOrderId UNIQUEIDENTIFIER NOT NULL REFERENCES orn.SalesOrders(Id) ON DELETE CASCADE,
+                            OrnamentItemId UNIQUEIDENTIFIER NOT NULL REFERENCES orn.Items(Id),
+                            ItemName NVARCHAR(200) NOT NULL,
+                            HuidCode NVARCHAR(40) NULL,
+                            MetalType NVARCHAR(40) NOT NULL DEFAULT 'Gold',
+                            Purity NVARCHAR(60) NOT NULL DEFAULT '22K (916)',
+                            Qty INT NOT NULL DEFAULT 1,
+                            GrossWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            StoneWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            NetWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            RatePerGram DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            MakingCharges DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            StoneCharges DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            DiscountAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            TaxableAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            GstPercent DECIMAL(18,2) NOT NULL DEFAULT 3.00,
+                            GstAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            LineTotal DECIMAL(18,2) NOT NULL DEFAULT 0
+                        );
+                    END
+
+                    IF OBJECT_ID('orn.SaleReturns', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE orn.SaleReturns (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            CustomerId UNIQUEIDENTIFIER NOT NULL REFERENCES orn.Parties(Id),
+                            SalesOrderId UNIQUEIDENTIFIER NULL REFERENCES orn.SalesOrders(Id) ON DELETE SET NULL,
+                            SrNumber NVARCHAR(50) NOT NULL,
+                            ReturnDate DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            Reason NVARCHAR(300) NULL,
+                            Status NVARCHAR(30) NOT NULL DEFAULT 'Confirmed',
+                            TotalQty INT NOT NULL DEFAULT 0,
+                            TotalGrossWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            TotalNetWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            SubTotalAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            GstAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            GrandTotal DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            RefundAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            RefundMode NVARCHAR(40) NOT NULL DEFAULT 'LedgerAdjust',
+                            Remarks NVARCHAR(400) NULL,
+                            CreatedByName NVARCHAR(150) NULL,
+                            CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                    END
+
+                    IF OBJECT_ID('orn.SaleReturnItems', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE orn.SaleReturnItems (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            SaleReturnId UNIQUEIDENTIFIER NOT NULL REFERENCES orn.SaleReturns(Id) ON DELETE CASCADE,
+                            OrnamentItemId UNIQUEIDENTIFIER NOT NULL REFERENCES orn.Items(Id),
+                            ItemName NVARCHAR(200) NOT NULL,
+                            Purity NVARCHAR(60) NOT NULL DEFAULT '22K (916)',
+                            Qty INT NOT NULL DEFAULT 1,
+                            GrossWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            NetWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            RatePerGram DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            MakingCharges DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            GstPercent DECIMAL(18,2) NOT NULL DEFAULT 3.00,
+                            GstAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            LineTotal DECIMAL(18,2) NOT NULL DEFAULT 0
+                        );
+                    END
+
+                    IF OBJECT_ID('orn.StockMovements', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE orn.StockMovements (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            OrnamentItemId UNIQUEIDENTIFIER NOT NULL REFERENCES orn.Items(Id),
+                            MovementType NVARCHAR(30) NOT NULL DEFAULT 'OPENING',
+                            ReferenceType NVARCHAR(40) NOT NULL DEFAULT '',
+                            ReferenceId UNIQUEIDENTIFIER NULL,
+                            ReferenceNumber NVARCHAR(60) NOT NULL DEFAULT '',
+                            QtyChange INT NOT NULL DEFAULT 0,
+                            GrossWeightChange DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            NetWeightChange DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            BalanceQty INT NOT NULL DEFAULT 0,
+                            BalanceNetWeight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                            RatePerGram DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            Notes NVARCHAR(300) NULL,
+                            CreatedByName NVARCHAR(150) NULL,
+                            MovementDate DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_Orn_StockMovements_Tenant_Item ON orn.StockMovements (TenantId, OrnamentItemId, MovementDate DESC);
+                    END
+
+                    IF OBJECT_ID('orn.PartyLedgers', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE orn.PartyLedgers (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            PartyId UNIQUEIDENTIFIER NOT NULL REFERENCES orn.Parties(Id),
+                            EntryType NVARCHAR(40) NOT NULL,
+                            VoucherNumber NVARCHAR(60) NOT NULL,
+                            ReferenceId UNIQUEIDENTIFIER NULL,
+                            DebitAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            CreditAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            RunningBalance DECIMAL(18,2) NOT NULL DEFAULT 0,
+                            PaymentMode NVARCHAR(40) NOT NULL DEFAULT 'Ledger',
+                            TransactionRef NVARCHAR(120) NULL,
+                            Narration NVARCHAR(400) NULL,
+                            EntryDate DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            CreatedByName NVARCHAR(150) NULL
+                        );
+                        CREATE INDEX IX_Orn_PartyLedgers_Tenant_Party ON orn.PartyLedgers (TenantId, PartyId, EntryDate DESC);
+                    END
+
+                    IF OBJECT_ID('orn.BillSequences', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE orn.BillSequences (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            Prefix NVARCHAR(20) NOT NULL,
+                            FiscalYear NVARCHAR(20) NOT NULL,
+                            LastNumber INT NOT NULL DEFAULT 0
+                        );
+                    END
+
+                    IF OBJECT_ID('dbo.GeoDirectoryEntries', 'U') IS NULL
+                    BEGIN
+                        CREATE TABLE dbo.GeoDirectoryEntries (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            Level NVARCHAR(20) NOT NULL,
+                            ParentKey NVARCHAR(300) NOT NULL,
+                            Name NVARCHAR(200) NOT NULL,
+                            PinCode NVARCHAR(15) NULL,
+                            LgdCode NVARCHAR(30) NULL,
+                            Source NVARCHAR(50) NULL,
+                            CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE UNIQUE INDEX UX_GeoDirectoryEntries_Level_Parent_Name ON dbo.GeoDirectoryEntries (Level, ParentKey, Name);
+                        CREATE INDEX IX_GeoDirectoryEntries_Level_Parent ON dbo.GeoDirectoryEntries (Level, ParentKey);
+                    END
+
+                    -- Global Dynamic Menu Seeding for 'Ornaments' Module (SuperAdmin enabled; tenant roles via Roles & Permissions)
+                    BEGIN
+                        DECLARE @OrnParentId UNIQUEIDENTIFIER = (
+                            SELECT TOP 1 Id FROM MenuItems WHERE ParentId IS NULL AND Module = 'Ornaments' AND Title = 'Ornaments ERP'
+                        );
+                        IF @OrnParentId IS NULL
+                        BEGIN
+                            SET @OrnParentId = NEWID();
+                            INSERT INTO MenuItems (Id, Title, RouteUrl, Icon, ParentId, SortOrder, Module, IsActive, TenantId, BranchId)
+                            VALUES (@OrnParentId, 'Ornaments ERP', NULL, 'diamond', NULL, 2, 'Ornaments', 1, NULL, NULL);
+
+                            INSERT INTO RolePermissions (Id, RoleId, MenuItemId, CanView, CanCreate, CanEdit, CanDelete)
+                            SELECT NEWID(), r.Id, @OrnParentId,
+                                CASE WHEN REPLACE(LOWER(ISNULL(r.Name, '')), ' ', '') = 'superadmin' THEN 1 ELSE 0 END,
+                                CASE WHEN REPLACE(LOWER(ISNULL(r.Name, '')), ' ', '') = 'superadmin' THEN 1 ELSE 0 END,
+                                CASE WHEN REPLACE(LOWER(ISNULL(r.Name, '')), ' ', '') = 'superadmin' THEN 1 ELSE 0 END,
+                                CASE WHEN REPLACE(LOWER(ISNULL(r.Name, '')), ' ', '') = 'superadmin' THEN 1 ELSE 0 END
+                            FROM Roles r;
+                        END
+
+                        DECLARE @OrnMenus TABLE (Title NVARCHAR(120), RouteUrl NVARCHAR(150), Icon NVARCHAR(60), SortOrder INT);
+                        INSERT INTO @OrnMenus VALUES
+                            ('Ornaments Dashboard', '/ornaments/dashboard', 'dashboard', 1),
+                            ('Metal Rates & Catalog', '/ornaments/masters', 'diamond', 2),
+                            ('Customers & Suppliers', '/ornaments/parties', 'storefront', 3),
+                            ('Purchase Order & Return', '/ornaments/purchase', 'shopping_cart', 4),
+                            ('Sales Billing & Return', '/ornaments/sales', 'point_of_sale', 5),
+                            ('Vault Stock & History', '/ornaments/stock', 'inventory_2', 6),
+                            ('Party Ledger & Vouchers', '/ornaments/ledger', 'account_balance_wallet', 7),
+                            ('Payment History & Reversals', '/ornaments/payments', 'history', 8),
+                            ('Stock Register', '/ornaments/stock-register', 'analytics', 9);
+
+                        INSERT INTO MenuItems (Id, Title, RouteUrl, Icon, ParentId, SortOrder, Module, IsActive, TenantId, BranchId)
+                        SELECT NEWID(), m.Title, m.RouteUrl, m.Icon, @OrnParentId, m.SortOrder, 'Ornaments', 1, NULL, NULL
+                        FROM @OrnMenus m
+                        WHERE NOT EXISTS (SELECT 1 FROM MenuItems mi WHERE mi.RouteUrl = m.RouteUrl);
+
+                        INSERT INTO RolePermissions (Id, RoleId, MenuItemId, CanView, CanCreate, CanEdit, CanDelete)
+                        SELECT NEWID(), r.Id, mi.Id,
+                            CASE
+                                WHEN REPLACE(LOWER(ISNULL(r.Name, '')), ' ', '') = 'superadmin' THEN 1
+                                WHEN mi.RouteUrl = '/ornaments/payments' AND EXISTS (
+                                    SELECT 1 FROM RolePermissions rpL
+                                    INNER JOIN MenuItems miL ON rpL.MenuItemId = miL.Id
+                                    WHERE rpL.RoleId = r.Id AND miL.RouteUrl = '/ornaments/ledger' AND rpL.CanView = 1
+                                ) THEN 1
+                                WHEN mi.RouteUrl = '/ornaments/stock-register' AND EXISTS (
+                                    SELECT 1 FROM RolePermissions rpS
+                                    INNER JOIN MenuItems miS ON rpS.MenuItemId = miS.Id
+                                    WHERE rpS.RoleId = r.Id AND miS.RouteUrl = '/ornaments/stock' AND rpS.CanView = 1
+                                ) THEN 1
+                                ELSE 0
+                            END,
+                            CASE
+                                WHEN REPLACE(LOWER(ISNULL(r.Name, '')), ' ', '') = 'superadmin' THEN 1
+                                WHEN mi.RouteUrl = '/ornaments/payments' AND EXISTS (
+                                    SELECT 1 FROM RolePermissions rpL
+                                    INNER JOIN MenuItems miL ON rpL.MenuItemId = miL.Id
+                                    WHERE rpL.RoleId = r.Id AND miL.RouteUrl = '/ornaments/ledger' AND rpL.CanCreate = 1
+                                ) THEN 1
+                                WHEN mi.RouteUrl = '/ornaments/stock-register' AND EXISTS (
+                                    SELECT 1 FROM RolePermissions rpS
+                                    INNER JOIN MenuItems miS ON rpS.MenuItemId = miS.Id
+                                    WHERE rpS.RoleId = r.Id AND miS.RouteUrl = '/ornaments/stock' AND rpS.CanCreate = 1
+                                ) THEN 1
+                                ELSE 0
+                            END,
+                            CASE
+                                WHEN REPLACE(LOWER(ISNULL(r.Name, '')), ' ', '') = 'superadmin' THEN 1
+                                WHEN mi.RouteUrl = '/ornaments/payments' AND EXISTS (
+                                    SELECT 1 FROM RolePermissions rpL
+                                    INNER JOIN MenuItems miL ON rpL.MenuItemId = miL.Id
+                                    WHERE rpL.RoleId = r.Id AND miL.RouteUrl = '/ornaments/ledger' AND rpL.CanEdit = 1
+                                ) THEN 1
+                                WHEN mi.RouteUrl = '/ornaments/stock-register' AND EXISTS (
+                                    SELECT 1 FROM RolePermissions rpS
+                                    INNER JOIN MenuItems miS ON rpS.MenuItemId = miS.Id
+                                    WHERE rpS.RoleId = r.Id AND miS.RouteUrl = '/ornaments/stock' AND rpS.CanEdit = 1
+                                ) THEN 1
+                                ELSE 0
+                            END,
+                            CASE
+                                WHEN REPLACE(LOWER(ISNULL(r.Name, '')), ' ', '') = 'superadmin' THEN 1
+                                WHEN mi.RouteUrl = '/ornaments/payments' AND EXISTS (
+                                    SELECT 1 FROM RolePermissions rpL
+                                    INNER JOIN MenuItems miL ON rpL.MenuItemId = miL.Id
+                                    WHERE rpL.RoleId = r.Id AND miL.RouteUrl = '/ornaments/ledger' AND rpL.CanDelete = 1
+                                ) THEN 1
+                                WHEN mi.RouteUrl = '/ornaments/stock-register' AND EXISTS (
+                                    SELECT 1 FROM RolePermissions rpS
+                                    INNER JOIN MenuItems miS ON rpS.MenuItemId = miS.Id
+                                    WHERE rpS.RoleId = r.Id AND miS.RouteUrl = '/ornaments/stock' AND rpS.CanDelete = 1
+                                ) THEN 1
+                                ELSE 0
+                            END
+                        FROM Roles r
+                        CROSS JOIN MenuItems mi
+                        WHERE mi.Module = 'Ornaments'
+                          AND NOT EXISTS (SELECT 1 FROM RolePermissions rp WHERE rp.RoleId = r.Id AND rp.MenuItemId = mi.Id);
+                    END
+
+                    -- Seed 5 standard Jewellery Showroom Racks & Safes per Ornaments-enabled Tenant (multi-tenant safe, idempotent)
+                    IF OBJECT_ID('orn.Racks', 'U') IS NOT NULL
+                    BEGIN
+                        ;WITH OrnTenants AS (
+                            SELECT t.Id AS TenantId
+                            FROM dbo.Tenants t
+                            WHERE t.HasOrnamentsModule = 1
+                               OR ISNULL(t.LicensedModules, '') LIKE '%Ornaments%'
+                               OR EXISTS (SELECT 1 FROM orn.Items i WHERE i.TenantId = t.Id)
+                        ),
+                        DefaultRacks AS (
+                            SELECT 'RACK-A1' AS RackCode, N'Gold Chains & Necklaces Display' AS Name, N'Display Counter' AS RackType, N'Main front glass counter for chains, harams & mangalsutras' AS Description
+                            UNION ALL SELECT 'RACK-B1', N'Rings, Earrings & Studs Tray', N'Display Counter', N'Ring & earring velvet showcase tray counter'
+                            UNION ALL SELECT 'RACK-C1', N'Bangles, Kada & Bracelet Stand', N'Display Counter', N'Bangles, kangan & gents kada display rack'
+                            UNION ALL SELECT 'SAFE-A1', N'Bullion Coins & Bridal Strong Room', N'Strong Room Safe', N'High-security safe for gold coins, bars & bridal sets'
+                            UNION ALL SELECT 'VAULT-A1', N'Silverware & Payal Locker', N'Locker', N'Silver payal, idol & gift items locker'
+                        )
+                        INSERT INTO orn.Racks (Id, TenantId, BranchId, RackCode, Name, RackType, Description, IsActive, CreatedAt, UpdatedAt)
+                        SELECT NEWID(), ot.TenantId, NULL, dr.RackCode, dr.Name, dr.RackType, dr.Description, 1, GETUTCDATE(), GETUTCDATE()
+                        FROM OrnTenants ot
+                        CROSS JOIN DefaultRacks dr
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM orn.Racks r
+                            WHERE r.TenantId = ot.TenantId
+                              AND (r.RackCode = dr.RackCode OR LOWER(r.Name) = LOWER(dr.Name))
+                        );
+
+                        -- Auto-map existing unmapped Ornaments (RackId IS NULL) to the matching Rack cleanly
+                        UPDATE i
+                        SET i.RackId = targetRack.Id,
+                            i.LocationVault = CASE
+                                WHEN NULLIF(LTRIM(RTRIM(ISNULL(targetRack.RackCode, ''))), '') IS NOT NULL
+                                    THEN targetRack.RackCode + N' ' + NCHAR(8226) + N' ' + targetRack.Name
+                                ELSE targetRack.Name
+                            END,
+                            i.UpdatedAt = GETUTCDATE()
+                        FROM orn.Items i
+                        CROSS APPLY (
+                            SELECT TOP 1 r.Id, r.RackCode, r.Name
+                            FROM orn.Racks r
+                            WHERE r.TenantId = i.TenantId
+                              AND r.IsActive = 1
+                              AND (r.BranchId IS NULL OR r.BranchId = i.BranchId)
+                              AND r.RackCode = CASE
+                                  WHEN LOWER(ISNULL(i.ItemName, '') + ' ' + ISNULL(i.MetalType, '')) LIKE '%silver%'
+                                    OR LOWER(ISNULL(i.ItemName, '')) LIKE '%payal%'
+                                    OR LOWER(ISNULL(i.ItemName, '')) LIKE '%sterling%' THEN 'VAULT-A1'
+                                  WHEN LOWER(ISNULL(i.ItemName, '')) LIKE '%coin%'
+                                    OR LOWER(ISNULL(i.ItemName, '')) LIKE '%bar%'
+                                    OR LOWER(ISNULL(i.ItemName, '')) LIKE '%bridal%'
+                                    OR LOWER(ISNULL(i.ItemName, '')) LIKE '%24k%' THEN 'SAFE-A1'
+                                  WHEN LOWER(ISNULL(i.ItemName, '')) LIKE '%ring%'
+                                    OR LOWER(ISNULL(i.ItemName, '')) LIKE '%earring%'
+                                    OR LOWER(ISNULL(i.ItemName, '')) LIKE '%jhumka%'
+                                    OR LOWER(ISNULL(i.ItemName, '')) LIKE '%stud%' THEN 'RACK-B1'
+                                  WHEN LOWER(ISNULL(i.ItemName, '')) LIKE '%bangle%'
+                                    OR LOWER(ISNULL(i.ItemName, '')) LIKE '%kangan%'
+                                    OR LOWER(ISNULL(i.ItemName, '')) LIKE '%kada%'
+                                    OR LOWER(ISNULL(i.ItemName, '')) LIKE '%bracelet%' THEN 'RACK-C1'
+                                  ELSE 'RACK-A1'
+                              END
+                            ORDER BY CASE WHEN r.BranchId = i.BranchId THEN 0 ELSE 1 END, r.CreatedAt
+                        ) targetRack
+                        WHERE i.RackId IS NULL;
                     END
                 ");
             }

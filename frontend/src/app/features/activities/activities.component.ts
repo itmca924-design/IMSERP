@@ -1459,11 +1459,17 @@ interface EventOption {
       align-items: center;
       flex-wrap: wrap;
       gap: 16px;
+      @media (max-width: 640px) {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 12px;
+      }
     }
     .header-left {
       display: flex;
       align-items: center;
       gap: 14px;
+      min-width: 0;
     }
     .header-icon-box {
       width: 48px;
@@ -1474,6 +1480,7 @@ interface EventOption {
       display: flex;
       align-items: center;
       justify-content: center;
+      flex-shrink: 0;
       box-shadow: 0 6px 14px rgba(37, 99, 235, 0.25);
       mat-icon { font-size: 26px; width: 26px; height: 26px; }
     }
@@ -1482,48 +1489,72 @@ interface EventOption {
       font-size: 1.45rem;
       font-weight: 800;
       color: #1e3a8a;
+      @media (max-width: 640px) { font-size: 1.2rem; line-height: 1.25; }
     }
     .page-subtitle {
       margin: 2px 0 0 0;
       font-size: 0.88rem;
       color: #64748b;
+      @media (max-width: 640px) { font-size: 0.78rem; }
     }
     .header-actions {
       display: flex;
       align-items: center;
       flex-wrap: wrap;
       gap: 10px;
+      @media (max-width: 640px) {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        width: 100%;
+        .action-btn {
+          width: 100%;
+          min-width: 0;
+          padding: 0 10px !important;
+          font-size: 0.78rem !important;
+        }
+      }
+      @media (max-width: 340px) {
+        grid-template-columns: minmax(0, 1fr);
+      }
     }
     .branch-select {
       min-width: 295px;
       width: 295px;
       @media (max-width: 640px) {
+        grid-column: 1 / -1;
         width: 100%;
-        min-width: 100%;
+        min-width: 0;
       }
     }
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 16px;
-      @media (max-width: 1024px) { grid-template-columns: repeat(2, 1fr); }
-      @media (max-width: 640px) { grid-template-columns: 1fr; }
+      @media (max-width: 1024px) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+      @media (max-width: 640px) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      @media (max-width: 340px) { grid-template-columns: minmax(0, 1fr); }
     }
     .kpi-card {
       border-radius: 12px;
       padding: 16px 18px;
       border: 1px solid #e2e8f0;
+      min-width: 0;
       box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05) !important;
       .kpi-inner {
         display: flex;
         justify-content: space-between;
         align-items: center;
+        gap: 8px;
+        > div:first-child { min-width: 0; }
       }
       .kpi-label {
         font-size: 0.76rem;
         font-weight: 700;
         text-transform: uppercase;
         color: #64748b;
+        display: block;
+        line-height: 1.25;
       }
       .kpi-val {
         display: block;
@@ -1540,11 +1571,23 @@ interface EventOption {
         display: flex;
         align-items: center;
         justify-content: center;
+        flex-shrink: 0;
       }
       &.blue .kpi-icon { background: #eff6ff; color: #2563eb; }
       &.emerald .kpi-icon { background: #ecfdf5; color: #059669; }
       &.violet .kpi-icon { background: #f5f3ff; color: #7c3aed; }
       &.amber .kpi-icon { background: #fffbeb; color: #d97706; }
+      @media (max-width: 640px) {
+        padding: 11px 12px;
+        .kpi-label { font-size: 0.65rem; }
+        .kpi-val { font-size: 1.28rem; small { font-size: 0.74rem; } }
+        .kpi-icon {
+          width: 34px;
+          height: 34px;
+          border-radius: 8px;
+          mat-icon { font-size: 18px; width: 18px; height: 18px; }
+        }
+      }
     }
     .single-loader-card {
       display: flex;
@@ -1568,6 +1611,10 @@ interface EventOption {
       display: flex;
       flex-direction: column;
       gap: 16px;
+      @media (max-width: 640px) {
+        padding: 12px;
+        gap: 12px;
+      }
     }
     .filter-bar {
       display: flex;
@@ -1575,8 +1622,8 @@ interface EventOption {
       align-items: center;
       gap: 12px;
     }
-    .search-field { flex: 1; min-width: 220px; }
-    .compact-field { min-width: 175px; }
+    .search-field { flex: 1; min-width: 220px; @media (max-width: 640px) { width: 100%; min-width: 100%; } }
+    .compact-field { min-width: 175px; @media (max-width: 640px) { flex: 1 1 140px; min-width: 0; } }
     .exam-term-field {
       min-width: 270px;
       flex: 1 1 270px;

@@ -19,17 +19,17 @@ import { AuthService } from '../../core/services/auth.service';
           <!-- Left: Copyright and Institute Info -->
           <div class="footer-left">
             <div class="brand-line">
-              <mat-icon class="footer-brand-icon">school</mat-icon>
+              <mat-icon class="footer-brand-icon">{{ isOrnamentsOnly ? 'diamond' : 'school' }}</mat-icon>
               <span class="copyright-text">
                 &copy; {{ currentYear }} <strong>{{ instituteName }}</strong>. All rights reserved.
               </span>
             </div>
-            <span class="tagline">Enterprise Coaching Management &amp; Analytics ERP</span>
+            <span class="tagline">{{ isOrnamentsOnly ? 'Enterprise Ornaments &amp; Jewellery ERP' : 'Enterprise Coaching Management &amp; Analytics ERP' }}</span>
           </div>
 
           <!-- Center: Quick Helpful Links -->
           <div class="footer-center">
-            <a routerLink="/dashboard" class="footer-link">Dashboard</a>
+            <a [routerLink]="dashboardRoute" class="footer-link">Dashboard</a>
             <span class="divider-dot">&bull;</span>
             <a routerLink="/whatsapp" class="footer-link">WhatsApp Logs</a>
             <span class="divider-dot">&bull;</span>
@@ -534,6 +534,14 @@ export class FooterComponent {
 
   get instituteName(): string {
     return this.authService.getInstituteName();
+  }
+
+  get isOrnamentsOnly(): boolean {
+    return this.authService.isPureOrnamentsTenant();
+  }
+
+  get dashboardRoute(): string {
+    return this.isOrnamentsOnly ? '/ornaments/dashboard' : '/dashboard';
   }
 
   toggleFooter(): void {

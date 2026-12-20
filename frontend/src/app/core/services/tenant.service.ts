@@ -9,6 +9,7 @@ export interface TenantModulesDto {
   hasHostelModule: boolean;
   hasLibraryModule: boolean;
   hasTransportModule: boolean;
+  hasOrnamentsModule?: boolean;
 }
 
 export interface TenantDto {
@@ -39,6 +40,7 @@ export interface TenantDto {
   hasHostelModule?: boolean;
   hasLibraryModule?: boolean;
   hasTransportModule?: boolean;
+  hasOrnamentsModule?: boolean;
   licensedModules?: string | null;
   subscriptionPlan?: string;
   subscriptionStatus?: string;
@@ -101,6 +103,7 @@ export interface CreateTenantDto {
   hasHostelModule?: boolean;
   hasLibraryModule?: boolean;
   hasTransportModule?: boolean;
+  hasOrnamentsModule?: boolean;
   licensedModules?: string | null;
   subscriptionPlan?: string;
   maxStudentsLimit?: number;
@@ -133,6 +136,7 @@ export interface UpdateTenantDto {
   hasHostelModule?: boolean;
   hasLibraryModule?: boolean;
   hasTransportModule?: boolean;
+  hasOrnamentsModule?: boolean;
   licensedModules?: string | null;
   subscriptionPlan?: string;
   subscriptionStatus?: string;
@@ -176,6 +180,7 @@ export interface MySubscriptionDto {
   hasHostelModule: boolean;
   hasLibraryModule: boolean;
   hasTransportModule: boolean;
+  hasOrnamentsModule?: boolean;
   licensedModules?: string | null;
   isSubscriptionExpired?: boolean;
   pricingConfig?: SubscriptionPricingConfig | null;

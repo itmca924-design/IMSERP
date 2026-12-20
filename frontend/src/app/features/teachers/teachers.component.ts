@@ -638,6 +638,30 @@ interface BatchDto { id: string; name: string; subject: string; academicYear: st
     .teachers-empty { grid-column:1/-1; display:flex; flex-direction:column; align-items:center; padding:60px; color:#94a3b8; mat-icon{font-size:48px;width:48px;height:48px;margin-bottom:12px;} }
     .empty-state { display:flex; flex-direction:column; align-items:center; padding:40px; color:#94a3b8; mat-icon{font-size:40px;width:40px;height:40px;margin-bottom:8px;} p{margin:0;} }
     .pagination { display:flex; justify-content:center; align-items:center; gap:16px; margin-top:8px; span{font-size:.9rem;color:#64748b;} }
+
+    @media (max-width: 1024px) {
+      .form-grid.compact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .remarks-col-4 { grid-column: span 2; }
+    }
+
+    @media (max-width: 768px) {
+      .page-header { flex-direction: column; align-items: stretch; gap: 10px; }
+      .detail-layout { flex-direction: column; }
+      .profile-card { width: 100%; box-sizing: border-box; }
+      .detail-tabs-card { width: 100%; }
+    }
+
+    @media (max-width: 640px) {
+      .form-card { padding: 14px; }
+      .form-grid, .form-grid.compact { grid-template-columns: 1fr; }
+      .remarks-col-4, .col-span-1 { grid-column: span 1; }
+      .filter-bar { padding: 12px; gap: 10px; }
+      .search-field { min-width: 0; width: 100%; }
+      .teachers-grid { grid-template-columns: minmax(0, 1fr); }
+      .att-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .att-chip { min-width: 0; padding: 10px 8px; }
+      .tab-content { padding: 12px; }
+    }
   `]
 })
 export class TeachersComponent implements OnInit {

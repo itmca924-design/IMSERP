@@ -59,6 +59,7 @@ public class MenuController : ControllerBase
                 t.HasHostelModule,
                 t.HasLibraryModule,
                 t.HasTransportModule,
+                t.HasOrnamentsModule,
                 t.LicensedModules
             })
             .FirstOrDefaultAsync();
@@ -102,7 +103,8 @@ public class MenuController : ControllerBase
                 tenantModules.HasHostelModule,
                 tenantModules.HasLibraryModule,
                 tenantModules.HasTransportModule,
-                tenantModules.LicensedModules);
+                tenantModules.LicensedModules,
+                tenantModules.HasOrnamentsModule);
             ApplyDisabledModuleFilters(entitlements, disabledModules, disabledRoutes);
         }
 
@@ -125,6 +127,9 @@ public class MenuController : ControllerBase
                         (m.RouteUrl == null || (!permissionOnlyRoutes.Contains(m.RouteUrl) && !disabledRoutes.Contains(m.RouteUrl))))
             .ToList();
         HashSet<Guid> allowedMenuIds;
+        var permissionMap = new Dictionary<Guid, MenuPermissionSnapshot>();
+        var isFullAdmin = userRoleInfo != null &&
+            (userRoleInfo.Role == UserRole.SuperAdmin || userRoleInfo.Role == UserRole.InstituteAdmin);
 
         if (userRoleInfo?.RoleId != null)
         {
@@ -132,13 +137,28 @@ public class MenuController : ControllerBase
             var permissions = await _dbContext.RolePermissions
                 .IgnoreQueryFilters()
                 .AsNoTracking()
-                .Where(rp => rp.RoleId == userRoleInfo.RoleId.Value && rp.CanView)
-                .Select(rp => rp.MenuItemId)
+                .Where(rp => rp.RoleId == userRoleInfo.RoleId.Value &&
+                             (rp.CanView || rp.CanCreate || rp.CanEdit || rp.CanDelete))
+                .Select(rp => new { rp.MenuItemId, rp.CanView, rp.CanCreate, rp.CanEdit, rp.CanDelete })
                 .ToListAsync();
 
-            allowedMenuIds = new HashSet<Guid>(permissions);
+            allowedMenuIds = new HashSet<Guid>(permissions.Where(p => p.CanView).Select(p => p.MenuItemId));
+            foreach (var p in permissions)
+            {
+                permissionMap[p.MenuItemId] = isFullAdmin
+                    ? new MenuPermissionSnapshot(true, true, true, true)
+                    : new MenuPermissionSnapshot(p.CanView, p.CanCreate, p.CanEdit, p.CanDelete);
+            }
             // Note: Menu access is 100% driven by RolePermissions in DB.
             // No hardcoded role-name checks here — grant/revoke routes via the Roles & Permissions UI instead.
+        }
+        else if (isFullAdmin)
+        {
+            allowedMenuIds = new HashSet<Guid>(allMenuItems.Select(m => m.Id));
+            foreach (var m in allMenuItems)
+            {
+                permissionMap[m.Id] = new MenuPermissionSnapshot(true, true, true, true);
+            }
         }
         else
         {
@@ -152,11 +172,73 @@ public class MenuController : ControllerBase
         var topLevelNodes = allowedItems.Where(m => m.ParentId == null).OrderBy(m => m.SortOrder).ToList();
 
         var result = topLevelNodes
-            .Select(parent => MapMenuItemToDto(parent, allowedItems))
+            .Select(parent => MapMenuItemToDto(parent, allowedItems, permissionMap, isFullAdmin))
             .Where(dto => !string.IsNullOrEmpty(dto.RouteUrl) || dto.Children.Count > 0)
             .ToList();
 
         return Ok(result);
+    }
+
+    [HttpGet("my-permissions")]
+    [IMSERP.API.Services.SkipMenuPermission]
+    public async Task<ActionResult<IEnumerable<RoutePermissionDto>>> GetMyPermissions()
+    {
+        var user = await _dbContext.Users
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(u => u.Id == _currentUser.UserId && u.IsActive)
+            .Select(u => new { u.Role, u.RoleId, u.TenantId })
+            .FirstOrDefaultAsync();
+
+        if (user == null)
+        {
+            return Ok(Array.Empty<RoutePermissionDto>());
+        }
+
+        if (user.Role == UserRole.SuperAdmin || user.Role == UserRole.InstituteAdmin)
+        {
+            var isSuper = user.Role == UserRole.SuperAdmin;
+            var allRoutes = await GetVisibleMenuItems(isSuper)
+                .Where(m => m.IsActive && m.RouteUrl != null && m.RouteUrl != "")
+                .Select(m => m.RouteUrl!)
+                .Distinct()
+                .ToListAsync();
+
+            return Ok(allRoutes.Select(r => new RoutePermissionDto(r, true, true, true, true)).ToList());
+        }
+
+        if (!user.RoleId.HasValue)
+        {
+            return Ok(Array.Empty<RoutePermissionDto>());
+        }
+
+        var perms = await _dbContext.RolePermissions
+            .AsNoTracking()
+            .Where(rp =>
+                rp.RoleId == user.RoleId.Value &&
+                rp.Role != null &&
+                rp.Role.IsActive &&
+                rp.Role.TenantId == _currentUser.TenantId &&
+                rp.MenuItem != null &&
+                rp.MenuItem.IsActive &&
+                rp.MenuItem.RouteUrl != null &&
+                rp.MenuItem.RouteUrl != "" &&
+                (!rp.MenuItem.TenantId.HasValue || rp.MenuItem.TenantId == _currentUser.TenantId) &&
+                (!rp.MenuItem.BranchId.HasValue || !_currentUser.BranchId.HasValue || rp.MenuItem.BranchId == _currentUser.BranchId))
+            .Select(rp => new { Route = rp.MenuItem!.RouteUrl!, rp.CanView, rp.CanCreate, rp.CanEdit, rp.CanDelete })
+            .ToListAsync();
+
+        var grouped = perms
+            .GroupBy(p => p.Route.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(g => new RoutePermissionDto(
+                g.Key,
+                g.Any(x => x.CanView),
+                g.Any(x => x.CanCreate),
+                g.Any(x => x.CanEdit),
+                g.Any(x => x.CanDelete)))
+            .ToList();
+
+        return Ok(grouped);
     }
 
     [HttpGet("all")]
@@ -763,13 +845,14 @@ public class MenuController : ControllerBase
     /// <summary>
     /// Resolves effective tenant module entitlements by combining boolean flags with the LicensedModules CSV string.
     /// </summary>
-    public static (bool HasSchool, bool HasCoaching, bool HasHostel, bool HasLibrary, bool HasTransport) ResolveTenantModuleEntitlements(
+    public static (bool HasSchool, bool HasCoaching, bool HasHostel, bool HasLibrary, bool HasTransport, bool HasOrnaments) ResolveTenantModuleEntitlements(
         bool hasSchoolFlag,
         bool hasCoachingFlag,
         bool hasHostelFlag,
         bool hasLibraryFlag,
         bool hasTransportFlag,
-        string? licensedModules)
+        string? licensedModules,
+        bool hasOrnamentsFlag = false)
     {
         if (!string.IsNullOrWhiteSpace(licensedModules))
         {
@@ -786,19 +869,20 @@ public class MenuController : ControllerBase
                     hasCoachingFlag && parts.Contains("coaching"),
                     hasHostelFlag && parts.Contains("hostel"),
                     hasLibraryFlag && parts.Contains("library"),
-                    hasTransportFlag && parts.Contains("transport")
+                    hasTransportFlag && parts.Contains("transport"),
+                    hasOrnamentsFlag && parts.Contains("ornaments")
                 );
             }
         }
 
-        return (hasSchoolFlag, hasCoachingFlag, hasHostelFlag, hasLibraryFlag, hasTransportFlag);
+        return (hasSchoolFlag, hasCoachingFlag, hasHostelFlag, hasLibraryFlag, hasTransportFlag, hasOrnamentsFlag);
     }
 
     /// <summary>
     /// Populates disabled module names and routes based on resolved tenant entitlements.
     /// </summary>
     public static void ApplyDisabledModuleFilters(
-        (bool HasSchool, bool HasCoaching, bool HasHostel, bool HasLibrary, bool HasTransport) entitlements,
+        (bool HasSchool, bool HasCoaching, bool HasHostel, bool HasLibrary, bool HasTransport, bool HasOrnaments) entitlements,
         ISet<string> disabledModules,
         ISet<string> disabledRoutes)
     {
@@ -844,9 +928,38 @@ public class MenuController : ControllerBase
             disabledModules.Add("Transport");
             disabledRoutes.Add("/transport");
         }
+        if (!entitlements.HasOrnaments)
+        {
+            disabledModules.Add("Ornaments");
+            disabledRoutes.Add("/ornaments/dashboard");
+            disabledRoutes.Add("/ornaments/masters");
+            disabledRoutes.Add("/ornaments/parties");
+            disabledRoutes.Add("/ornaments/purchase");
+            disabledRoutes.Add("/ornaments/sales");
+            disabledRoutes.Add("/ornaments/stock");
+            disabledRoutes.Add("/ornaments/ledger");
+        }
+        if (entitlements.HasOrnaments && !entitlements.HasSchool && !entitlements.HasCoaching)
+        {
+            // Pure Ornaments tenant: keep academic/school shared modules hidden cleanly
+            disabledModules.Add("Academic");
+            disabledModules.Add("Faculty");
+            disabledModules.Add("Fees");
+            disabledModules.Add("Activities");
+            disabledRoutes.Add("/students");
+            disabledRoutes.Add("/teachers");
+            disabledRoutes.Add("/fees");
+            disabledRoutes.Add("/rooms");
+            disabledRoutes.Add("/subjects");
+            disabledRoutes.Add("/events");
+        }
     }
 
-    private MenuItemDto MapMenuItemToDto(MenuItem item, List<MenuItem> allList)
+    private MenuItemDto MapMenuItemToDto(
+        MenuItem item,
+        List<MenuItem> allList,
+        IReadOnlyDictionary<Guid, MenuPermissionSnapshot>? permissionMap = null,
+        bool defaultFull = false)
     {
         var isHrms = item.Title != null && (
             item.Title.Contains("HRMS", StringComparison.OrdinalIgnoreCase) || 
@@ -856,8 +969,14 @@ public class MenuController : ControllerBase
             .Where(c => c.ParentId == item.Id)
             .Where(c => !isHrms || !string.Equals(c.RouteUrl, "/tests", StringComparison.OrdinalIgnoreCase))
             .OrderBy(c => c.SortOrder)
-            .Select(c => MapMenuItemToDto(c, allList))
+            .Select(c => MapMenuItemToDto(c, allList, permissionMap, defaultFull))
             .ToList();
+
+        MenuPermissionSnapshot? snap = null;
+        if (permissionMap != null)
+        {
+            permissionMap.TryGetValue(item.Id, out snap);
+        }
 
         return new MenuItemDto(
             item.Id,
@@ -868,7 +987,11 @@ public class MenuController : ControllerBase
             item.SortOrder,
             item.Module,
             item.IsActive,
-            children
+            children,
+            snap?.CanView ?? true,
+            snap?.CanCreate ?? defaultFull,
+            snap?.CanEdit ?? defaultFull,
+            snap?.CanDelete ?? defaultFull
         );
     }
 

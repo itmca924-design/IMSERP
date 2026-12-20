@@ -1158,6 +1158,16 @@ import { AuthService } from '../../core/services/auth.service';
       .fnf-modal-overlay, .doc-modal-overlay { position: static !important; background: transparent !important; padding: 0 !important; }
       .doc-paper, .cert-paper { padding: 0 !important; }
     }
+
+    @media (max-width: 768px) {
+      .financial-grid, .breakdown-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    @media (max-width: 640px) {
+      .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .stat-card { padding: 11px 12px; gap: 10px; .stat-icon { width: 34px; height: 34px; flex-shrink: 0; mat-icon { font-size: 18px; width: 18px; height: 18px; } } .stat-info .stat-val { font-size: 1.15rem; } .stat-info .stat-lbl { font-size: 0.7rem; } }
+      .header-actions { width: 100%; flex-wrap: wrap; button { flex: 1 1 auto; } }
+    }
   `]
 })
 export class TeacherFnFComponent implements OnInit {

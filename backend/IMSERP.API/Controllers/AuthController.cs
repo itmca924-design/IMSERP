@@ -298,6 +298,7 @@ public class AuthController : ControllerBase
             HasHostelModule: tenant.HasHostelModule,
             HasLibraryModule: tenant.HasLibraryModule,
             HasTransportModule: tenant.HasTransportModule,
+            HasOrnamentsModule: tenant.HasOrnamentsModule,
             LicensedModules: tenant.LicensedModules,
             SubscriptionPlan: tenant.SubscriptionPlan ?? "FreeTrial",
             SubscriptionStatus: tenant.SubscriptionStatus ?? "TrialActive",
@@ -466,6 +467,7 @@ public class AuthController : ControllerBase
                 HasHostelModule: tenant?.HasHostelModule ?? true,
                 HasLibraryModule: tenant?.HasLibraryModule ?? true,
                 HasTransportModule: tenant?.HasTransportModule ?? true,
+                HasOrnamentsModule: tenant?.HasOrnamentsModule ?? false,
                 LicensedModules: tenant?.LicensedModules,
                 SubscriptionPlan: tenant?.SubscriptionPlan ?? "FreeTrial",
                 SubscriptionStatus: tenant?.SubscriptionStatus ?? "TrialActive",
@@ -715,6 +717,7 @@ public class AuthController : ControllerBase
         if (dto.HasHostelModule) licensedList.Add("Hostel");
         if (dto.HasLibraryModule) licensedList.Add("Library");
         if (dto.HasTransportModule) licensedList.Add("Transport");
+        if (dto.HasOrnamentsModule) licensedList.Add("Ornaments");
 
         var activePlanConfig = await _dbContext.SubscriptionPlanConfigs
             .AsNoTracking()
@@ -737,6 +740,7 @@ public class AuthController : ControllerBase
             HasHostelModule = dto.HasHostelModule,
             HasLibraryModule = dto.HasLibraryModule,
             HasTransportModule = dto.HasTransportModule,
+            HasOrnamentsModule = dto.HasOrnamentsModule,
             LicensedModules = string.Join(",", licensedList),
             SubscriptionPlan = "FreeTrial",
             SubscriptionStatus = "TrialActive",
@@ -1055,6 +1059,7 @@ public class AuthController : ControllerBase
             HasHostelModule: tenant.HasHostelModule,
             HasLibraryModule: tenant.HasLibraryModule,
             HasTransportModule: tenant.HasTransportModule,
+            HasOrnamentsModule: tenant.HasOrnamentsModule,
             LicensedModules: tenant.LicensedModules,
             SubscriptionPlan: tenant.SubscriptionPlan,
             SubscriptionStatus: tenant.SubscriptionStatus,
@@ -1078,26 +1083,34 @@ public class AuthController : ControllerBase
 
     private static string ResolveEffectiveRole(User user)
     {
-        if (user.Role != 0)
+        var systemTenantId = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        if (user.Role == UserRole.SuperAdmin && user.TenantId == systemTenantId)
         {
-            return user.Role.ToString();
+            return nameof(UserRole.SuperAdmin);
         }
 
+        // Prioritize explicit database RoleEntity name (e.g. "Principal", "Vice Principal", "Coordinator")
+        // so custom roles created in Roles & Permissions are never masked by fallback UserRole.Teacher.
         if (user.AssignedRole != null && !string.IsNullOrWhiteSpace(user.AssignedRole.Name))
         {
             var roleName = user.AssignedRole.Name.Trim();
             var normalizedRoleName = string.Concat(roleName.Where(char.IsLetterOrDigit));
             if (string.Equals(normalizedRoleName, nameof(UserRole.SuperAdmin), StringComparison.OrdinalIgnoreCase))
             {
-                if (user.TenantId == Guid.Parse("00000000-0000-0000-0000-000000000001"))
-                    return nameof(UserRole.SuperAdmin);
-                return "Guest";
+                return user.TenantId == systemTenantId ? nameof(UserRole.SuperAdmin) : "Guest";
             }
             if (Enum.TryParse<UserRole>(normalizedRoleName, true, out var assignedRole) &&
                 assignedRole != UserRole.SuperAdmin)
+            {
                 return assignedRole.ToString();
+            }
 
             return roleName;
+        }
+
+        if (user.Role != 0)
+        {
+            return user.Role.ToString();
         }
 
         return "Guest";

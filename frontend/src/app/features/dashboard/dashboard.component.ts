@@ -1816,6 +1816,9 @@ import ApexCharts from 'apexcharts';
       flex-direction: column;
       gap: 22px;
       width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      overflow-x: clip;
       box-sizing: border-box;
     }
 
@@ -3693,8 +3696,9 @@ import ApexCharts from 'apexcharts';
     /* ─── Celebration Radar ─── */
     .celebration-radar-grid {
       display: grid;
-      grid-template-columns: 1.6fr 1fr;
+      grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
       gap: 20px;
+      width: 100%;
     }
 
     .radar-card {
@@ -3704,6 +3708,9 @@ import ApexCharts from 'apexcharts';
       overflow: hidden;
       display: flex;
       flex-direction: column;
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
     }
 
     .radar-header {
@@ -3720,6 +3727,8 @@ import ApexCharts from 'apexcharts';
         display: flex;
         align-items: center;
         gap: 12px;
+        min-width: 0;
+        flex: 1 1 auto;
 
         .radar-icon-badge {
           width: 40px;
@@ -5083,9 +5092,43 @@ import ApexCharts from 'apexcharts';
 
     /* ─── Responsive ─── */
     @media (max-width: 1024px) {
-      .charts-row { grid-template-columns: 1fr; }
-      .celebration-radar-grid { grid-template-columns: 1fr; }
-      .bottom-grid { grid-template-columns: 1fr; }
+      .charts-row { grid-template-columns: minmax(0, 1fr); }
+      .celebration-radar-grid { grid-template-columns: minmax(0, 1fr); }
+      .bottom-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    @media (max-width: 640px) {
+      .dashboard-wrapper { gap: 14px; }
+      .radar-header {
+        padding: 12px 14px;
+        gap: 10px;
+        .radar-title-wrap { flex: 1 1 100%; }
+        .radar-icon-badge { width: 34px; height: 34px; flex-shrink: 0; mat-icon { font-size: 18px; width: 18px; height: 18px; } }
+        .radar-title { font-size: 0.95rem; }
+        .radar-sub { font-size: 0.7rem; }
+        .radar-actions {
+          width: 100%;
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 8px;
+          .view-events-btn, .new-event-btn {
+            width: 100%;
+            min-width: 0;
+            justify-content: center;
+          }
+        }
+      }
+      .events-cards-row {
+        grid-template-columns: minmax(0, 1fr);
+        padding: 12px;
+        gap: 12px;
+      }
+      .empty-events-radar {
+        padding: 18px 14px;
+        .empty-events-icon { width: 40px; height: 40px; margin-bottom: 8px; mat-icon { font-size: 22px; width: 22px; height: 22px; } }
+        .empty-main { font-size: 0.88rem; }
+        .empty-desc { font-size: 0.74rem; margin-bottom: 10px; }
+      }
     }
   `]
 })

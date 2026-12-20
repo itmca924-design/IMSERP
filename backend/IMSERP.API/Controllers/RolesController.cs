@@ -262,7 +262,10 @@ public class RolesController : ControllerBase
                 var pDto = dto.Permissions?.FirstOrDefault(p => p.MenuItemId == menu.Id);
                 var isAttendancePermission = menu.RouteUrl?.StartsWith("/attendance/permissions/", StringComparison.OrdinalIgnoreCase) == true;
                 var isRestrictedQuickSetting = menu.RouteUrl == "/settings/quick/modules" || menu.RouteUrl == "/settings/quick/automation";
-                var isRestrictedActivityModule = string.Equals(menu.Module, "Activities", StringComparison.OrdinalIgnoreCase) || string.Equals(menu.RouteUrl, "/activities", StringComparison.OrdinalIgnoreCase) || string.Equals(menu.RouteUrl, "/coaching/activities", StringComparison.OrdinalIgnoreCase);
+                var isRestrictedActivityModule = string.Equals(menu.Module, "Activities", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(menu.Module, "Ornaments", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(menu.RouteUrl, "/activities", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(menu.RouteUrl, "/coaching/activities", StringComparison.OrdinalIgnoreCase);
                 var isDefaultHidden = isAttendancePermission || isRestrictedQuickSetting || isRestrictedActivityModule;
                 var isManual = menu.RouteUrl == "/attendance/permissions/manual";
                 var isCorrection = menu.RouteUrl == "/attendance/permissions/correction";
@@ -539,6 +542,7 @@ public class RolesController : ControllerBase
                 t.HasHostelModule,
                 t.HasLibraryModule,
                 t.HasTransportModule,
+                t.HasOrnamentsModule,
                 t.LicensedModules
             })
             .FirstOrDefaultAsync();
@@ -558,7 +562,8 @@ public class RolesController : ControllerBase
             tenant.HasHostelModule,
             tenant.HasLibraryModule,
             tenant.HasTransportModule,
-            tenant.LicensedModules);
+            tenant.LicensedModules,
+            tenant.HasOrnamentsModule);
 
         MenuController.ApplyDisabledModuleFilters(entitlements, disabledModules, disabledRoutes);
         return new TenantMenuVisibilityFilter(disabledModules, disabledRoutes);

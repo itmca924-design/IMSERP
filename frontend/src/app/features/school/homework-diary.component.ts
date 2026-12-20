@@ -1581,7 +1581,8 @@ export interface DailyDiaryReportHeader {
     `,
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [`
-    .hw-page-container { padding: 0 0 40px; display: flex; flex-direction: column; gap: 20px; box-sizing: border-box; width: 100%; }
+    :host { display: block; width: 100%; max-width: 100%; overflow-x: clip; }
+    .hw-page-container { padding: 0 0 40px; display: flex; flex-direction: column; gap: 20px; box-sizing: border-box; width: 100%; max-width: 100%; min-width: 0; }
     .page-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; background: #fff; padding: 20px 24px; border-radius: 12px; border: 1px solid #e2e8f0; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
     .header-left { display: flex; align-items: center; gap: 16px; }
     .header-icon-box { width: 48px; height: 48px; border-radius: 12px; background: #2563eb; color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 6px -1px rgba(37,99,235,0.25); }
@@ -2433,6 +2434,11 @@ export interface DailyDiaryReportHeader {
       flex-direction: column;
       gap: 14px;
       box-shadow: 0 2px 8px rgba(37,99,235,0.05);
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+      overflow: hidden;
     }
     .qf-header {
       display: flex;
@@ -2533,11 +2539,12 @@ export interface DailyDiaryReportHeader {
 
     .qf-grids {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
       gap: 16px;
+      width: 100%;
     }
     @media (max-width: 800px) {
-      .qf-grids { grid-template-columns: 1fr; }
+      .qf-grids { grid-template-columns: minmax(0, 1fr); }
     }
     .qf-col {
       background: #ffffff;
@@ -2547,6 +2554,10 @@ export interface DailyDiaryReportHeader {
       display: flex;
       flex-direction: column;
       gap: 10px;
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
+      overflow: hidden;
     }
     .qf-col-title {
       display: flex;
@@ -2741,6 +2752,10 @@ export interface DailyDiaryReportHeader {
       box-shadow: 0 1px 3px rgba(0,0,0,0.04);
       display: flex;
       flex-direction: column;
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
     }
     .roster-header-bar {
       padding: 14px 20px;
@@ -3638,7 +3653,7 @@ export interface DailyDiaryReportHeader {
         justify-content: flex-start;
       }
       .qf-grids {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
       }
     }
 
@@ -3797,6 +3812,13 @@ export interface DailyDiaryReportHeader {
       .quickfill-container {
         padding: 12px;
       }
+      .qf-col {
+        padding: 10px;
+      }
+      .qf-col-title {
+        flex-wrap: wrap;
+        gap: 8px;
+      }
       .qf-header-bar {
         flex-direction: column;
         align-items: stretch;
@@ -3812,23 +3834,46 @@ export interface DailyDiaryReportHeader {
         width: 100%;
         justify-content: center;
       }
-      .qf-task-row {
+      .qf-task-row,
+      .qf-task-item {
         flex-direction: column;
         align-items: stretch;
-        gap: 6px;
+        gap: 8px;
         position: relative;
-        padding-right: 32px;
+        padding: 10px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        width: 100%;
+        box-sizing: border-box;
       }
       .qf-subject-select {
-        width: 100%;
+        width: calc(100% - 34px);
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
       }
       .qf-task-input-wrap {
         width: 100%;
+        min-width: 0;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+      }
+      .qf-task-input {
+        width: 100%;
+        min-width: 0;
+      }
+      .qf-input-badges {
+        width: 100%;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 6px;
       }
       .qf-remove-btn {
         position: absolute;
-        right: 0;
-        top: 6px;
+        right: 8px;
+        top: 10px;
       }
 
       /* Roster Header */

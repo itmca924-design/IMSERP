@@ -975,6 +975,31 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
         width: 100%;
       }
     }
+    @media (max-width: 640px) {
+      .kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .kpi-card {
+        padding: 11px 12px;
+        gap: 10px;
+        min-width: 0;
+        align-items: flex-start;
+        .kpi-icon-wrap {
+          width: 34px;
+          height: 34px;
+          mat-icon { font-size: 18px; width: 18px; height: 18px; }
+        }
+        .kpi-info {
+          min-width: 0;
+          .kpi-label { font-size: 0.65rem; }
+          .kpi-val { font-size: 1.15rem; word-break: break-word; }
+        }
+      }
+    }
+    @media (max-width: 340px) {
+      .kpi-grid { grid-template-columns: minmax(0, 1fr); }
+    }
   `]
 })
 export class FeeConcessionsComponent implements OnInit, OnDestroy {

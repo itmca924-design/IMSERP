@@ -1106,10 +1106,55 @@ export interface MonthlyPerformanceReportHeader {
         justify-content: center;
       }
       .kpi-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+      .kpi-card {
+        padding: 10px 11px;
+        gap: 8px;
+        min-width: 0;
+        box-sizing: border-box;
+      }
+      .kpi-card:nth-child(5):last-child {
+        grid-column: 1 / -1;
+      }
+      .kpi-icon-wrap {
+        width: 34px;
+        height: 34px;
+        border-radius: 8px;
+        flex-shrink: 0;
+      }
+      .kpi-icon-wrap mat-icon {
+        font-size: 18px;
+        width: 18px;
+        height: 18px;
+      }
+      .kpi-info {
+        min-width: 0;
+        flex: 1;
+      }
+      .kpi-label {
+        font-size: 9.5px;
+        letter-spacing: 0.25px;
+        line-height: 1.25;
+      }
+      .kpi-val {
+        font-size: 15px;
+        line-height: 1.2;
+      }
+      .kpi-val-sm {
+        font-size: 12.5px;
+        line-height: 1.25;
+        word-break: break-word;
       }
       .table-container {
         border-radius: 8px;
+      }
+    }
+
+    @media (max-width: 340px) {
+      .kpi-grid {
+        grid-template-columns: 1fr;
       }
     }
   `]

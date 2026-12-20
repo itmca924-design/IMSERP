@@ -58,6 +58,7 @@ export interface LoginResponse {
   hasHostelModule?: boolean;
   hasLibraryModule?: boolean;
   hasTransportModule?: boolean;
+  hasOrnamentsModule?: boolean;
   licensedModules?: string | null;
   subscriptionPlan?: string;
   subscriptionStatus?: string;
@@ -82,6 +83,7 @@ export interface RegisterTrialTenantDto {
   hasHostelModule: boolean;
   hasLibraryModule: boolean;
   hasTransportModule: boolean;
+  hasOrnamentsModule?: boolean;
   seedSampleDemoData: boolean;
 }
 
@@ -110,6 +112,8 @@ export class AuthService {
   readonly hasHostelModule = computed(() => this.isModuleEnabled('hostel', this.currentUser()?.hasHostelModule, true));
   readonly hasLibraryModule = computed(() => this.isModuleEnabled('library', this.currentUser()?.hasLibraryModule, true));
   readonly hasTransportModule = computed(() => this.isModuleEnabled('transport', this.currentUser()?.hasTransportModule, true));
+  readonly hasOrnamentsModule = computed(() => this.isModuleEnabled('ornaments', this.currentUser()?.hasOrnamentsModule, false));
+  readonly isPureOrnamentsTenant = computed(() => this.hasOrnamentsModule() && !this.hasSchoolModule() && !this.hasCoachingModule());
   readonly hasInventoryModule = computed(() => this.isModuleLicensed('inventory'));
   readonly licensedModules = computed(() => this.currentUser()?.licensedModules ?? null);
 
@@ -150,6 +154,7 @@ export class AuthService {
       case 'hostel': return !!user.hasHostelModule;
       case 'library': return !!user.hasLibraryModule;
       case 'transport': return !!user.hasTransportModule;
+      case 'ornaments': return !!user.hasOrnamentsModule;
       case 'inventory': return true;
       default: return false;
     }
@@ -238,12 +243,64 @@ export class AuthService {
     return r.includes('student') || r.includes('parent');
   });
 
+  /** Checks dynamic database RolePermissions for a given route & CRUD operation */
+  hasRoutePermission(routeUrl: string, operation: 'view' | 'create' | 'edit' | 'delete' = 'view'): boolean {
+    const r = this.getRoleNormalized();
+    if (r === 'superadmin' || r.includes('superadmin') || r === 'instituteadmin') {
+      return true;
+    }
+
+    const perms = this.menuService?.routePermissions() ?? {};
+    const key = (routeUrl || '').trim().toLowerCase();
+    const entry = perms[key];
+    if (entry) {
+      switch (operation) {
+        case 'view': return !!entry.canView;
+        case 'create': return !!entry.canCreate;
+        case 'edit': return !!entry.canEdit;
+        case 'delete': return !!entry.canDelete;
+      }
+    }
+
+    // Fallback before menu/permissions hydrate if user holds an Admin or HR role
+    return Object.keys(perms).length === 0 && (this.isAdmin() || this.isHR());
+  }
+
+  /** True if role holds Create/Edit/Delete management permissions on a route */
+  canManageRoute(routeUrl: string): boolean {
+    return (
+      this.hasRoutePermission(routeUrl, 'create') ||
+      this.hasRoutePermission(routeUrl, 'edit') ||
+      this.hasRoutePermission(routeUrl, 'delete')
+    );
+  }
+
   /**
    * Can this user manage staff records?
-   * Admin and HR both have full teacher-module access.
-   * Teacher has read-only / self-service access.
+   * Dynamically driven by Roles & Permissions DB grants (plus Admin / HR roles).
+   * Regular Teacher / Faculty without /teachers management rights remains self-service.
    */
-  readonly canManageStaff = computed(() => this.isAdmin() || this.isHR());
+  readonly canManageStaff = computed(() => {
+    if (this.isAdmin() || this.isHR()) return true;
+    const perms = this.menuService?.routePermissions() ?? {};
+    const staffPerm = perms['/teachers'];
+    if (
+      staffPerm &&
+      (staffPerm.canCreate ||
+        staffPerm.canEdit ||
+        staffPerm.canDelete ||
+        (staffPerm.canView && !this.isTeacher()))
+    ) {
+      return true;
+    }
+    return !!(
+      perms['/teachers/salary']?.canEdit ||
+      perms['/teachers/payments']?.canCreate ||
+      perms['/teachers/payments']?.canEdit ||
+      perms['/teachers/leaves']?.canEdit ||
+      perms['/teachers/fnf']?.canEdit
+    );
+  });
 
   private dialog = inject(MatDialog, { optional: true });
   private menuService = inject(MenuService, { optional: true });
@@ -400,22 +457,34 @@ export class AuthService {
 
   /**
    * Retrieves the current logged-in tenant's dynamic official seal / rubber stamp URL.
+   * Falls back dynamically to the default saved seal in OfficialSealsJson if the direct field is unset.
    */
   getOfficialSealUrl(): string | null {
-    const seal = this.currentUser()?.officialSeal
+    const direct = this.currentUser()?.officialSeal
       || sessionStorage.getItem('officialSeal')
       || localStorage.getItem('officialSeal');
-    return this.resolveLogoUrl(seal);
+    if (direct && direct.trim()) {
+      return this.resolveLogoUrl(direct);
+    }
+    const vault = this.getOfficialSeals();
+    const def = vault.find(s => s.isDefault) || vault[0];
+    return this.resolveLogoUrl(def?.url || null);
   }
 
   /**
    * Retrieves the current logged-in tenant's dynamic authorized digital signature URL.
+   * Falls back dynamically to the default saved signature in DigitalSignaturesJson if the direct field is unset.
    */
   getDigitalSignatureUrl(): string | null {
-    const sig = this.currentUser()?.digitalSignature
+    const direct = this.currentUser()?.digitalSignature
       || sessionStorage.getItem('digitalSignature')
       || localStorage.getItem('digitalSignature');
-    return this.resolveLogoUrl(sig);
+    if (direct && direct.trim()) {
+      return this.resolveLogoUrl(direct);
+    }
+    const vault = this.getDigitalSignatures();
+    const def = vault.find(s => s.isDefault) || vault[0];
+    return this.resolveLogoUrl(def?.url || null);
   }
 
   /**
@@ -742,6 +811,7 @@ export class AuthService {
     hasHostelModule?: boolean;
     hasLibraryModule?: boolean;
     hasTransportModule?: boolean;
+    hasOrnamentsModule?: boolean;
     licensedModules?: string | null;
   }): void {
     const current = this.currentUser();
@@ -753,6 +823,7 @@ export class AuthService {
       hasHostelModule: modules.hasHostelModule !== undefined ? modules.hasHostelModule : current.hasHostelModule,
       hasLibraryModule: modules.hasLibraryModule !== undefined ? modules.hasLibraryModule : current.hasLibraryModule,
       hasTransportModule: modules.hasTransportModule !== undefined ? modules.hasTransportModule : current.hasTransportModule,
+      hasOrnamentsModule: modules.hasOrnamentsModule !== undefined ? modules.hasOrnamentsModule : current.hasOrnamentsModule,
       licensedModules: modules.licensedModules !== undefined ? modules.licensedModules : current.licensedModules
     };
     for (const storage of this.getTargetStorages()) {

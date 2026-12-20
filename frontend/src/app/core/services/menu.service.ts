@@ -1,8 +1,16 @@
-import { Injectable } from '@angular/core';
+import { Injectable, signal } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable, Subject, of, tap } from 'rxjs';
 import { HolidayDto } from '../../features/teachers/teacher.models';
 import { environment } from '../../../environments/environment';
+
+export interface RoutePermission {
+  routeUrl: string;
+  canView: boolean;
+  canCreate: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+}
 
 export interface MenuItem {
   id: string;
@@ -14,6 +22,10 @@ export interface MenuItem {
   module: string;
   isActive: boolean;
   children: MenuItem[];
+  canView?: boolean;
+  canCreate?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
 }
 
 export interface ManagedMenuItem {
@@ -71,14 +83,17 @@ export interface MenuManagementPermissions {
 export class MenuService {
   private readonly BASE_URL = `${environment.apiUrl}/menu`;
 
-  constructor(private http: HttpClient) {}
-
   readonly menuChanged = new Subject<void>();
+  readonly routePermissions = signal<Record<string, RoutePermission>>({});
 
   private cachedMyMenu: MenuItem[] | null = null;
   private cachedUserId: string | null = null;
   private cachedTenantId: string | null = null;
   private cachedToken: string | null = null;
+
+  constructor(private http: HttpClient) {
+    this.hydratePermissionsFromStorage();
+  }
 
   private getStorageKey(): string {
     const tenantId = sessionStorage.getItem('tenantId') || localStorage.getItem('tenantId') || 'global';
@@ -87,10 +102,62 @@ export class MenuService {
     return `imserp_menu_cache_${tenantId}_${userId}_${role}`;
   }
 
+  private getPermissionsStorageKey(): string {
+    const tenantId = sessionStorage.getItem('tenantId') || localStorage.getItem('tenantId') || 'global';
+    const userId = sessionStorage.getItem('userId') || localStorage.getItem('userId') || 'anon';
+    const role = sessionStorage.getItem('role') || localStorage.getItem('role') || 'norole';
+    return `imserp_perms_cache_${tenantId}_${userId}_${role}`;
+  }
+
+  private extractMenuPermissions(menu: MenuItem[], acc: Record<string, RoutePermission> = {}): Record<string, RoutePermission> {
+    for (const item of menu || []) {
+      if (item.routeUrl) {
+        const key = item.routeUrl.trim().toLowerCase();
+        acc[key] = {
+          routeUrl: item.routeUrl,
+          canView: item.canView !== false,
+          canCreate: !!item.canCreate,
+          canEdit: !!item.canEdit,
+          canDelete: !!item.canDelete
+        };
+      }
+      if (item.children && item.children.length > 0) {
+        this.extractMenuPermissions(item.children, acc);
+      }
+    }
+    return acc;
+  }
+
+  private mergeRoutePermissions(incoming: Record<string, RoutePermission>): void {
+    if (!incoming || Object.keys(incoming).length === 0) return;
+    this.routePermissions.update(prev => ({ ...prev, ...incoming }));
+  }
+
+  private hydratePermissionsFromStorage(): void {
+    try {
+      const merged: Record<string, RoutePermission> = {};
+      const cachedMenu = this.getMenuFromStorage();
+      if (cachedMenu) {
+        this.extractMenuPermissions(cachedMenu, merged);
+      }
+      const permData = localStorage.getItem(this.getPermissionsStorageKey());
+      if (permData) {
+        const parsed = JSON.parse(permData);
+        if (parsed && typeof parsed === 'object') {
+          Object.assign(merged, parsed);
+        }
+      }
+      if (Object.keys(merged).length > 0) {
+        this.routePermissions.set(merged);
+      }
+    } catch {}
+  }
+
   saveMenuToStorage(menu: MenuItem[]): void {
     try {
       if (menu && menu.length > 0) {
         localStorage.setItem(this.getStorageKey(), JSON.stringify(menu));
+        this.mergeRoutePermissions(this.extractMenuPermissions(menu));
       }
     } catch (e) {
       console.warn('[MenuService] Could not save menu cache to storage:', e);
@@ -117,11 +184,12 @@ export class MenuService {
     this.cachedUserId = null;
     this.cachedTenantId = null;
     this.cachedToken = null;
+    this.routePermissions.set({});
     try {
       const keysToRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
-        if (key && key.startsWith('imserp_menu_cache_')) {
+        if (key && (key.startsWith('imserp_menu_cache_') || key.startsWith('imserp_perms_cache_'))) {
           keysToRemove.push(key);
         }
       }
@@ -146,6 +214,24 @@ export class MenuService {
         this.cachedToken = currentToken;
         this.cachedUserId = currentUserId;
         this.cachedTenantId = currentTenantId;
+        this.mergeRoutePermissions(this.extractMenuPermissions(menu));
+      })
+    );
+  }
+
+  refreshMyPermissions(): Observable<RoutePermission[]> {
+    return this.http.get<RoutePermission[]>(`${this.BASE_URL}/my-permissions`).pipe(
+      tap(list => {
+        const map: Record<string, RoutePermission> = {};
+        for (const item of list || []) {
+          if (item.routeUrl) {
+            map[item.routeUrl.trim().toLowerCase()] = item;
+          }
+        }
+        this.mergeRoutePermissions(map);
+        try {
+          localStorage.setItem(this.getPermissionsStorageKey(), JSON.stringify(this.routePermissions()));
+        } catch {}
       })
     );
   }

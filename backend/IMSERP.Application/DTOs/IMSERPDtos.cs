@@ -24,6 +24,7 @@ public record LoginResponseDto(
     bool HasHostelModule = true,
     bool HasLibraryModule = true,
     bool HasTransportModule = true,
+    bool HasOrnamentsModule = false,
     string? LicensedModules = null,
     string SubscriptionPlan = "FreeTrial",
     string SubscriptionStatus = "TrialActive",
@@ -155,6 +156,7 @@ public record TenantDto(
     bool HasHostelModule = true,
     bool HasLibraryModule = true,
     bool HasTransportModule = true,
+    bool HasOrnamentsModule = false,
     string? LicensedModules = null,
     string SubscriptionPlan = "FreeTrial",
     string SubscriptionStatus = "TrialActive",
@@ -209,6 +211,7 @@ public record CreateTenantDto(
     bool HasHostelModule = true,
     bool HasLibraryModule = true,
     bool HasTransportModule = true,
+    bool HasOrnamentsModule = false,
     string SubscriptionPlan = "FreeTrial",
     int MaxStudentsLimit = 50,
     int MaxBranchesLimit = 1,
@@ -239,6 +242,7 @@ public record RegisterTrialTenantDto(
     bool HasHostelModule = false,
     bool HasLibraryModule = false,
     bool HasTransportModule = false,
+    bool HasOrnamentsModule = false,
     bool SeedSampleDemoData = true,
     string? Email = null,
     string? City = null,
@@ -258,6 +262,7 @@ public record UpdateTenantDto(
     bool? HasHostelModule = null,
     bool? HasLibraryModule = null,
     bool? HasTransportModule = null,
+    bool? HasOrnamentsModule = null,
     string? SubscriptionPlan = null,
     string? SubscriptionStatus = null,
     DateTime? TrialEndDate = null,
@@ -332,7 +337,8 @@ public record UpdateTenantModulesDto(
     bool HasCoachingModule,
     bool HasHostelModule,
     bool HasLibraryModule,
-    bool HasTransportModule
+    bool HasTransportModule,
+    bool HasOrnamentsModule = false
 );
 
 public record SchoolClassDto(
@@ -1587,7 +1593,19 @@ public record MenuItemDto(
     int SortOrder,
     string Module,
     bool IsActive,
-    List<MenuItemDto> Children
+    List<MenuItemDto> Children,
+    bool CanView = true,
+    bool CanCreate = false,
+    bool CanEdit = false,
+    bool CanDelete = false
+);
+
+public record RoutePermissionDto(
+    string RouteUrl,
+    bool CanView,
+    bool CanCreate,
+    bool CanEdit,
+    bool CanDelete
 );
 
 public record RolePermissionDto(
@@ -2405,7 +2423,9 @@ public record TeacherDto(
     string? BiometricUserId = null,
     string? ClassTeacherOf = null,
     List<string>? AssignedClasses = null,
-    string? UpiId = null
+    string? UpiId = null,
+    Guid? ClassificationId = null,
+    string? ClassificationName = null
 );
 
 public record CreateTeacherDto(
@@ -2440,7 +2460,8 @@ public record CreateTeacherDto(
     string? EmergencyContactName = null,
     string? EmergencyContactPhone = null,
     string? BiometricUserId = null,
-    string? UpiId = null
+    string? UpiId = null,
+    Guid? ClassificationId = null
 );
 
 public record UpdateTeacherUpiDto(string? UpiId);
@@ -7899,6 +7920,52 @@ public record StaffDepartmentDto(
 );
 
 public record SaveStaffDepartmentDto(
+    string Name,
+    string? Code = null,
+    string? Description = null,
+    Guid? BranchId = null,
+    bool IsActive = true
+);
+
+public record StaffClassificationDto(
+    Guid Id,
+    Guid TenantId,
+    Guid? BranchId,
+    string? BranchName,
+    string Name,
+    string? CodePrefix,
+    string BaseStaffType,
+    string? Description,
+    bool IsActive,
+    int StaffCount,
+    DateTime CreatedAt,
+    DateTime UpdatedAt
+);
+
+public record SaveStaffClassificationDto(
+    string Name,
+    string? CodePrefix = null,
+    string BaseStaffType = "Teaching",
+    string? Description = null,
+    Guid? BranchId = null,
+    bool IsActive = true
+);
+
+public record StaffDesignationDto(
+    Guid Id,
+    Guid TenantId,
+    Guid? BranchId,
+    string? BranchName,
+    string Name,
+    string? Code,
+    string? Description,
+    bool IsActive,
+    int StaffCount,
+    DateTime CreatedAt,
+    DateTime UpdatedAt
+);
+
+public record SaveStaffDesignationDto(
     string Name,
     string? Code = null,
     string? Description = null,

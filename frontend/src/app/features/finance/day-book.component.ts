@@ -23,6 +23,7 @@ import { BranchService, BranchDto } from '../../core/services/branch.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.directive';
+import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shared/components/print-brand-blocks.component';
 
 @Component({
   selector: 'app-day-book',
@@ -45,7 +46,9 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
     MatButtonToggleModule,
     MatPaginatorModule,
     MatSortModule,
-    IstDatetimeDirective
+    IstDatetimeDirective,
+    PrintBrandHeaderComponent,
+    PrintBrandFooterComponent
   ],
   template: `
 <div class="page-container" [formGroup]="filterForm">
@@ -646,18 +649,11 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
 
   <!-- Hidden Printable A4 Day Book Sheet -->
   <div id="printableDayBook" class="only-print">
-    <div class="print-header">
-      <div class="print-inst-info">
-        <h2 class="print-inst-name">{{ authService.getInstituteName() || 'Institution' }}</h2>
-        <p class="print-inst-sub">Accounts &amp; Financial Operations</p>
-        <p class="print-branch">Branch / Campus: <strong>{{ getSelectedBranchName() }}</strong> | Accounts Department</p>
-      </div>
-      <div class="print-badge">
-        <div class="pb-title">OFFICIAL DAY BOOK</div>
-        <div class="pb-sub">दैनिक रोजनामचा बही</div>
-        <div class="pb-date">{{ selectedDate | date:'fullDate' }}</div>
-      </div>
-    </div>
+    <app-print-brand-header
+      reportTitle="OFFICIAL DAY BOOK (दैनिक रोजनामचा बही)"
+      [subtitle]="'Branch: ' + getSelectedBranchName() + ' • Date: ' + (selectedDate | date:'fullDate')"
+      [branchId]="filterForm.get('branchId')?.value">
+    </app-print-brand-header>
 
     <div class="print-kpi-strip">
       <div class="pk-item">
@@ -721,20 +717,11 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
       </tbody>
     </table>
 
-    <div class="print-signatures">
-      <div class="sig-block">
-        <div class="sig-line"></div>
-        <div class="sig-lbl">Cashier / Entry Operator</div>
-      </div>
-      <div class="sig-block">
-        <div class="sig-line"></div>
-        <div class="sig-lbl">Accountant / Verifier</div>
-      </div>
-      <div class="sig-block">
-        <div class="sig-line"></div>
-        <div class="sig-lbl">Principal / Director</div>
-      </div>
-    </div>
+    <app-print-brand-footer
+      leftLabel="Cashier / Entry Operator"
+      centerLabel="Official Seal / Stamp"
+      rightLabel="Authorized Signatory">
+    </app-print-brand-footer>
   </div>
 </div>
 `,

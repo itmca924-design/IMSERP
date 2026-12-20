@@ -492,6 +492,20 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
       if (picked.pinCode && /^\d{6}$/.test(picked.pinCode)) {
         this.lastLookedUpPin = '';
         this.group.get('pinCode')?.setValue(picked.pinCode);
+      } else {
+        const pCountry = (picked.country || this.group.get('country')?.value || 'INDIA').toString().trim().toUpperCase();
+        const pState = (picked.state || this.group.get('state')?.value || '').toString().trim().toUpperCase();
+        const pDistrict = (picked.district || this.group.get('district')?.value || '').toString().trim().toUpperCase();
+        const pBlock = (picked.block || this.group.get('block')?.value || '').toString().trim().toUpperCase();
+        this.loadStatesForCountry(pCountry);
+        if (pState) this.loadCitiesForState(pCountry, pState);
+        if (pDistrict) {
+          this.loadBlocksForDistrict(pDistrict, pState);
+          if (pBlock) {
+            this.loadPanchayatsForBlock(pDistrict, pBlock);
+            this.loadOfficesForBlock(pDistrict, pBlock, pState);
+          }
+        }
       }
 
       this.composeFullAddress();
@@ -678,7 +692,17 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
     const initCountry = (this.group.get('country')?.value || 'INDIA').toString().trim().toUpperCase();
     const initState = (this.group.get('state')?.value || '').toString().trim().toUpperCase();
     const initDistrict = (this.group.get('district')?.value || '').toString().trim().toUpperCase();
+    const initBlock = (this.group.get('block')?.value || '').toString().trim().toUpperCase();
     const initPin = (this.group.get('pinCode')?.value || '').toString().replace(/\D/g, '');
+
+    this.subs.add(
+      this.locationService.getCountries().subscribe(list => {
+        if (list?.length) {
+          this.countries = list;
+          this.cdr.markForCheck();
+        }
+      })
+    );
 
     this.loadStatesForCountry(initCountry);
     if (initState) {
@@ -688,6 +712,10 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
       this.lookupPin(initPin, true);
     } else if (initDistrict) {
       this.loadBlocksForDistrict(initDistrict, initState);
+      if (initBlock) {
+        this.loadPanchayatsForBlock(initDistrict, initBlock);
+        this.loadOfficesForBlock(initDistrict, initBlock, initState);
+      }
     }
 
     // Trigger change detection when search boxes type
@@ -805,6 +833,9 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
     const district = this.group.get('district')?.value;
     const block = this.group.get('block')?.value;
     const state = this.group.get('state')?.value || '';
+    if (district && block && this.panchayats.length === 0) {
+      this.loadPanchayatsForBlock(district, block, state);
+    }
     if (district && this.postOffices.length === 0) {
       this.loadOfficesForBlock(district, block, state);
     }
@@ -834,6 +865,7 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
     this.states = [];
     this.cities = [];
     this.blocks = [];
+    this.panchayats = [];
     this.postOffices = [];
     this.pinStatusMessage = '';
     this.pinFound = false;
@@ -849,6 +881,7 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
     this.lastLookedUpPin = '';
     this.cities = [];
     this.blocks = [];
+    this.panchayats = [];
     this.postOffices = [];
     this.pinStatusMessage = '';
     this.pinFound = false;
@@ -865,6 +898,7 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
     this.isInternalPatch = false;
     this.lastLookedUpPin = '';
     this.blocks = [];
+    this.panchayats = [];
     this.postOffices = [];
     this.pinStatusMessage = '';
     this.pinFound = false;
@@ -894,7 +928,7 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
     this.isInternalPatch = false;
 
     if (district && blockName) {
-      this.loadPanchayatsForBlock(district, blockName);
+      this.loadPanchayatsForBlock(district, blockName, state);
       this.loadOfficesForBlock(district, blockName, state);
     } else {
       this.panchayats = [];
@@ -904,12 +938,30 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
   }
 
   onPanchayatSelected(panchayatName: string): void {
+    const district = this.group.get('district')?.value || '';
+    const block = this.group.get('block')?.value || '';
+    const state = this.group.get('state')?.value || '';
     const matched = this.blockFilteredPostOffices.find(p => p.name.toUpperCase() === (panchayatName || '').toUpperCase());
     if (matched?.pinCode && !(this.group.get('pinCode')?.value || '').trim()) {
       this.isInternalPatch = true;
       this.lastLookedUpPin = matched.pinCode;
       this.group.patchValue({ pinCode: matched.pinCode }, { emitEvent: false });
       this.isInternalPatch = false;
+    }
+    if (district && block) {
+      this.loadOfficesForBlock(district, block, state, panchayatName);
+    }
+    if (panchayatName && block && district) {
+      this.subs.add(
+        this.locationService.learnLocation({
+          country: this.group.get('country')?.value || 'INDIA',
+          state,
+          district,
+          block,
+          panchayat: panchayatName,
+          pinCode: this.group.get('pinCode')?.value || ''
+        }).subscribe()
+      );
     }
     this.composeFullAddress();
   }
@@ -1050,25 +1102,27 @@ export class SmartAddressComponent implements OnInit, OnDestroy {
     );
   }
 
-  private loadPanchayatsForBlock(district: string, block: string): void {
+  private loadPanchayatsForBlock(district: string, block: string, state = ''): void {
     if (!district || !block) {
       this.panchayats = [];
       return;
     }
+    const resolvedState = state || (this.group.get('state')?.value || '');
     this.subs.add(
-      this.locationService.getPanchayats(district, block).subscribe(list => {
+      this.locationService.getPanchayats(district, block, resolvedState).subscribe(list => {
         this.panchayats = list || [];
         this.cdr.markForCheck();
       })
     );
   }
 
-  private loadOfficesForBlock(district: string, block: string, state: string): void {
+  private loadOfficesForBlock(district: string, block: string, state: string, panchayat = ''): void {
     if (!district) return;
     this.loadingGeo = true;
     this.cdr.markForCheck();
+    const resolvedPanchayat = panchayat || (this.group.get('panchayat')?.value || '');
     this.subs.add(
-      this.locationService.getBlockOffices(district, block, state).subscribe(list => {
+      this.locationService.getBlockOffices(district, block, state, resolvedPanchayat).subscribe(list => {
         this.postOffices = list || [];
         if (!this.group.get('pinCode')?.value && this.postOffices[0]?.pinCode) {
           this.isInternalPatch = true;

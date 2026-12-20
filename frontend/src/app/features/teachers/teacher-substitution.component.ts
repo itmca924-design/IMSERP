@@ -523,7 +523,7 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
 
     .sub-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
       gap: 18px;
     }
 
@@ -883,6 +883,52 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
       display: flex;
       justify-content: flex-end;
       gap: 10px;
+    }
+
+    @media (max-width: 640px) {
+      .page-header {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 12px;
+      }
+      .header-icon-box {
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+        flex-shrink: 0;
+      }
+      .page-title {
+        font-size: 19px;
+      }
+      .page-subtitle {
+        font-size: 12px;
+      }
+      .header-actions {
+        width: 100%;
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: 8px;
+        .back-btn, .primary-btn {
+          width: 100%;
+          justify-content: center;
+          height: 38px;
+          font-size: 0.82rem;
+        }
+      }
+      .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .stat-card { padding: 11px 12px; gap: 10px; &:nth-child(3):last-child { grid-column: 1 / -1; } }
+      .stat-icon { width: 34px; height: 34px; flex-shrink: 0; }
+      .stat-value { font-size: 18px; }
+      .stat-label { font-size: 11px; }
+      .filter-card { padding: 12px; }
+      .filter-row { flex-direction: column; align-items: stretch; gap: 8px; }
+      .filter-item { width: 100%; }
+      .sub-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+      .sub-card { padding: 14px; }
+      .form-grid { grid-template-columns: 1fr; }
+      .col-full { grid-column: span 1; }
+      .toggle-pills { flex-direction: column; }
+      .modal-footer { flex-direction: column-reverse; button { width: 100%; } }
     }
   `]
 })

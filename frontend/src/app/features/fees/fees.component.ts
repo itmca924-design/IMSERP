@@ -2525,6 +2525,7 @@ export interface UpcomingBillingCycleInfo {
       display: flex;
       align-items: center;
       gap: 12px;
+      min-width: 0;
       box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
       transition: transform 0.15s ease, box-shadow 0.15s ease;
 
@@ -3914,7 +3915,25 @@ export interface UpcomingBillingCycleInfo {
 
     @media (max-width: 640px) {
       .fee-kpi-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 9px;
+      }
+      .fee-kpi-card {
+        padding: 10px 10px;
+        gap: 8px;
+        border-radius: 10px;
+        align-items: flex-start;
+      }
+      .fee-kpi-icon {
+        width: 32px;
+        height: 32px;
+        border-radius: 8px;
+        mat-icon { font-size: 18px; width: 18px; height: 18px; }
+      }
+      .fee-kpi-body {
+        .fee-kpi-label { font-size: 0.63rem; line-height: 1.2; }
+        .fee-kpi-value { font-size: 1.02rem; word-break: break-word; }
+        .fee-kpi-sub { font-size: 0.66rem; }
       }
       .quick-status-bar {
         padding: 10px 14px;
@@ -3932,27 +3951,32 @@ export interface UpcomingBillingCycleInfo {
         }
 
         .header-action-buttons {
-          display: flex;
-          flex-direction: column;
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
           gap: 7px;
           width: 100%;
 
           .header-action-pill {
             width: 100%;
-            height: 40px;
+            min-width: 0;
+            height: 38px;
             justify-content: center;
-            padding: 0 14px;
-            font-size: 0.82rem;
-            gap: 8px;
+            padding: 0 8px;
+            font-size: 0.74rem;
+            gap: 6px;
             box-sizing: border-box;
 
             .pill-label {
-              font-size: 0.82rem;
+              font-size: 0.73rem;
+              white-space: nowrap;
+              overflow: hidden;
+              text-overflow: ellipsis;
             }
 
             .pill-icon-box {
               width: 22px;
               height: 22px;
+              flex-shrink: 0;
 
               mat-icon {
                 font-size: 15px;

@@ -91,6 +91,7 @@ public class TenantsController : ControllerBase
                 t.HasHostelModule,
                 t.HasLibraryModule,
                 t.HasTransportModule,
+                t.HasOrnamentsModule,
                 t.LicensedModules,
                 t.SubscriptionPlan,
                 t.SubscriptionStatus,
@@ -177,6 +178,7 @@ public class TenantsController : ControllerBase
             t.HasHostelModule,
             t.HasLibraryModule,
             t.HasTransportModule,
+            t.HasOrnamentsModule,
             t.LicensedModules,
             t.SubscriptionPlan,
             t.SubscriptionStatus,
@@ -242,6 +244,7 @@ public class TenantsController : ControllerBase
             t.HasHostelModule,
             t.HasLibraryModule,
             t.HasTransportModule,
+            t.HasOrnamentsModule,
             t.LicensedModules,
             t.SubscriptionPlan,
             t.SubscriptionStatus,
@@ -341,6 +344,7 @@ public class TenantsController : ControllerBase
             hasHostelModule = tenant.HasHostelModule,
             hasLibraryModule = tenant.HasLibraryModule,
             hasTransportModule = tenant.HasTransportModule,
+            hasOrnamentsModule = tenant.HasOrnamentsModule,
             licensedModules = tenant.LicensedModules,
             isSubscriptionExpired = isExpired,
             pricingConfig = activePricing
@@ -486,12 +490,14 @@ public class TenantsController : ControllerBase
             HasHostelModule = dto.HasHostelModule,
             HasLibraryModule = dto.HasLibraryModule,
             HasTransportModule = dto.HasTransportModule,
+            HasOrnamentsModule = dto.HasOrnamentsModule,
             LicensedModules = string.Join(",", new[] {
                 dto.HasSchoolModule ? "School" : null,
                 dto.HasCoachingModule ? "Coaching" : null,
                 dto.HasHostelModule ? "Hostel" : null,
                 dto.HasLibraryModule ? "Library" : null,
-                dto.HasTransportModule ? "Transport" : null
+                dto.HasTransportModule ? "Transport" : null,
+                dto.HasOrnamentsModule ? "Ornaments" : null
             }.Where(s => s != null)),
             SubscriptionPlan = string.IsNullOrWhiteSpace(dto.SubscriptionPlan) ? "FreeTrial" : dto.SubscriptionPlan,
             SubscriptionStatus = "TrialActive",
@@ -565,49 +571,103 @@ public class TenantsController : ControllerBase
             });
         }
 
-        _dbContext.Branches.AddRange(branchesToCreate);
-
         var mainBranch = branchesToCreate.FirstOrDefault(b => b.IsMainBranch) ?? branchesToCreate.First();
 
-        // Auto-provision default Room for each created branch
-        foreach (var br in branchesToCreate)
+        // Prepare RolePermissions query outside transaction so retry strategy executes cleanly
+        var tEntitlements = MenuController.ResolveTenantModuleEntitlements(
+            tenant.HasSchoolModule, tenant.HasCoachingModule, tenant.HasHostelModule,
+            tenant.HasLibraryModule, tenant.HasTransportModule, tenant.LicensedModules, tenant.HasOrnamentsModule);
+        var tDisabledModules = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var tDisabledRoutes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        MenuController.ApplyDisabledModuleFilters(tEntitlements, tDisabledModules, tDisabledRoutes);
+
+        var visibleMenus = await _dbContext.MenuItems
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(m => m.IsActive && (m.TenantId == null || m.TenantId == tenant.Id))
+            .ToListAsync();
+
+        var strategy = _dbContext.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
         {
-            var defaultRoom = new Room
+            await using var tx = await _dbContext.Database.BeginTransactionAsync();
+
+            _dbContext.Branches.AddRange(branchesToCreate);
+
+            foreach (var br in branchesToCreate)
+            {
+                _dbContext.Rooms.Add(new Room
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = tenant.Id,
+                    BranchId = br.Id,
+                    RoomNumber = "Room 101",
+                    Capacity = 40,
+                    Floor = "Ground Floor",
+                    IsActive = true,
+                    CreatedAt = DateTime.UtcNow
+                });
+            }
+
+            // Step 1: Commit Tenant, Branches & Rooms first so SQL FK constraints on Roles/Users resolve cleanly
+            await _dbContext.SaveChangesAsync();
+
+            // Step 2: Auto-provision default Institute Admin role
+            var adminRole = new RoleEntity
             {
                 Id = Guid.NewGuid(),
                 TenantId = tenant.Id,
-                BranchId = br.Id,
-                RoomNumber = "Room 101",
-                Capacity = 40,
-                Floor = "Ground Floor",
+                Name = "Institute Admin",
+                Description = $"{tenant.Name} - primary administrator role.",
                 IsActive = true,
                 CreatedAt = DateTime.UtcNow
             };
-            _dbContext.Rooms.Add(defaultRoom);
-        }
+            _dbContext.Roles.Add(adminRole);
+            await _dbContext.SaveChangesAsync();
 
-        // Auto-provision initial administrator user
-        if (!string.IsNullOrWhiteSpace(dto.AdminUsername) && !string.IsNullOrWhiteSpace(dto.AdminPassword))
-        {
-            var adminUser = new User
+            // Step 3: Seed dynamic RolePermissions strictly scoped to subscribed modules + Admin User
+            foreach (var menu in visibleMenus)
             {
-                Id = Guid.NewGuid(),
-                TenantId = tenant.Id,
-                BranchId = mainBranch.Id,
-                Username = dto.AdminUsername.Trim().ToLower(),
-                PasswordHash = _passwordHasher.HashPassword(dto.AdminPassword),
-                FullName = !string.IsNullOrWhiteSpace(dto.AdminFullName) ? dto.AdminFullName : $"{tenant.Name} Administrator",
-                PhoneNumber = dto.ContactPhone,
-                Email = $"{dto.AdminUsername.Trim().ToLower()}@{normalizedCode.ToLower()}.com",
-                Role = UserRole.InstituteAdmin,
-                IsActive = true,
-                CreatedAt = DateTime.UtcNow
-            };
+                bool isDisabled = (!string.IsNullOrEmpty(menu.Module) && tDisabledModules.Contains(menu.Module)) ||
+                                  (!string.IsNullOrEmpty(menu.RouteUrl) && tDisabledRoutes.Contains(menu.RouteUrl)) ||
+                                  string.Equals(menu.RouteUrl, "/subscription", StringComparison.OrdinalIgnoreCase) ||
+                                  string.Equals(menu.RouteUrl, "/admin/menu-management", StringComparison.OrdinalIgnoreCase) ||
+                                  string.Equals(menu.RouteUrl, "/admin/tenants", StringComparison.OrdinalIgnoreCase);
+                if (isDisabled) continue;
+                _dbContext.RolePermissions.Add(new RolePermission
+                {
+                    Id = Guid.NewGuid(),
+                    RoleId = adminRole.Id,
+                    MenuItemId = menu.Id,
+                    CanView = true,
+                    CanCreate = true,
+                    CanEdit = true,
+                    CanDelete = true
+                });
+            }
 
-            _dbContext.Users.Add(adminUser);
-        }
+            if (!string.IsNullOrWhiteSpace(dto.AdminUsername) && !string.IsNullOrWhiteSpace(dto.AdminPassword))
+            {
+                _dbContext.Users.Add(new User
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = tenant.Id,
+                    BranchId = mainBranch.Id,
+                    RoleId = adminRole.Id,
+                    Username = dto.AdminUsername.Trim().ToLower(),
+                    PasswordHash = _passwordHasher.HashPassword(dto.AdminPassword),
+                    FullName = !string.IsNullOrWhiteSpace(dto.AdminFullName) ? dto.AdminFullName : $"{tenant.Name} Administrator",
+                    PhoneNumber = dto.ContactPhone,
+                    Email = $"{dto.AdminUsername.Trim().ToLower()}@{normalizedCode.ToLower()}.com",
+                    Role = UserRole.InstituteAdmin,
+                    IsActive = true,
+                    CreatedAt = DateTime.UtcNow
+                });
+            }
 
-        await _dbContext.SaveChangesAsync();
+            await _dbContext.SaveChangesAsync();
+            await tx.CommitAsync();
+        });
 
         return CreatedAtAction(nameof(GetTenantById), new { id = tenant.Id }, new TenantDto(
             tenant.Id,
@@ -626,6 +686,7 @@ public class TenantsController : ControllerBase
             tenant.HasHostelModule,
             tenant.HasLibraryModule,
             tenant.HasTransportModule,
+            tenant.HasOrnamentsModule,
             tenant.LicensedModules,
             tenant.SubscriptionPlan,
             tenant.SubscriptionStatus,
@@ -779,17 +840,19 @@ public class TenantsController : ControllerBase
             if (dto.HasHostelModule.HasValue) tenant.HasHostelModule = dto.HasHostelModule.Value;
             if (dto.HasLibraryModule.HasValue) tenant.HasLibraryModule = dto.HasLibraryModule.Value;
             if (dto.HasTransportModule.HasValue) tenant.HasTransportModule = dto.HasTransportModule.Value;
+            if (dto.HasOrnamentsModule.HasValue) tenant.HasOrnamentsModule = dto.HasOrnamentsModule.Value;
 
             if (dto.HasSchoolModule.HasValue || dto.HasCoachingModule.HasValue ||
                 dto.HasHostelModule.HasValue || dto.HasLibraryModule.HasValue ||
-                dto.HasTransportModule.HasValue)
+                dto.HasTransportModule.HasValue || dto.HasOrnamentsModule.HasValue)
             {
                 tenant.LicensedModules = BuildLicensedModulesCsv(
                     tenant.HasSchoolModule,
                     tenant.HasCoachingModule,
                     tenant.HasHostelModule,
                     tenant.HasLibraryModule,
-                    tenant.HasTransportModule);
+                    tenant.HasTransportModule,
+                    tenant.HasOrnamentsModule);
             }
 
             if (!string.IsNullOrWhiteSpace(dto.SubscriptionPlan)) tenant.SubscriptionPlan = dto.SubscriptionPlan;
@@ -828,6 +891,7 @@ public class TenantsController : ControllerBase
             tenant.HasHostelModule,
             tenant.HasLibraryModule,
             tenant.HasTransportModule,
+            tenant.HasOrnamentsModule,
             tenant.LicensedModules,
             tenant.SubscriptionPlan,
             tenant.SubscriptionStatus,
@@ -871,7 +935,8 @@ public class TenantsController : ControllerBase
                 tenant.HasHostelModule,
                 tenant.HasLibraryModule,
                 tenant.HasTransportModule,
-                tenant.LicensedModules);
+                tenant.LicensedModules,
+                tenant.HasOrnamentsModule);
             var effectiveLicensedCsv = !string.IsNullOrWhiteSpace(tenant.LicensedModules)
                 ? tenant.LicensedModules
                 : BuildLicensedModulesCsv(
@@ -879,7 +944,8 @@ public class TenantsController : ControllerBase
                     resolvedEntitlements.HasCoaching,
                     resolvedEntitlements.HasHostel,
                     resolvedEntitlements.HasLibrary,
-                    resolvedEntitlements.HasTransport);
+                    resolvedEntitlements.HasTransport,
+                    resolvedEntitlements.HasOrnaments);
 
             var licensed = effectiveLicensedCsv
                 .Split(',', StringSplitOptions.RemoveEmptyEntries)
@@ -896,11 +962,13 @@ public class TenantsController : ControllerBase
                 return StatusCode(StatusCodes.Status403Forbidden, new { message = "Library module is not subscribed in your plan. Contact SaaS Admin." });
             if (dto.HasTransportModule && !licensed.Contains("transport"))
                 return StatusCode(StatusCodes.Status403Forbidden, new { message = "Transport module is not subscribed in your plan. Contact SaaS Admin." });
+            if (dto.HasOrnamentsModule && !licensed.Contains("ornaments"))
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "Ornaments module is not subscribed in your plan. Contact SaaS Admin." });
 
-            var hasPrimary = licensed.Contains("school") || licensed.Contains("coaching");
-            if (hasPrimary && !dto.HasSchoolModule && !dto.HasCoachingModule)
+            var hasPrimary = licensed.Contains("school") || licensed.Contains("coaching") || licensed.Contains("ornaments");
+            if (hasPrimary && !dto.HasSchoolModule && !dto.HasCoachingModule && !dto.HasOrnamentsModule)
             {
-                return BadRequest(new { message = "At least one primary module (School or Coaching) must be enabled." });
+                return BadRequest(new { message = "At least one primary module (School, Coaching or Ornaments) must be enabled." });
             }
 
             tenant.HasSchoolModule = dto.HasSchoolModule;
@@ -908,6 +976,7 @@ public class TenantsController : ControllerBase
             tenant.HasHostelModule = dto.HasHostelModule;
             tenant.HasLibraryModule = dto.HasLibraryModule;
             tenant.HasTransportModule = dto.HasTransportModule;
+            tenant.HasOrnamentsModule = dto.HasOrnamentsModule;
         }
         else
         {
@@ -916,12 +985,14 @@ public class TenantsController : ControllerBase
             tenant.HasHostelModule = dto.HasHostelModule;
             tenant.HasLibraryModule = dto.HasLibraryModule;
             tenant.HasTransportModule = dto.HasTransportModule;
+            tenant.HasOrnamentsModule = dto.HasOrnamentsModule;
             tenant.LicensedModules = BuildLicensedModulesCsv(
                 dto.HasSchoolModule,
                 dto.HasCoachingModule,
                 dto.HasHostelModule,
                 dto.HasLibraryModule,
-                dto.HasTransportModule);
+                dto.HasTransportModule,
+                dto.HasOrnamentsModule);
         }
 
         await _dbContext.SaveChangesAsync();
@@ -935,6 +1006,7 @@ public class TenantsController : ControllerBase
             tenant.HasHostelModule,
             tenant.HasLibraryModule,
             tenant.HasTransportModule,
+            tenant.HasOrnamentsModule,
             tenant.LicensedModules
         });
     }
@@ -1368,14 +1440,16 @@ public class TenantsController : ControllerBase
         bool hasCoaching,
         bool hasHostel,
         bool hasLibrary,
-        bool hasTransport)
+        bool hasTransport,
+        bool hasOrnaments = false)
     {
-        var activeList = new List<string>(5);
+        var activeList = new List<string>(6);
         if (hasSchool) activeList.Add("School");
         if (hasCoaching) activeList.Add("Coaching");
         if (hasHostel) activeList.Add("Hostel");
         if (hasLibrary) activeList.Add("Library");
         if (hasTransport) activeList.Add("Transport");
+        if (hasOrnaments) activeList.Add("Ornaments");
         return string.Join(",", activeList);
     }
 }

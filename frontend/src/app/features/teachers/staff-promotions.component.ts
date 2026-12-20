@@ -4143,7 +4143,9 @@ export class StaffPromotionsComponent implements OnInit {
   public authService = inject(AuthService, { optional: true });
   private confirmDialog = inject(ConfirmDialogService);
   get canManagePolicy(): boolean {
-    return this.authService ? (this.authService.isAdmin() || this.authService.isHR()) : true;
+    return this.authService
+      ? (this.authService.canManageStaff() || this.authService.hasRoutePermission('/teachers/promotions', 'edit'))
+      : true;
   }
   showPolicyModal = false;
   savingPolicy = false;

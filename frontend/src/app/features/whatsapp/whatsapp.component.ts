@@ -1323,7 +1323,14 @@ interface ClassOption {
     }
 
     @media (max-width: 640px) {
-      .kpi-grid { grid-template-columns: 1fr; }
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .kpi-card { padding: 11px; gap: 9px; min-width: 0; align-items: flex-start; }
+      .kpi-icon-wrap { width: 34px; height: 34px; flex-shrink: 0; mat-icon { font-size: 18px; width: 18px; height: 18px; } }
+      .kpi-body {
+        .kpi-label { font-size: 0.65rem; }
+        .kpi-value { font-size: 1.18rem; }
+        .kpi-sub { font-size: 0.66rem; }
+      }
       .preset-bar,
       .filter-toolbar,
       .class-breakdown-strip {

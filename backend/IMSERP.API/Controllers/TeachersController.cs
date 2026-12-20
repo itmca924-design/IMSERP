@@ -67,15 +67,35 @@ public class TeachersController : ControllerBase
         t.BiometricUserId,
         classTeacherOf,
         assignedClasses ?? new List<string>(),
-        maskFinancials ? null : t.UpiId);
+        maskFinancials ? null : t.UpiId,
+        t.ClassificationId,
+        t.Classification?.Name);
+
+    private Task<IMSERP.Domain.Entities.User?> GetCurrentUserWithRoleAsync() =>
+        _currentUser.UserId == Guid.Empty
+            ? Task.FromResult<IMSERP.Domain.Entities.User?>(null)
+            : _db.Users.IgnoreQueryFilters().AsNoTracking()
+                .Include(u => u.AssignedRole)
+                .FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
+
+    private static bool IsSelfServiceRoleLabel(IMSERP.Domain.Entities.User user)
+    {
+        var roleLabel = (user.AssignedRole?.Name ?? user.Role.ToString()).Trim();
+        return roleLabel.Equals("Teacher", StringComparison.OrdinalIgnoreCase) ||
+               roleLabel.Equals("Faculty", StringComparison.OrdinalIgnoreCase) ||
+               user.Role == IMSERP.Domain.Enums.UserRole.Student ||
+               user.Role == IMSERP.Domain.Enums.UserRole.Parent;
+    }
 
     private async Task<bool> CanManageStaffAsync()
     {
         if (_currentUser.UserId == Guid.Empty) return false;
-        var user = await _db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
+        var user = await _db.Users.IgnoreQueryFilters().AsNoTracking()
+            .Include(u => u.AssignedRole)
+            .FirstOrDefaultAsync(u => u.Id == _currentUser.UserId && u.IsActive);
         if (user == null) return false;
 
-        // Admin, HR, or Accountant roles have staff management / salary authority
+        // Core Admin, HR, or Accountant roles have staff management / salary authority
         if (user.Role == IMSERP.Domain.Enums.UserRole.SuperAdmin ||
             user.Role == IMSERP.Domain.Enums.UserRole.InstituteAdmin ||
             user.Role == IMSERP.Domain.Enums.UserRole.HR ||
@@ -84,16 +104,98 @@ public class TeachersController : ControllerBase
             return true;
         }
 
-        // Dynamically check RolePermissions for staff directory or salary payment routes
-        if (await _menuPermissions.HasPermissionAsync("/teachers", MenuPermissionOperation.View) ||
+        // Dynamically honor Roles & Permissions across any custom role (e.g., Principal, Coordinator, Office Admin)
+        if (await _menuPermissions.HasPermissionAsync("/teachers", MenuPermissionOperation.Create) ||
+            await _menuPermissions.HasPermissionAsync("/teachers", MenuPermissionOperation.Edit) ||
+            await _menuPermissions.HasPermissionAsync("/teachers", MenuPermissionOperation.Delete) ||
             await _menuPermissions.HasPermissionAsync("/teachers/payments", MenuPermissionOperation.View) ||
             await _menuPermissions.HasPermissionAsync("/teachers/salary", MenuPermissionOperation.View) ||
-            await _menuPermissions.HasPermissionAsync("/teachers/reports", MenuPermissionOperation.View))
+            await _menuPermissions.HasPermissionAsync("/teachers/fnf", MenuPermissionOperation.View))
+        {
+            return true;
+        }
+
+        if (await _menuPermissions.HasPermissionAsync("/teachers", MenuPermissionOperation.View) &&
+            !IsSelfServiceRoleLabel(user))
         {
             return true;
         }
 
         return false;
+    }
+
+    private async Task<bool> CanManageSubModuleAsync(
+        IMSERP.Domain.Entities.User? user,
+        string subModuleRoute,
+        params MenuPermissionOperation[] operations)
+    {
+        if (user == null || !user.IsActive) return false;
+
+        if (user.Role == IMSERP.Domain.Enums.UserRole.SuperAdmin ||
+            user.Role == IMSERP.Domain.Enums.UserRole.InstituteAdmin ||
+            user.Role == IMSERP.Domain.Enums.UserRole.HR)
+        {
+            return true;
+        }
+
+        if (await CanManageStaffAsync())
+        {
+            return true;
+        }
+
+        var isSelfService = IsSelfServiceRoleLabel(user);
+        foreach (var op in operations)
+        {
+            if (isSelfService && op == MenuPermissionOperation.View)
+            {
+                continue;
+            }
+            if (await _menuPermissions.HasPermissionAsync(subModuleRoute, op))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private async Task<bool> CanManageAttendanceRecordsAsync(IMSERP.Domain.Entities.User? user, bool requireDelete = false)
+    {
+        if (user == null || !user.IsActive) return false;
+
+        if (user.Role == IMSERP.Domain.Enums.UserRole.SuperAdmin ||
+            user.Role == IMSERP.Domain.Enums.UserRole.InstituteAdmin ||
+            user.Role == IMSERP.Domain.Enums.UserRole.HR)
+        {
+            return true;
+        }
+
+        if (requireDelete)
+        {
+            if (await _menuPermissions.HasPermissionAsync("/teachers", MenuPermissionOperation.Delete) ||
+                await _menuPermissions.HasPermissionAsync("/attendance/permissions/correction", MenuPermissionOperation.Delete))
+            {
+                return true;
+            }
+            return !IsSelfServiceRoleLabel(user) &&
+                   await _menuPermissions.HasPermissionAsync("/teachers/attendance", MenuPermissionOperation.Delete);
+        }
+
+        if (await CanManageStaffAsync())
+        {
+            return true;
+        }
+
+        if (!IsSelfServiceRoleLabel(user) &&
+            (await _menuPermissions.HasPermissionAsync("/teachers/attendance", MenuPermissionOperation.View) ||
+             await _menuPermissions.HasPermissionAsync("/teachers/attendance", MenuPermissionOperation.Edit) ||
+             await _menuPermissions.HasPermissionAsync("/attendance/permissions/manual", MenuPermissionOperation.Create) ||
+             await _menuPermissions.HasPermissionAsync("/attendance/permissions/correction", MenuPermissionOperation.Edit)))
+        {
+            return true;
+        }
+
+        return await HasAttendancePermissionAsync("/attendance/permissions/correction", edit: true);
     }
 
     private async Task<bool> CanEditPublicHolidayOrSundayAsync()
@@ -130,7 +232,9 @@ public class TeachersController : ControllerBase
 
     private async Task<bool> HasAttendancePermissionAsync(string route, bool edit, bool delete = false)
     {
-        var user = await _db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
+        var user = await _db.Users.IgnoreQueryFilters().AsNoTracking()
+            .Include(u => u.AssignedRole)
+            .FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
         if (user == null) return false;
         if (user.Role == IMSERP.Domain.Enums.UserRole.SuperAdmin || user.Role == IMSERP.Domain.Enums.UserRole.InstituteAdmin) return true;
         if (user.RoleId == null) return false;
@@ -144,7 +248,7 @@ public class TeachersController : ControllerBase
         // Fallback: If user has permission on /teachers/attendance, allow manual marking/correction/delete
         if (route == "/attendance/permissions/manual" || route == "/attendance/permissions/correction")
         {
-            if (user.Role == IMSERP.Domain.Enums.UserRole.Teacher && (route == "/attendance/permissions/correction" || delete))
+            if (IsSelfServiceRoleLabel(user) && (route == "/attendance/permissions/correction" || delete))
                 return false;
 
             return await _db.RolePermissions.AsNoTracking()
@@ -203,7 +307,7 @@ public class TeachersController : ControllerBase
     /// Format: {DynamicCompanyPrefix}-{StaffType}-{001}  e.g. JC-TCH-040
     /// </summary>
     [HttpGet("next-employee-code")]
-    public async Task<ActionResult<object>> GetNextEmployeeCode([FromQuery] string? staffType = null)
+    public async Task<ActionResult<object>> GetNextEmployeeCode([FromQuery] string? staffType = null, [FromQuery] Guid? classificationId = null)
     {
         var tenant = await _db.Tenants
             .AsNoTracking()
@@ -211,9 +315,21 @@ public class TeachersController : ControllerBase
 
         var tenantPrefix = GenerateShortCompanyPrefix(tenant?.Name, tenant?.Code);
 
+        string? dbPrefix = null;
+        if (classificationId.HasValue && classificationId.Value != Guid.Empty)
+        {
+            var cls = await _db.StaffClassifications.AsNoTracking().FirstOrDefaultAsync(c => c.Id == classificationId.Value);
+            if (cls != null)
+            {
+                dbPrefix = !string.IsNullOrWhiteSpace(cls.CodePrefix)
+                    ? cls.CodePrefix.Trim().ToUpperInvariant()
+                    : (cls.BaseStaffType == StaffType.Teaching ? "TCH" : "ADM");
+            }
+        }
+
         // Approach 1: Category-specific prefix
         var normalized = (staffType ?? "1").Trim().ToLowerInvariant();
-        string typePrefix = normalized switch
+        string typePrefix = dbPrefix ?? (normalized switch
         {
             "1" or "teaching" or "teacher" or "tch" => "TCH",
             "2" or "admin" or "administrative" or "management" or "adm" => "ADM",
@@ -221,7 +337,7 @@ public class TeachersController : ControllerBase
             "4" or "accounts" or "finance" or "accountant" or "acc" => "ACC",
             "5" or "support" or "facility" or "sup" => "SUP",
             _ => "TCH"
-        };
+        });
 
         var prefixPattern = $"{tenantPrefix}-{typePrefix}-";
         var existingCodes = await _db.Teachers
@@ -306,6 +422,7 @@ public class TeachersController : ControllerBase
             .Include(t => t.BatchAssignments).ThenInclude(a => a.Batch)
             .Include(t => t.Branch)
             .Include(t => t.User)
+            .Include(t => t.Classification)
             .AsSplitQuery()
             .AsQueryable();
 
@@ -389,6 +506,7 @@ public class TeachersController : ControllerBase
             .Include(t => t.BatchAssignments).ThenInclude(a => a.Batch)
             .Include(t => t.Branch)
             .Include(t => t.User)
+            .Include(t => t.Classification)
             .AsQueryable();
 
         var settledTeacherIds = _db.TeacherFnFSettlements
@@ -505,6 +623,7 @@ public class TeachersController : ControllerBase
             .Include(x => x.BatchAssignments).ThenInclude(a => a.Batch)
             .Include(x => x.Branch)
             .Include(x => x.User)
+            .Include(x => x.Classification)
             .FirstOrDefaultAsync(x => x.Id == id);
         if (t == null) return NotFound();
 
@@ -656,7 +775,15 @@ public class TeachersController : ControllerBase
         }
 
         StaffType staffType = StaffType.Teaching;
-        if (!string.IsNullOrWhiteSpace(dto.StaffType) && Enum.TryParse<StaffType>(dto.StaffType, true, out var st))
+        if (dto.ClassificationId.HasValue && dto.ClassificationId.Value != Guid.Empty)
+        {
+            var clsEntity = await _db.StaffClassifications.AsNoTracking().FirstOrDefaultAsync(c => c.Id == dto.ClassificationId.Value);
+            if (clsEntity != null)
+            {
+                staffType = clsEntity.BaseStaffType;
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(dto.StaffType) && Enum.TryParse<StaffType>(dto.StaffType, true, out var st))
         {
             staffType = st;
         }
@@ -678,6 +805,7 @@ public class TeachersController : ControllerBase
             FatherName = dto.FatherName?.Trim(),
             Gender = gender,
             StaffType = staffType,
+            ClassificationId = dto.ClassificationId,
             Department = dto.Department?.Trim(),
             Designation = dto.Designation?.Trim(),
             DateOfBirth = dto.DateOfBirth,
@@ -762,9 +890,19 @@ public class TeachersController : ControllerBase
             teacher.BranchId = _currentUser.BranchId;
         }
 
-        if (!string.IsNullOrWhiteSpace(dto.StaffType) && Enum.TryParse<StaffType>(dto.StaffType, true, out var stUpdate))
+        if (dto.ClassificationId.HasValue && dto.ClassificationId.Value != Guid.Empty)
+        {
+            var clsUpdate = await _db.StaffClassifications.AsNoTracking().FirstOrDefaultAsync(c => c.Id == dto.ClassificationId.Value);
+            if (clsUpdate != null)
+            {
+                teacher.ClassificationId = clsUpdate.Id;
+                teacher.StaffType = clsUpdate.BaseStaffType;
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(dto.StaffType) && Enum.TryParse<StaffType>(dto.StaffType, true, out var stUpdate))
         {
             teacher.StaffType = stUpdate;
+            teacher.ClassificationId = dto.ClassificationId;
         }
         teacher.Department = dto.Department?.Trim();
         teacher.Designation = dto.Designation?.Trim();
@@ -2003,10 +2141,8 @@ public class TeachersController : ControllerBase
         var teacher = await _db.Teachers.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id);
         if (teacher == null) return NotFound();
 
-        var user = await _db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
-        var isAdminOrHR = user?.Role == IMSERP.Domain.Enums.UserRole.SuperAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.InstituteAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.HR;
+        var user = await GetCurrentUserWithRoleAsync();
+        var isAdminOrHR = await CanManageAttendanceRecordsAsync(user);
         if (!isAdminOrHR && user != null)
         {
             var isSelf = teacher.UserId == user.Id ||
@@ -2240,12 +2376,10 @@ public class TeachersController : ControllerBase
         if (date > today)
             return BadRequest(new { message = "Attendance cannot be marked for future dates." });
 
-        var user = await _db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
-        var isAdminOrHR = user?.Role == IMSERP.Domain.Enums.UserRole.SuperAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.InstituteAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.HR;
+        var user = await GetCurrentUserWithRoleAsync();
+        var isAdminOrHR = await CanManageAttendanceRecordsAsync(user);
 
-        // Non-admin/non-HR staff can ONLY mark attendance for themselves
+        // Non-admin/non-management staff can ONLY mark attendance for themselves
         if (!isAdminOrHR && user != null)
         {
             var isSelf = teacher.UserId == user.Id || 
@@ -2586,10 +2720,8 @@ public class TeachersController : ControllerBase
     [HttpDelete("attendance/{attendanceId}")]
     public async Task<IActionResult> DeleteAttendance(Guid attendanceId)
     {
-        var user = await _db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
-        var isAdminOrHR = user?.Role == IMSERP.Domain.Enums.UserRole.SuperAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.InstituteAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.HR;
+        var user = await GetCurrentUserWithRoleAsync();
+        var isAdminOrHR = await CanManageAttendanceRecordsAsync(user, requireDelete: true);
         if (!isAdminOrHR)
             return Forbid();
 
@@ -3834,10 +3966,8 @@ public class TeachersController : ControllerBase
         var teacher = await _db.Teachers.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id);
         if (teacher == null) return NotFound();
 
-        var user = await _db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
-        var isAdminOrHR = user?.Role == IMSERP.Domain.Enums.UserRole.SuperAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.InstituteAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.HR;
+        var user = await GetCurrentUserWithRoleAsync();
+        var isAdminOrHR = await CanManageSubModuleAsync(user, "/teachers/advances", MenuPermissionOperation.View, MenuPermissionOperation.Create, MenuPermissionOperation.Edit);
         if (!isAdminOrHR && user != null)
         {
             var isSelf = teacher.UserId == user.Id ||
@@ -4013,11 +4143,9 @@ public class TeachersController : ControllerBase
         [FromQuery] int? year = null)
     {
         var tenantId = _currentUser.TenantId;
-        var user = await _db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
+        var user = await GetCurrentUserWithRoleAsync();
         
-        var isAdminOrHR = user?.Role == IMSERP.Domain.Enums.UserRole.SuperAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.InstituteAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.HR;
+        var isAdminOrHR = await CanManageSubModuleAsync(user, "/teachers/leaves", MenuPermissionOperation.View, MenuPermissionOperation.Edit, MenuPermissionOperation.Delete);
         Teacher? linkedTeacher = null;
         if (user != null)
         {
@@ -4201,10 +4329,8 @@ public class TeachersController : ControllerBase
         var startOfMonth = new DateTime(today.Year, today.Month, 1);
         var startOfYear = new DateTime(today.Year, 1, 1);
 
-        var user = await _db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
-        var isAdminOrHR = user?.Role == IMSERP.Domain.Enums.UserRole.SuperAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.InstituteAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.HR;
+        var user = await GetCurrentUserWithRoleAsync();
+        var isAdminOrHR = await CanManageSubModuleAsync(user, "/teachers/leaves", MenuPermissionOperation.View, MenuPermissionOperation.Edit, MenuPermissionOperation.Delete);
         Teacher? linkedTeacher = null;
         if (user != null)
         {
@@ -4256,10 +4382,8 @@ public class TeachersController : ControllerBase
         var teacher = await _db.Teachers.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id);
         if (teacher == null) return NotFound();
 
-        var user = await _db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
-        var isAdminOrHR = user?.Role == IMSERP.Domain.Enums.UserRole.SuperAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.InstituteAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.HR;
+        var user = await GetCurrentUserWithRoleAsync();
+        var isAdminOrHR = await CanManageSubModuleAsync(user, "/teachers/leaves", MenuPermissionOperation.View, MenuPermissionOperation.Edit, MenuPermissionOperation.Delete);
         if (!isAdminOrHR && user != null)
         {
             var isSelf = teacher.UserId == user.Id ||
@@ -5008,10 +5132,8 @@ public class TeachersController : ControllerBase
     public async Task<ActionResult<TeacherLeaveBalancesSummaryDto>> GetTeacherLeaveBalances(Guid id)
     {
         var tenantId = _currentUser.TenantId;
-        var user = await _db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
-        var isAdminOrHR = user?.Role == IMSERP.Domain.Enums.UserRole.SuperAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.InstituteAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.HR;
+        var user = await GetCurrentUserWithRoleAsync();
+        var isAdminOrHR = await CanManageSubModuleAsync(user, "/teachers/leaves", MenuPermissionOperation.View, MenuPermissionOperation.Edit, MenuPermissionOperation.Delete);
         if (!isAdminOrHR && user != null)
         {
             var targetTeacher = await _db.Teachers.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id);
@@ -5039,17 +5161,15 @@ public class TeachersController : ControllerBase
         [FromQuery] int? year = null)
     {
         var tenantId = _currentUser.TenantId;
-        var user = await _db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
+        var user = await GetCurrentUserWithRoleAsync();
 
         var query = _db.TeacherAttendanceRegularizations
             .AsNoTracking()
             .Include(r => r.Teacher)
             .Where(r => r.TenantId == tenantId && r.Teacher != null && r.Teacher.IsActive);
 
-        // Security scoping: non-admin/non-HR staff can ONLY view their own regularizations
-        var isAdminOrHR = user?.Role == IMSERP.Domain.Enums.UserRole.SuperAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.InstituteAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.HR;
+        // Security scoping: non-management staff can ONLY view their own regularizations
+        var isAdminOrHR = await CanManageAttendanceRecordsAsync(user);
         if (!isAdminOrHR && user != null)
         {
             var linked = await _db.Teachers.AsNoTracking().FirstOrDefaultAsync(t => t.TenantId == tenantId && (
@@ -5112,10 +5232,10 @@ public class TeachersController : ControllerBase
     public async Task<ActionResult<TeacherAttendanceRegularizationDto>> ApplyRegularization([FromBody] ApplyRegularizationDto dto)
     {
         var tenantId = _currentUser.TenantId;
-        var user = await _db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
+        var user = await GetCurrentUserWithRoleAsync();
 
         Guid targetTeacherId = dto.TeacherId;
-        var canApplyForOthers = await _menuPermissions.HasPermissionAsync("/teachers/attendance", MenuPermissionOperation.Edit);
+        var canApplyForOthers = await CanManageAttendanceRecordsAsync(user);
         if (user != null && !canApplyForOthers)
         {
             var linked = await _db.Teachers.AsNoTracking().FirstOrDefaultAsync(t => t.TenantId == tenantId && (t.UserId == user.Id || (user.Email != null && t.Email == user.Email)));
@@ -5169,11 +5289,7 @@ public class TeachersController : ControllerBase
             r.AttendanceDate <= monthEnd &&
             r.Status != RegularizationStatus.Rejected);
 
-        var isStaffManagementRole = user != null && (
-            user.Role == IMSERP.Domain.Enums.UserRole.SuperAdmin ||
-            user.Role == IMSERP.Domain.Enums.UserRole.InstituteAdmin ||
-            user.Role == IMSERP.Domain.Enums.UserRole.HR ||
-            canApplyForOthers);
+        var isStaffManagementRole = await CanManageAttendanceRecordsAsync(user) || canApplyForOthers;
 
         // Only enforce individual monthly regularization quota on regular teachers self-applying
         if (!isStaffManagementRole && existingRegCount >= policy.MaxRegularizationPerMonth)
@@ -6936,10 +7052,8 @@ public class TeachersController : ControllerBase
         if (month.HasValue && month.Value > 0) query = query.Where(l => l.Month == month.Value);
         if (year.HasValue && year.Value > 0) query = query.Where(l => l.Year == year.Value);
 
-        var user = await _db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
-        var isAdminOrHR = user?.Role == IMSERP.Domain.Enums.UserRole.SuperAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.InstituteAdmin || 
-                          user?.Role == IMSERP.Domain.Enums.UserRole.HR;
+        var user = await GetCurrentUserWithRoleAsync();
+        var isAdminOrHR = await CanManageSubModuleAsync(user, "/teachers/leaves", MenuPermissionOperation.View, MenuPermissionOperation.Edit, MenuPermissionOperation.Delete);
         if (!isAdminOrHR && user != null)
         {
             var linked = await _db.Teachers.AsNoTracking().FirstOrDefaultAsync(t => t.TenantId == tenantId && (
@@ -7275,5 +7389,418 @@ public class TeachersController : ControllerBase
         await _db.SaveChangesAsync();
 
         return Ok(new { message = $"Department '{entity.Name}' deleted successfully." });
+    }
+
+    // =========================================================================
+    // 🏷️ STAFF CLASSIFICATION MASTER CRUD (100% MULTI-TENANT & BRANCH-ISOLATED)
+    // =========================================================================
+
+    [HttpGet("classifications")]
+    [IMSERP.API.Services.SkipMenuPermission]
+    public async Task<ActionResult<IEnumerable<StaffClassificationDto>>> GetClassifications(
+        [FromQuery] bool includeInactive = false,
+        [FromQuery] Guid? branchId = null)
+    {
+        var query = _db.StaffClassifications
+            .AsNoTracking()
+            .Include(c => c.Branch)
+            .AsQueryable();
+
+        if (!includeInactive)
+        {
+            query = query.Where(c => c.IsActive);
+        }
+
+        if (branchId.HasValue && branchId.Value != Guid.Empty)
+        {
+            query = query.Where(c => c.BranchId == null || c.BranchId == branchId.Value);
+        }
+
+        var classifications = await query
+            .OrderBy(c => c.BaseStaffType)
+            .ThenBy(c => c.Name)
+            .ToListAsync();
+
+        var staffCountsByCls = await _db.Teachers
+            .AsNoTracking()
+            .Where(t => t.ClassificationId.HasValue)
+            .GroupBy(t => t.ClassificationId!.Value)
+            .Select(g => new { ClassificationId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.ClassificationId, x => x.Count);
+
+        var result = classifications.Select(c => new StaffClassificationDto(
+            c.Id,
+            c.TenantId,
+            c.BranchId,
+            c.Branch?.Name,
+            c.Name,
+            c.CodePrefix,
+            c.BaseStaffType.ToString(),
+            c.Description,
+            c.IsActive,
+            staffCountsByCls.TryGetValue(c.Id, out var cnt) ? cnt : 0,
+            c.CreatedAt,
+            c.UpdatedAt
+        )).ToList();
+
+        return Ok(result);
+    }
+
+    [HttpPost("classifications")]
+    public async Task<ActionResult<StaffClassificationDto>> CreateClassification([FromBody] SaveStaffClassificationDto dto)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/teachers", MenuPermissionOperation.Create))
+            return Forbid();
+
+        if (string.IsNullOrWhiteSpace(dto.Name))
+            return BadRequest(new { message = "Classification name is required." });
+
+        var normalizedName = dto.Name.Trim();
+        var targetBranchId = dto.BranchId ?? _currentUser.BranchId;
+
+        var exists = await _db.StaffClassifications.AnyAsync(c =>
+            c.Name.ToLower() == normalizedName.ToLower() &&
+            (c.BranchId == targetBranchId || c.BranchId == null || targetBranchId == null));
+
+        if (exists)
+            return Conflict(new { message = $"Classification '{normalizedName}' already exists." });
+
+        var baseType = Enum.TryParse<StaffType>(dto.BaseStaffType, true, out var parsed)
+            ? parsed
+            : StaffType.Teaching;
+
+        var entity = new StaffClassification
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _currentUser.TenantId,
+            BranchId = targetBranchId,
+            Name = normalizedName,
+            CodePrefix = string.IsNullOrWhiteSpace(dto.CodePrefix)
+                ? (baseType == StaffType.Teaching ? "TCH" : "ADM")
+                : dto.CodePrefix.Trim().ToUpperInvariant(),
+            BaseStaffType = baseType,
+            Description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description.Trim(),
+            IsActive = dto.IsActive,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        };
+
+        _db.StaffClassifications.Add(entity);
+        await _db.SaveChangesAsync();
+
+        var branchName = entity.BranchId.HasValue
+            ? (await _db.Branches.AsNoTracking().FirstOrDefaultAsync(b => b.Id == entity.BranchId.Value))?.Name
+            : null;
+
+        return Ok(new StaffClassificationDto(
+            entity.Id,
+            entity.TenantId,
+            entity.BranchId,
+            branchName,
+            entity.Name,
+            entity.CodePrefix,
+            entity.BaseStaffType.ToString(),
+            entity.Description,
+            entity.IsActive,
+            0,
+            entity.CreatedAt,
+            entity.UpdatedAt
+        ));
+    }
+
+    [HttpPut("classifications/{id:guid}")]
+    public async Task<ActionResult<StaffClassificationDto>> UpdateClassification(Guid id, [FromBody] SaveStaffClassificationDto dto)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/teachers", MenuPermissionOperation.Edit))
+            return Forbid();
+
+        if (string.IsNullOrWhiteSpace(dto.Name))
+            return BadRequest(new { message = "Classification name is required." });
+
+        var entity = await _db.StaffClassifications
+            .Include(c => c.Branch)
+            .FirstOrDefaultAsync(c => c.Id == id);
+        if (entity == null) return NotFound(new { message = "Classification not found." });
+
+        var newName = dto.Name.Trim();
+        var duplicate = await _db.StaffClassifications.AnyAsync(c =>
+            c.Id != id &&
+            c.Name.ToLower() == newName.ToLower() &&
+            (c.BranchId == entity.BranchId || c.BranchId == null || entity.BranchId == null));
+
+        if (duplicate)
+            return Conflict(new { message = $"Another classification named '{newName}' already exists." });
+
+        var baseType = Enum.TryParse<StaffType>(dto.BaseStaffType, true, out var parsed)
+            ? parsed
+            : entity.BaseStaffType;
+
+        entity.Name = newName;
+        entity.CodePrefix = string.IsNullOrWhiteSpace(dto.CodePrefix)
+            ? (baseType == StaffType.Teaching ? "TCH" : "ADM")
+            : dto.CodePrefix.Trim().ToUpperInvariant();
+        entity.BaseStaffType = baseType;
+        entity.Description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description.Trim();
+        entity.IsActive = dto.IsActive;
+        if (dto.BranchId.HasValue || dto.BranchId == null)
+        {
+            entity.BranchId = dto.BranchId ?? entity.BranchId;
+        }
+        entity.UpdatedAt = DateTime.UtcNow;
+
+        // Keep linked staff StaffType synchronized with classification's BaseStaffType
+        var linkedStaff = await _db.Teachers.Where(t => t.ClassificationId == id).ToListAsync();
+        foreach (var t in linkedStaff)
+        {
+            t.StaffType = baseType;
+        }
+
+        await _db.SaveChangesAsync();
+
+        var staffCount = await _db.Teachers.AsNoTracking().CountAsync(t => t.ClassificationId == id);
+        return Ok(new StaffClassificationDto(
+            entity.Id,
+            entity.TenantId,
+            entity.BranchId,
+            entity.Branch?.Name,
+            entity.Name,
+            entity.CodePrefix,
+            entity.BaseStaffType.ToString(),
+            entity.Description,
+            entity.IsActive,
+            staffCount,
+            entity.CreatedAt,
+            entity.UpdatedAt
+        ));
+    }
+
+    [HttpDelete("classifications/{id:guid}")]
+    public async Task<ActionResult> DeleteClassification(Guid id)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/teachers", MenuPermissionOperation.Delete))
+            return Forbid();
+
+        var entity = await _db.StaffClassifications.FirstOrDefaultAsync(c => c.Id == id);
+        if (entity == null) return NotFound(new { message = "Classification not found." });
+
+        var activeStaffCount = await _db.Teachers
+            .AsNoTracking()
+            .CountAsync(t => t.IsActive && t.ClassificationId == id);
+
+        if (activeStaffCount > 0)
+        {
+            return BadRequest(new
+            {
+                message = $"Cannot delete classification '{entity.Name}' because {activeStaffCount} active staff member(s) are assigned to it. Reassign staff first."
+            });
+        }
+
+        _db.StaffClassifications.Remove(entity);
+        await _db.SaveChangesAsync();
+
+        return Ok(new { message = $"Classification '{entity.Name}' deleted successfully." });
+    }
+
+    // =========================================================================
+    // 💼 STAFF DESIGNATION MASTER CRUD (100% MULTI-TENANT & BRANCH-ISOLATED)
+    // =========================================================================
+
+    [HttpGet("designations")]
+    [IMSERP.API.Services.SkipMenuPermission]
+    public async Task<ActionResult<IEnumerable<StaffDesignationDto>>> GetDesignations(
+        [FromQuery] bool includeInactive = false,
+        [FromQuery] Guid? branchId = null)
+    {
+        var query = _db.StaffDesignations
+            .AsNoTracking()
+            .Include(d => d.Branch)
+            .AsQueryable();
+
+        if (!includeInactive)
+        {
+            query = query.Where(d => d.IsActive);
+        }
+
+        if (branchId.HasValue && branchId.Value != Guid.Empty)
+        {
+            query = query.Where(d => d.BranchId == null || d.BranchId == branchId.Value);
+        }
+
+        var designations = await query
+            .OrderBy(d => d.Name)
+            .ToListAsync();
+
+        var staffCountsRaw = await _db.Teachers
+            .AsNoTracking()
+            .Where(t => !string.IsNullOrWhiteSpace(t.Designation))
+            .GroupBy(t => t.Designation!.Trim().ToLower())
+            .Select(g => new { DesigKey = g.Key, Count = g.Count() })
+            .ToListAsync();
+
+        var countMap = staffCountsRaw.ToDictionary(x => x.DesigKey, x => x.Count);
+
+        var result = designations.Select(d => new StaffDesignationDto(
+            d.Id,
+            d.TenantId,
+            d.BranchId,
+            d.Branch?.Name,
+            d.Name,
+            d.Code,
+            d.Description,
+            d.IsActive,
+            countMap.TryGetValue(d.Name.Trim().ToLower(), out var cnt) ? cnt : 0,
+            d.CreatedAt,
+            d.UpdatedAt
+        )).ToList();
+
+        return Ok(result);
+    }
+
+    [HttpPost("designations")]
+    public async Task<ActionResult<StaffDesignationDto>> CreateDesignation([FromBody] SaveStaffDesignationDto dto)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/teachers", MenuPermissionOperation.Create))
+            return Forbid();
+
+        if (string.IsNullOrWhiteSpace(dto.Name))
+            return BadRequest(new { message = "Designation name is required." });
+
+        var normalizedName = dto.Name.Trim();
+        var targetBranchId = dto.BranchId ?? _currentUser.BranchId;
+
+        var exists = await _db.StaffDesignations.AnyAsync(d =>
+            d.Name.ToLower() == normalizedName.ToLower() &&
+            (d.BranchId == targetBranchId || d.BranchId == null || targetBranchId == null));
+
+        if (exists)
+            return Conflict(new { message = $"Designation '{normalizedName}' already exists." });
+
+        var entity = new StaffDesignation
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _currentUser.TenantId,
+            BranchId = targetBranchId,
+            Name = normalizedName,
+            Code = string.IsNullOrWhiteSpace(dto.Code) ? null : dto.Code.Trim().ToUpperInvariant(),
+            Description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description.Trim(),
+            IsActive = dto.IsActive,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        };
+
+        _db.StaffDesignations.Add(entity);
+        await _db.SaveChangesAsync();
+
+        var branchName = entity.BranchId.HasValue
+            ? (await _db.Branches.AsNoTracking().FirstOrDefaultAsync(b => b.Id == entity.BranchId.Value))?.Name
+            : null;
+
+        return Ok(new StaffDesignationDto(
+            entity.Id,
+            entity.TenantId,
+            entity.BranchId,
+            branchName,
+            entity.Name,
+            entity.Code,
+            entity.Description,
+            entity.IsActive,
+            0,
+            entity.CreatedAt,
+            entity.UpdatedAt
+        ));
+    }
+
+    [HttpPut("designations/{id:guid}")]
+    public async Task<ActionResult<StaffDesignationDto>> UpdateDesignation(Guid id, [FromBody] SaveStaffDesignationDto dto)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/teachers", MenuPermissionOperation.Edit))
+            return Forbid();
+
+        if (string.IsNullOrWhiteSpace(dto.Name))
+            return BadRequest(new { message = "Designation name is required." });
+
+        var entity = await _db.StaffDesignations
+            .Include(d => d.Branch)
+            .FirstOrDefaultAsync(d => d.Id == id);
+        if (entity == null) return NotFound(new { message = "Designation not found." });
+
+        var oldName = entity.Name.Trim();
+        var newName = dto.Name.Trim();
+
+        var duplicate = await _db.StaffDesignations.AnyAsync(d =>
+            d.Id != id &&
+            d.Name.ToLower() == newName.ToLower() &&
+            (d.BranchId == entity.BranchId || d.BranchId == null || entity.BranchId == null));
+
+        if (duplicate)
+            return Conflict(new { message = $"Another designation named '{newName}' already exists." });
+
+        entity.Name = newName;
+        entity.Code = string.IsNullOrWhiteSpace(dto.Code) ? null : dto.Code.Trim().ToUpperInvariant();
+        entity.Description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description.Trim();
+        entity.IsActive = dto.IsActive;
+        if (dto.BranchId.HasValue || dto.BranchId == null)
+        {
+            entity.BranchId = dto.BranchId ?? entity.BranchId;
+        }
+        entity.UpdatedAt = DateTime.UtcNow;
+
+        if (!string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase))
+        {
+            var affectedTeachers = await _db.Teachers
+                .Where(t => !string.IsNullOrWhiteSpace(t.Designation) && t.Designation!.ToLower() == oldName.ToLower())
+                .ToListAsync();
+            foreach (var teacher in affectedTeachers)
+            {
+                teacher.Designation = newName;
+            }
+        }
+
+        await _db.SaveChangesAsync();
+
+        var staffCount = await _db.Teachers
+            .AsNoTracking()
+            .CountAsync(t => !string.IsNullOrWhiteSpace(t.Designation) && t.Designation!.ToLower() == newName.ToLower());
+
+        return Ok(new StaffDesignationDto(
+            entity.Id,
+            entity.TenantId,
+            entity.BranchId,
+            entity.Branch?.Name,
+            entity.Name,
+            entity.Code,
+            entity.Description,
+            entity.IsActive,
+            staffCount,
+            entity.CreatedAt,
+            entity.UpdatedAt
+        ));
+    }
+
+    [HttpDelete("designations/{id:guid}")]
+    public async Task<ActionResult> DeleteDesignation(Guid id)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/teachers", MenuPermissionOperation.Delete))
+            return Forbid();
+
+        var entity = await _db.StaffDesignations.FirstOrDefaultAsync(d => d.Id == id);
+        if (entity == null) return NotFound(new { message = "Designation not found." });
+
+        var activeStaffCount = await _db.Teachers
+            .AsNoTracking()
+            .CountAsync(t => t.IsActive && !string.IsNullOrWhiteSpace(t.Designation) && t.Designation!.ToLower() == entity.Name.Trim().ToLower());
+
+        if (activeStaffCount > 0)
+        {
+            return BadRequest(new
+            {
+                message = $"Cannot delete designation '{entity.Name}' because {activeStaffCount} active staff member(s) are assigned to it. Reassign or update staff first."
+            });
+        }
+
+        _db.StaffDesignations.Remove(entity);
+        await _db.SaveChangesAsync();
+
+        return Ok(new { message = $"Designation '{entity.Name}' deleted successfully." });
     }
 }

@@ -89,7 +89,7 @@ export const routes: Routes = [
       { path: '', redirectTo: 'dashboard', pathMatch: 'full' },
       {
         path: 'dashboard',
-        loadComponent: () => import('./features/dashboard/dashboard.component').then(m => m.DashboardComponent)
+        loadComponent: () => import('./features/dashboard/dashboard-entry.component').then(m => m.DashboardEntryComponent)
       },
       {
         path: 'dashboard/briefing',
@@ -159,6 +159,43 @@ export const routes: Routes = [
         path: 'coaching/activities',
         data: { divisionMode: 'coaching' },
         loadComponent: () => import('./features/activities/activities.component').then(m => m.ActivitiesComponent)
+      },
+      // Ornaments & Jewellery ERP (100% Isolated Module)
+      {
+        path: 'ornaments/dashboard',
+        loadComponent: () => import('./features/ornaments/ornaments-dashboard.component').then(m => m.OrnamentsDashboardComponent)
+      },
+      {
+        path: 'ornaments/masters',
+        loadComponent: () => import('./features/ornaments/ornaments-masters.component').then(m => m.OrnamentsMastersComponent)
+      },
+      {
+        path: 'ornaments/parties',
+        loadComponent: () => import('./features/ornaments/ornaments-parties.component').then(m => m.OrnamentsPartiesComponent)
+      },
+      {
+        path: 'ornaments/purchase',
+        loadComponent: () => import('./features/ornaments/ornaments-purchase.component').then(m => m.OrnamentsPurchaseComponent)
+      },
+      {
+        path: 'ornaments/sales',
+        loadComponent: () => import('./features/ornaments/ornaments-sales.component').then(m => m.OrnamentsSalesComponent)
+      },
+      {
+        path: 'ornaments/stock',
+        loadComponent: () => import('./features/ornaments/ornaments-stock.component').then(m => m.OrnamentsStockComponent)
+      },
+      {
+        path: 'ornaments/stock-register',
+        loadComponent: () => import('./features/ornaments/ornaments-stock-register.component').then(m => m.OrnamentsStockRegisterComponent)
+      },
+      {
+        path: 'ornaments/ledger',
+        loadComponent: () => import('./features/ornaments/ornaments-ledger.component').then(m => m.OrnamentsLedgerComponent)
+      },
+      {
+        path: 'ornaments/payments',
+        loadComponent: () => import('./features/ornaments/ornaments-payments.component').then(m => m.OrnamentsPaymentsComponent)
       },
       {
         path: 'rooms',

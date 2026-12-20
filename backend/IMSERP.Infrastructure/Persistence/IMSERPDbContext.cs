@@ -41,6 +41,8 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
     public DbSet<WhatsAppLog> WhatsAppLogs => Set<WhatsAppLog>();
     public DbSet<Teacher> Teachers => Set<Teacher>();
     public DbSet<StaffDepartment> StaffDepartments => Set<StaffDepartment>();
+    public DbSet<StaffClassification> StaffClassifications => Set<StaffClassification>();
+    public DbSet<StaffDesignation> StaffDesignations => Set<StaffDesignation>();
     public DbSet<TeacherBatchAssignment> TeacherBatchAssignments => Set<TeacherBatchAssignment>();
     public DbSet<TeacherAttendance> TeacherAttendances => Set<TeacherAttendance>();
     public DbSet<TeacherSalary> TeacherSalaries => Set<TeacherSalary>();
@@ -151,6 +153,25 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
     public DbSet<StudentActivityEnrollment> StudentActivityEnrollments => Set<StudentActivityEnrollment>();
     public DbSet<StudentActivityAttendance> StudentActivityAttendances => Set<StudentActivityAttendance>();
     public DbSet<StudentCoScholasticGrade> StudentCoScholasticGrades => Set<StudentCoScholasticGrade>();
+
+    // Ornaments ERP (Separate 'orn' Schema)
+    public DbSet<OrnamentMetalRate> OrnamentMetalRates => Set<OrnamentMetalRate>();
+    public DbSet<OrnamentCategory> OrnamentCategories => Set<OrnamentCategory>();
+    public DbSet<OrnamentRack> OrnamentRacks => Set<OrnamentRack>();
+    public DbSet<OrnamentItem> OrnamentItems => Set<OrnamentItem>();
+    public DbSet<OrnamentParty> OrnamentParties => Set<OrnamentParty>();
+    public DbSet<OrnamentPurchaseOrder> OrnamentPurchaseOrders => Set<OrnamentPurchaseOrder>();
+    public DbSet<OrnamentPurchaseOrderItem> OrnamentPurchaseOrderItems => Set<OrnamentPurchaseOrderItem>();
+    public DbSet<OrnamentPurchaseReturn> OrnamentPurchaseReturns => Set<OrnamentPurchaseReturn>();
+    public DbSet<OrnamentPurchaseReturnItem> OrnamentPurchaseReturnItems => Set<OrnamentPurchaseReturnItem>();
+    public DbSet<OrnamentSalesOrder> OrnamentSalesOrders => Set<OrnamentSalesOrder>();
+    public DbSet<OrnamentSalesOrderItem> OrnamentSalesOrderItems => Set<OrnamentSalesOrderItem>();
+    public DbSet<OrnamentSaleReturn> OrnamentSaleReturns => Set<OrnamentSaleReturn>();
+    public DbSet<OrnamentSaleReturnItem> OrnamentSaleReturnItems => Set<OrnamentSaleReturnItem>();
+    public DbSet<OrnamentStockMovement> OrnamentStockMovements => Set<OrnamentStockMovement>();
+    public DbSet<OrnamentPartyLedger> OrnamentPartyLedgers => Set<OrnamentPartyLedger>();
+    public DbSet<OrnamentBillSequence> OrnamentBillSequences => Set<OrnamentBillSequence>();
+    public DbSet<GeoDirectoryEntry> GeoDirectoryEntries => Set<GeoDirectoryEntry>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -443,6 +464,12 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
             (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
             (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
         modelBuilder.Entity<StaffDepartment>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<StaffClassification>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<StaffDesignation>().HasQueryFilter(x =>
             (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
             (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
         modelBuilder.Entity<TeacherBatchAssignment>().HasQueryFilter(x => _currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId));
@@ -1011,7 +1038,153 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
             .HasIndex(t => new { t.TeacherId, t.PaymentMonth, t.PaymentYear })
             .IsUnique();
 
+        ConfigureOrnamentsSchema(modelBuilder);
+
         SeedData(modelBuilder);
+    }
+
+    private void ConfigureOrnamentsSchema(ModelBuilder modelBuilder)
+    {
+        // Weight columns use 3-decimal gram precision (override global 18,2 convention)
+        modelBuilder.Entity<OrnamentItem>(e =>
+        {
+            e.Property(x => x.CurrentGrossWeight).HasColumnType("decimal(18,3)");
+            e.Property(x => x.CurrentStoneWeight).HasColumnType("decimal(18,3)");
+            e.Property(x => x.CurrentNetWeight).HasColumnType("decimal(18,3)");
+            e.HasOne(x => x.Category).WithMany(c => c.Items).HasForeignKey(x => x.CategoryId).IsRequired(false).OnDelete(DeleteBehavior.SetNull);
+            e.HasIndex(x => new { x.TenantId, x.ItemCode });
+            e.HasIndex(x => new { x.TenantId, x.Barcode });
+        });
+
+        modelBuilder.Entity<OrnamentPurchaseOrder>(e =>
+        {
+            e.Property(x => x.TotalGrossWeight).HasColumnType("decimal(18,3)");
+            e.Property(x => x.TotalStoneWeight).HasColumnType("decimal(18,3)");
+            e.Property(x => x.TotalNetWeight).HasColumnType("decimal(18,3)");
+            e.HasOne(x => x.Supplier).WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.TenantId, x.PoDate });
+        });
+        modelBuilder.Entity<OrnamentPurchaseOrderItem>(e =>
+        {
+            e.Property(x => x.GrossWeight).HasColumnType("decimal(18,3)");
+            e.Property(x => x.StoneWeight).HasColumnType("decimal(18,3)");
+            e.Property(x => x.NetWeight).HasColumnType("decimal(18,3)");
+            e.HasOne(x => x.PurchaseOrder).WithMany(p => p.Items).HasForeignKey(x => x.PurchaseOrderId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.OrnamentItem).WithMany().HasForeignKey(x => x.OrnamentItemId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<OrnamentPurchaseReturn>(e =>
+        {
+            e.Property(x => x.TotalGrossWeight).HasColumnType("decimal(18,3)");
+            e.Property(x => x.TotalNetWeight).HasColumnType("decimal(18,3)");
+            e.HasOne(x => x.Supplier).WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.PurchaseOrder).WithMany().HasForeignKey(x => x.PurchaseOrderId).IsRequired(false).OnDelete(DeleteBehavior.SetNull);
+        });
+        modelBuilder.Entity<OrnamentPurchaseReturnItem>(e =>
+        {
+            e.Property(x => x.GrossWeight).HasColumnType("decimal(18,3)");
+            e.Property(x => x.NetWeight).HasColumnType("decimal(18,3)");
+            e.HasOne(x => x.PurchaseReturn).WithMany(p => p.Items).HasForeignKey(x => x.PurchaseReturnId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.OrnamentItem).WithMany().HasForeignKey(x => x.OrnamentItemId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<OrnamentSalesOrder>(e =>
+        {
+            e.Property(x => x.TotalGrossWeight).HasColumnType("decimal(18,3)");
+            e.Property(x => x.TotalStoneWeight).HasColumnType("decimal(18,3)");
+            e.Property(x => x.TotalNetWeight).HasColumnType("decimal(18,3)");
+            e.Property(x => x.OldGoldExchangeWeight).HasColumnType("decimal(18,3)");
+            e.HasOne(x => x.Customer).WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.TenantId, x.OrderDate });
+        });
+        modelBuilder.Entity<OrnamentSalesOrderItem>(e =>
+        {
+            e.Property(x => x.GrossWeight).HasColumnType("decimal(18,3)");
+            e.Property(x => x.StoneWeight).HasColumnType("decimal(18,3)");
+            e.Property(x => x.NetWeight).HasColumnType("decimal(18,3)");
+            e.HasOne(x => x.SalesOrder).WithMany(p => p.Items).HasForeignKey(x => x.SalesOrderId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.OrnamentItem).WithMany().HasForeignKey(x => x.OrnamentItemId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<OrnamentSaleReturn>(e =>
+        {
+            e.Property(x => x.TotalGrossWeight).HasColumnType("decimal(18,3)");
+            e.Property(x => x.TotalNetWeight).HasColumnType("decimal(18,3)");
+            e.HasOne(x => x.Customer).WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.SalesOrder).WithMany().HasForeignKey(x => x.SalesOrderId).IsRequired(false).OnDelete(DeleteBehavior.SetNull);
+        });
+        modelBuilder.Entity<OrnamentSaleReturnItem>(e =>
+        {
+            e.Property(x => x.GrossWeight).HasColumnType("decimal(18,3)");
+            e.Property(x => x.NetWeight).HasColumnType("decimal(18,3)");
+            e.HasOne(x => x.SaleReturn).WithMany(p => p.Items).HasForeignKey(x => x.SaleReturnId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.OrnamentItem).WithMany().HasForeignKey(x => x.OrnamentItemId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<OrnamentStockMovement>(e =>
+        {
+            e.Property(x => x.GrossWeightChange).HasColumnType("decimal(18,3)");
+            e.Property(x => x.NetWeightChange).HasColumnType("decimal(18,3)");
+            e.Property(x => x.BalanceNetWeight).HasColumnType("decimal(18,3)");
+            e.HasOne(x => x.OrnamentItem).WithMany().HasForeignKey(x => x.OrnamentItemId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.TenantId, x.OrnamentItemId, x.MovementDate });
+        });
+
+        modelBuilder.Entity<OrnamentPartyLedger>(e =>
+        {
+            e.HasOne(x => x.Party).WithMany().HasForeignKey(x => x.PartyId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.TenantId, x.PartyId, x.EntryDate });
+        });
+
+        // Strict Multi-Tenant + Multi-Branch Query Filters on all orn.* tables
+        modelBuilder.Entity<OrnamentMetalRate>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<OrnamentCategory>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<OrnamentRack>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<OrnamentItem>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<OrnamentParty>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<OrnamentPurchaseOrder>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<OrnamentPurchaseOrderItem>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<OrnamentPurchaseReturn>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<OrnamentPurchaseReturnItem>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<OrnamentSalesOrder>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<OrnamentSalesOrderItem>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<OrnamentSaleReturn>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<OrnamentSaleReturnItem>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<OrnamentStockMovement>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<OrnamentPartyLedger>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+        modelBuilder.Entity<OrnamentBillSequence>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
     }
 
     private void SeedData(ModelBuilder modelBuilder)

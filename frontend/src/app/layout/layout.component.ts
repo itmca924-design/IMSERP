@@ -33,6 +33,8 @@ import { ConfirmDialogService } from '../core/services/confirm-dialog.service';
 import { StudentDuesAssistantComponent } from '../shared/components/student-dues-assistant.component';
 import { AiErpCopilotService } from '../core/services/ai-erp-copilot.service';
 import { SmartBellService } from '../core/services/smart-bell.service';
+import { OrnamentsService, OrnamentDashboardDto } from '../core/services/ornaments.service';
+import { OrnamentsBriefingDialogComponent } from '../features/ornaments/ornaments-briefing-dialog.component';
 import { ExpressGateCheckInDialogComponent } from '../features/front-desk/express-gate-checkin-dialog.component';
 import { environment } from '../../environments/environment';
 
@@ -486,14 +488,16 @@ export interface BreadcrumbItem {
               </div>
             </mat-menu>
     
-            <button routerLink="/chat" class="header-tool-button" matTooltip="Campus & Class Chat" aria-label="Campus & Class Chat" mat-icon-button>
-              <mat-icon>forum</mat-icon>
-              @if (chatService.totalUnreadCount() > 0) {
-                <span class="chat-unread-badge">
-                  {{ chatService.totalUnreadCount() > 99 ? '99+' : chatService.totalUnreadCount() }}
-                </span>
-              }
-            </button>
+            @if (authService.hasSchoolModule() || authService.hasCoachingModule()) {
+              <button routerLink="/chat" class="header-tool-button" matTooltip="Campus & Class Chat" aria-label="Campus & Class Chat" mat-icon-button>
+                <mat-icon>forum</mat-icon>
+                @if (chatService.totalUnreadCount() > 0) {
+                  <span class="chat-unread-badge">
+                    {{ chatService.totalUnreadCount() > 99 ? '99+' : chatService.totalUnreadCount() }}
+                  </span>
+                }
+              </button>
+            }
     
             <button [matMenuTriggerFor]="notificationMenu" class="header-tool-button" matTooltip="Notifications" aria-label="Notifications" mat-icon-button>
               <mat-icon>notifications_none</mat-icon><span class="notification-dot"></span>
@@ -530,11 +534,13 @@ export interface BreadcrumbItem {
               }
             </mat-menu>
 
-            <button type="button" class="header-copilot-pill" (click)="openUniversalVoiceCopilot()" matTooltip="Ask Universal AI Voice Copilot (Alt+V)" aria-label="Ask AI Copilot">
-              <span class="pulsing-mic-dot"></span>
-              <mat-icon>mic</mat-icon>
-              <span class="copilot-pill-label">AI Copilot</span>
-            </button>
+            @if (authService.hasSchoolModule() || authService.hasCoachingModule()) {
+              <button type="button" class="header-copilot-pill" (click)="openUniversalVoiceCopilot()" matTooltip="Ask Universal AI Voice Copilot (Alt+V)" aria-label="Ask AI Copilot">
+                <span class="pulsing-mic-dot"></span>
+                <mat-icon>mic</mat-icon>
+                <span class="copilot-pill-label">AI Copilot</span>
+              </button>
+            }
 
             @if (isRoutePermitted('/fees') || isRoutePermitted('/finance/fee-recovery-agent')) {
               <button type="button" class="header-tool-button" (click)="openDuesAssistant()" matTooltip="Ask about student dues" aria-label="Ask about student dues" mat-icon-button>
@@ -548,8 +554,8 @@ export interface BreadcrumbItem {
               </button>
             }
 
-            <!-- 🔔 Smart Bell Live Tracker Widget -->
-            @if (smartBell.settings().isEnabled) {
+            <!-- 🔔 Smart Bell Live Tracker Widget (School / Coaching / Hybrid) -->
+            @if (!authService.isPureOrnamentsTenant() && smartBell.settings().isEnabled) {
               <button [matMenuTriggerFor]="bellStatusMenu"
                 class="header-bell-widget"
                 [class.bell-live]="smartBell.currentSlot() || smartBell.isAssemblyLive()"
@@ -610,13 +616,90 @@ export interface BreadcrumbItem {
               </mat-menu>
             }
 
-            <!-- 📢 Principal AI Morning Briefing Desk Header Icon -->
-            @if (!authService.isStudentOrParent() && !authService.isTeacher()) {
+            <!-- 🔔 Ornaments Customer Dues & Vault Alert Bell (Pure Ornaments ERP) -->
+            @if (authService.isPureOrnamentsTenant() && (isRoutePermitted('/ornaments/dashboard') || isRoutePermitted('/ornaments/ledger'))) {
+              <button [matMenuTriggerFor]="ornamentsDuesMenu"
+                (click)="loadOrnamentsAlerts()"
+                class="header-bell-widget"
+                [class.bell-emergency]="ornamentsDueCustomers().length > 0"
+                [class.bell-live]="ornamentsDueCustomers().length === 0"
+                [matTooltip]="ornamentsDueCustomers().length > 0 ? (ornamentsDueCustomers().length + ' Customers with Pending Dues') : 'Showroom Customer Dues & Vault Clear'">
+                <mat-icon class="bell-widget-icon" [class.bell-ringing]="ornamentsDueCustomers().length > 0">
+                  {{ ornamentsDueCustomers().length > 0 ? 'notifications_active' : 'notifications' }}
+                </mat-icon>
+                <span class="bell-widget-text">
+                  @if (ornamentsDueCustomers().length > 0) {
+                    {{ ornamentsDueCustomers().length }} {{ ornamentsDueCustomers().length === 1 ? 'Due Alert' : 'Dues Alert' }}
+                  } @else {
+                    No Customer Dues
+                  }
+                </span>
+              </button>
+
+              <mat-menu #ornamentsDuesMenu="matMenu" xPosition="before" class="bell-status-dropdown-panel">
+                <div class="bell-dropdown-header" (click)="$event.stopPropagation()">
+                  <div class="bd-title-row">
+                    <mat-icon color="primary">account_balance_wallet</mat-icon>
+                    <strong>Customer Dues &amp; Vault Alerts</strong>
+                  </div>
+                  <div class="bd-current-desc">
+                    Receivable: <strong>{{ formatOrnamentsRupees(ornamentsAlerts()?.totalCustomerReceivable) }} Dr</strong>
+                    • Low Stock: <strong>{{ ornamentsAlerts()?.lowStockItemsCount || 0 }}</strong>
+                  </div>
+                </div>
+                <mat-divider></mat-divider>
+                @if (ornamentsDueCustomers().length > 0) {
+                  <div class="orn-due-scroll">
+                    @for (party of ornamentsDueCustomers(); track party.id) {
+                      <button mat-menu-item [routerLink]="['/ornaments/ledger']" [queryParams]="{ partyId: party.id }" class="orn-due-item">
+                        <mat-icon style="color: #dc2626;">person</mat-icon>
+                        <div class="orn-due-meta">
+                          <strong>{{ party.fullName }}</strong>
+                          <span>{{ party.mobile }} • <b class="orn-due-amt">{{ formatOrnamentsRupees(party.currentBalance) }} Dr</b></span>
+                        </div>
+                      </button>
+                    }
+                  </div>
+                } @else {
+                  <div class="orn-due-empty" (click)="$event.stopPropagation()">
+                    All customer receivables are settled in this branch scope.
+                  </div>
+                }
+                <mat-divider></mat-divider>
+                @if (isRoutePermitted('/ornaments/ledger')) {
+                  <button mat-menu-item routerLink="/ornaments/ledger">
+                    <mat-icon style="color: #2563eb;">menu_book</mat-icon>
+                    <span>Open Party Ledger &amp; Vouchers</span>
+                  </button>
+                }
+                @if (isRoutePermitted('/ornaments/stock')) {
+                  <button mat-menu-item routerLink="/ornaments/stock">
+                    <mat-icon style="color: #d97706;">inventory_2</mat-icon>
+                    <span>Vault Stock Alerts ({{ ornamentsAlerts()?.lowStockItemsCount || 0 }})</span>
+                  </button>
+                }
+              </mat-menu>
+            }
+
+            <!-- 📢 Principal AI Morning Briefing Desk Header Icon (School / Coaching) -->
+            @if (!authService.isPureOrnamentsTenant() && !authService.isStudentOrParent() && !authService.isTeacher()) {
               <button type="button"
                 class="header-tool-button"
                 routerLink="/dashboard/briefing"
                 matTooltip="Principal AI Morning Briefing Desk"
                 aria-label="Principal AI Morning Briefing Desk"
+                mat-icon-button>
+                <mat-icon>campaign</mat-icon>
+              </button>
+            }
+
+            <!-- 📢 Ornaments Executive Dues & Bullion Briefing Desk (Pure Ornaments ERP) -->
+            @if (authService.isPureOrnamentsTenant() && (isRoutePermitted('/ornaments/dashboard') || isRoutePermitted('/ornaments/ledger'))) {
+              <button type="button"
+                class="header-tool-button"
+                (click)="openOrnamentsBriefingModal()"
+                matTooltip="Showroom Customer Dues &amp; Live Briefing"
+                aria-label="Showroom Customer Dues and Live Briefing"
                 mat-icon-button>
                 <mat-icon>campaign</mat-icon>
               </button>
@@ -2726,6 +2809,45 @@ export interface BreadcrumbItem {
           }
         }
       }
+
+      .orn-due-scroll {
+        max-height: 220px;
+        overflow-y: auto;
+      }
+
+      .orn-due-item {
+        height: auto !important;
+        min-height: 46px !important;
+        padding-top: 6px !important;
+        padding-bottom: 6px !important;
+      }
+
+      .orn-due-meta {
+        display: flex;
+        flex-direction: column;
+        line-height: 1.25;
+
+        strong {
+          font-size: 0.82rem;
+          color: #0f172a;
+        }
+
+        span {
+          font-size: 0.74rem;
+          color: #64748b;
+        }
+
+        .orn-due-amt {
+          color: #dc2626;
+          font-weight: 700;
+        }
+      }
+
+      .orn-due-empty {
+        padding: 12px 14px;
+        font-size: 0.78rem;
+        color: #64748b;
+      }
     }
     .header-lang-btn {
       display: inline-flex;
@@ -3748,8 +3870,52 @@ export class LayoutComponent implements OnInit {
   activeExpandedPanelId = signal<string | null>(null);
 
   private dialog = inject(MatDialog);
+  private ornamentsService = inject(OrnamentsService);
+  ornamentsAlerts = signal<OrnamentDashboardDto | null>(null);
+
+  ornamentsDueCustomers() {
+    return (this.ornamentsAlerts()?.topCustomerReceivables || []).filter(c => Number(c.currentBalance || 0) > 0);
+  }
+
+  formatOrnamentsRupees(value?: number | null): string {
+    return '₹' + Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  }
+
+  loadOrnamentsAlerts(): void {
+    if (!this.authService.isPureOrnamentsTenant() || !this.authService.currentUser()?.userId) {
+      this.ornamentsAlerts.set(null);
+      return;
+    }
+    this.ornamentsService.getDashboardSummary({
+      branchId: this.authService.selectedBranchId(),
+      days: 14
+    }).subscribe({
+      next: (res) => this.ornamentsAlerts.set(res),
+      error: () => { }
+    });
+  }
+
+  openOrnamentsBriefingModal(): void {
+    const branchId = this.authService.selectedBranchId();
+    const activeBranch = branchId ? this.activeBranches().find((b: BranchInfo) => b.id === branchId) : null;
+    const branchLabel = activeBranch ? activeBranch.name : 'All Branches Consolidated';
+
+    this.dialog.open(OrnamentsBriefingDialogComponent, {
+      width: 'min(760px, 95vw)',
+      maxWidth: '95vw',
+      panelClass: 'imserp-modern-dialog',
+      data: {
+        summary: this.ornamentsAlerts(),
+        branchId,
+        branchLabel
+      }
+    });
+  }
 
   openUniversalVoiceCopilot(): void {
+    if (!this.authService.hasSchoolModule() && !this.authService.hasCoachingModule()) {
+      return;
+    }
     this.dialog.open(UniversalVoiceCopilotDialogComponent, {
       width: '640px',
       maxWidth: '95vw',
@@ -3759,6 +3925,9 @@ export class LayoutComponent implements OnInit {
 
   @HostListener('window:keydown', ['$event'])
   handleGlobalVoiceShortcuts(event: KeyboardEvent): void {
+    if (!this.authService.hasSchoolModule() && !this.authService.hasCoachingModule()) {
+      return;
+    }
     if ((event.altKey && event.key.toLowerCase() === 'v') || (event.ctrlKey && event.code === 'Space')) {
       event.preventDefault();
       this.openUniversalVoiceCopilot();
@@ -3950,6 +4119,13 @@ export class LayoutComponent implements OnInit {
     { title: 'Test Exams & Marks Entry', route: '/tests', icon: 'quiz' },
     { title: 'Coaching Tests & Test Series', route: '/coaching/tests', icon: 'quiz' },
     { title: 'Batch Activities & Clubs', route: '/coaching/activities', icon: 'sports_kabaddi' },
+    { title: 'Ornaments Dashboard', route: '/ornaments/dashboard', icon: 'diamond' },
+    { title: 'Ornaments Metal Rates & Catalog', route: '/ornaments/masters', icon: 'diamond' },
+    { title: 'Ornaments Customers & Suppliers', route: '/ornaments/parties', icon: 'storefront' },
+    { title: 'Ornaments Purchase Order & Return', route: '/ornaments/purchase', icon: 'shopping_cart' },
+    { title: 'Ornaments Sales Billing & Return', route: '/ornaments/sales', icon: 'point_of_sale' },
+    { title: 'Ornaments Vault Stock & History', route: '/ornaments/stock', icon: 'inventory_2' },
+    { title: 'Ornaments Party Ledger', route: '/ornaments/ledger', icon: 'account_balance_wallet' },
     { title: 'Library Books Catalog', route: '/library/books', icon: 'local_library' },
     { title: 'Book Issue & Return Desk', route: '/library/circulation', icon: 'sync_alt' },
     { title: 'Library Shifts & Plans', route: '/library/plans', icon: 'schedule' },
@@ -4017,9 +4193,12 @@ export class LayoutComponent implements OnInit {
 
   isRoutePermitted(route?: string | null): boolean {
     if (!route) return false;
+    const target = route.trim().toLowerCase().split('?')[0];
+    if ((target === '/chat' || target.startsWith('/chat/')) && !this.authService.hasSchoolModule() && !this.authService.hasCoachingModule()) {
+      return false;
+    }
     if (this.authService.isSuperAdmin()) return true;
 
-    const target = route.trim().toLowerCase().split('?')[0];
     if (target === '/developer' || target === '/support' || target === '/about-developer' || target === '/developer-team') {
       return true;
     }
@@ -4248,6 +4427,7 @@ export class LayoutComponent implements OnInit {
       this.authService.hasHostelModule();
       this.authService.hasLibraryModule();
       this.authService.hasTransportModule();
+      this.authService.hasOrnamentsModule();
 
       if (this.rawMenu && this.rawMenu.length > 0) {
         let filtered = this.filterMenuByModules(this.rawMenu);
@@ -4258,6 +4438,18 @@ export class LayoutComponent implements OnInit {
         this.updateBreadcrumbs(this.router.url);
       }
     });
+
+    effect(() => {
+      const isPureOrn = this.authService.isPureOrnamentsTenant();
+      this.authService.selectedBranchId();
+      this.currentUser()?.userId;
+
+      if (isPureOrn) {
+        this.loadOrnamentsAlerts();
+      } else {
+        this.ornamentsAlerts.set(null);
+      }
+    });
   }
 
   getInstituteLogoUrl(): string | null {
@@ -4266,6 +4458,9 @@ export class LayoutComponent implements OnInit {
 
   isDashboardRoute(): boolean {
     const u = (this.router.url || '').split('?')[0].split('#')[0].toLowerCase();
+    if (this.authService.isPureOrnamentsTenant()) {
+      return u === '/' || u === '/dashboard' || u === '/ornaments/dashboard';
+    }
     return (u === '/' || u === '/dashboard') && !this.authService.isStudentOrParent() && !this.authService.isTeacher();
   }
 
@@ -4279,13 +4474,22 @@ export class LayoutComponent implements OnInit {
         if (t) {
           this.logoImgFailed.set(false);
           this.headerLogoFailed.set(false);
-          this.authService.updateTenantProfile(t.profilePhoto, t.name, t.code);
+          this.authService.updateTenantProfile(
+            t.profilePhoto,
+            t.name,
+            t.code,
+            t.officialSeal,
+            t.digitalSignature,
+            t.officialSealsJson,
+            t.digitalSignaturesJson
+          );
           this.authService.updateTenantModules({
             hasSchoolModule: t.hasSchoolModule,
             hasCoachingModule: t.hasCoachingModule,
             hasHostelModule: t.hasHostelModule,
             hasLibraryModule: t.hasLibraryModule,
             hasTransportModule: t.hasTransportModule,
+            hasOrnamentsModule: t.hasOrnamentsModule,
             licensedModules: t.licensedModules
           });
           this.loadMenu(false);
@@ -4474,11 +4678,15 @@ export class LayoutComponent implements OnInit {
     }, 1000);
     if (typeof window !== 'undefined') {
       window.addEventListener('imserp-holidays-updated', this.onHolidaysUpdated);
+      window.addEventListener('ornaments-ledger-updated', this.onOrnamentsLedgerUpdated);
+      window.addEventListener('imserp-tenant-updated', this.onTenantUpdated);
     }
     this.idleTimeout.startMonitoring();
     this.presenceService.init();
-    this.chatService.initHub();
-    this.chatService.loadConversations().subscribe({ error: () => { } });
+    if (this.authService.hasSchoolModule() || this.authService.hasCoachingModule()) {
+      this.chatService.initHub();
+      this.chatService.loadConversations().subscribe({ error: () => { } });
+    }
   }
 
   installPwa(): void {
@@ -4618,6 +4826,8 @@ export class LayoutComponent implements OnInit {
       window.removeEventListener('online', this.onWindowOnline);
       window.removeEventListener('offline', this.onWindowOffline);
       window.removeEventListener('imserp-holidays-updated', this.onHolidaysUpdated);
+      window.removeEventListener('ornaments-ledger-updated', this.onOrnamentsLedgerUpdated);
+      window.removeEventListener('imserp-tenant-updated', this.onTenantUpdated);
     }
     this.routerSub?.unsubscribe();
     this.menuSub?.unsubscribe();
@@ -4671,6 +4881,14 @@ export class LayoutComponent implements OnInit {
 
   private onHolidaysUpdated = (): void => {
     this.loadCalendarHolidays();
+  };
+
+  private onOrnamentsLedgerUpdated = (): void => {
+    this.loadOrnamentsAlerts();
+  };
+
+  private onTenantUpdated = (): void => {
+    this.loadCurrentTenant();
   };
 
   loadCalendarHolidays(): void {
@@ -4777,16 +4995,19 @@ export class LayoutComponent implements OnInit {
     const h = this.authService.hasHostelModule();
     const l = this.authService.hasLibraryModule();
     const t = this.authService.hasTransportModule();
+    const o = this.authService.hasOrnamentsModule();
 
     const parts: string[] = [];
     if (s && c) parts.push('School + Coaching');
     else if (s) parts.push('School Edition');
     else if (c) parts.push('Coaching Edition');
+    else if (o) parts.push('Ornaments ERP Edition');
     else parts.push('ERP Suite');
 
     if (h) parts.push('Hostel');
     if (l) parts.push('Library');
     if (t) parts.push('Transport');
+    if (o && (s || c)) parts.push('Ornaments');
 
     return parts.join(' • ');
   }
@@ -4794,10 +5015,12 @@ export class LayoutComponent implements OnInit {
   getHeaderTitle(): string {
     const s = this.authService.hasSchoolModule();
     const c = this.authService.hasCoachingModule();
+    const o = this.authService.hasOrnamentsModule();
+    if (o && !s && !c) return 'Ornaments & Jewellery ERP';
     if (s && c) return 'School + Coaching ERP';
     if (s && !c) return 'School ERP • Management System';
     if (!s && c) return 'School ERP • Coaching & Tuitions';
-    return 'School ERP • Enterprise System';
+    return 'Enterprise ERP System';
   }
 
   filterMenuByModules(menu: MenuItem[]): MenuItem[] {
@@ -4810,6 +5033,7 @@ export class LayoutComponent implements OnInit {
     const hasHostel = this.authService.hasHostelModule();
     const hasLibrary = this.authService.hasLibraryModule();
     const hasTransport = this.authService.hasTransportModule();
+    const hasOrnaments = this.authService.hasOrnamentsModule();
 
     const moduleEntitlements: Record<string, boolean> = {
       'quick settings': false,
@@ -4817,7 +5041,8 @@ export class LayoutComponent implements OnInit {
       coaching: hasCoaching,
       hostel: hasHostel,
       library: hasLibrary,
-      transport: hasTransport
+      transport: hasTransport,
+      ornaments: hasOrnaments
     };
 
     const isModuleAllowed = (moduleName?: string): boolean => {
@@ -4846,10 +5071,13 @@ export class LayoutComponent implements OnInit {
         return false;
       }
 
-      if (!hasSchool && !hasCoaching && lower.includes('/school/homework')) {
+      if (!hasSchool && !hasCoaching && (lower.includes('/school/homework') || lower === '/chat' || lower.startsWith('/chat/'))) {
         return false;
       }
       if (!hasSchool && (lower.includes('/school/classes') || lower.includes('/school/exams') || lower.includes('/students/promotion') || lower.includes('/school/notices') || lower === '/activities')) {
+        return false;
+      }
+      if (!hasOrnaments && lower.startsWith('/ornaments')) {
         return false;
       }
       if (!hasCoaching && (lower === '/batches' || lower === '/coaching' || lower.includes('/coaching/') || lower.startsWith('/study-materials'))) {
@@ -5011,6 +5239,7 @@ export class LayoutComponent implements OnInit {
   }
 
   loadMenu(forceRefresh: boolean = true): void {
+    this.menuService.refreshMyPermissions().subscribe({ error: () => {} });
     this.menuService.getMyMenu(forceRefresh).subscribe({
       next: (menu) => {
         if (menu && menu.length > 0) {

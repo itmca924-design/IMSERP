@@ -151,20 +151,22 @@ export class QuickSettingsDrawerComponent implements OnInit {
     const currentHostel = this.authService.hasHostelModule();
     const currentLibrary = this.authService.hasLibraryModule();
     const currentTransport = this.authService.hasTransportModule();
+    const currentOrnaments = this.authService.hasOrnamentsModule();
 
     const updated = {
       hasSchoolModule: moduleKey === 'hasSchoolModule' ? !currentSchool : currentSchool,
       hasCoachingModule: moduleKey === 'hasCoachingModule' ? !currentCoaching : currentCoaching,
       hasHostelModule: moduleKey === 'hasHostelModule' ? !currentHostel : currentHostel,
       hasLibraryModule: moduleKey === 'hasLibraryModule' ? !currentLibrary : currentLibrary,
-      hasTransportModule: moduleKey === 'hasTransportModule' ? !currentTransport : currentTransport
+      hasTransportModule: moduleKey === 'hasTransportModule' ? !currentTransport : currentTransport,
+      hasOrnamentsModule: currentOrnaments
     };
 
-    const hasPrimary = this.authService.isModuleLicensed('school') || this.authService.isModuleLicensed('coaching');
-    if (hasPrimary && !updated.hasSchoolModule && !updated.hasCoachingModule) {
+    const hasPrimary = this.authService.isModuleLicensed('school') || this.authService.isModuleLicensed('coaching') || this.authService.isModuleLicensed('ornaments');
+    if (hasPrimary && !updated.hasSchoolModule && !updated.hasCoachingModule && !updated.hasOrnamentsModule) {
       this.confirmDialog.alert(
         'Primary Module Required',
-        'Institute must have at least one primary module (School or Coaching) enabled.',
+        'Institute must have at least one primary module (School, Coaching or Ornaments) enabled.',
         'warning'
       );
       return;

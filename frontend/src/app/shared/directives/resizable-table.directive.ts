@@ -246,6 +246,15 @@ export class ResizableTableDirective implements AfterViewInit, OnDestroy {
       }
       document.body.classList.remove('imserp-col-resizing');
       this.cleanupDragListeners();
+
+      // Suppress the synthetic post-drag click so column resize never triggers MatSort / server loader
+      const suppressPostResizeClick = (clickEvent: MouseEvent) => {
+        clickEvent.stopPropagation();
+        clickEvent.preventDefault();
+        window.removeEventListener('click', suppressPostResizeClick, true);
+      };
+      window.addEventListener('click', suppressPostResizeClick, true);
+      setTimeout(() => window.removeEventListener('click', suppressPostResizeClick, true), 180);
     };
 
     window.addEventListener('pointermove', onPointerMove, { passive: true });

@@ -747,7 +747,7 @@ export interface AttendanceStudentRow {
 
     .kpi-deck {
       display: grid;
-      grid-template-columns: repeat(5, 1fr);
+      grid-template-columns: repeat(5, minmax(0, 1fr));
       gap: 14px;
     }
 
@@ -1262,6 +1262,24 @@ export interface AttendanceStudentRow {
       .notice-icon { font-size: 48px; width: 48px; height: 48px; color: #3b82f6; margin-bottom: 8px; }
       h3 { font-size: 1.15rem; color: #1e3a8a; margin: 0 0 6px; font-weight: 700; }
       p { font-size: 0.88rem; max-width: 500px; margin: 0 auto 16px; line-height: 1.5; }
+    }
+
+    @media (max-width: 1024px) {
+      .kpi-deck { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    }
+
+    @media (max-width: 640px) {
+      .kpi-deck { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .kpi-card {
+        padding: 10px 12px;
+        &:nth-child(5):last-child { grid-column: 1 / -1; }
+      }
+      .kpi-label { font-size: 0.68rem; }
+      .attendance-footer { flex-direction: column; align-items: stretch; button { width: 100%; } }
+    }
+
+    @media (max-width: 340px) {
+      .kpi-deck { grid-template-columns: 1fr; }
     }
   `],
   changeDetection: ChangeDetectionStrategy.OnPush

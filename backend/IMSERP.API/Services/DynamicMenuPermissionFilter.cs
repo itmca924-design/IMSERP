@@ -66,7 +66,14 @@ public sealed class DynamicMenuPermissionFilter : IAsyncActionFilter
             ["Finance"] = "/finance/profit-loss",
             ["Attendance"] = "/students/attendance",
             ["Subscription"] = "/subscription",
-            ["Auth"] = "/users"
+            ["Auth"] = "/users",
+            ["OrnamentsDashboard"] = "/ornaments/dashboard",
+            ["OrnamentsMasters"] = "/ornaments/masters",
+            ["OrnamentsParties"] = "/ornaments/parties",
+            ["OrnamentsPurchase"] = "/ornaments/purchase",
+            ["OrnamentsSales"] = "/ornaments/sales",
+            ["OrnamentsStock"] = "/ornaments/stock",
+            ["OrnamentsLedger"] = "/ornaments/ledger"
         };
 
     private readonly IMenuPermissionService _permissions;
@@ -131,6 +138,18 @@ public sealed class DynamicMenuPermissionFilter : IAsyncActionFilter
                 permitted = operations.Length == 1
                     ? await _permissions.HasPermissionAsync(altRoute, operations[0], cancellationToken)
                     : await _permissions.HasAnyPermissionAsync(altRoute, cancellationToken, operations);
+                if (permitted) break;
+            }
+        }
+        else if (!permitted &&
+                 operations.Length == 1 &&
+                 operations[0] == MenuPermissionOperation.View &&
+                 route.StartsWith("/ornaments/", StringComparison.OrdinalIgnoreCase))
+        {
+            var ornAltRoutes = new[] { "/ornaments/dashboard", "/ornaments/sales", "/ornaments/purchase", "/ornaments/stock", "/ornaments/ledger", "/ornaments/masters", "/ornaments/parties" };
+            foreach (var altRoute in ornAltRoutes)
+            {
+                permitted = await _permissions.HasPermissionAsync(altRoute, MenuPermissionOperation.View, cancellationToken);
                 if (permitted) break;
             }
         }

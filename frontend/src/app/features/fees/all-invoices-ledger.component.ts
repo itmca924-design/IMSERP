@@ -1175,7 +1175,12 @@ interface PaymentDateGroup {
       .search-field { grid-column: span 1; }
     }
     @media (max-width: 640px) {
-      .kpi-grid { grid-template-columns: 1fr; }
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .kpi-card { padding: 11px; gap: 9px; min-width: 0; align-items: flex-start; }
+      .kpi-icon { width: 34px; height: 34px; flex-shrink: 0; mat-icon { font-size: 18px; width: 18px; height: 18px; } }
+      .kpi-label { font-size: 0.65rem; }
+      .kpi-value { font-size: 1.02rem; word-break: break-word; }
+      .kpi-sub { font-size: 0.66rem; }
       .filter-grid { grid-template-columns: 1fr; }
       .stu-financials { width: 100%; justify-content: flex-start; }
       .fin-pill { flex: 1 1 42%; text-align: left; }
@@ -1189,6 +1194,9 @@ interface PaymentDateGroup {
         align-items: flex-start;
         text-align: left;
       }
+    }
+    @media (max-width: 340px) {
+      .kpi-grid { grid-template-columns: minmax(0, 1fr); }
     }
   `]
 })

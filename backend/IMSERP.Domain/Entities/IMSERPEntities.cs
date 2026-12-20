@@ -29,6 +29,7 @@ public class Tenant
     public bool HasHostelModule { get; set; } = true;
     public bool HasLibraryModule { get; set; } = true;
     public bool HasTransportModule { get; set; } = true;
+    public bool HasOrnamentsModule { get; set; } = false;
     public string? LicensedModules { get; set; }
     public string? UpiId { get; set; }
     public string? UpiMerchantName { get; set; }
@@ -928,6 +929,9 @@ public class Teacher
     public string? Qualification { get; set; }
     public string? Specialization { get; set; }
     public StaffType StaffType { get; set; } = StaffType.Teaching;
+    public Guid? ClassificationId { get; set; }
+    [ForeignKey("ClassificationId")]
+    public StaffClassification? Classification { get; set; }
     public string? Department { get; set; }
     public string? Designation { get; set; }
     public int ExperienceYears { get; set; } = 0;
@@ -3754,6 +3758,39 @@ public class StaffDepartment
     public Branch? Branch { get; set; }
 }
 
+public class StaffClassification
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? BranchId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string? CodePrefix { get; set; }
+    public StaffType BaseStaffType { get; set; } = StaffType.Teaching;
+    public string? Description { get; set; }
+    public bool IsActive { get; set; } = true;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    [ForeignKey("BranchId")]
+    public Branch? Branch { get; set; }
+}
+
+public class StaffDesignation
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? BranchId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string? Code { get; set; }
+    public string? Description { get; set; }
+    public bool IsActive { get; set; } = true;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    [ForeignKey("BranchId")]
+    public Branch? Branch { get; set; }
+}
+
 // =========================================================================
 // CO-CURRICULAR ACTIVITIES, HOUSES, PARTICIPANT ROSTER & CO-SCHOLASTIC GRADES
 // =========================================================================
@@ -3875,6 +3912,19 @@ public class StudentCoScholasticGrade
 
     [ForeignKey("StudentId")]
     public Student? Student { get; set; }
+}
+
+[Table("GeoDirectoryEntries")]
+public class GeoDirectoryEntry
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Level { get; set; } = string.Empty; // STATE, DISTRICT, BLOCK, PANCHAYAT, VILLAGE
+    public string ParentKey { get; set; } = string.Empty; // Normalized hierarchy parent key e.g. INDIA|BIHAR|SARAN|PARSA
+    public string Name { get; set; } = string.Empty;
+    public string? PinCode { get; set; }
+    public string? LgdCode { get; set; }
+    public string? Source { get; set; } // LGD_API, VILLAGE_FINDER, ALLMAP, OVERPASS, INDIA_POST, USER
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
 

@@ -60,15 +60,18 @@
     - ALWAYS bind campus addresses dynamically from active branch context (`user.branches` matching `selectedBranchId()` or `user.branchId`) or tenant profile. If not configured, hide the container gracefully (`*ngIf="branchAddress"`).
     - ALWAYS compute module scope tags dynamically from licensed tenant modules (`hasSchoolModule`, `hasCoachingModule`).
     - ALWAYS fetch dates, academic sessions, and financial years dynamically from active session state and backend APIs.
-  - **Printables, Letterheads, WhatsApp & Circulars**: All official circulars, WhatsApp posters, WhatsApp share messages, fee cards, receipts, admit cards, report cards, ID cards, and vouchers MUST adapt 100% dynamically to the currently logged-in tenant.
+  - **Printables, Letterheads, WhatsApp & Circulars**: All official circulars, reports (including Finance P&L, Balance Sheet, Day Book, Ornaments Registers/Passbooks), statements, passbooks, invoices, receipts, admit cards, report cards, ID cards, vouchers, WhatsApp posters, and WhatsApp share messages MUST adapt 100% dynamically to the currently logged-in tenant:
+    - NEVER hardcode generic placeholder headings like `IMSERP EDUCATIONAL INSTITUTION` on any print sheet.
+    - ALWAYS bind the active tenant's dynamic **Logo (`authService.getInstituteLogoUrl()`)** (with a dynamic tenant-initials monogram crest fallback if no image has been uploaded yet), **Official Seal / Stamp (`authService.getOfficialSealUrl()` — automatically resolving Saved Seals Library `★ Default`)**, **Authorized Digital Signature (`authService.getDigitalSignatureUrl()` — automatically resolving Saved Signatures Library `★ Default`)**, **Institute Name (`authService.getInstituteName()`)**, and **Branch Address**, and wait for print images to finish loading before invoking `window.print()`.
   - **Dynamic Menus & Permissions**: ALL navigation links, menu items, action buttons, and feature access permissions MUST be dynamically driven by database `MenuItems` and `RolePermissions` architecture, never hardcoded in client logic.
 - **No Snackbar Rule / Pure Angular Material Popup Standard (Strict UI Rule)**:
   - NEVER use `MatSnackBar`, toasts, or floating snackbar banners anywhere in the application.
   - ALWAYS use **Angular Material Dialogs / Popups (`ConfirmDialogService.alert()`, `ConfirmDialogService.confirm()`, or `MatDialog`)** for displaying all user messages, success feedback, error alerts, informational notices, and confirmations.
   - All popups must strictly maintain the standard light-blue gradient header styling.
 - **Responsive UI Across All Devices (Strict UI Standard)**:
-  - Every page, module, control deck, filter bar, KPI deck, table, dialog, and report MUST be 100% fully responsive across **Mobile (< 640px), Tablet (640px - 1024px), and Desktop (> 1024px)**.
+  - Every page, module, control deck, filter bar, KPI deck, table, dialog, and report MUST be 100% fully responsive across **Mobile (< 640px), Tablet (640px - 1024px), and Desktop (> 1024px)** with zero horizontal page overflow or right-edge button/card clipping.
   - Decks and filters must flex-wrap or switch to column layout on smaller screens with full-width search and control units.
+  - CSS Grids containing tables, charts, or side panels MUST use `minmax(0, ...)` tracks (e.g. `minmax(0, 1.35fr) minmax(0, 1fr)`) and `min-width: 0` on grid/flex children (`panel-card`, `side-stack`), stacking cleanly to `minmax(0, 1fr)` on narrower laptop/tablet viewports; panel headers with action buttons must use `flex-wrap: wrap` and `flex-shrink: 0` on buttons so buttons/badges never collide or clip.
   - Tables must always be wrapped in `.table-responsive` (`overflow-x: auto; -webkit-overflow-scrolling: touch;`) with explicit column min-widths (`white-space: nowrap`) to avoid content squishing or clipping.
   - KPI grids must automatically adapt from 4 columns on large screens to 2 columns on tablets, and 1 column on mobile phones.
 - **Strict Single Loader Rule (Strict UI Rule)**:

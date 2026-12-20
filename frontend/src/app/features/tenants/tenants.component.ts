@@ -1466,6 +1466,11 @@ import { environment } from '../../../environments/environment';
                                           <mat-icon class="mod-check-icon transport">directions_bus</mat-icon>
                                           <span class="mod-check-label">Transport &amp; Fleet</span>
                                         </label>
+                                        <label class="module-check-card" [style.cursor]="isSuperAdmin ? 'pointer' : 'not-allowed'">
+                                          <input type="checkbox" formControlName="hasOrnamentsModule" [style.cursor]="isSuperAdmin ? 'pointer' : 'not-allowed'">
+                                          <mat-icon class="mod-check-icon" style="color:#d97706;">diamond</mat-icon>
+                                          <span class="mod-check-label">Ornaments ERP (Billing &amp; Stock)</span>
+                                        </label>
                                       </div>
                                     </div>
                                     <!-- Subscription Plan & Quota Tier -->
@@ -3646,6 +3651,7 @@ export class TenantsComponent implements OnInit {
       hasHostelModule: [false],
       hasLibraryModule: [false],
       hasTransportModule: [false],
+      hasOrnamentsModule: [false],
       subscriptionPlan: ['FreeTrial'],
       subscriptionStatus: ['TrialActive'],
       maxStudentsLimit: [50],
@@ -3786,8 +3792,16 @@ export class TenantsComponent implements OnInit {
         this.loading = false;
         const currentTenantId = this.authService.currentUser()?.tenantId;
         const current = currentTenantId ? this.tenants.find(t => t.id === currentTenantId) : undefined;
-        if (current && current.profilePhoto) {
-          this.authService.updateTenantProfile(current.profilePhoto, current.name, current.code);
+        if (current) {
+          this.authService.updateTenantProfile(
+            current.profilePhoto,
+            current.name,
+            current.code,
+            current.officialSeal,
+            current.digitalSignature,
+            current.officialSealsJson,
+            current.digitalSignaturesJson
+          );
         }
       },
       error: () => {
@@ -3848,6 +3862,7 @@ export class TenantsComponent implements OnInit {
       hasHostelModule: false,
       hasLibraryModule: false,
       hasTransportModule: false,
+      hasOrnamentsModule: false,
       subscriptionPlan: 'FreeTrial',
       subscriptionStatus: 'TrialActive',
       maxStudentsLimit: 50,
@@ -3868,6 +3883,7 @@ export class TenantsComponent implements OnInit {
     this.tenantForm.get('hasHostelModule')?.enable();
     this.tenantForm.get('hasLibraryModule')?.enable();
     this.tenantForm.get('hasTransportModule')?.enable();
+    this.tenantForm.get('hasOrnamentsModule')?.enable();
     this.tenantForm.get('subscriptionPlan')?.enable();
     this.tenantForm.get('subscriptionStatus')?.enable();
     this.tenantForm.get('maxStudentsLimit')?.enable();
@@ -3883,7 +3899,7 @@ export class TenantsComponent implements OnInit {
     }
   }
 
-  isTenantModuleActive(t: TenantDto, moduleKey: 'school' | 'coaching' | 'hostel' | 'library' | 'transport'): boolean {
+  isTenantModuleActive(t: TenantDto, moduleKey: 'school' | 'coaching' | 'hostel' | 'library' | 'transport' | 'ornaments'): boolean {
     const currentUser = this.authService.currentUser();
     // If this card is strictly for the currently signed-in tenant (match by tenantId only), dynamically track authService signals
     if (currentUser && currentUser.tenantId === t.id) {
@@ -3892,6 +3908,7 @@ export class TenantsComponent implements OnInit {
       if (moduleKey === 'hostel') return this.authService.hasHostelModule();
       if (moduleKey === 'library') return this.authService.hasLibraryModule();
       if (moduleKey === 'transport') return this.authService.hasTransportModule();
+      if (moduleKey === 'ornaments') return this.authService.hasOrnamentsModule();
     }
     // Respect LicensedModules CSV strictly when populated (matches backend MenuController)
     if (t.licensedModules !== null && t.licensedModules !== undefined) {
@@ -3907,6 +3924,7 @@ export class TenantsComponent implements OnInit {
     if (moduleKey === 'hostel') return !!t.hasHostelModule;
     if (moduleKey === 'library') return !!t.hasLibraryModule;
     if (moduleKey === 'transport') return !!t.hasTransportModule;
+    if (moduleKey === 'ornaments') return !!t.hasOrnamentsModule;
     return false;
   }
 
@@ -4011,6 +4029,7 @@ export class TenantsComponent implements OnInit {
       hasHostelModule: this.isTenantModuleActive(tenant, 'hostel'),
       hasLibraryModule: this.isTenantModuleActive(tenant, 'library'),
       hasTransportModule: this.isTenantModuleActive(tenant, 'transport'),
+      hasOrnamentsModule: this.isTenantModuleActive(tenant, 'ornaments'),
       subscriptionPlan: tenant.subscriptionPlan || 'FreeTrial',
       subscriptionStatus: tenant.subscriptionStatus || 'TrialActive',
       maxStudentsLimit: tenant.maxStudentsLimit || 50,
@@ -4079,6 +4098,7 @@ export class TenantsComponent implements OnInit {
       this.tenantForm.get('hasHostelModule')?.disable();
       this.tenantForm.get('hasLibraryModule')?.disable();
       this.tenantForm.get('hasTransportModule')?.disable();
+      this.tenantForm.get('hasOrnamentsModule')?.disable();
       this.tenantForm.get('subscriptionPlan')?.disable();
       this.tenantForm.get('subscriptionStatus')?.disable();
       this.tenantForm.get('maxStudentsLimit')?.disable();
@@ -4095,6 +4115,7 @@ export class TenantsComponent implements OnInit {
       this.tenantForm.get('hasHostelModule')?.enable();
       this.tenantForm.get('hasLibraryModule')?.enable();
       this.tenantForm.get('hasTransportModule')?.enable();
+      this.tenantForm.get('hasOrnamentsModule')?.enable();
       this.tenantForm.get('subscriptionPlan')?.enable();
       this.tenantForm.get('subscriptionStatus')?.enable();
       this.tenantForm.get('maxStudentsLimit')?.enable();
@@ -4602,6 +4623,7 @@ export class TenantsComponent implements OnInit {
       if (val.hasHostelModule) licensedModulesList.push('Hostel');
       if (val.hasLibraryModule) licensedModulesList.push('Library');
       if (val.hasTransportModule) licensedModulesList.push('Transport');
+      if (val.hasOrnamentsModule) licensedModulesList.push('Ornaments');
 
       const updateDto: UpdateTenantDto = {
         name: val.name?.trim() || '',
@@ -4637,6 +4659,7 @@ export class TenantsComponent implements OnInit {
         hasHostelModule: !!val.hasHostelModule,
         hasLibraryModule: !!val.hasLibraryModule,
         hasTransportModule: !!val.hasTransportModule,
+        hasOrnamentsModule: !!val.hasOrnamentsModule,
         licensedModules: this.isSuperAdmin ? licensedModulesList.join(',') : undefined,
         subscriptionPlan: val.subscriptionPlan,
         subscriptionStatus: val.subscriptionStatus,
@@ -4655,6 +4678,7 @@ export class TenantsComponent implements OnInit {
             hasHostelModule: res?.hasHostelModule ?? !!val.hasHostelModule,
             hasLibraryModule: res?.hasLibraryModule ?? !!val.hasLibraryModule,
             hasTransportModule: res?.hasTransportModule ?? !!val.hasTransportModule,
+            hasOrnamentsModule: res?.hasOrnamentsModule ?? !!val.hasOrnamentsModule,
             licensedModules: res?.licensedModules ?? updateDto.licensedModules
           };
 
@@ -4680,6 +4704,9 @@ export class TenantsComponent implements OnInit {
               res?.officialSealsJson || updateDto.officialSealsJson,
               res?.digitalSignaturesJson || updateDto.digitalSignaturesJson
             );
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('imserp-tenant-updated'));
+            }
             this.authService.updateTenantModules(resolvedModules);
             this.authService.updateSubscription({
               subscriptionPlan: val.subscriptionPlan,
@@ -4799,6 +4826,7 @@ export class TenantsComponent implements OnInit {
         hasHostelModule: val.hasHostelModule,
         hasLibraryModule: val.hasLibraryModule,
         hasTransportModule: val.hasTransportModule,
+        hasOrnamentsModule: val.hasOrnamentsModule,
         subscriptionPlan: val.subscriptionPlan || 'FreeTrial',
         maxStudentsLimit: val.maxStudentsLimit ? Number(val.maxStudentsLimit) : 50,
         maxBranchesLimit: val.maxBranchesLimit ? Number(val.maxBranchesLimit) : 1,

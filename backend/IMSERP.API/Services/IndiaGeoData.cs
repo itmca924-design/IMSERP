@@ -198,68 +198,12 @@ public static class IndiaGeoData
         ["TRIPURA"] = new[] { "DHALAI", "GOMATI", "KHOWAI", "NORTH TRIPURA", "SEPAHIJALA", "SOUTH TRIPURA", "UNAKOTI", "WEST TRIPURA" }
     };
 
-    private static readonly Dictionary<string, Dictionary<string, string[]>> DistrictBlocks = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["MUZAFFARPUR"] = new(StringComparer.OrdinalIgnoreCase)
-        {
-            ["AURAI"] = new[] { "843312" },
-            ["BANDRA"] = new[] { "843115" },
-            ["BOCHAHA"] = new[] { "843103" },
-            ["GAIGHAT"] = new[] { "843118" },
-            ["KANTI"] = new[] { "843109" },
-            ["KATRA"] = new[] { "843321" },
-            ["KURHANI"] = new[] { "844120", "843106" },
-            ["MARWAN"] = new[] { "843113" },
-            ["MINAPUR"] = new[] { "843128" },
-            ["MOTIPUR"] = new[] { "843111" },
-            ["MURAUL"] = new[] { "843105" },
-            ["MUSHAHRI"] = new[] { "842001", "842002" },
-            ["PAROO"] = new[] { "843112", "843106", "843120" },
-            ["SAHEBGANJ"] = new[] { "843125" },
-            ["SAKRA"] = new[] { "843105" },
-            ["SARAIYA"] = new[] { "843126", "843127", "843143", "843101" }
-        }
-    };
+    // NOTE: Static DistrictBlocks & BlockPanchayats are intentionally empty.
+    // All Blocks, Gram Panchayats, and Villages are resolved dynamically from Live LGD / VillageFinder / AllMap / Overpass / India Post APIs
+    // and persisted dynamically in SQL Server dbo.GeoDirectoryEntries.
+    private static readonly Dictionary<string, Dictionary<string, string[]>> DistrictBlocks = new(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly Dictionary<string, Dictionary<string, string[]>> BlockPanchayats = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["MUZAFFARPUR"] = new(StringComparer.OrdinalIgnoreCase)
-        {
-            ["SARAIYA"] = new[]
-            {
-                "AMAITHA",
-                "AMBARA TEJ SINGH",
-                "BAHILWARA GOBIND",
-                "BAHILWARA RUPNATH NORTH",
-                "BAHILWARA RUPNATH SOUTH",
-                "BAKHRA",
-                "BASAITHA",
-                "BERUA",
-                "CHAK IBRAHIM",
-                "CHAKNA",
-                "DATAPUR PACHBHINDA",
-                "GINJAS",
-                "GOPI DHANWAT",
-                "GOPINATHPUR DOKRA",
-                "GORGAWAN DIH",
-                "KHAIRA",
-                "KOLHUA",
-                "MADHAUL",
-                "MANIKPUR",
-                "MARWA PAKAR",
-                "NARANGI JIWNATH",
-                "POKHRAIRA",
-                "RAJA RAMPUR",
-                "RAMKRISHNA DUBIYAHI",
-                "REPURA RAMPUR BALI",
-                "REPURA RAMPUR BISNATH",
-                "REWA BASANTPUR NORTH",
-                "REWA BASANTPUR SOUTH",
-                "RUPAULI",
-                "SARAIYA"
-            }
-        }
-    };
+    private static readonly Dictionary<string, Dictionary<string, string[]>> BlockPanchayats = new(StringComparer.OrdinalIgnoreCase);
 
     public static List<string> GetPanchayatsForBlock(string district, string block)
     {

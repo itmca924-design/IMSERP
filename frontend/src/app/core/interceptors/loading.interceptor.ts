@@ -1,10 +1,12 @@
 import { HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
+import { Router } from '@angular/router';
 import { LoadingService } from '../services/loading.service';
 import { finalize } from 'rxjs';
 
 export const loadingInterceptor: HttpInterceptorFn = (req, next) => {
   const loadingService = inject(LoadingService);
+  const router = inject(Router);
 
   // Exclude silent background calls and layout shell background hydration so they don't lock the screen or violate the Strict Single Loader Rule
   const isSilent = 
@@ -29,14 +31,20 @@ export const loadingInterceptor: HttpInterceptorFn = (req, next) => {
     return next(req);
   }
 
-  // Determine friendly message based on action
-  let msg = 'Loading Institute Data...';
+  // Determine friendly message based on action & dynamic module context
+  const isOrnamentsReq =
+    req.url.includes('/ornaments') ||
+    loadingService.isOrnamentsContext(router.url || '');
+
+  let msg = isOrnamentsReq ? 'Loading Data...' : 'Loading Institute Data...';
   if (req.method === 'POST') {
     msg = req.url.includes('/login') ? 'Authenticating credentials...' : 'Processing request...';
   } else if (req.method === 'PUT') {
     msg = 'Saving updates...';
   } else if (req.method === 'DELETE') {
     msg = 'Removing record...';
+  } else if (isOrnamentsReq) {
+    msg = 'Loading Data...';
   } else if (req.url.includes('/dashboard/summary')) {
     msg = 'Syncing Institute Analytics...';
   } else if (req.url.includes('/students')) {

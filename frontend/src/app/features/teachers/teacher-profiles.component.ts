@@ -59,7 +59,7 @@ import { environment } from '../../../environments/environment';
           <mat-icon>exit_to_app</mat-icon> Exit &amp; FNF
         </a>
       }
-      @if (!showForm && canManageStaff) {
+      @if (!showForm && canCreateStaff) {
         <button color="primary" (click)="openAddForm()" matButton="filled">
           <mat-icon>person_add</mat-icon> Add Staff / Teacher
         </button>
@@ -540,7 +540,7 @@ import { environment } from '../../../environments/environment';
               </span>
             }
           </div>
-          @if (canManageStaff && selectedTeacher.isActive) {
+          @if (canEditStaff && selectedTeacher.isActive) {
             <button mat-mini-fab color="primary" class="avatar-quick-upload-btn" (click)="quickAvatarInput.click()" matTooltip="Upload / Update Profile Photo">
               <mat-icon style="font-size:16px;width:16px;height:16px;line-height:16px;">camera_alt</mat-icon>
             </button>
@@ -828,8 +828,8 @@ import { environment } from '../../../environments/environment';
               <span>ERP Login {{ selectedTeacher.isActive ? 'Active' : 'Locked' }}: <strong>&#64;{{selectedTeacher.username}}</strong></span>
             </div>
           }
-          <!-- Create Login Button: Admin/HR only when login is NOT created yet -->
-          @if (canManageStaff && selectedTeacher.isActive && !selectedTeacher.hasLoginAccount) {
+          <!-- Create Login Button: Staff Manager with Create permission only when login is NOT created yet -->
+          @if (canCreateStaff && selectedTeacher.isActive && !selectedTeacher.hasLoginAccount) {
             <button color="accent" (click)="openCreateAccountDialog(selectedTeacher)" matButton="filled">
               <mat-icon>person_add_alt</mat-icon> Create ERP Login
             </button>
@@ -859,20 +859,20 @@ import { environment } from '../../../environments/environment';
             <mat-icon style="color: #2563eb;">receipt_long</mat-icon> View FNF Statement
           </a>
         }
-        <!-- Edit Profile: Admin/HR only -->
-        @if (canManageStaff && selectedTeacher.isActive) {
+        <!-- Edit Profile: Dynamic Create/Edit permission driven -->
+        @if (canEditStaff && selectedTeacher.isActive) {
           <button color="primary" (click)="editTeacher(selectedTeacher)" matButton="filled" class="app-button-update">
             <mat-icon>edit</mat-icon> Edit Profile
           </button>
         }
-        <!-- Remove: Admin only.
+        <!-- Remove: Dynamic Delete permission (or Admin role).
              Strict Business Rule:
              Active working staff MUST be offboarded via 'Exit / FNF Settlement'.
              'Remove' is ONLY shown for:
              1. Already Relieved / Inactive staff (!selectedTeacher.isActive)
              2. Fresh/dummy accidental entries with 0 assignments and no login/biometrics
         -->
-        @if (authService.isAdmin() && canShowRemoveButton(selectedTeacher)) {
+        @if (canDeleteStaff && canShowRemoveButton(selectedTeacher)) {
           <button color="warn" (click)="deleteTeacher(selectedTeacher.id)" matButton="filled" class="app-button-delete">
             <mat-icon>delete</mat-icon> Remove
           </button>
@@ -923,7 +923,7 @@ import { environment } from '../../../environments/environment';
               </span>
             }
             <!-- Not created login: show + Login button -->
-            @if (!t.hasLoginAccount && canManageStaff && t.isActive) {
+            @if (!t.hasLoginAccount && canCreateStaff && t.isActive) {
               <button class="card-create-login-btn"
                 (click)="$event.stopPropagation(); openCreateAccountDialog(t)"
                 matTooltip="Create ERP Login account for this staff member" matButton="filled">
@@ -979,7 +979,7 @@ import { environment } from '../../../environments/environment';
           <div class="card-phone"><mat-icon>phone</mat-icon>{{t.phoneNumber}}</div>
           <!-- Quick Action Buttons -->
           <div class="card-footer-actions">
-            @if (canManageStaff && t.isActive) {
+            @if (canEditStaff && t.isActive) {
               <button class="card-action-btn edit-btn app-button-update" (click)="$event.stopPropagation(); editTeacher(t)" matTooltip="Edit details at top" matButton="filled">
                 <mat-icon>edit</mat-icon> Edit
               </button>
@@ -2366,8 +2366,11 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
   /** True when the logged-in user is only a Teacher (self-service mode) */
   get isTeacherRole(): boolean { return this.authService.isTeacher(); }
 
-  /** True when Admin or HR — full staff management is allowed */
+  /** True when user holds staff directory management authority (Admin/HR or dynamic DB RolePermissions) */
   get canManageStaff(): boolean { return this.authService.canManageStaff(); }
+  get canCreateStaff(): boolean { return this.canManageStaff && this.authService.hasRoutePermission('/teachers', 'create'); }
+  get canEditStaff(): boolean { return this.canManageStaff && this.authService.hasRoutePermission('/teachers', 'edit'); }
+  get canDeleteStaff(): boolean { return this.authService.hasRoutePermission('/teachers', 'delete'); }
 
   isTeachingStaff(t: TeacherDto | null): boolean {
     if (!t) return false;
@@ -2812,7 +2815,7 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
   }
 
   selectTeacher(t: TeacherDto) {
-    if (this.canManageStaff && t.isActive) {
+    if (this.canEditStaff && t.isActive) {
       this.editTeacher(t);
     } else {
       this.viewTeacherProfile(t);
@@ -3129,7 +3132,7 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
   }
 
   canShowRemoveButton(teacher: TeacherDto | null): boolean {
-    if (!teacher || !this.authService.isAdmin()) return false;
+    if (!teacher || !this.canDeleteStaff) return false;
     // 1. Relieved / Inactive staff can be archived/removed
     if (!teacher.isActive) return true;
 

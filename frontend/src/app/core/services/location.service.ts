@@ -111,15 +111,20 @@ export class LocationService {
     return this.blocksCache.get(cacheKey)!;
   }
 
-  getBlockOffices(district: string, block: string, state: string): Observable<PostOfficeItem[]> {
+  getBlockOffices(district: string, block: string, state: string, panchayat = ''): Observable<PostOfficeItem[]> {
     const dKey = (district || '').trim().toUpperCase();
     const bKey = (block || '').trim().toUpperCase();
     const sKey = (state || '').trim().toUpperCase();
+    const pKey = (panchayat || '').trim().toUpperCase();
     if (!dKey) return of([]);
 
-    const cacheKey = `${sKey}::${dKey}::${bKey}`;
+    const cacheKey = `${sKey}::${dKey}::${bKey}::${pKey}`;
     if (!this.blockOfficesCache.has(cacheKey)) {
-      const params = new HttpParams().set('district', dKey).set('block', bKey).set('state', sKey);
+      const params = new HttpParams()
+        .set('district', dKey)
+        .set('block', bKey)
+        .set('state', sKey)
+        .set('panchayat', pKey);
       const req$ = this.http.get<PostOfficeItem[]>(`${this.apiUrl}/block-offices`, { params }).pipe(
         catchError(() => of([])),
         shareReplay(1)
@@ -129,14 +134,27 @@ export class LocationService {
     return this.blockOfficesCache.get(cacheKey)!;
   }
 
-  getPanchayats(district: string, block: string): Observable<string[]> {
+  learnLocation(payload: {
+    country?: string;
+    state?: string;
+    district?: string;
+    block?: string;
+    panchayat?: string;
+    cityOrVillage?: string;
+    pinCode?: string;
+  }): Observable<any> {
+    return this.http.post(`${this.apiUrl}/learn`, payload).pipe(catchError(() => of({ saved: false })));
+  }
+
+  getPanchayats(district: string, block: string, state = ''): Observable<string[]> {
     const dKey = (district || '').trim().toUpperCase();
     const bKey = (block || '').trim().toUpperCase();
+    const sKey = (state || '').trim().toUpperCase();
     if (!dKey || !bKey) return of([]);
 
-    const cacheKey = `${dKey}::${bKey}`;
+    const cacheKey = `${sKey}::${dKey}::${bKey}`;
     if (!this.panchayatsCache.has(cacheKey)) {
-      const params = new HttpParams().set('district', dKey).set('block', bKey);
+      const params = new HttpParams().set('district', dKey).set('block', bKey).set('state', sKey);
       const req$ = this.http.get<string[]>(`${this.apiUrl}/panchayats`, { params }).pipe(
         catchError(() => of([])),
         shareReplay(1)

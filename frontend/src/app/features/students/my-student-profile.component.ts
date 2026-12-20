@@ -2653,6 +2653,24 @@ const API_BASE = environment.apiBaseUrl;
       color: #92400e;
     }
 
+    @media (max-width: 768px) {
+      .ptm-dual-row, .med-contacts-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .vitals-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 640px) {
+      .fee-metrics-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+      .metric-card { padding: 0.75rem 0.5rem; }
+      .meter-seg { font-size: 0.56rem; padding: 0.3rem 0.1rem; }
+    }
+
     @media print {
       .no-print,
       .cert-modal-top-bar,
