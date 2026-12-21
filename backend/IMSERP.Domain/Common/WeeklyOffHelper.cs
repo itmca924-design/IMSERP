@@ -82,4 +82,38 @@ public static class WeeklyOffHelper
             "NoWeeklyOff" => "No Weekly Off (All 7 Days Working)",
             _ => "Sunday Off (Mon - Sat Working)"
         };
+
+    /// <summary>
+    /// Returns ordered academic working day names (e.g. Tuesday..Sunday for MondayOnly,
+    /// Monday..Saturday for SundayOnly) using a 1st-week Monday-to-Sunday baseline so
+    /// 2nd/4th Saturday schedules still include Saturday as a scheduled class day.
+    /// </summary>
+    public static List<string> GetWorkingDaysOfWeek(string? pattern)
+    {
+        var monFirstWeek = new DateTime(2026, 11, 30); // Monday
+        var result = new List<string>(7);
+        for (int i = 0; i < 7; i++)
+        {
+            var dt = monFirstWeek.AddDays(i);
+            if (!IsWeeklyOff(dt, pattern))
+            {
+                result.Add(dt.DayOfWeek.ToString());
+            }
+        }
+        if (result.Count == 0)
+        {
+            for (int i = 0; i < 7; i++)
+                result.Add(monFirstWeek.AddDays(i).DayOfWeek.ToString());
+        }
+        return result;
+    }
+
+    public static string GetWorkingShortRangeLabel(string? pattern)
+    {
+        var days = GetWorkingDaysOfWeek(pattern);
+        if (days.Count == 7) return "Mon-Sun";
+        if (days.Count == 0) return "Mon-Sat";
+        if (days.Count == 1) return days[0][..3];
+        return $"{days[0][..3]}-{days[^1][..3]}";
+    }
 }

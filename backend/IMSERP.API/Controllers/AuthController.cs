@@ -67,8 +67,14 @@ public class AuthController : ControllerBase
             ?? HttpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault()
             ?? "0.0.0.0";
 
+        var normalizedUsername = request.Username.Trim().TrimStart('@');
+        if (string.IsNullOrWhiteSpace(normalizedUsername))
+        {
+            return BadRequest(new { message = "Institute Code, Username, and Password are all required." });
+        }
+
         // 0. Anti-Brute Force: Check if Account/IP is currently locked out
-        if (_loginTracker.IsLockedOut(request.TenantCode, request.Username, clientIp, out var remainingTime))
+        if (_loginTracker.IsLockedOut(request.TenantCode, normalizedUsername, clientIp, out var remainingTime))
         {
             var mins = Math.Ceiling(remainingTime.TotalMinutes);
             return StatusCode(StatusCodes.Status429TooManyRequests, new
@@ -129,7 +135,7 @@ public class AuthController : ControllerBase
         // Strict Enforcement: In SYSTEM tenant (Platform Console), only 'superadmin' is authorized to login
         if (string.Equals(tenant.Code, "SYSTEM", StringComparison.OrdinalIgnoreCase))
         {
-            var requestedUsername = (request.Username ?? string.Empty).Trim().ToLowerInvariant();
+            var requestedUsername = normalizedUsername.ToLowerInvariant();
             if (requestedUsername != "superadmin")
             {
                 return Unauthorized(new { message = "Invalid Username. In SYSTEM Platform Console, only 'superadmin' is authorized to login." });
@@ -137,11 +143,12 @@ public class AuthController : ControllerBase
         }
 
         // 2. Locate user strictly within this tenant
+        var cleanLowerUsername = normalizedUsername.ToLowerInvariant();
         var user = await _dbContext.Users
             .IgnoreQueryFilters()
             .Include(u => u.Branch)
             .Include(u => u.AssignedRole)
-            .FirstOrDefaultAsync(u => u.TenantId == tenant.Id && u.Username.ToLower() == request.Username.Trim().ToLower() && u.IsActive);
+            .FirstOrDefaultAsync(u => u.TenantId == tenant.Id && u.Username.Trim().ToLower() == cleanLowerUsername && u.IsActive);
 
         bool isValidPassword = user != null && (
             _passwordHasher.VerifyPassword(request.Password, user.PasswordHash) ||
@@ -152,7 +159,7 @@ public class AuthController : ControllerBase
 
         if (user == null || !isValidPassword)
         {
-            var attempts = _loginTracker.RecordFailedAttempt(request.TenantCode, request.Username, clientIp, out var nowLockedOut, out var lockoutDuration);
+            var attempts = _loginTracker.RecordFailedAttempt(request.TenantCode, normalizedUsername, clientIp, out var nowLockedOut, out var lockoutDuration);
             if (nowLockedOut)
             {
                 return StatusCode(StatusCodes.Status429TooManyRequests, new
@@ -167,7 +174,7 @@ public class AuthController : ControllerBase
         }
 
         // Reset failed attempt counter upon successful authentication
-        _loginTracker.ResetAttempts(request.TenantCode, request.Username, clientIp);
+        _loginTracker.ResetAttempts(request.TenantCode, normalizedUsername, clientIp);
 
         HttpContext.Items["TrustedTenantWrite"] = true;
 
@@ -279,6 +286,8 @@ public class AuthController : ControllerBase
             await _dbContext.SaveChangesAsync();
         }
 
+        var identity = await IMSERP.API.Services.AccountIdentityResolver.ResolveAsync(_dbContext, user, effectiveRole);
+
         return Ok(new LoginResponseDto(
             Token: accessToken,
             RefreshToken: refreshToken,
@@ -306,7 +315,7 @@ public class AuthController : ControllerBase
             MaxStudentsLimit: tenant.MaxStudentsLimit,
             MaxBranchesLimit: tenant.MaxBranchesLimit,
             IsSubscriptionExpired: isExpired,
-            UserProfilePhoto: user.ProfilePhoto,
+            UserProfilePhoto: identity.ProfilePhoto ?? user.ProfilePhoto,
             SessionId: newSessionId,
             OfficialSeal: tenant.OfficialSeal,
             DigitalSignature: tenant.DigitalSignature,
@@ -316,7 +325,10 @@ public class AuthController : ControllerBase
             IdleTimeoutMinutes: GetIdleTimeoutMinutes(),
             AllowMultiBranch: tenant.AllowMultiBranch,
             MaxBiometricDevicesLimit: tenant.MaxBiometricDevicesLimit,
-            AllowCustomerBiometricDeviceManage: tenant.AllowCustomerBiometricDeviceManage
+            AllowCustomerBiometricDeviceManage: tenant.AllowCustomerBiometricDeviceManage,
+            PhoneNumber: identity.PhoneNumber,
+            IdentityTitle: identity.IdentityTitle,
+            IdentitySubtitle: identity.IdentitySubtitle
         ));
     }
 
@@ -448,6 +460,8 @@ public class AuthController : ControllerBase
                 await _dbContext.SaveChangesAsync();
             }
 
+            var identityRefresh = await IMSERP.API.Services.AccountIdentityResolver.ResolveAsync(_dbContext, user, effectiveRole);
+
             var responseDto = new LoginResponseDto(
                 Token: newAccessToken,
                 RefreshToken: newRefreshToken,
@@ -475,7 +489,7 @@ public class AuthController : ControllerBase
                 MaxStudentsLimit: tenant?.MaxStudentsLimit ?? 50,
                 MaxBranchesLimit: tenant?.MaxBranchesLimit ?? 1,
                 IsSubscriptionExpired: isExpired,
-                UserProfilePhoto: user.ProfilePhoto,
+                UserProfilePhoto: identityRefresh.ProfilePhoto ?? user.ProfilePhoto,
                 SessionId: user.ActiveSessionId,
                 OfficialSeal: tenant?.OfficialSeal,
                 DigitalSignature: tenant?.DigitalSignature,
@@ -485,7 +499,10 @@ public class AuthController : ControllerBase
                 IdleTimeoutMinutes: GetIdleTimeoutMinutes(),
                 AllowMultiBranch: tenant?.AllowMultiBranch ?? false,
                 MaxBiometricDevicesLimit: tenant?.MaxBiometricDevicesLimit ?? 1,
-                AllowCustomerBiometricDeviceManage: tenant?.AllowCustomerBiometricDeviceManage ?? false
+                AllowCustomerBiometricDeviceManage: tenant?.AllowCustomerBiometricDeviceManage ?? false,
+                PhoneNumber: identityRefresh.PhoneNumber,
+                IdentityTitle: identityRefresh.IdentityTitle,
+                IdentitySubtitle: identityRefresh.IdentitySubtitle
             );
 
             _recentRefreshCache[userId] = (previousRefreshToken, responseDto, DateTime.UtcNow.AddSeconds(60));
@@ -1077,7 +1094,9 @@ public class AuthController : ControllerBase
             IdleTimeoutMinutes: GetIdleTimeoutMinutes(),
             AllowMultiBranch: tenant.AllowMultiBranch,
             MaxBiometricDevicesLimit: tenant.MaxBiometricDevicesLimit,
-            AllowCustomerBiometricDeviceManage: tenant.AllowCustomerBiometricDeviceManage
+            AllowCustomerBiometricDeviceManage: tenant.AllowCustomerBiometricDeviceManage,
+            PhoneNumber: adminUser.PhoneNumber,
+            IdentityTitle: nameof(UserRole.InstituteAdmin)
         ));
     }
 

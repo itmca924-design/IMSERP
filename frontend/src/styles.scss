@@ -632,23 +632,48 @@ mat-icon.wa-mat-icon {
     .user-info-text {
       display: flex;
       flex-direction: column;
+      min-width: 0;
 
       .user-name {
         font-size: 0.95rem;
         font-weight: 700;
         color: #0f172a;
-        line-height: 1.2;
+        line-height: 1.25;
       }
       .user-role {
         font-size: 0.78rem;
         color: #2563eb;
         font-weight: 600;
+        margin-top: 3px;
+        line-height: 1.3;
+      }
+      .user-identity-sub {
+        font-size: 0.74rem;
+        color: #0f766e;
+        font-weight: 600;
         margin-top: 2px;
+        line-height: 1.25;
+      }
+      .user-phone {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 0.74rem;
+        font-weight: 600;
+        color: #334155;
+        margin-top: 3px;
+
+        mat-icon {
+          font-size: 13px;
+          width: 13px;
+          height: 13px;
+          color: #16a34a;
+        }
       }
       .user-inst {
         font-size: 0.72rem;
         color: #64748b;
-        margin-top: 1px;
+        margin-top: 3px;
       }
     }
   }
@@ -1775,6 +1800,95 @@ mat-icon.wa-mat-icon {
       overflow: visible !important;
       text-overflow: clip !important;
       display: inline-block !important;
+    }
+  }
+}
+
+// ============================================================================
+// Staff / Faculty Selector Dropdown Panel (Wide, Crisp, Avatar-Ready)
+// ============================================================================
+.cdk-overlay-pane.teacher-select-panel,
+.cdk-overlay-pane:has(.teacher-select-panel) {
+  min-width: min(540px, 94vw) !important;
+  max-width: min(580px, 94vw) !important;
+}
+
+.mat-mdc-select-panel.teacher-select-panel {
+  min-width: min(540px, 94vw) !important;
+  max-width: min(580px, 94vw) !important;
+  width: 100% !important;
+  max-height: 450px !important;
+  box-sizing: border-box !important;
+  border-radius: 14px !important;
+  background: #ffffff !important;
+  border: 1px solid #cbd5e1 !important;
+  box-shadow: 0 20px 44px -8px rgba(15, 23, 42, 0.22), 0 8px 16px -4px rgba(15, 23, 42, 0.08) !important;
+  padding: 0 0 8px !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  scrollbar-width: thin !important;
+  scrollbar-color: #cbd5e1 transparent !important;
+
+  &::-webkit-scrollbar {
+    width: 6px !important;
+    display: block !important;
+  }
+  &::-webkit-scrollbar-track {
+    background: transparent !important;
+    margin: 6px 0 !important;
+  }
+  &::-webkit-scrollbar-thumb {
+    background: #cbd5e1 !important;
+    border-radius: 4px !important;
+  }
+  &::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8 !important;
+  }
+
+  .mat-mdc-option.select-search-option {
+    height: auto !important;
+    min-height: unset !important;
+    padding: 0 !important;
+    margin: 0 0 4px !important;
+    border-radius: 0 !important;
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 25 !important;
+    background: #ffffff !important;
+    border-bottom: 1px solid #e2e8f0 !important;
+
+    .mdc-list-item__primary-text {
+      width: 100% !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      display: block !important;
+    }
+  }
+
+  .mat-mdc-option.teacher-custom-option {
+    height: auto !important;
+    min-height: 56px !important;
+    padding: 9px 12px !important;
+    margin: 3px 8px !important;
+    border-radius: 10px !important;
+    border: 1px solid transparent !important;
+    transition: background-color 0.14s ease, border-color 0.14s ease !important;
+
+    .mdc-list-item__primary-text {
+      width: 100% !important;
+      white-space: normal !important;
+      overflow: visible !important;
+      display: block !important;
+    }
+
+    &:hover:not(.mdc-list-item--disabled) {
+      background: #f8faff !important;
+      border-color: #dbeafe !important;
+    }
+
+    &.mdc-list-item--selected:not(.mdc-list-item--disabled) {
+      background: #eff6ff !important;
+      border-color: #93c5fd !important;
     }
   }
 }
@@ -5928,6 +6042,38 @@ button.utr-copy-btn {
   .mat-mdc-dialog-surface {
     overflow: hidden !important;
     border-radius: 14px !important;
+  }
+}
+
+.video-room-dialog-panel {
+  --mat-dialog-container-max-width: 100vw;
+  max-width: 100vw !important;
+  max-height: 100dvh !important;
+
+  .mat-mdc-dialog-surface {
+    overflow: hidden !important;
+    border-radius: 14px !important;
+    padding: 0 !important;
+  }
+}
+
+.video-room-dialog-panel.video-room-fullscreen {
+  width: 100vw !important;
+  height: 100dvh !important;
+
+  .mat-mdc-dialog-surface {
+    border-radius: 0 !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .video-room-dialog-panel {
+    width: 100vw !important;
+    height: 100dvh !important;
+
+    .mat-mdc-dialog-surface {
+      border-radius: 0 !important;
+    }
   }
 }
 

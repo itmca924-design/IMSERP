@@ -1,5 +1,5 @@
 import { Component, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
-import { FormsModule, ReactiveFormsModule, FormControl, FormGroup } from '@angular/forms';
+import { FormsModule, ReactiveFormsModule, FormControl, FormGroup, Validators } from '@angular/forms';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
@@ -18,6 +18,7 @@ import { debounceTime, distinctUntilChanged, finalize, timeout } from 'rxjs/oper
 import { environment } from '../../../environments/environment';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { AuthService } from '../../core/services/auth.service';
+import { AttendanceSettingsDto } from '../teachers/teacher.models';
 import {
   BiometricDevicesService,
   BiometricDeviceDto,
@@ -108,8 +109,60 @@ interface BiometricMappingPagedResult {
     </div>
   </div>
 
-  @if (loading) {
+  @if (loading && !activeBackfillDevice) {
     <mat-progress-bar mode="indeterminate"></mat-progress-bar>
+  }
+
+  <!-- Full-Page Faded Lock Overlay during Historical Date-Range Sync (prevents stray clicks & uses single progress indicator) -->
+  @if (activeBackfillDevice; as bfDevice) {
+    <div class="backfill-page-backdrop" role="dialog" aria-modal="true" aria-label="Historical Biometric Sync in Progress">
+      <div class="backfill-lock-card">
+        <div class="blc-header">
+          <div class="blc-header-left">
+            <div class="blc-icon-box">
+              <mat-icon>cloud_sync</mat-icon>
+            </div>
+            <div>
+              <h2 class="blc-title">Historical Biometric Sync In Progress</h2>
+              <p class="blc-subtitle">
+                <strong>{{ bfDevice.name }}</strong> · {{ bfDevice.backfillFromDate }} → {{ bfDevice.backfillToDate }}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="blc-body">
+          <mat-progress-bar mode="indeterminate"></mat-progress-bar>
+
+          <div class="blc-status-row">
+            <mat-icon>{{ bfDevice.backfillStatus === 'InProgress' ? 'sync' : 'schedule' }}</mat-icon>
+            <div>
+              @if (bfDevice.backfillStatus === 'Queued') {
+                <strong>Waiting for School PC Windows Bridge (~5 seconds)...</strong>
+                <small>Once the latest <code>IMSERP.BiometricBridge.exe</code> sends its heartbeat, punches sync automatically in fast batches.</small>
+              } @else {
+                <strong>
+                  Syncing Past Punches from Terminal...
+                  @if ((bfDevice.backfillSyncedCount ?? 0) > 0) {
+                    ({{ bfDevice.backfillSyncedCount }} event(s) pushed so far)
+                  }
+                </strong>
+                <small>Please wait — the page is locked to prevent conflicting edits until sync completes.</small>
+              }
+            </div>
+          </div>
+
+          <div class="blc-footer">
+            <span class="blc-hint">Need to pause or update School PC Bridge first?</span>
+            <button type="button" color="warn" matButton="filled" class="blc-cancel-btn"
+              (click)="cancelBackfill(bfDevice)" [disabled]="cancellingBackfillId === bfDevice.id">
+              <mat-icon>close</mat-icon>
+              <span>{{ cancellingBackfillId === bfDevice.id ? 'Cancelling...' : 'Cancel & Unlock Page' }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   }
 
   <!-- Multi-Modal Biometric Live Sync Banner -->
@@ -632,6 +685,129 @@ interface BiometricMappingPagedResult {
     </mat-card>
   }
 
+  <!-- Unified Biometric Bridge Sync Mode & Recovery Policy (Mutual Exclusion Toggle - 100% UI Dynamic) -->
+  <mat-card class="bridge-policy-card">
+    <div class="bpc-header">
+      <div class="bpc-title-wrap">
+        <div class="bpc-icon-box">
+          <mat-icon>{{ syncModeControl.value === 'lookback' ? 'history' : 'date_range' }}</mat-icon>
+        </div>
+        <div>
+          <h3>Bridge Offline Recovery &amp; Historical Punch Sync</h3>
+          <p>
+            @if (syncModeControl.value === 'lookback') {
+              Auto-sync mode: When Bridge restarts, it automatically pulls missed punches from the last
+              <strong>{{ lookbackForm.get('biometricLookbackDays')?.value || 2 }} day(s)</strong> via live Heartbeat.
+            } @else {
+              Date-range mode: Pull a specific past date range (up to 185 days, e.g. Nov–Dec) in one batch without changing daily polling.
+            }
+          </p>
+        </div>
+      </div>
+
+      <div class="bpc-mode-toggle" role="tablist" aria-label="Biometric Recovery Sync Mode">
+        <button type="button" class="bpc-mode-btn"
+          [class.active]="syncModeControl.value === 'lookback'"
+          (click)="setSyncMode('lookback')">
+          <mat-icon>autorenew</mat-icon>
+          <span>Auto Lookback (1–30 Days)</span>
+        </button>
+        <button type="button" class="bpc-mode-btn"
+          [class.active]="syncModeControl.value === 'dateRange'"
+          (click)="setSyncMode('dateRange')">
+          <mat-icon>date_range</mat-icon>
+          <span>Custom Date Range</span>
+        </button>
+      </div>
+    </div>
+
+    @if (syncModeControl.value === 'lookback') {
+      <div class="bpc-presets-row">
+        <span class="bpc-preset-label">Quick Window:</span>
+        @for (d of [2, 7, 14, 30]; track d) {
+          <button type="button" class="bpc-preset-pill"
+            [class.active]="lookbackForm.get('biometricLookbackDays')?.value === d"
+            (click)="setLookbackPreset(d)">
+            {{ d }} Days
+          </button>
+        }
+      </div>
+
+      <form [formGroup]="lookbackForm" (ngSubmit)="saveLookbackPolicy()" class="bpc-form-row">
+        <mat-form-field appearance="outline" class="bpc-days-field" subscriptSizing="dynamic">
+          <mat-label>Sync Lookback Window (Days)</mat-label>
+          <input matInput type="number" min="1" max="30" formControlName="biometricLookbackDays" />
+          <mat-icon matIconPrefix>date_range</mat-icon>
+        </mat-form-field>
+
+        <div class="bpc-note">
+          <mat-icon>sync</mat-icon>
+          <span>Applies to both <strong>already running Windows Bridges</strong> (auto-synced via next Heartbeat) and <strong>new Bridge ZIP downloads</strong>.</span>
+        </div>
+
+        <button type="submit" color="primary" matButton="filled" class="bpc-save-btn"
+          [disabled]="savingLookbackPolicy || lookbackForm.invalid">
+          <mat-icon>{{ savingLookbackPolicy ? 'hourglass_empty' : 'save' }}</mat-icon>
+          <span>{{ savingLookbackPolicy ? 'Saving...' : 'Save Sync Window' }}</span>
+        </button>
+      </form>
+    } @else {
+      <div class="bpc-presets-row">
+        <span class="bpc-preset-label">Quick Range:</span>
+        <button type="button" class="bpc-preset-pill" (click)="applyBackfillPreset('thisMonth')">This Month</button>
+        <button type="button" class="bpc-preset-pill" (click)="applyBackfillPreset('lastMonth')">Last Month</button>
+        <button type="button" class="bpc-preset-pill" (click)="applyBackfillPreset('last2Months')">Last 2 Months</button>
+        <button type="button" class="bpc-preset-pill" (click)="applyBackfillPreset('last3Months')">Last 3 Months</button>
+        <button type="button" class="bpc-preset-pill" (click)="applyBackfillPreset('last30Days')">Last 30 Days</button>
+      </div>
+
+      <form [formGroup]="backfillForm" (ngSubmit)="submitBackfillSync()" class="bpc-range-row">
+        @if (devices.length > 1) {
+          <mat-form-field appearance="outline" class="bpc-device-field" subscriptSizing="dynamic">
+            <mat-label>Biometric Terminal</mat-label>
+            <mat-select formControlName="deviceId">
+              @for (d of devices; track d.id) {
+                <mat-option [value]="d.id">{{ d.name }} ({{ d.serialNumber || d.ipAddress }})</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+        }
+
+        <mat-form-field appearance="outline" class="bpc-date-field" subscriptSizing="dynamic">
+          <mat-label>From Date (IST)</mat-label>
+          <input matInput type="date" formControlName="fromDate" [max]="istToday" />
+          <mat-icon matIconPrefix>event</mat-icon>
+        </mat-form-field>
+
+        <mat-form-field appearance="outline" class="bpc-date-field" subscriptSizing="dynamic">
+          <mat-label>To Date (IST)</mat-label>
+          <input matInput type="date" formControlName="toDate" [max]="istToday" />
+          <mat-icon matIconPrefix>event_available</mat-icon>
+        </mat-form-field>
+
+        <div class="bpc-note">
+          <mat-icon>verified_user</mat-icon>
+          <span>
+            @if (backfillRangeError) {
+              <strong class="bpc-err-text">{{ backfillRangeError }}</strong>
+            } @else {
+              Selected: <strong>{{ backfillDaysCount }} day(s)</strong> · Already processed punches are auto-skipped cleanly.
+            }
+          </span>
+        </div>
+
+        <button type="submit" color="primary" matButton="filled" class="bpc-save-btn"
+          [disabled]="submittingBackfill || backfillForm.invalid || !!backfillRangeError || !devices.length || isSelectedDeviceBackfillBusy">
+          <mat-icon>{{ submittingBackfill ? 'hourglass_empty' : 'cloud_sync' }}</mat-icon>
+          <span>
+            {{ isSelectedDeviceBackfillBusy ? 'Sync Running...'
+               : (submittingBackfill ? 'Queueing...' : 'Start Past Date Sync') }}
+          </span>
+        </button>
+      </form>
+    }
+  </mat-card>
+
   <div class="device-grid">
     @for (device of devices; track device) {
       <mat-card class="device-card">
@@ -649,6 +825,40 @@ interface BiometricMappingPagedResult {
         </div>
         @if (device.lastError) {
           <small class="error">{{device.lastError}}</small>
+        }
+        @if (device.backfillStatus) {
+          <div class="backfill-status-strip"
+               [class.queued]="device.backfillStatus === 'Queued'"
+               [class.progress]="device.backfillStatus === 'InProgress'"
+               [class.completed]="device.backfillStatus === 'Completed'"
+               [class.failed]="device.backfillStatus === 'Failed'">
+            <mat-icon>
+              {{ device.backfillStatus === 'Completed' ? 'task_alt'
+                 : (device.backfillStatus === 'Failed' ? 'error_outline'
+                 : (device.backfillStatus === 'InProgress' ? 'sync' : 'schedule')) }}
+            </mat-icon>
+            <div class="bfs-text">
+              @if (device.backfillStatus === 'Queued') {
+                <span><strong>Past Sync Queued:</strong> {{ device.backfillFromDate }} → {{ device.backfillToDate }} · Waiting for Bridge heartbeat (requires updated Bridge EXE on PC)</span>
+              } @else if (device.backfillStatus === 'InProgress') {
+                <span><strong>Syncing Past Punches:</strong> {{ device.backfillFromDate }} → {{ device.backfillToDate }} · Running on local PC...</span>
+              } @else if (device.backfillStatus === 'Completed') {
+                <span>
+                  <strong>Last Range Sync:</strong> {{ device.backfillFromDate }} → {{ device.backfillToDate }}
+                  · <strong>{{ device.backfillSyncedCount ?? 0 }}</strong> punch(es) pulled
+                  @if (device.backfillCompletedAt) { · {{ device.backfillCompletedAt | localDatetime:'shortDatetime' }} }
+                </span>
+              } @else {
+                <span><strong>Range Sync Failed ({{ device.backfillFromDate }} → {{ device.backfillToDate }}):</strong> {{ device.backfillError || 'Bridge reported an error.' }}</span>
+              }
+            </div>
+            @if (device.backfillStatus === 'Queued' || device.backfillStatus === 'InProgress') {
+              <button type="button" class="bfs-cancel-btn" (click)="cancelBackfill(device)"
+                [disabled]="cancellingBackfillId === device.id" matTooltip="Cancel / reset this past date sync job">
+                <mat-icon>close</mat-icon> Cancel
+              </button>
+            }
+          </div>
         }
         <div class="actions">
           <button color="primary" (click)="downloadBridge(device)" [disabled]="downloadingBridgeId === device.id" matButton="filled" matTooltip="Download pre-configured Windows Sync Bridge ZIP for this device">
@@ -806,6 +1016,111 @@ interface BiometricMappingPagedResult {
 :host {
   display: block;
   width: 100%;
+}
+.backfill-page-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2500;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.backfill-lock-card {
+  width: 100%;
+  max-width: 540px;
+  background: #ffffff;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.35);
+  border: 1px solid #bfdbfe;
+}
+.blc-header {
+  padding: 18px 22px;
+  background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+  border-bottom: 1px solid #bfdbfe;
+}
+.blc-header-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.blc-icon-box {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: #2563eb;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 6px -1px rgba(37, 99, 235, 0.25);
+  flex-shrink: 0;
+}
+.blc-title {
+  margin: 0;
+  font-size: 1.06rem;
+  font-weight: 700;
+  color: #1e3a8a;
+}
+.blc-subtitle {
+  margin: 2px 0 0;
+  font-size: 0.82rem;
+  color: #3b82f6;
+}
+.blc-subtitle strong {
+  color: #1e40af;
+}
+.blc-body {
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.blc-status-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+.blc-status-row mat-icon {
+  color: #2563eb;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+.blc-status-row strong {
+  display: block;
+  font-size: 0.9rem;
+  color: #0f172a;
+}
+.blc-status-row small {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.78rem;
+  color: #475569;
+  line-height: 1.45;
+}
+.blc-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.blc-hint {
+  font-size: 0.78rem;
+  color: #64748b;
+}
+.blc-cancel-btn {
+  border-radius: 999px !important;
+  font-weight: 700 !important;
+  height: 38px !important;
+  padding: 0 16px !important;
 }
 .page-container {
   padding: 0 0 40px;
@@ -1878,6 +2193,207 @@ interface BiometricMappingPagedResult {
   gap: 10px;
   margin-top: 10px;
 }
+/* Biometric Bridge Offline Lookback Policy Card */
+.bridge-policy-card {
+  margin-bottom: 18px;
+  padding: 16px 20px;
+  border-radius: 12px;
+  border: 1px solid #bfdbfe;
+  background: linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%);
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.06);
+}
+.bpc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.bpc-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 360px;
+}
+.bpc-icon-box {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: #2563eb;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.bpc-title-wrap h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  color: #1e3a8a;
+}
+.bpc-title-wrap p {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  color: #475569;
+  line-height: 1.4;
+}
+.bpc-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.bpc-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.bpc-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 7px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+  white-space: nowrap;
+}
+.bpc-mode-btn mat-icon {
+  font-size: 16px;
+  width: 16px;
+  height: 16px;
+}
+.bpc-mode-btn.active {
+  background: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.28);
+}
+.bpc-presets-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.bpc-preset-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #475569;
+  margin-right: 4px;
+}
+.bpc-range-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.bpc-device-field {
+  width: 220px;
+  flex-shrink: 0;
+}
+.bpc-date-field {
+  width: 175px;
+  flex-shrink: 0;
+}
+.bpc-err-text {
+  color: #b91c1c;
+}
+.bfs-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.bfs-cancel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #fca5a5;
+  background: #ffffff;
+  color: #b91c1c;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.bfs-cancel-btn mat-icon {
+  font-size: 14px;
+  width: 14px;
+  height: 14px;
+}
+.bfs-cancel-btn:hover {
+  background: #fee2e2;
+}
+.bpc-preset-pill {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.bpc-preset-pill:hover {
+  border-color: #2563eb;
+  color: #1d4ed8;
+}
+.bpc-preset-pill.active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+}
+.bpc-form-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.bpc-days-field {
+  width: 210px;
+  flex-shrink: 0;
+}
+.bpc-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 240px;
+  font-size: 0.78rem;
+  color: #1e40af;
+  background: #ffffff;
+  border: 1px solid #dbeafe;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+.bpc-note mat-icon {
+  font-size: 16px;
+  width: 16px;
+  height: 16px;
+  color: #2563eb;
+  flex-shrink: 0;
+}
+.bpc-save-btn {
+  border-radius: 999px !important;
+  font-weight: 700 !important;
+  height: 40px !important;
+  padding: 0 20px !important;
+  flex-shrink: 0;
+}
+
 .device-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1946,6 +2462,46 @@ interface BiometricMappingPagedResult {
   padding: 8px 12px;
   background: #f8fafc;
   border-radius: 6px;
+}
+.backfill-status-strip {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0 4px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+}
+.backfill-status-strip mat-icon {
+  font-size: 17px;
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.backfill-status-strip.queued {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #92400e;
+}
+.backfill-status-strip.progress {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1e40af;
+}
+.backfill-status-strip.completed {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+.backfill-status-strip.failed {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #991b1b;
 }
 .device-meta strong {
   color: #0f172a;
@@ -2404,7 +2960,112 @@ interface BiometricMappingPagedResult {
     padding: 14px 12px;
     border-radius: 10px;
   }
-  .page-container {
+  .backfill-page-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2500;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.backfill-lock-card {
+  width: 100%;
+  max-width: 540px;
+  background: #ffffff;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.35);
+  border: 1px solid #bfdbfe;
+}
+.blc-header {
+  padding: 18px 22px;
+  background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+  border-bottom: 1px solid #bfdbfe;
+}
+.blc-header-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.blc-icon-box {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: #2563eb;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 6px -1px rgba(37, 99, 235, 0.25);
+  flex-shrink: 0;
+}
+.blc-title {
+  margin: 0;
+  font-size: 1.06rem;
+  font-weight: 700;
+  color: #1e3a8a;
+}
+.blc-subtitle {
+  margin: 2px 0 0;
+  font-size: 0.82rem;
+  color: #3b82f6;
+}
+.blc-subtitle strong {
+  color: #1e40af;
+}
+.blc-body {
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.blc-status-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+.blc-status-row mat-icon {
+  color: #2563eb;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+.blc-status-row strong {
+  display: block;
+  font-size: 0.9rem;
+  color: #0f172a;
+}
+.blc-status-row small {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.78rem;
+  color: #475569;
+  line-height: 1.45;
+}
+.blc-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.blc-hint {
+  font-size: 0.78rem;
+  color: #64748b;
+}
+.blc-cancel-btn {
+  border-radius: 999px !important;
+  font-weight: 700 !important;
+  height: 38px !important;
+  padding: 0 16px !important;
+}
+.page-container {
     gap: 14px;
   }
   .event-row {
@@ -2453,6 +3114,29 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
   private filterSubscription?: Subscription;
 
   loading = false;
+  savingLookbackPolicy = false;
+  submittingBackfill = false;
+  cancellingBackfillId = '';
+  readonly istToday = this.computeIstTodayStr();
+  syncModeControl = new FormControl<'lookback' | 'dateRange'>('lookback', { nonNullable: true });
+  private cachedAttendanceSettings: AttendanceSettingsDto | null = null;
+  lookbackForm = new FormGroup({
+    biometricLookbackDays: new FormControl<number>(2, {
+      nonNullable: true,
+      validators: [Validators.required, Validators.min(1), Validators.max(30)]
+    })
+  });
+  backfillForm = new FormGroup({
+    deviceId: new FormControl<string>('', { nonNullable: true }),
+    fromDate: new FormControl<string>(this.firstDayOfCurrentMonthStr(), {
+      nonNullable: true,
+      validators: [Validators.required]
+    }),
+    toDate: new FormControl<string>(this.computeIstTodayStr(), {
+      nonNullable: true,
+      validators: [Validators.required]
+    })
+  });
   eventsLoading = false;
   private eventsRequestInFlight = false;
   private eventsSub?: Subscription;
@@ -2484,6 +3168,8 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
   }
 
   private liveSyncTimer?: any;
+  private backfillPollTimer?: any;
+  private trackingBackfillDeviceId: string | null = null;
   showForm = false;
   editingId = '';
   message = '';
@@ -2518,6 +3204,7 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
     this.simulationForm.patchValue({ personType: defaultPersonType });
     this.initWebhookUrl();
     this.loadDevicePermissionsAndCatalog();
+    this.loadAttendanceLookbackPolicy();
     this.loadDevices();
     this.loadEvents();
     this.loadMappings();
@@ -2533,6 +3220,58 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
         this.pageIndex = 0;
         this.loadPagedMappings();
       });
+  }
+
+  loadAttendanceLookbackPolicy(): void {
+    this.http.get<AttendanceSettingsDto>(`${this.api}/attendance/settings`, {
+      headers: { 'X-Skip-Loader': 'true' }
+    }).subscribe({
+      next: res => {
+        this.cachedAttendanceSettings = res;
+        this.lookbackForm.patchValue({
+          biometricLookbackDays: res?.biometricLookbackDays ?? 2
+        }, { emitEvent: false });
+      },
+      error: () => {}
+    });
+  }
+
+  setLookbackPreset(days: number): void {
+    this.lookbackForm.patchValue({ biometricLookbackDays: days });
+  }
+
+  saveLookbackPolicy(): void {
+    if (this.lookbackForm.invalid || this.savingLookbackPolicy) return;
+    const rawDays = Number(this.lookbackForm.get('biometricLookbackDays')?.value || 2);
+    const days = Math.min(30, Math.max(1, Math.round(rawDays)));
+    this.savingLookbackPolicy = true;
+
+    const base: AttendanceSettingsDto = this.cachedAttendanceSettings || {
+      studentMode: 'Both',
+      teacherMode: 'Both',
+      hostelMode: 'Both'
+    };
+    const payload: AttendanceSettingsDto = {
+      ...base,
+      biometricLookbackDays: days
+    };
+
+    this.http.put<AttendanceSettingsDto>(`${this.api}/attendance/settings`, payload).subscribe({
+      next: updated => {
+        this.cachedAttendanceSettings = updated;
+        this.lookbackForm.patchValue({ biometricLookbackDays: updated?.biometricLookbackDays ?? days }, { emitEvent: false });
+        this.savingLookbackPolicy = false;
+        this.confirmDialog.alert(
+          'Biometric Sync Policy Saved',
+          `Offline Lookback Window set to ${updated?.biometricLookbackDays ?? days} day(s).\n\nAny running Biometric Sync Bridge will pick up this setting automatically on its next heartbeat and sync missed punches from the last ${updated?.biometricLookbackDays ?? days} day(s).`,
+          'success'
+        );
+      },
+      error: err => {
+        this.savingLookbackPolicy = false;
+        this.confirmDialog.alert('Save Failed', err?.error?.message || 'Could not save Biometric Lookback policy.', 'danger');
+      }
+    });
   }
 
   private initWebhookUrl(): void {
@@ -2559,11 +3298,20 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
     }
   }
 
+  get activeBackfillDevice(): Device | null {
+    return (this.devices || []).find(
+      d => d.backfillStatus === 'Queued' || d.backfillStatus === 'InProgress'
+    ) || null;
+  }
+
   ngOnDestroy(): void {
     this.filterSubscription?.unsubscribe();
     this.eventsSub?.unsubscribe();
     if (this.liveSyncTimer) {
       clearInterval(this.liveSyncTimer);
+    }
+    if (this.backfillPollTimer) {
+      clearInterval(this.backfillPollTimer);
     }
   }
 
@@ -2587,6 +3335,199 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
         this.loadEvents(true);
       }
     }, 5000);
+  }
+
+  private startBackfillMonitor(deviceId: string): void {
+    this.trackingBackfillDeviceId = deviceId;
+    if (this.backfillPollTimer) {
+      clearInterval(this.backfillPollTimer);
+    }
+    this.backfillPollTimer = setInterval(() => {
+      this.refreshDevicesSilent();
+    }, 2000);
+  }
+
+  refreshDevicesSilent(): void {
+    this.http.get<Device[]>(`${this.api}/biometric-devices`, { headers: { 'X-Skip-Loader': 'true' } }).subscribe({
+      next: data => {
+        this.devices = data || [];
+        this.ensureBackfillDeviceSelected();
+
+        if (this.trackingBackfillDeviceId) {
+          const tracked = this.devices.find(d => d.id === this.trackingBackfillDeviceId);
+          if (tracked && tracked.backfillStatus !== 'Queued' && tracked.backfillStatus !== 'InProgress') {
+            this.trackingBackfillDeviceId = null;
+            if (this.backfillPollTimer) {
+              clearInterval(this.backfillPollTimer);
+              this.backfillPollTimer = undefined;
+            }
+            this.loadEvents(true);
+            if (tracked.backfillStatus === 'Completed') {
+              this.confirmDialog.alert(
+                'Historical Sync Completed',
+                `Synced ${tracked.backfillSyncedCount ?? 0} punch(es) for ${tracked.name} (${tracked.backfillFromDate} to ${tracked.backfillToDate}).`,
+                'success'
+              );
+            } else if (tracked.backfillStatus === 'Failed') {
+              this.confirmDialog.alert(
+                'Historical Sync Failed',
+                tracked.backfillError || 'Biometric Bridge reported an error during date-range sync.',
+                'danger'
+              );
+            }
+          }
+        } else if (!this.activeBackfillDevice && this.backfillPollTimer) {
+          clearInterval(this.backfillPollTimer);
+          this.backfillPollTimer = undefined;
+        }
+      },
+      error: () => {}
+    });
+  }
+
+  setSyncMode(mode: 'lookback' | 'dateRange'): void {
+    this.syncModeControl.setValue(mode);
+    if (mode === 'dateRange') {
+      this.ensureBackfillDeviceSelected();
+    }
+  }
+
+  private ensureBackfillDeviceSelected(): void {
+    const currentId = this.backfillForm.controls.deviceId.value;
+    if (this.devices.length && (!currentId || !this.devices.some(d => d.id === currentId))) {
+      this.backfillForm.patchValue({ deviceId: this.devices[0].id }, { emitEvent: false });
+    }
+  }
+
+  private computeIstDate(baseUtc = new Date()): Date {
+    const istParts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(baseUtc);
+    const [y, m, d] = istParts.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d));
+  }
+
+  private formatYmd(dt: Date): string {
+    const y = dt.getUTCFullYear();
+    const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(dt.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  private computeIstTodayStr(): string {
+    return this.formatYmd(this.computeIstDate());
+  }
+
+  private firstDayOfCurrentMonthStr(): string {
+    const t = this.computeIstDate();
+    return this.formatYmd(new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), 1)));
+  }
+
+  applyBackfillPreset(preset: 'thisMonth' | 'lastMonth' | 'last2Months' | 'last3Months' | 'last30Days'): void {
+    const today = this.computeIstDate();
+    const y = today.getUTCFullYear();
+    const m = today.getUTCMonth();
+
+    let from: Date;
+    let to: Date = today;
+
+    if (preset === 'thisMonth') {
+      from = new Date(Date.UTC(y, m, 1));
+    } else if (preset === 'lastMonth') {
+      from = new Date(Date.UTC(y, m - 1, 1));
+      to = new Date(Date.UTC(y, m, 0));
+    } else if (preset === 'last2Months') {
+      from = new Date(Date.UTC(y, m - 2, 1));
+    } else if (preset === 'last3Months') {
+      from = new Date(Date.UTC(y, m - 3, 1));
+    } else {
+      from = new Date(Date.UTC(y, m, today.getUTCDate() - 29));
+    }
+
+    this.backfillForm.patchValue({
+      fromDate: this.formatYmd(from),
+      toDate: this.formatYmd(to)
+    });
+  }
+
+  get backfillDaysCount(): number {
+    const f = this.backfillForm.controls.fromDate.value;
+    const t = this.backfillForm.controls.toDate.value;
+    if (!f || !t) return 0;
+    const ms = Date.parse(`${t}T00:00:00Z`) - Date.parse(`${f}T00:00:00Z`);
+    if (Number.isNaN(ms) || ms < 0) return 0;
+    return Math.floor(ms / 86400000) + 1;
+  }
+
+  get backfillRangeError(): string | null {
+    const f = this.backfillForm.controls.fromDate.value;
+    const t = this.backfillForm.controls.toDate.value;
+    if (!f || !t) return 'Please select both From Date and To Date.';
+    if (f > t) return 'From Date cannot be later than To Date.';
+    if (t > this.istToday) return 'To Date cannot be in the future.';
+    if (this.backfillDaysCount > 185) {
+      return `Selected range spans ${this.backfillDaysCount} days (max 185 days per batch).`;
+    }
+    return null;
+  }
+
+  get isSelectedDeviceBackfillBusy(): boolean {
+    const targetId = this.backfillForm.controls.deviceId.value || this.devices[0]?.id;
+    const dev = this.devices.find(d => d.id === targetId);
+    return dev?.backfillStatus === 'Queued' || dev?.backfillStatus === 'InProgress';
+  }
+
+  submitBackfillSync(): void {
+    if (this.submittingBackfill || this.backfillForm.invalid || this.backfillRangeError) return;
+    const targetId = this.backfillForm.controls.deviceId.value || this.devices[0]?.id;
+    if (!targetId) return;
+
+    this.submittingBackfill = true;
+    const fromDate = this.backfillForm.controls.fromDate.value;
+    const toDate = this.backfillForm.controls.toDate.value;
+
+    this.biometricService.requestBackfillSync(targetId, { fromDate, toDate }).subscribe({
+      next: updated => {
+        this.submittingBackfill = false;
+        this.devices = this.devices.map(d => d.id === updated.id ? updated : d);
+        this.startBackfillMonitor(updated.id);
+      },
+      error: err => {
+        this.submittingBackfill = false;
+        this.confirmDialog.alert(
+          'Backfill Request Failed',
+          err?.error?.message || 'Could not queue historical date-range sync.',
+          'danger'
+        );
+      }
+    });
+  }
+
+  cancelBackfill(device: Device): void {
+    if (this.cancellingBackfillId) return;
+    this.cancellingBackfillId = device.id;
+    this.trackingBackfillDeviceId = null;
+    if (this.backfillPollTimer) {
+      clearInterval(this.backfillPollTimer);
+      this.backfillPollTimer = undefined;
+    }
+    this.biometricService.cancelBackfillSync(device.id).subscribe({
+      next: updated => {
+        this.cancellingBackfillId = '';
+        this.devices = this.devices.map(d => d.id === updated.id ? updated : d);
+      },
+      error: err => {
+        this.cancellingBackfillId = '';
+        this.confirmDialog.alert(
+          'Cancel Failed',
+          err?.error?.message || 'Could not reset historical sync status.',
+          'danger'
+        );
+      }
+    });
   }
 
   copyWebhookUrl(): void {
@@ -2688,7 +3629,16 @@ export class BiometricDevicesComponent implements OnInit, OnDestroy {
   loadDevices(): void {
     this.loading = true;
     this.http.get<Device[]>(`${this.api}/biometric-devices`, { headers: { 'X-Skip-Loader': 'true' } }).subscribe({
-      next: data => { this.devices = data || []; this.loading = false; },
+      next: data => {
+        this.devices = data || [];
+        this.ensureBackfillDeviceSelected();
+        const activeDev = this.activeBackfillDevice;
+        if (activeDev) {
+          this.syncModeControl.setValue('dateRange', { emitEvent: false });
+          this.startBackfillMonitor(activeDev.id);
+        }
+        this.loading = false;
+      },
       error: err => {
         this.loading = false;
         if (err?.status === 403 || err?.status === 401) {

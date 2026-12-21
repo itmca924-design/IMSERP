@@ -47,6 +47,7 @@ public sealed class DynamicMenuPermissionHubFilter : IHubFilter
     {
         ChatHub => "/chat",
         PresenceHub => "/dashboard",
+        OnlineClassHub => "/online-classes",
         _ => throw new HubException("No menu permission route is configured for this hub.")
     };
 
@@ -67,6 +68,19 @@ public sealed class DynamicMenuPermissionHubFilter : IHubFilter
         if (hub is PresenceHub && methodName == "GetActiveCount")
         {
             return ("/dashboard", MenuPermissionOperation.View);
+        }
+
+        if (hub is OnlineClassHub)
+        {
+            return methodName switch
+            {
+                "JoinRoom" or "LeaveRoom" or "SendOffer" or "SendAnswer" or "SendIceCandidate"
+                    or "RaiseHand" or "UpdateMediaState" or "SendClassChat" =>
+                    ("/online-classes", MenuPermissionOperation.View),
+                "AllowStudentSpeak" or "MuteAllStudents" or "UnmuteAllStudents" =>
+                    ("/online-classes", MenuPermissionOperation.Edit),
+                _ => throw new HubException("No menu permission operation is configured for this live classroom action.")
+            };
         }
 
         throw new HubException("No menu permission operation is configured for this hub action.");

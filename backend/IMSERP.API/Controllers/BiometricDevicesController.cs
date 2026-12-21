@@ -294,6 +294,88 @@ public class BiometricDevicesController : ControllerBase
         return Ok(ToDto(device));
     }
 
+    [HttpPost("{id:guid}/backfill-sync")]
+    public async Task<ActionResult<BiometricDeviceDto>> RequestBackfillSync(Guid id, [FromBody] RequestBackfillSyncDto dto)
+    {
+        var caps = await ResolveDeviceCapabilitiesAsync();
+        if (!caps.CanView) return Forbid();
+
+        BiometricDevice? device;
+        if (caps.IsSuperAdmin)
+        {
+            HttpContext.Items["TrustedTenantWrite"] = true;
+            device = await _db.BiometricDevices.IgnoreQueryFilters().Include(d => d.Branch).FirstOrDefaultAsync(d => d.Id == id);
+        }
+        else
+        {
+            device = await _db.BiometricDevices.Include(d => d.Branch).FirstOrDefaultAsync(d => d.Id == id);
+        }
+        if (device == null) return NotFound(new { message = "Biometric device not found." });
+
+        if (!DateTime.TryParseExact(dto.FromDate?.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var fromDt) ||
+            !DateTime.TryParseExact(dto.ToDate?.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var toDt))
+        {
+            return BadRequest(new { message = "Please select valid From and To dates (yyyy-MM-dd)." });
+        }
+
+        var tz = TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "India Standard Time" : "Asia/Kolkata");
+        var istToday = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz).Date;
+
+        if (fromDt > toDt)
+        {
+            return BadRequest(new { message = "From Date cannot be after To Date." });
+        }
+        if (toDt > istToday)
+        {
+            return BadRequest(new { message = "To Date cannot be in the future." });
+        }
+        if ((toDt - fromDt).TotalDays > 185)
+        {
+            return BadRequest(new { message = "Please sync up to 6 months (185 days) per batch to keep hardware retrieval fast and reliable." });
+        }
+
+        device.BackfillStatus = "Queued";
+        device.BackfillFromDate = fromDt.ToString("yyyy-MM-dd");
+        device.BackfillToDate = toDt.ToString("yyyy-MM-dd");
+        device.BackfillRequestedAt = DateTime.UtcNow;
+        device.BackfillCompletedAt = null;
+        device.BackfillSyncedCount = null;
+        device.BackfillError = null;
+
+        await _db.SaveChangesAsync();
+        return Ok(ToDto(device));
+    }
+
+    [HttpDelete("{id:guid}/backfill-sync")]
+    public async Task<ActionResult<BiometricDeviceDto>> CancelBackfillSync(Guid id)
+    {
+        var caps = await ResolveDeviceCapabilitiesAsync();
+        if (!caps.CanView) return Forbid();
+
+        BiometricDevice? device;
+        if (caps.IsSuperAdmin)
+        {
+            HttpContext.Items["TrustedTenantWrite"] = true;
+            device = await _db.BiometricDevices.IgnoreQueryFilters().Include(d => d.Branch).FirstOrDefaultAsync(d => d.Id == id);
+        }
+        else
+        {
+            device = await _db.BiometricDevices.Include(d => d.Branch).FirstOrDefaultAsync(d => d.Id == id);
+        }
+        if (device == null) return NotFound(new { message = "Biometric device not found." });
+
+        device.BackfillStatus = null;
+        device.BackfillFromDate = null;
+        device.BackfillToDate = null;
+        device.BackfillRequestedAt = null;
+        device.BackfillCompletedAt = null;
+        device.BackfillSyncedCount = null;
+        device.BackfillError = null;
+
+        await _db.SaveChangesAsync();
+        return Ok(ToDto(device));
+    }
+
     [HttpGet("{id:guid}/bridge-package")]
     public async Task<IActionResult> DownloadBridgePackage(Guid id)
     {
@@ -322,6 +404,10 @@ public class BiometricDevicesController : ControllerBase
         var host = Request.Host.Value;
         var webhookUrl = $"{scheme}://{host}/api/attendance/biometric/hikvision";
 
+        var attSettings = await _db.AttendanceSettings.IgnoreQueryFilters().AsNoTracking()
+            .FirstOrDefaultAsync(s => s.TenantId == device.TenantId);
+        int dynamicLookbackDays = Math.Clamp(attSettings?.BiometricLookbackDays ?? 2, 1, 30);
+
         var bridgeConfig = new
         {
             ErpWebhookUrl = webhookUrl,
@@ -334,7 +420,7 @@ public class BiometricDevicesController : ControllerBase
             DeviceUsername = "admin",
             DevicePassword = "",
             PollIntervalSeconds = 5,
-            LookbackDays = 2
+            LookbackDays = dynamicLookbackDays
         };
 
         var configJson = JsonSerializer.Serialize(bridgeConfig, new JsonSerializerOptions { WriteIndented = true });
@@ -596,7 +682,10 @@ public class BiometricDevicesController : ControllerBase
     private static BiometricDeviceDto ToDto(BiometricDevice d, string? tenantName = null) => new(
         d.Id, d.Name, d.Brand, d.Model, d.SerialNumber, d.IpAddress, d.Port, d.ConnectionMode,
         d.IsActive, d.Status, d.LastSeenAt, d.LastSyncAt, d.LastError,
-        d.BranchId, d.Branch?.Name, d.TenantId, tenantName);
+        d.BranchId, d.Branch?.Name, d.TenantId, tenantName,
+        d.BackfillStatus, d.BackfillFromDate, d.BackfillToDate,
+        d.BackfillRequestedAt, d.BackfillCompletedAt,
+        d.BackfillSyncedCount, d.BackfillError);
 
     public sealed record PagedBiometricEventsDto(
         IReadOnlyList<BiometricEventLogDto> Items,

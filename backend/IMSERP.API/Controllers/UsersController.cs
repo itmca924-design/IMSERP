@@ -77,19 +77,24 @@ public class UsersController : ControllerBase
 
         if (user == null) return NotFound();
 
+        var roleName = user.AssignedRole?.Name ?? user.Role.ToString();
+        var identity = await AccountIdentityResolver.ResolveAsync(_dbContext, user, roleName);
+
         return Ok(new UserDto(
             user.Id,
             user.Username,
             user.FullName,
             user.Email,
-            user.PhoneNumber,
-            user.AssignedRole?.Name ?? user.Role.ToString(),
+            identity.PhoneNumber ?? user.PhoneNumber,
+            roleName,
             user.RoleId,
             user.IsActive,
             user.CreatedAt,
             user.BranchId,
             user.Branch?.Name,
-            user.ProfilePhoto
+            identity.ProfilePhoto ?? user.ProfilePhoto,
+            identity.IdentityTitle,
+            identity.IdentitySubtitle
         ));
     }
 

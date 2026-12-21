@@ -20,13 +20,20 @@ public class StudentsController : ControllerBase
     private readonly ICurrentUserService _currentUser;
     private readonly IPasswordHasherService _passwordHasher;
     private readonly IWebHostEnvironment _env;
+    private readonly ILoginAttemptTracker _loginTracker;
 
-    public StudentsController(IIMSERPDbContext dbContext, ICurrentUserService currentUser, IPasswordHasherService passwordHasher, IWebHostEnvironment env)
+    public StudentsController(
+        IIMSERPDbContext dbContext,
+        ICurrentUserService currentUser,
+        IPasswordHasherService passwordHasher,
+        IWebHostEnvironment env,
+        ILoginAttemptTracker loginTracker)
     {
         _dbContext = dbContext;
         _currentUser = currentUser;
         _passwordHasher = passwordHasher;
         _env = env;
+        _loginTracker = loginTracker;
     }
 
     private static string NormalizePhoneWithPrefix(string? phone)
@@ -4794,7 +4801,9 @@ public class StudentsController : ControllerBase
                          (batchId.HasValue && s.BatchId == batchId.Value)))
             .ToListAsync();
 
-        var daysOfWeekList = new List<string> { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+        var timetablePattern = await GetStudentWeeklyOffPatternAsync(tenantId, batchId.HasValue ? "Coaching" : null);
+        var daysOfWeekList = WeeklyOffHelper.GetWorkingDaysOfWeek(timetablePattern);
+        var defaultDaysLabel = WeeklyOffHelper.GetWorkingShortRangeLabel(timetablePattern);
         var weeklySchedule = new Dictionary<string, List<StudentTimetableSlotDto>>();
 
         TimeSpan? ParseTime(string? slot, bool isStart)
@@ -4871,7 +4880,7 @@ public class StudentsController : ControllerBase
                     a.Teacher?.PhotoUrl,
                     isClassTeacher,
                     sub?.RoomNumber ?? defaultRoom ?? "Classroom",
-                    a.DaysOfWeek ?? "Mon-Sat",
+                    a.DaysOfWeek ?? defaultDaysLabel,
                     stream,
                     isLiveNow,
                     isUpcoming,
@@ -4893,7 +4902,7 @@ public class StudentsController : ControllerBase
 
         var todayPeriods = weeklySchedule.ContainsKey(todayDow)
             ? weeklySchedule[todayDow]
-            : (weeklySchedule.Values.FirstOrDefault() ?? new List<StudentTimetableSlotDto>());
+            : new List<StudentTimetableSlotDto>();
 
         var facultyContacts = assignments
             .Where(a => a.Teacher != null)
@@ -5811,18 +5820,34 @@ public class StudentsController : ControllerBase
 
         // Retrieve student user if exists (linked via student.UserId)
         string? studentUsername = null;
+        bool hasActiveStudentUser = false;
         if (student.UserId.HasValue)
         {
-            var sUser = await _dbContext.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == student.UserId.Value);
-            studentUsername = sUser?.Username;
+            var sUser = await _dbContext.Users
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == student.UserId.Value && u.TenantId == student.TenantId);
+            if (sUser != null)
+            {
+                studentUsername = sUser.Username;
+                hasActiveStudentUser = sUser.IsActive;
+            }
         }
 
         // Retrieve parent user if exists (linked via student.ParentUserId)
         string? parentUsername = null;
+        bool hasActiveParentUser = false;
         if (student.ParentUserId.HasValue)
         {
-            var pUser = await _dbContext.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == student.ParentUserId.Value);
-            parentUsername = pUser?.Username;
+            var pUser = await _dbContext.Users
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == student.ParentUserId.Value && u.TenantId == student.TenantId);
+            if (pUser != null)
+            {
+                parentUsername = pUser.Username;
+                hasActiveParentUser = pUser.IsActive;
+            }
         }
 
         // Check if Parent phone is linked to siblings
@@ -5884,11 +5909,11 @@ public class StudentsController : ControllerBase
             ParentName = student.ParentName,
             ParentPhone = cleanPhone,
             ProfilePhoto = student.ProfilePhoto,
-            HasStudentAccount = student.UserId.HasValue || !string.IsNullOrEmpty(studentUsername),
+            HasStudentAccount = hasActiveStudentUser || !string.IsNullOrEmpty(studentUsername),
             StudentUsername = studentUsername,
             DefaultStudentUsername = defaultStudUser,
             DefaultStudentPassword = defaultStudPass,
-            HasParentAccount = student.ParentUserId.HasValue || !string.IsNullOrEmpty(parentUsername),
+            HasParentAccount = hasActiveParentUser || !string.IsNullOrEmpty(parentUsername),
             ParentUsername = parentUsername,
             DefaultParentUsername = defaultParentUser,
             DefaultParentPassword = defaultParentPass,
@@ -5899,26 +5924,63 @@ public class StudentsController : ControllerBase
         return Ok(result);
     }
 
+    private async Task<Guid> EnsurePortalRoleIdAsync(Guid tenantId, string roleName)
+    {
+        var lower = roleName.Trim().ToLowerInvariant();
+        var existing = await _dbContext.Roles
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(r => r.TenantId == tenantId && r.IsActive &&
+                                      (r.Name.ToLower() == lower || r.Name.ToLower().StartsWith(lower + " ")));
+        if (existing != null)
+        {
+            return existing.Id;
+        }
+
+        var created = new RoleEntity
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            Name = roleName.Trim(),
+            Description = $"Standard {roleName.Trim()} portal role",
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        };
+        _dbContext.Roles.Add(created);
+        await _dbContext.SaveChangesAsync();
+        return created.Id;
+    }
+
     [HttpPost("{id}/create-portal-login")]
     public async Task<ActionResult<StudentPortalLoginResultDto>> CreateStudentPortalLogin(Guid id, [FromBody] CreateStudentPortalLoginRequestDto dto)
     {
         var student = await _dbContext.Students.FirstOrDefaultAsync(s => s.Id == id);
         if (student == null) return NotFound(new { message = "Student not found." });
 
+        var tenantCode = await _dbContext.Tenants
+            .IgnoreQueryFilters()
+            .Where(t => t.Id == student.TenantId)
+            .Select(t => t.Code)
+            .FirstOrDefaultAsync() ?? string.Empty;
+
         var messages = new List<string>();
 
-        // Find or create Student Role and Parent Role
-        var studentRole = await _dbContext.Roles.FirstOrDefaultAsync(r => r.Name.ToLower() == "student");
-        var studentRoleId = studentRole?.Id ?? Guid.NewGuid();
-
-        var parentRole = await _dbContext.Roles.FirstOrDefaultAsync(r => r.Name.ToLower() == "parent");
-        var parentRoleId = parentRole?.Id ?? Guid.NewGuid();
+        // Find or create real Student Role and Parent Role in this tenant
+        var studentRoleId = await EnsurePortalRoleIdAsync(student.TenantId, "Student");
+        var parentRoleId = await EnsurePortalRoleIdAsync(student.TenantId, "Parent");
 
         // 1. Handle Student Account
         if (dto.AccountType == "Student" || dto.AccountType == "Both")
         {
-            var sUsername = (dto.StudentUsername ?? (!string.IsNullOrWhiteSpace(student.AdmissionNumber) ? student.AdmissionNumber : student.RollNumber)).Trim();
+            var rawSUsername = !string.IsNullOrWhiteSpace(dto.StudentUsername)
+                ? dto.StudentUsername
+                : (!string.IsNullOrWhiteSpace(student.AdmissionNumber) ? student.AdmissionNumber : student.RollNumber ?? "");
+            var sUsername = rawSUsername.Trim().TrimStart('@');
             var sPassword = (dto.StudentPassword ?? $"Student@{DateTime.UtcNow.Year}").Trim();
+
+            if (string.IsNullOrWhiteSpace(sUsername))
+            {
+                return BadRequest(new { message = "Student username is required to create or update student login." });
+            }
 
             string? sPhotoToSet = student.ProfilePhoto;
             if (!string.IsNullOrWhiteSpace(dto.StudentProfilePhoto))
@@ -5934,35 +5996,63 @@ public class StudentsController : ControllerBase
                 student.ProfilePhoto = sPhotoToSet;
             }
 
+            User? existingUser = null;
             if (student.UserId.HasValue)
             {
-                // Update / Reset existing student user
-                var existingUser = await _dbContext.Users.FirstOrDefaultAsync(u => u.Id == student.UserId.Value);
-                if (existingUser != null)
+                existingUser = await _dbContext.Users
+                    .IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(u => u.Id == student.UserId.Value);
+            }
+
+            if (existingUser != null)
+            {
+                existingUser.TenantId = student.TenantId;
+                existingUser.BranchId ??= student.BranchId ?? _currentUser.BranchId;
+                existingUser.FullName = student.StudentName;
+                if (string.IsNullOrWhiteSpace(existingUser.PhoneNumber) && !string.IsNullOrWhiteSpace(student.ParentWhatsAppPhone))
                 {
-                    if (dto.ResetExistingPassword)
+                    existingUser.PhoneNumber = student.ParentWhatsAppPhone.Trim();
+                }
+                existingUser.Role = UserRole.Student;
+                existingUser.RoleId = studentRoleId;
+                existingUser.IsActive = true;
+
+                if (!string.Equals(existingUser.Username?.Trim(), sUsername, StringComparison.OrdinalIgnoreCase))
+                {
+                    var isTaken = await _dbContext.Users
+                        .IgnoreQueryFilters()
+                        .AnyAsync(u => u.Id != existingUser.Id && u.TenantId == student.TenantId && u.Username.Trim().ToLower() == sUsername.ToLower());
+                    if (isTaken)
                     {
-                        existingUser.PasswordHash = _passwordHasher.HashPassword(sPassword);
-                        messages.Add("Student password reset successfully.");
+                        return BadRequest(new { message = $"Student username '{sUsername}' is already taken by another user." });
                     }
-                    if (!string.IsNullOrEmpty(sUsername) && !string.Equals(existingUser.Username, sUsername, StringComparison.OrdinalIgnoreCase))
-                    {
-                        var isTaken = await _dbContext.Users.AnyAsync(u => u.Id != existingUser.Id && u.Username.ToLower() == sUsername.ToLower());
-                        if (!isTaken)
-                        {
-                            existingUser.Username = sUsername;
-                        }
-                    }
-                    if (!string.IsNullOrEmpty(sPhotoToSet))
-                    {
-                        existingUser.ProfilePhoto = sPhotoToSet;
-                    }
+                    existingUser.Username = sUsername;
+                }
+                else
+                {
+                    existingUser.Username = sUsername;
+                }
+
+                if (dto.ResetExistingPassword && !string.IsNullOrWhiteSpace(sPassword))
+                {
+                    existingUser.PasswordHash = _passwordHasher.HashPassword(sPassword);
+                    messages.Add($"Student login '@{sUsername}' password reset and activated.");
+                }
+                if (!string.IsNullOrEmpty(sPhotoToSet))
+                {
+                    existingUser.ProfilePhoto = sPhotoToSet;
+                }
+
+                if (!string.IsNullOrWhiteSpace(tenantCode))
+                {
+                    _loginTracker.ClearUserLockouts(tenantCode, sUsername);
                 }
             }
             else
             {
-                // Check if username taken
-                var isTaken = await _dbContext.Users.AnyAsync(u => u.Username.ToLower() == sUsername.ToLower());
+                var isTaken = await _dbContext.Users
+                    .IgnoreQueryFilters()
+                    .AnyAsync(u => u.TenantId == student.TenantId && u.Username.Trim().ToLower() == sUsername.ToLower());
                 if (isTaken)
                 {
                     return BadRequest(new { message = $"Student username '{sUsername}' is already taken by another user." });
@@ -5970,7 +6060,7 @@ public class StudentsController : ControllerBase
 
                 var newUser = new User
                 {
-                    TenantId = _currentUser.TenantId,
+                    TenantId = student.TenantId,
                     BranchId = student.BranchId ?? _currentUser.BranchId,
                     Username = sUsername,
                     PasswordHash = _passwordHasher.HashPassword(sPassword),
@@ -5986,6 +6076,10 @@ public class StudentsController : ControllerBase
                 await _dbContext.SaveChangesAsync();
 
                 student.UserId = newUser.Id;
+                if (!string.IsNullOrWhiteSpace(tenantCode))
+                {
+                    _loginTracker.ClearUserLockouts(tenantCode, sUsername);
+                }
                 messages.Add($"Student login account '@{sUsername}' created.");
             }
         }
@@ -5994,7 +6088,7 @@ public class StudentsController : ControllerBase
         if (dto.AccountType == "Parent" || dto.AccountType == "Both")
         {
             var pPhone = (student.ParentWhatsAppPhone ?? "").Trim();
-            var pUsername = (!string.IsNullOrWhiteSpace(dto.ParentUsername) ? dto.ParentUsername : pPhone).Trim();
+            var pUsername = (!string.IsNullOrWhiteSpace(dto.ParentUsername) ? dto.ParentUsername : pPhone).Trim().TrimStart('@');
             var pPassword = (dto.ParentPassword ?? $"Parent@{DateTime.UtcNow.Year}").Trim();
 
             if (string.IsNullOrWhiteSpace(pUsername))
@@ -6002,42 +6096,63 @@ public class StudentsController : ControllerBase
                 return BadRequest(new { message = "Parent mobile phone / username is required to create parent login." });
             }
 
+            User? existingPUser = null;
             if (student.ParentUserId.HasValue)
             {
-                // Update / Reset existing parent user
-                var existingPUser = await _dbContext.Users.FirstOrDefaultAsync(u => u.Id == student.ParentUserId.Value);
-                if (existingPUser != null)
+                existingPUser = await _dbContext.Users
+                    .IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(u => u.Id == student.ParentUserId.Value);
+            }
+
+            if (existingPUser != null)
+            {
+                existingPUser.TenantId = student.TenantId;
+                existingPUser.BranchId ??= student.BranchId ?? _currentUser.BranchId;
+                existingPUser.IsActive = true;
+                existingPUser.Role = UserRole.Parent;
+                existingPUser.RoleId = parentRoleId;
+                if (dto.ResetExistingPassword && !string.IsNullOrWhiteSpace(pPassword))
                 {
-                    if (dto.ResetExistingPassword)
-                    {
-                        existingPUser.PasswordHash = _passwordHasher.HashPassword(pPassword);
-                        messages.Add("Parent password reset successfully.");
-                    }
+                    existingPUser.PasswordHash = _passwordHasher.HashPassword(pPassword);
+                    messages.Add($"Parent login '@{existingPUser.Username}' password reset and activated.");
+                }
+                if (!string.IsNullOrWhiteSpace(tenantCode))
+                {
+                    _loginTracker.ClearUserLockouts(tenantCode, existingPUser.Username);
                 }
             }
             else
             {
                 // Check if user already exists with this username or phone (e.g. Sibling's parent)
-                var existingPUser = await _dbContext.Users.FirstOrDefaultAsync(u =>
-                    (u.Username.ToLower() == pUsername.ToLower() ||
-                    (!string.IsNullOrEmpty(pPhone) && u.PhoneNumber == pPhone)) &&
-                    _dbContext.Students.Any(s => s.ParentUserId == u.Id && s.TenantId == _currentUser.TenantId));
+                var linkedParentUser = await _dbContext.Users
+                    .IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(u =>
+                        u.TenantId == student.TenantId &&
+                        (u.Username.Trim().ToLower() == pUsername.ToLower() ||
+                        (!string.IsNullOrEmpty(pPhone) && u.PhoneNumber == pPhone)) &&
+                        _dbContext.Students.Any(s => s.ParentUserId == u.Id && s.TenantId == student.TenantId));
 
-                if (existingPUser != null)
+                if (linkedParentUser != null)
                 {
                     // Seamless Sibling linking!
-                    student.ParentUserId = existingPUser.Id;
-                    if (dto.ResetExistingPassword)
+                    student.ParentUserId = linkedParentUser.Id;
+                    linkedParentUser.IsActive = true;
+                    linkedParentUser.RoleId = parentRoleId;
+                    if (dto.ResetExistingPassword && !string.IsNullOrWhiteSpace(pPassword))
                     {
-                        existingPUser.PasswordHash = _passwordHasher.HashPassword(pPassword);
+                        linkedParentUser.PasswordHash = _passwordHasher.HashPassword(pPassword);
                     }
-                    messages.Add($"Linked to existing parent account '@{existingPUser.Username}'.");
+                    if (!string.IsNullOrWhiteSpace(tenantCode))
+                    {
+                        _loginTracker.ClearUserLockouts(tenantCode, linkedParentUser.Username);
+                    }
+                    messages.Add($"Linked to existing parent account '@{linkedParentUser.Username}'.");
                 }
                 else
                 {
                     var newParentUser = new User
                     {
-                        TenantId = _currentUser.TenantId,
+                        TenantId = student.TenantId,
                         BranchId = student.BranchId ?? _currentUser.BranchId,
                         Username = pUsername,
                         PasswordHash = _passwordHasher.HashPassword(pPassword),
@@ -6052,6 +6167,10 @@ public class StudentsController : ControllerBase
                     await _dbContext.SaveChangesAsync();
 
                     student.ParentUserId = newParentUser.Id;
+                    if (!string.IsNullOrWhiteSpace(tenantCode))
+                    {
+                        _loginTracker.ClearUserLockouts(tenantCode, pUsername);
+                    }
                     messages.Add($"Parent login account '@{pUsername}' created.");
                 }
             }
@@ -6751,7 +6870,10 @@ public class BatchesController : ControllerBase
             .Where(s => s.TenantId == tenantId && s.SubstitutionDate.Date == todayDate && s.Status == "Assigned" && s.BatchId == batchId)
             .ToListAsync();
 
-        var daysOfWeekList = new List<string> { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+        var attSettings = await _dbContext.AttendanceSettings.AsNoTracking().FirstOrDefaultAsync(s => s.TenantId == tenantId);
+        var coachingPattern = attSettings?.CoachingWeeklyOffPattern ?? attSettings?.StudentWeeklyOffPattern ?? "SundayOnly";
+        var daysOfWeekList = WeeklyOffHelper.GetWorkingDaysOfWeek(coachingPattern);
+        var defaultDaysLabel = WeeklyOffHelper.GetWorkingShortRangeLabel(coachingPattern);
         var weeklySchedule = new Dictionary<string, List<StudentTimetableSlotDto>>();
 
         TimeSpan? ParseTime(string? slot, bool isStart)
@@ -6821,7 +6943,7 @@ public class BatchesController : ControllerBase
                     a.Teacher?.PhotoUrl,
                     false,
                     sub?.RoomNumber ?? defaultRoom ?? "Batch Room",
-                    a.DaysOfWeek ?? "Mon-Sat",
+                    a.DaysOfWeek ?? defaultDaysLabel,
                     "Coaching",
                     isLiveNow,
                     isUpcoming,

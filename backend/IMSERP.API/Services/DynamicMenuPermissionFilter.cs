@@ -39,6 +39,7 @@ public sealed class DynamicMenuPermissionFilter : IAsyncActionFilter
             ["MasterImport"] = "/school/classes",
             ["Menu"] = "/admin/menu-management",
             ["Notices"] = "/school/notices",
+            ["OnlineClasses"] = "/online-classes",
             ["Ptm"] = "/front-desk/ptm",
             ["Presence"] = "/dashboard",
             ["PrincipalBriefing"] = "/dashboard/briefing",
@@ -75,6 +76,62 @@ public sealed class DynamicMenuPermissionFilter : IAsyncActionFilter
             ["OrnamentsStock"] = "/ornaments/stock",
             ["OrnamentsLedger"] = "/ornaments/ledger"
         };
+
+    private static readonly string[] AcademicLookupConsumerRoutes =
+    [
+        "/dashboard",
+        "/school/homework",
+        "/school/good-manners",
+        "/school/monthly-performance",
+        "/school/exams",
+        "/school/period-settings",
+        "/my-exams",
+        "/online-classes",
+        "/students/timetable",
+        "/students/attendance",
+        "/students/leaves",
+        "/students/promotion",
+        "/students/my-profile",
+        "/coaching/attendance",
+        "/coaching/timetable",
+        "/coaching/tests",
+        "/coaching/batch-allocation",
+        "/coaching/id-cards",
+        "/coaching/fee-vouchers",
+        "/coaching/analytics",
+        "/coaching/activities",
+        "/study-materials",
+        "/fees",
+        "/my-fees",
+        "/teachers/assignments",
+        "/teachers/lesson-plans",
+        "/teachers/promotions",
+        "/activities",
+        "/coaching/activities",
+        "/admin/academic-workflow",
+        "/transport"
+    ];
+
+    private static readonly string[] StaffDropdownConsumerRoutes =
+    [
+        "/teachers/promotions",
+        "/teachers/salary",
+        "/teachers/payments",
+        "/teachers/advances",
+        "/teachers/leaves",
+        "/teachers/attendance",
+        "/teachers/reports",
+        "/teachers/fnf",
+        "/teachers/substitution",
+        "/teachers/lesson-plans",
+        "/teachers/assignments",
+        "/students/timetable",
+        "/online-classes",
+        "/school/homework",
+        "/school/good-manners",
+        "/school/monthly-performance",
+        "/school/period-settings"
+    ];
 
     private readonly IMenuPermissionService _permissions;
     private readonly ILogger<DynamicMenuPermissionFilter> _logger;
@@ -118,40 +175,105 @@ public sealed class DynamicMenuPermissionFilter : IAsyncActionFilter
             ? await _permissions.HasPermissionAsync(route, operations[0], cancellationToken)
             : await _permissions.HasAnyPermissionAsync(route, cancellationToken, operations);
 
+        var path = context.HttpContext.Request.Path.Value ?? string.Empty;
+
         if (!permitted && (action.ControllerName.Equals("Tests", StringComparison.OrdinalIgnoreCase) ||
                            action.ControllerName.Equals("CoachingAiExam", StringComparison.OrdinalIgnoreCase)))
         {
-            var altRoutes = new[] { "/coaching/tests", "/tests", "/school/exams" };
-            foreach (var altRoute in altRoutes)
-            {
-                permitted = operations.Length == 1
-                    ? await _permissions.HasPermissionAsync(altRoute, operations[0], cancellationToken)
-                    : await _permissions.HasAnyPermissionAsync(altRoute, cancellationToken, operations);
-                if (permitted) break;
-            }
+            permitted = await HasAnyRoutePermissionAsync(["/coaching/tests", "/tests", "/school/exams"], operations, cancellationToken);
         }
         else if (!permitted && action.ControllerName.Equals("CoCurricular", StringComparison.OrdinalIgnoreCase))
         {
-            var altRoutes = new[] { "/activities", "/coaching/activities" };
-            foreach (var altRoute in altRoutes)
-            {
-                permitted = operations.Length == 1
-                    ? await _permissions.HasPermissionAsync(altRoute, operations[0], cancellationToken)
-                    : await _permissions.HasAnyPermissionAsync(altRoute, cancellationToken, operations);
-                if (permitted) break;
-            }
+            permitted = await HasAnyRoutePermissionAsync(["/activities", "/coaching/activities"], operations, cancellationToken);
         }
         else if (!permitted &&
                  operations.Length == 1 &&
                  operations[0] == MenuPermissionOperation.View &&
                  route.StartsWith("/ornaments/", StringComparison.OrdinalIgnoreCase))
         {
-            var ornAltRoutes = new[] { "/ornaments/dashboard", "/ornaments/sales", "/ornaments/purchase", "/ornaments/stock", "/ornaments/ledger", "/ornaments/masters", "/ornaments/parties" };
-            foreach (var altRoute in ornAltRoutes)
+            permitted = await HasAnyRoutePermissionAsync(
+                ["/ornaments/dashboard", "/ornaments/sales", "/ornaments/purchase", "/ornaments/stock", "/ornaments/ledger", "/ornaments/masters", "/ornaments/parties"],
+                operations,
+                cancellationToken);
+        }
+        else if (!permitted &&
+                 operations.Length == 1 &&
+                 operations[0] == MenuPermissionOperation.View &&
+                 action.ControllerName.Equals("Teachers", StringComparison.OrdinalIgnoreCase) &&
+                 route.Equals("/teachers", StringComparison.OrdinalIgnoreCase))
+        {
+            permitted = await HasAnyRoutePermissionAsync(StaffDropdownConsumerRoutes, operations, cancellationToken);
+        }
+        else if (!permitted &&
+                 action.ControllerName.Equals("StudentRegularization", StringComparison.OrdinalIgnoreCase))
+        {
+            permitted = await HasAnyRoutePermissionAsync(["/students/my-profile"], operations, cancellationToken);
+        }
+        else if (!permitted &&
+                 operations.Length == 1 &&
+                 operations[0] == MenuPermissionOperation.View &&
+                 action.ControllerName.Equals("Transport", StringComparison.OrdinalIgnoreCase) &&
+                 path.Contains("/student-live-status", StringComparison.OrdinalIgnoreCase))
+        {
+            permitted = await _permissions.HasPermissionAsync("/students/my-profile", MenuPermissionOperation.View, cancellationToken);
+        }
+        else if (!permitted && action.ControllerName.Equals("Fees", StringComparison.OrdinalIgnoreCase))
+        {
+            if (route.Equals("/my-fees", StringComparison.OrdinalIgnoreCase))
             {
-                permitted = await _permissions.HasPermissionAsync(altRoute, MenuPermissionOperation.View, cancellationToken);
-                if (permitted) break;
+                permitted = await HasAnyRoutePermissionAsync(["/fees"], operations, cancellationToken);
             }
+            else if (operations.Length == 1 &&
+                     operations[0] == MenuPermissionOperation.View &&
+                     (path.Contains("/receipt/", StringComparison.OrdinalIgnoreCase) ||
+                      path.Contains("/due-slip/", StringComparison.OrdinalIgnoreCase) ||
+                      path.Contains("/upi-settings", StringComparison.OrdinalIgnoreCase) ||
+                      path.Contains("/student-ledger/", StringComparison.OrdinalIgnoreCase)))
+            {
+                permitted = await HasAnyRoutePermissionAsync(["/my-fees", "/coaching/fee-vouchers"], operations, cancellationToken);
+            }
+            else if ((path.Contains("/upi-collect-fifo", StringComparison.OrdinalIgnoreCase) ||
+                      path.Contains("/upi-collect", StringComparison.OrdinalIgnoreCase)) &&
+                     await _permissions.HasAnyPermissionAsync("/my-fees", cancellationToken, MenuPermissionOperation.Create, MenuPermissionOperation.View))
+            {
+                permitted = true;
+            }
+        }
+        else if (!permitted && action.ControllerName.Equals("Homework", StringComparison.OrdinalIgnoreCase))
+        {
+            if (route.Equals("/school/good-manners", StringComparison.OrdinalIgnoreCase) ||
+                route.Equals("/school/monthly-performance", StringComparison.OrdinalIgnoreCase))
+            {
+                permitted = await HasAnyRoutePermissionAsync(["/school/homework"], operations, cancellationToken);
+            }
+            else if (operations.Length == 1 &&
+                     operations[0] == MenuPermissionOperation.View &&
+                     action.ActionName.Equals("GetMyHomework", StringComparison.OrdinalIgnoreCase))
+            {
+                permitted = await HasAnyRoutePermissionAsync(["/students/my-profile", "/students/timetable"], operations, cancellationToken);
+            }
+        }
+        else if (!permitted &&
+                 action.ControllerName.Equals("School", StringComparison.OrdinalIgnoreCase) &&
+                 path.Contains("/exam-settings", StringComparison.OrdinalIgnoreCase))
+        {
+            permitted = operations.Length == 1 && operations[0] == MenuPermissionOperation.View
+                ? await HasAnyRoutePermissionAsync(AcademicLookupConsumerRoutes, operations, cancellationToken)
+                : await HasAnyRoutePermissionAsync(["/admin/academic-workflow"], operations, cancellationToken);
+        }
+        else if (!permitted &&
+                 operations.Length == 1 &&
+                 operations[0] == MenuPermissionOperation.View &&
+                 ((action.ControllerName.Equals("School", StringComparison.OrdinalIgnoreCase) &&
+                   (route.Equals("/school/classes", StringComparison.OrdinalIgnoreCase) ||
+                    route.Equals("/school/period-settings", StringComparison.OrdinalIgnoreCase))) ||
+                  action.ControllerName.Equals("Batches", StringComparison.OrdinalIgnoreCase) ||
+                  action.ControllerName.Equals("Subjects", StringComparison.OrdinalIgnoreCase) ||
+                  action.ControllerName.Equals("Rooms", StringComparison.OrdinalIgnoreCase) ||
+                  (action.ControllerName.Equals("Attendance", StringComparison.OrdinalIgnoreCase) &&
+                   path.Contains("/settings", StringComparison.OrdinalIgnoreCase))))
+        {
+            permitted = await HasAnyRoutePermissionAsync(AcademicLookupConsumerRoutes, operations, cancellationToken);
         }
 
         if (!permitted)
@@ -172,6 +294,21 @@ public sealed class DynamicMenuPermissionFilter : IAsyncActionFilter
         }
 
         await next();
+    }
+
+    private async Task<bool> HasAnyRoutePermissionAsync(
+        IEnumerable<string> routes,
+        MenuPermissionOperation[] operations,
+        CancellationToken cancellationToken)
+    {
+        foreach (var altRoute in routes)
+        {
+            var allowed = operations.Length == 1
+                ? await _permissions.HasPermissionAsync(altRoute, operations[0], cancellationToken)
+                : await _permissions.HasAnyPermissionAsync(altRoute, cancellationToken, operations);
+            if (allowed) return true;
+        }
+        return false;
     }
 
     private static string? ResolveMenuRoute(string controller, string action, PathString requestPath)
@@ -275,7 +412,7 @@ public sealed class DynamicMenuPermissionFilter : IAsyncActionFilter
 
         if (controller.Equals("Fees", StringComparison.OrdinalIgnoreCase))
         {
-            if (path.Contains("/my-ledger", StringComparison.OrdinalIgnoreCase)) return "/fees";
+            if (path.Contains("/my-ledger", StringComparison.OrdinalIgnoreCase)) return "/my-fees";
             return path.Contains("/heads", StringComparison.OrdinalIgnoreCase)
                 ? "/fee-heads"
                 : path.Contains("/fee-card", StringComparison.OrdinalIgnoreCase) ? "/fees/fee-card" : "/fees";
@@ -292,9 +429,10 @@ public sealed class DynamicMenuPermissionFilter : IAsyncActionFilter
             return "/students";
         }
 
-        if (controller.Equals("Homework", StringComparison.OrdinalIgnoreCase) &&
-            action.Equals("GetMyHomework", StringComparison.OrdinalIgnoreCase))
+        if (controller.Equals("Homework", StringComparison.OrdinalIgnoreCase))
         {
+            if (path.Contains("/daily-behaviour", StringComparison.OrdinalIgnoreCase)) return "/school/good-manners";
+            if (path.Contains("/monthly-performance", StringComparison.OrdinalIgnoreCase)) return "/school/monthly-performance";
             return "/school/homework";
         }
 

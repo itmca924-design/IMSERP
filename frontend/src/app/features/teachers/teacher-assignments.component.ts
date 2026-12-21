@@ -25,6 +25,7 @@ import {
 import { SchoolClassDto, SchoolSectionDto, ClassTeacherMatrixItemDto, SchoolService } from '../../core/services/school.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { AuthService } from '../../core/services/auth.service';
+import { getWorkingSchedulePresets, getWorkingRangeLabel, WorkingSchedulePresets } from '../../shared/utils/weekly-off.util';
 
 export interface AssignmentSlot {
   id: string;
@@ -560,19 +561,19 @@ export interface AssignmentSlot {
                     <span class="preset-title"><mat-icon>bolt</mat-icon> Quick Presets:</span>
                     <button type="button" class="preset-pill" (click)="applyDayPreset(slot, 'MWF')"
                       [class.preset-active]="isPresetActive(slot,'MWF')">
-                      MWF (Mon, Wed, Fri)
+                      {{ activeSchedulePresets.oddLabel }}
                     </button>
                     <button type="button" class="preset-pill" (click)="applyDayPreset(slot, 'TTS')"
                       [class.preset-active]="isPresetActive(slot,'TTS')">
-                      TTS (Tue, Thu, Sat)
+                      {{ activeSchedulePresets.evenLabel }}
                     </button>
                     <button type="button" class="preset-pill" (click)="applyDayPreset(slot, 'DAILY')"
                       [class.preset-active]="isPresetActive(slot, 'DAILY')">
-                      Daily (Mon–Sat)
+                      Daily ({{ activeWorkingRangeLabel }})
                     </button>
                     <button type="button" class="preset-pill" (click)="applyDayPreset(slot, 'WEEKEND')"
                       [class.preset-active]="isPresetActive(slot, 'WEEKEND')">
-                      Weekend (Sat, Sun)
+                      {{ activeSchedulePresets.fiveDayLabel }}
                     </button>
                     <button type="button" class="preset-pill" (click)="applyDayPreset(slot, 'ALL')"
                       [class.preset-active]="isPresetActive(slot,'ALL')">
@@ -3613,6 +3614,20 @@ export class TeacherAssignmentsComponent implements OnInit {
   todayDate = new Date();
 
   readonly allDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  studentWeeklyOffPattern = 'SundayOnly';
+  coachingWeeklyOffPattern = 'SundayOnly';
+
+  get activeWeeklyOffPattern(): string {
+    return this.selectedScope === 'COACHING' ? this.coachingWeeklyOffPattern : this.studentWeeklyOffPattern;
+  }
+
+  get activeSchedulePresets(): WorkingSchedulePresets {
+    return getWorkingSchedulePresets(this.activeWeeklyOffPattern);
+  }
+
+  get activeWorkingRangeLabel(): string {
+    return getWorkingRangeLabel(this.activeWeeklyOffPattern);
+  }
 
   readonly popularTimeSlots = [
     { value: '07:00 AM - 08:30 AM', duration: '1.5 hrs', start: '07:00', end: '08:30' },
@@ -3704,7 +3719,20 @@ export class TeacherAssignmentsComponent implements OnInit {
       this.loadBatchCoverage();
     }
     this.loadAllTeachers();
+    this.loadWeeklyOffPolicy();
     this.initSlots();
+  }
+
+  loadWeeklyOffPolicy() {
+    this.http.get<any>(`${this.api}/attendance/settings`, {
+      headers: { 'X-Skip-Loader': 'true' }
+    }).subscribe({
+      next: s => {
+        if (s?.studentWeeklyOffPattern) this.studentWeeklyOffPattern = s.studentWeeklyOffPattern;
+        if (s?.coachingWeeklyOffPattern) this.coachingWeeklyOffPattern = s.coachingWeeklyOffPattern;
+      },
+      error: () => {}
+    });
   }
 
   setMainTab(tab: 'TIMETABLE' | 'CLASS_TEACHER') {
@@ -4005,7 +4033,7 @@ export class TeacherAssignmentsComponent implements OnInit {
       sectionId: undefined,
       subject: defaultSubject,
       selectedSubjects: defaultSubject ? [defaultSubject] : [],
-      selectedDays: ['Mon', 'Wed', 'Fri'],
+      selectedDays: [...this.activeSchedulePresets.allDays],
       timeSlotMode: 'preset',
       presetSlot: '08:00 AM - 09:30 AM',
       startTime: '08:00',
@@ -4310,20 +4338,21 @@ export class TeacherAssignmentsComponent implements OnInit {
     }, 150);
   }
 
-  // Days Selection Helpers
+  // Days Selection Helpers (100% dynamic from Weekly Off Policy)
   applyDayPreset(slot: AssignmentSlot, preset: 'MWF' | 'TTS' | 'DAILY' | 'WEEKEND' | 'ALL') {
+    const presets = this.activeSchedulePresets;
     switch (preset) {
       case 'MWF':
-        slot.selectedDays = ['Mon', 'Wed', 'Fri'];
+        slot.selectedDays = [...presets.oddDays];
         break;
       case 'TTS':
-        slot.selectedDays = ['Tue', 'Thu', 'Sat'];
+        slot.selectedDays = [...presets.evenDays];
         break;
       case 'DAILY':
-        slot.selectedDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        slot.selectedDays = [...presets.allDays];
         break;
       case 'WEEKEND':
-        slot.selectedDays = ['Sat', 'Sun'];
+        slot.selectedDays = [...presets.fiveDayDays];
         break;
       case 'ALL':
         slot.selectedDays = [...this.allDays];
@@ -4333,11 +4362,12 @@ export class TeacherAssignmentsComponent implements OnInit {
   }
 
   isPresetActive(slot: AssignmentSlot, preset: 'MWF' | 'TTS' | 'DAILY' | 'WEEKEND' | 'ALL'): boolean {
+    const presets = this.activeSchedulePresets;
     const targetMap = {
-      MWF: ['Mon', 'Wed', 'Fri'],
-      TTS: ['Tue', 'Thu', 'Sat'],
-      DAILY: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
-      WEEKEND: ['Sat', 'Sun'],
+      MWF: presets.oddDays,
+      TTS: presets.evenDays,
+      DAILY: presets.allDays,
+      WEEKEND: presets.fiveDayDays,
       ALL: [...this.allDays]
     };
     const target = targetMap[preset];

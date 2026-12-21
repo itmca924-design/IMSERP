@@ -237,6 +237,10 @@ import ApexCharts from 'apexcharts';
                     <p class="widget-sub">Daily routine for {{ st.className || st.batchName || 'Student' }}</p>
                   </div>
                 </div>
+                <a matButton="filled" color="primary" routerLink="/online-classes" class="hub-link-btn">
+                  <mat-icon>ondemand_video</mat-icon>
+                  <span>Live Classes</span>
+                </a>
               </div>
               <mat-card-content class="widget-content">
                 @if (st.todayRoutine.length) {
@@ -823,6 +827,11 @@ import ApexCharts from 'apexcharts';
                     <mat-icon>quiz</mat-icon>
                     <span class="tile-title">Schedule Test</span>
                     <span class="tile-desc">Create classroom test &amp; enter marks</span>
+                  </a>
+                  <a class="action-tile blue-tile" routerLink="/online-classes">
+                    <mat-icon>ondemand_video</mat-icon>
+                    <span class="tile-title">Online Live Class</span>
+                    <span class="tile-desc">Start built-in video room from timetable</span>
                   </a>
                   <a class="action-tile teal-tile" routerLink="/teachers/substitution">
                     <mat-icon>swap_horiz</mat-icon>

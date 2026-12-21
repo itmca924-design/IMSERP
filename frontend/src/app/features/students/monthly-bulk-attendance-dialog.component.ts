@@ -15,6 +15,7 @@ import { MatRadioModule } from '@angular/material/radio';
 import { SchoolService, SchoolClassDto, SchoolSectionDto, MonthlyAttendancePreviewDto } from '../../core/services/school.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { AuthService } from '../../core/services/auth.service';
+import { getWeeklyOffLegendLabel } from '../../shared/utils/weekly-off.util';
 
 export interface MonthlyBulkAttendanceDialogData {
   classId: string;
@@ -25,6 +26,7 @@ export interface MonthlyBulkAttendanceDialogData {
   classSections?: SchoolSectionDto[];
   defaultCheckInTime?: string;
   defaultCheckOutTime?: string;
+  studentWeeklyOffPattern?: string | null;
 }
 
 @Component({
@@ -162,8 +164,8 @@ export interface MonthlyBulkAttendanceDialogData {
                 <mat-icon>wb_sunny</mat-icon>
               </div>
               <div class="toggle-text-wrap">
-                <span class="toggle-title">Skip Sundays</span>
-                <span class="toggle-sub">{{ previewData ? previewData.sundaysCount + ' Sundays' : 'Sundays off' }}</span>
+                <span class="toggle-title">Skip Weekly Offs</span>
+                <span class="toggle-sub">{{ previewData ? (previewData.sundaysCount + ' ' + weeklyOffLegendLabel) : weeklyOffLegendLabel }}</span>
               </div>
               <div class="toggle-check" [class.checked]="excludeSundays">
                 <mat-icon>{{ excludeSundays ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
@@ -206,7 +208,7 @@ export interface MonthlyBulkAttendanceDialogData {
               <div class="kpi-data">
                 <span class="kpi-label">Working Days</span>
                 <span class="kpi-value">{{ previewData.workingDaysCount }} <small>/ {{ previewData.totalDaysInMonth }}</small></span>
-                <span class="kpi-sub">{{ previewData.sundaysCount }} Sundays, {{ previewData.holidaysCount }} Holidays</span>
+                <span class="kpi-sub">{{ previewData.sundaysCount }} {{ weeklyOffLegendLabel }}, {{ previewData.holidaysCount }} Holidays</span>
               </div>
             </div>
 
@@ -294,7 +296,7 @@ export interface MonthlyBulkAttendanceDialogData {
               </div>
               <div class="cal-legend">
                 <span class="legend-item"><span class="dot working"></span> Working ({{ previewData.workingDaysCount }})</span>
-                <span class="legend-item"><span class="dot sunday"></span> Sunday ({{ previewData.sundaysCount }})</span>
+                <span class="legend-item"><span class="dot sunday"></span> {{ weeklyOffLegendLabel }} ({{ previewData.sundaysCount }})</span>
                 <span class="legend-item"><span class="dot holiday"></span> Holiday ({{ previewData.holidaysCount }})</span>
                 @if (previewData.futureDaysCount > 0) {
                   <span class="legend-item"><span class="dot future"></span> Future ({{ previewData.futureDaysCount }})</span>
@@ -314,7 +316,7 @@ export interface MonthlyBulkAttendanceDialogData {
                   <div class="day-dow">{{ day.dayOfWeek }}</div>
                   <div class="day-pill">
                     @if (day.isSunday) {
-                      <span>Sun</span>
+                      <span>Off</span>
                     } @else if (day.isHoliday) {
                       <span class="holiday-tag">Holiday</span>
                     } @else if (day.isFuture) {
@@ -1215,6 +1217,10 @@ export class MonthlyBulkAttendanceDialogComponent implements OnInit {
     }
   }
 
+  get weeklyOffLegendLabel(): string {
+    return getWeeklyOffLegendLabel(this.data?.studentWeeklyOffPattern);
+  }
+
   get instituteName(): string {
     return this.auth.getInstituteName() || 'IMSERP Campus';
   }
@@ -1256,7 +1262,7 @@ export class MonthlyBulkAttendanceDialogComponent implements OnInit {
   }
 
   getDayTooltip(day: any): string {
-    if (day.isSunday) return `${day.dateStr} (${day.dayOfWeek}): Sunday (Off)`;
+    if (day.isSunday) return `${day.dateStr} (${day.dayOfWeek}): Weekly Off`;
     if (day.isHoliday) return `${day.dateStr} (${day.dayOfWeek}): Holiday - ${day.holidayName || 'Declared Holiday'}`;
     if (day.isFuture) return `${day.dateStr} (${day.dayOfWeek}): Future Date (Skipped)`;
     if (day.existingCount > 0) return `${day.dateStr}: Working Day (${day.existingCount} records already logged)`;

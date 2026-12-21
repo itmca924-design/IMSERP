@@ -21,6 +21,8 @@ import { BatchesService, BatchDto } from '../../core/services/batches.service';
 import { environment } from '../../../environments/environment';
 import { POSTER_ASSETS } from './poster-assets';
 import { HindiTypingDirective } from '../../shared/directives/hindi-typing.directive';
+import { HolidayNoticePrintDialogComponent, SyncedHolidayItem } from './holiday-notice-print-dialog.component';
+import { getWeeklyOffShortLabel } from '../../shared/utils/weekly-off.util';
 import html2canvas from 'html2canvas/dist/html2canvas.esm.js';
 
 const API_BASE = environment.apiUrl;
@@ -63,7 +65,7 @@ export interface NoticeStatsDto {
   selector: 'app-school-notices',
   standalone: true,
   imports: [
-    CommonModule, FormsModule, MatDialogModule, MatButtonModule, MatIconModule,
+    CommonModule, FormsModule, ReactiveFormsModule, MatDialogModule, MatButtonModule, MatIconModule,
     MatFormFieldModule, MatInputModule, MatSelectModule, MatTooltipModule, MatProgressBarModule,
     MatMenuModule, MatDividerModule
   ],
@@ -84,11 +86,15 @@ export interface NoticeStatsDto {
         </div>
     
         <div class="header-actions">
-          <button class="create-btn" (click)="openNoticeDialog()" matButton="filled">
+          <button color="primary" class="action-btn holiday-print-btn" (click)="openHolidayPrintDialog()" matButton="filled" matTooltip="Print official synced Holiday Calendar notice for school notice board">
+            <mat-icon>event_note</mat-icon>
+            <span>Holiday Notice Print</span>
+          </button>
+          <button color="primary" class="action-btn create-btn" (click)="openNoticeDialog()" matButton="filled">
             <mat-icon>post_add</mat-icon>
             <span>Publish Circular</span>
           </button>
-          <button class="refresh-btn" (click)="loadNotices()" [disabled]="loading" matButton="filled">
+          <button color="primary" class="action-btn refresh-btn" (click)="loadNotices(); loadSyncedHolidays()" [disabled]="loading" matButton="filled">
             <mat-icon [class.spin]="loading">refresh</mat-icon>
             <span>Refresh</span>
           </button>
@@ -205,7 +211,13 @@ export interface NoticeStatsDto {
     
         <mat-form-field appearance="outline" class="filter-field search-field" subscriptSizing="dynamic">
           <mat-label>Search Title, Circular #, Words</mat-label>
+          <mat-icon matIconPrefix class="hsh-search-ic">search</mat-icon>
           <input matInput [(ngModel)]="searchTerm" placeholder="Search..." (keyup.enter)="loadNotices()">
+          @if (searchTerm) {
+            <button type="button" matIconSuffix mat-icon-button class="clear-search-btn" (click)="clearNoticeSearch()" matTooltip="Clear search">
+              <mat-icon>close</mat-icon>
+            </button>
+          }
         </mat-form-field>
     
         <button class="chip-filter" [class.active-chip]="filterPinnedOnly" (click)="togglePinnedFilter()" matButton="filled">
@@ -252,15 +264,150 @@ export interface NoticeStatsDto {
       </div>
     }
     
+    <!-- Synced Holiday Calendar Panel (Holiday Master -> Notice Board Sync) -->
+    @if (syncedHolidays.length > 0) {
+      <div class="holiday-sync-card">
+        <!-- Row 1: Top Header Identity & Collapse Toggle -->
+        <div class="holiday-sync-header" (click)="holidayPanelExpanded = !holidayPanelExpanded">
+          <div class="hsh-left">
+            <div class="hsh-icon-box"><mat-icon>calendar_month</mat-icon></div>
+            <div class="hsh-titles">
+              <div class="hsh-title-row">
+                <strong>Holiday Calendar Sync ({{ selectedHolidayYear }})</strong>
+                <span class="hsh-weekoff-pill">
+                  <mat-icon>event_repeat</mat-icon>
+                  {{ weeklyOffBadgeLabel }}
+                </span>
+              </div>
+              <p class="hsh-sub">Synced live from Holiday Master &bull; Issue individual festival notices or print the full Notice Board A4 sheet</p>
+            </div>
+          </div>
+
+          <div class="hsh-header-right" (click)="$event.stopPropagation()">
+            <div class="hsh-summary-badges">
+              <span class="hsh-total-badge">
+                <mat-icon>event_available</mat-icon>
+                <span>Total: <strong>{{ filteredSyncedHolidays.length }}</strong> Holidays &bull; <strong>{{ totalFilteredHolidayDays }}</strong> Days</span>
+              </span>
+              @for (cat of holidayCategoryCounts; track cat.name) {
+                <span class="hsh-cat-badge">{{ cat.name }}: <strong>{{ cat.count }}</strong></span>
+              }
+            </div>
+
+            <button type="button" class="hsh-toggle-pill" (click)="holidayPanelExpanded = !holidayPanelExpanded"
+              [matTooltip]="holidayPanelExpanded ? 'Collapse Holiday List' : 'Expand Holiday List'">
+              <span>{{ holidayPanelExpanded ? 'Hide List' : 'Show List' }}</span>
+              <mat-icon>{{ holidayPanelExpanded ? 'expand_less' : 'expand_more' }}</mat-icon>
+            </button>
+          </div>
+        </div>
+
+        <!-- Row 2: Full-Width Balanced Toolbar Strip (Edge-to-Edge) -->
+        <div class="holiday-sync-toolbar" (click)="$event.stopPropagation()">
+          <form [formGroup]="holidayFilterForm" class="hsh-filter-form">
+            <mat-form-field appearance="outline" class="hsh-select-yr" subscriptSizing="dynamic">
+              <mat-label>Year</mat-label>
+              <mat-select formControlName="year">
+                @for (yr of availableHolidayYears; track yr) {
+                  <mat-option [value]="yr">{{ yr }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" class="hsh-select-mo" subscriptSizing="dynamic">
+              <mat-label>Month</mat-label>
+              <mat-select formControlName="month">
+                <mat-option [value]="0">All Months</mat-option>
+                @for (mo of holidayMonthsList; track mo.val) {
+                  <mat-option [value]="mo.val">{{ mo.label }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" class="hsh-search-field" subscriptSizing="dynamic">
+              <mat-label>Search Holiday / Festival</mat-label>
+              <mat-icon matIconPrefix class="hsh-search-ic">search</mat-icon>
+              <input matInput formControlName="search" placeholder="Search holiday, festival, type..." />
+              @if (holidayFilterForm.get('search')?.value) {
+                <button type="button" matIconSuffix mat-icon-button class="clear-search-btn" (click)="clearHolidaySearch()" matTooltip="Clear search">
+                  <mat-icon>close</mat-icon>
+                </button>
+              }
+            </mat-form-field>
+          </form>
+
+          <div class="hsh-actions">
+            <button type="button" color="primary" matButton="filled" class="action-btn hsh-print-btn" (click)="openHolidayPrintDialog()">
+              <mat-icon>print</mat-icon>
+              <span>Print Board Notice (A4)</span>
+            </button>
+            <button type="button" color="primary" matButton="filled" class="action-btn hsh-circ-btn" (click)="publishHolidayListCircular()">
+              <mat-icon>campaign</mat-icon>
+              <span>Publish Holiday Circular</span>
+            </button>
+          </div>
+        </div>
+
+        @if (holidayPanelExpanded) {
+          @if (filteredSyncedHolidays.length > 0) {
+            <div class="holiday-chips-grid">
+              @for (h of filteredSyncedHolidays; track h.id) {
+                <div class="synced-holiday-tile">
+                  <div class="sht-date-col">
+                    <span class="sht-day">{{ formatHolidayTileDay(h.startDate) }}</span>
+                    <span class="sht-mon">{{ formatHolidayTileMonth(h.startDate) }}</span>
+                  </div>
+                  <div class="sht-body">
+                    <div class="sht-top">
+                      <span class="sht-title">{{ h.title }}</span>
+                      <span class="sht-type">{{ h.holidayType || 'Holiday' }}</span>
+                    </div>
+                    <div class="sht-meta">
+                      <span>{{ formatHolidayShortRange(h) }}</span>
+                      <span>&bull; {{ getHolidayDaysCount(h) }} Day{{ getHolidayDaysCount(h) > 1 ? 's' : '' }}</span>
+                    </div>
+                  </div>
+                  <button type="button" color="primary" matButton="filled" class="action-btn sht-issue-btn"
+                    (click)="publishSingleHolidayNotice(h)" matTooltip="Create & publish official circular for this holiday">
+                    <mat-icon>send</mat-icon>
+                    <span>Notice</span>
+                  </button>
+                </div>
+              }
+            </div>
+          } @else {
+            <div class="holiday-sync-empty">
+              No active holidays found for the selected filter in {{ selectedHolidayYear }}.
+            </div>
+          }
+        }
+      </div>
+    }
+
     <!-- Empty State -->
     @if (!loading && !hasConnectionError && filteredNotices.length === 0) {
       <div class="empty-state">
         <div class="empty-icon-wrap"><mat-icon>campaign</mat-icon></div>
         <h3>No Notices or Circulars Found</h3>
-        <p>No circulars match your current filters. Click "Publish Circular" to issue your first official announcement.</p>
-        <button class="create-btn" (click)="openNoticeDialog()" matButton="filled">
-          <mat-icon>post_add</mat-icon> Issue First Notice
-        </button>
+        <p>
+          @if (filterCategory || filterAudience || filterPriority || searchTerm || filterPinnedOnly) {
+            No circulars match your current filters. Clear filters or issue a new official announcement.
+          } @else {
+            Your Digital Notice Board is ready. Issue your first school circular or print the synced {{ selectedHolidayYear }} Holiday Calendar sheet for campus notice boards.
+          }
+        </p>
+        <div class="empty-actions">
+          <button color="primary" class="action-btn create-btn" (click)="openNoticeDialog()" matButton="filled">
+            <mat-icon>post_add</mat-icon>
+            <span>Issue First Notice</span>
+          </button>
+          @if (syncedHolidays.length > 0) {
+            <button color="primary" class="action-btn holiday-print-btn" (click)="openHolidayPrintDialog()" matButton="filled">
+              <mat-icon>print</mat-icon>
+              <span>Print {{ selectedHolidayYear }} Holiday Notice</span>
+            </button>
+          }
+        </div>
       </div>
     }
     
@@ -422,9 +569,314 @@ export interface NoticeStatsDto {
     .header-icon-box mat-icon { font-size: 26px; width: 26px; height: 26px; }
     .page-title { margin: 0; font-size: 20px; font-weight: 800; color: #1e3a8a; }
     .page-subtitle { margin: 4px 0 0; font-size: 13px; color: #64748b; }
-    .header-actions { display: flex; align-items: center; gap: 10px; }
-    .refresh-btn { color: #475569; }
-    .create-btn { background: #2563eb !important; color: #fff !important; font-weight: 700; border-radius: 8px; }
+    .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .action-btn {
+      border-radius: 999px !important;
+      font-weight: 600 !important;
+      padding: 0 18px !important;
+      height: 38px !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 6px !important;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .refresh-btn {
+      --mdc-filled-button-container-color: #f1f5f9 !important;
+      --mdc-filled-button-label-text-color: #334155 !important;
+      color: #334155 !important;
+      border: 1px solid #cbd5e1 !important;
+    }
+    .create-btn {
+      --mdc-filled-button-container-color: #2563eb !important;
+      --mdc-filled-button-label-text-color: #ffffff !important;
+      color: #ffffff !important;
+    }
+    .holiday-print-btn {
+      --mdc-filled-button-container-color: #0f766e !important;
+      --mdc-filled-button-label-text-color: #ffffff !important;
+      color: #ffffff !important;
+    }
+
+    /* Smart Empty State */
+    .empty-state {
+      background: linear-gradient(135deg, #ffffff 0%, #f8fafc 55%, #eff6ff 100%);
+      border: 1.5px dashed #bfdbfe;
+      border-radius: 16px;
+      padding: 44px 24px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      box-shadow: 0 2px 10px rgba(37, 99, 235, 0.04);
+    }
+    .empty-icon-wrap {
+      width: 68px;
+      height: 68px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #dbeafe 0%, #eff6ff 100%);
+      border: 1px solid #bfdbfe;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #2563eb;
+      box-shadow: 0 6px 14px -4px rgba(37, 99, 235, 0.25);
+    }
+    .empty-icon-wrap mat-icon { font-size: 34px; width: 34px; height: 34px; }
+    .empty-state h3 { margin: 4px 0 0; font-size: 18px; font-weight: 800; color: #1e3a8a; }
+    .empty-state p { margin: 0; max-width: 520px; font-size: 13.5px; color: #64748b; line-height: 1.55; }
+    .empty-actions { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+
+    /* Synced Holiday Calendar Banner Card */
+    .holiday-sync-card {
+      background: #ffffff;
+      border: 1px solid #bfdbfe;
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 2px 8px rgba(37, 99, 235, 0.06);
+    }
+    .holiday-sync-header {
+      background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+      border-bottom: 1px solid #bfdbfe;
+      padding: 13px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      cursor: pointer;
+    }
+    .hsh-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 auto; }
+    .hsh-icon-box {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: #2563eb;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 3px 6px rgba(37, 99, 235, 0.25);
+    }
+    .hsh-titles { min-width: 0; }
+    .hsh-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .hsh-title-row strong { font-size: 14.5px; font-weight: 800; color: #1e3a8a; }
+    .hsh-count-pill {
+      font-size: 11px;
+      font-weight: 700;
+      background: #ffffff;
+      color: #1e40af;
+      padding: 2px 9px;
+      border-radius: 999px;
+      border: 1px solid #93c5fd;
+    }
+    .hsh-weekoff-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      background: #fefce8;
+      color: #854d0e;
+      border: 1px solid #fde047;
+      padding: 2px 9px;
+      border-radius: 999px;
+    }
+    .hsh-weekoff-pill mat-icon { font-size: 13px; width: 13px; height: 13px; color: #ca8a04; }
+    .hsh-sub { margin: 2px 0 0; font-size: 12px; color: #3b82f6; }
+
+    .hsh-header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .hsh-summary-badges {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .hsh-total-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: linear-gradient(135deg, #0d9488 0%, #0f766e 100%);
+      color: #ffffff;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 4px 11px;
+      border-radius: 999px;
+      box-shadow: 0 2px 5px rgba(15, 118, 110, 0.22);
+      white-space: nowrap;
+    }
+    .hsh-total-badge mat-icon { font-size: 14px; width: 14px; height: 14px; }
+    .hsh-cat-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      background: #ffffff;
+      border: 1px solid #bfdbfe;
+      color: #1e3a8a;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .hsh-cat-badge strong { color: #2563eb; font-weight: 800; }
+
+    .hsh-toggle-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: #ffffff;
+      border: 1px solid #93c5fd;
+      color: #1e40af;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 5px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: all 0.15s ease;
+    }
+    .hsh-toggle-pill:hover { background: #eff6ff; border-color: #2563eb; }
+    .hsh-toggle-pill mat-icon { font-size: 18px; width: 18px; height: 18px; }
+
+    /* Full-Width Balanced Toolbar Strip */
+    .holiday-sync-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 10px 18px;
+      background: #f8fafc;
+      border-bottom: 1px solid #e2e8f0;
+      width: 100%;
+      box-sizing: border-box;
+    }
+    .hsh-filter-form {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex: 1 1 360px;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+    .hsh-select-yr { width: 112px; flex-shrink: 0; }
+    .hsh-select-mo { width: 150px; flex-shrink: 0; }
+    .hsh-search-field { flex: 1 1 200px; min-width: 170px; }
+    .hsh-search-ic { font-size: 18px; width: 18px; height: 18px; color: #64748b; margin-right: 4px; }
+
+    .hsh-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+    .hsh-print-btn {
+      background: linear-gradient(135deg, #0d9488 0%, #0f766e 100%) !important;
+      --mdc-filled-button-container-color: #0f766e !important;
+      --mdc-filled-button-label-text-color: #ffffff !important;
+      color: #ffffff !important;
+      height: 40px !important;
+      box-shadow: 0 3px 8px rgba(15, 118, 110, 0.22) !important;
+    }
+    .hsh-circ-btn {
+      background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%) !important;
+      --mdc-filled-button-container-color: #2563eb !important;
+      --mdc-filled-button-label-text-color: #ffffff !important;
+      color: #ffffff !important;
+      height: 40px !important;
+      box-shadow: 0 3px 8px rgba(37, 99, 235, 0.24) !important;
+    }
+
+    @media (max-width: 900px) {
+      .holiday-sync-toolbar { padding: 12px 14px; }
+      .hsh-actions { width: 100%; justify-content: flex-end; }
+    }
+    @media (max-width: 640px) {
+      .holiday-sync-header { padding: 12px 14px; }
+      .hsh-select-yr, .hsh-select-mo, .hsh-search-field { width: 100%; flex: 1 1 100%; }
+      .hsh-actions { width: 100%; flex-direction: column; align-items: stretch; }
+      .hsh-actions button { width: 100%; justify-content: center; }
+    }
+
+    .holiday-chips-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      padding: 16px 20px;
+      background: #ffffff;
+      width: 100%;
+      box-sizing: border-box;
+    }
+    @media (max-width: 1120px) {
+      .holiday-chips-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+    @media (max-width: 680px) {
+      .holiday-chips-grid {
+        grid-template-columns: minmax(0, 1fr);
+        padding: 12px 14px;
+      }
+    }
+    .synced-holiday-tile {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 11px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      transition: all 0.15s ease;
+      min-width: 0;
+      box-sizing: border-box;
+    }
+    .synced-holiday-tile:hover {
+      background: #f0f9ff;
+      border-color: #93c5fd;
+      box-shadow: 0 3px 10px rgba(37, 99, 235, 0.08);
+    }
+    .sht-date-col {
+      width: 46px;
+      height: 46px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+      color: #ffffff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      line-height: 1.05;
+    }
+    .sht-day { font-size: 16px; font-weight: 800; }
+    .sht-mon { font-size: 10px; font-weight: 700; text-transform: uppercase; opacity: 0.92; }
+    .sht-body { flex: 1; min-width: 0; }
+    .sht-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .sht-title { font-size: 12.5px; font-weight: 700; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    .sht-type { font-size: 10px; font-weight: 700; color: #9a3412; background: #ffedd5; border: 1px solid #fed7aa; padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
+    .sht-meta { font-size: 11px; color: #64748b; margin-top: 2px; display: flex; gap: 4px; flex-wrap: wrap; }
+    .sht-issue-btn {
+      --mdc-filled-button-container-color: #2563eb !important;
+      --mdc-filled-button-label-text-color: #ffffff !important;
+      height: 30px !important;
+      padding: 0 11px !important;
+      font-size: 11px !important;
+    }
+    .sht-issue-btn mat-icon { font-size: 14px !important; width: 14px !important; height: 14px !important; }
+    .holiday-sync-empty { padding: 18px; text-align: center; color: #64748b; font-size: 13px; border-top: 1px solid #e2e8f0; }
+
     .spin { animation: spin 1s infinite linear; }
     @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
@@ -442,11 +894,80 @@ export interface NoticeStatsDto {
     .stat-lbl { font-size: 12px; color: #64748b; margin-top: 4px; display: block; font-weight: 600; line-height: 1.25; word-break: break-word; }
 
     /* Controls Strip */
-    .controls-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
-    .filter-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-    .filter-field { width: 170px; }
+    .controls-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 11px 18px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
+    .filter-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+    .filter-field { width: 165px; }
     .search-field { flex: 1; min-width: 220px; }
-    .chip-filter { border: 1px solid #cbd5e1; border-radius: 8px; color: #64748b; font-weight: 600; height: 42px; display: flex; align-items: center; gap: 6px; }
+
+    /* Sleek 40px Compact Material Outline Fields across both Filter & Holiday Toolbars */
+    .controls-card,
+    .holiday-sync-toolbar {
+      ::ng-deep .mat-mdc-form-field {
+        --mat-form-field-container-height: 40px;
+        --mat-form-field-container-vertical-padding: 8px;
+      }
+      ::ng-deep .mat-mdc-text-field-wrapper {
+        height: 40px !important;
+        padding-top: 0 !important;
+        padding-bottom: 0 !important;
+        background: #ffffff !important;
+        border-radius: 9px !important;
+      }
+      ::ng-deep .mat-mdc-form-field-flex {
+        height: 40px !important;
+        align-items: center !important;
+      }
+      ::ng-deep .mat-mdc-form-field-infix {
+        min-height: 40px !important;
+        padding-top: 0 !important;
+        padding-bottom: 0 !important;
+        display: flex !important;
+        align-items: center !important;
+      }
+      ::ng-deep .mat-mdc-floating-label {
+        top: 50% !important;
+        transform: translateY(-50%) !important;
+        font-size: 0.84rem !important;
+      }
+      ::ng-deep .mat-mdc-form-field-has-icon-prefix .mat-mdc-floating-label:not(.mdc-floating-label--float-above) {
+        left: 28px !important;
+      }
+      ::ng-deep .mat-mdc-floating-label.mdc-floating-label--float-above {
+        left: 0 !important;
+        top: 0 !important;
+        transform: translateY(-50%) scale(0.75) !important;
+      }
+      ::ng-deep .mat-mdc-select-value-text,
+      ::ng-deep .mat-mdc-input-element {
+        font-size: 0.86rem !important;
+      }
+      ::ng-deep .mat-mdc-form-field-icon-prefix {
+        padding: 0 4px 0 10px !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        color: #64748b !important;
+      }
+      ::ng-deep .mat-mdc-form-field-icon-suffix {
+        padding: 0 4px 0 0 !important;
+        display: inline-flex !important;
+        align-items: center !important;
+      }
+    }
+    .hsh-search-ic { font-size: 18px !important; width: 18px !important; height: 18px !important; color: #64748b; }
+    .clear-search-btn {
+      width: 28px !important;
+      height: 28px !important;
+      min-width: 28px !important;
+      padding: 0 !important;
+      color: #64748b !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+    }
+    .clear-search-btn:hover { color: #dc2626 !important; background: #fee2e2 !important; }
+    .clear-search-btn mat-icon { font-size: 16px !important; width: 16px !important; height: 16px !important; }
+
+    .chip-filter { border: 1px solid #cbd5e1; border-radius: 8px; color: #64748b; font-weight: 600; height: 40px; display: flex; align-items: center; gap: 6px; }
     .chip-filter.active-chip { background: #fffbeb; border-color: #f59e0b; color: #b45309; }
     .view-toggle { 
       display: inline-flex; 
@@ -704,13 +1225,32 @@ export class SchoolNoticesComponent implements OnInit {
     staffNotices: 0
   };
 
+  syncedHolidays: SyncedHolidayItem[] = [];
+  holidayPanelExpanded = true;
+  studentWeeklyOffPattern = 'SundayOnly';
+  teacherWeeklyOffPattern = 'SundayOnly';
+  holidayFilterForm: FormGroup;
+  holidayMonthsList = [
+    { val: 1, label: 'January' }, { val: 2, label: 'February' }, { val: 3, label: 'March' },
+    { val: 4, label: 'April' }, { val: 5, label: 'May' }, { val: 6, label: 'June' },
+    { val: 7, label: 'July' }, { val: 8, label: 'August' }, { val: 9, label: 'September' },
+    { val: 10, label: 'October' }, { val: 11, label: 'November' }, { val: 12, label: 'December' }
+  ];
+
   constructor(
     private http: HttpClient,
     private dialog: MatDialog,
     private confirmDialog: ConfirmDialogService,
     private batchesService: BatchesService,
-    public authService: AuthService
-  ) {}
+    public authService: AuthService,
+    private fb: FormBuilder
+  ) {
+    this.holidayFilterForm = this.fb.group({
+      year: [new Date().getFullYear()],
+      month: [0],
+      search: ['']
+    });
+  }
 
   formatToIST(dateVal: string | Date | undefined): string {
     if (!dateVal) return '—';
@@ -752,7 +1292,184 @@ export class SchoolNoticesComponent implements OnInit {
     if (this.authService.hasCoachingModule()) {
       this.loadBatches();
     }
+    this.loadSyncedHolidays();
     this.loadNotices();
+  }
+
+  loadSyncedHolidays(): void {
+    this.http.get<SyncedHolidayItem[]>(`${API_BASE}/holidays?activeOnly=true`, {
+      headers: { 'X-Skip-Loader': 'true' }
+    }).subscribe({
+      next: list => {
+        this.syncedHolidays = (list || []).sort((a, b) => a.startDate.localeCompare(b.startDate));
+        const curYr = new Date().getFullYear();
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const hasUpcomingInCurrent = this.syncedHolidays.some(h => h.endDate.slice(0, 10) >= todayIso && new Date(h.startDate).getFullYear() === curYr);
+        const hasNextYear = this.syncedHolidays.some(h => new Date(h.startDate).getFullYear() === curYr + 1);
+        if (!hasUpcomingInCurrent && hasNextYear) {
+          this.holidayFilterForm.patchValue({ year: curYr + 1 }, { emitEvent: false });
+        }
+      },
+      error: () => { this.syncedHolidays = []; }
+    });
+
+    this.http.get<any>(`${API_BASE}/attendance/settings`, {
+      headers: { 'X-Skip-Loader': 'true' }
+    }).subscribe({
+      next: s => {
+        if (s?.studentWeeklyOffPattern) this.studentWeeklyOffPattern = s.studentWeeklyOffPattern;
+        if (s?.teacherWeeklyOffPattern) this.teacherWeeklyOffPattern = s.teacherWeeklyOffPattern;
+      },
+      error: () => {}
+    });
+  }
+
+  get selectedHolidayYear(): number {
+    return Number(this.holidayFilterForm.get('year')?.value) || new Date().getFullYear();
+  }
+
+  get availableHolidayYears(): number[] {
+    const curYr = new Date().getFullYear();
+    const set = new Set<number>([curYr - 1, curYr, curYr + 1]);
+    for (const h of this.syncedHolidays) {
+      if (h.startDate) set.add(new Date(h.startDate).getFullYear());
+      if (h.endDate) set.add(new Date(h.endDate).getFullYear());
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }
+
+  clearNoticeSearch(): void {
+    this.searchTerm = '';
+    this.loadNotices();
+  }
+
+  clearHolidaySearch(): void {
+    this.holidayFilterForm.patchValue({ search: '' });
+  }
+
+  get filteredSyncedHolidays(): SyncedHolidayItem[] {
+    const yr = this.selectedHolidayYear;
+    const mo = Number(this.holidayFilterForm.get('month')?.value) || 0;
+    const term = String(this.holidayFilterForm.get('search')?.value || '').trim().toLowerCase();
+    return this.syncedHolidays.filter(h => {
+      const sDate = new Date(h.startDate);
+      const eDate = new Date(h.endDate);
+      const yrMatch = sDate.getFullYear() === yr || eDate.getFullYear() === yr;
+      if (!yrMatch) return false;
+      if (mo > 0 && (sDate.getMonth() + 1) !== mo && (eDate.getMonth() + 1) !== mo) {
+        return false;
+      }
+      if (term) {
+        const hay = `${h.title} ${h.holidayType || ''} ${h.description || ''}`.toLowerCase();
+        if (!hay.includes(term)) return false;
+      }
+      return true;
+    });
+  }
+
+  get totalFilteredHolidayDays(): number {
+    return this.filteredSyncedHolidays.reduce((sum, h) => sum + this.getHolidayDaysCount(h), 0);
+  }
+
+  get holidayCategoryCounts(): { name: string; count: number }[] {
+    const map = new Map<string, number>();
+    for (const h of this.filteredSyncedHolidays) {
+      const key = (h.holidayType || 'Holiday').trim();
+      map.set(key, (map.get(key) || 0) + 1);
+    }
+    return Array.from(map.entries()).map(([name, count]) => ({ name, count }));
+  }
+
+  get weeklyOffBadgeLabel(): string {
+    return getWeeklyOffShortLabel(this.studentWeeklyOffPattern);
+  }
+
+  formatHolidayTileDay(dateVal: string): string {
+    return new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit' }).format(new Date(`${dateVal.slice(0, 10)}T00:00:00`));
+  }
+
+  formatHolidayTileMonth(dateVal: string): string {
+    return new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', month: 'short' }).format(new Date(`${dateVal.slice(0, 10)}T00:00:00`));
+  }
+
+  formatHolidayShortRange(h: SyncedHolidayItem): string {
+    const fmt = (iso: string) => new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', weekday: 'short'
+    }).format(new Date(`${iso.slice(0, 10)}T00:00:00`));
+    const s = h.startDate.slice(0, 10);
+    const e = h.endDate.slice(0, 10);
+    return s === e ? fmt(s) : `${fmt(s)} – ${fmt(e)}`;
+  }
+
+  getHolidayDaysCount(h: SyncedHolidayItem): number {
+    const s = new Date(`${h.startDate.slice(0, 10)}T00:00:00`).getTime();
+    const e = new Date(`${h.endDate.slice(0, 10)}T00:00:00`).getTime();
+    return Math.max(1, Math.round((e - s) / 86400000) + 1);
+  }
+
+  openHolidayPrintDialog(): void {
+    const ref = this.dialog.open(HolidayNoticePrintDialogComponent, {
+      width: '940px',
+      maxWidth: '96vw',
+      panelClass: 'no-overflow-dialog',
+      autoFocus: false,
+      data: {
+        holidays: this.syncedHolidays,
+        availableYears: this.availableHolidayYears,
+        initialYear: this.selectedHolidayYear,
+        studentWeeklyOffPattern: this.studentWeeklyOffPattern,
+        teacherWeeklyOffPattern: this.teacherWeeklyOffPattern
+      }
+    });
+
+    ref.afterClosed().subscribe((res: any) => {
+      if (res?.createCircular && res?.holidays?.length) {
+        this.publishHolidayListCircular(res.year, res.holidays);
+      }
+    });
+  }
+
+  publishHolidayListCircular(yearOverride?: number, holidaysOverride?: SyncedHolidayItem[]): void {
+    const yr = yearOverride || this.selectedHolidayYear;
+    const list = holidaysOverride || this.filteredSyncedHolidays;
+    if (list.length === 0) {
+      this.confirmDialog.alert('No Holidays', `No active holidays found for ${yr} in Holiday Master.`, 'info');
+      return;
+    }
+
+    const lines = list.map((h, i) => `${i + 1}. ${this.formatHolidayShortRange(h)} — ${h.title} (${h.holidayType || 'Holiday'})`);
+    const weeklyNote = getWeeklyOffShortLabel(this.studentWeeklyOffPattern);
+
+    this.openNoticeDialog(undefined, {
+      title: `Official Holiday Calendar Notice — ${yr} (अवकाश सूचना)`,
+      category: 'Holiday',
+      priority: 'High',
+      targetAudience: 'All',
+      content: `All Students, Parents & Staff are notified of the declared Holidays for ${yr}:\n\n${lines.join('\n')}\n\nWeekly Off Schedule: ${weeklyNote}.`
+    });
+  }
+
+  publishSingleHolidayNotice(h: SyncedHolidayItem): void {
+    const dateRangeText = this.formatHolidayShortRange(h);
+    const resumeDate = new Date(`${h.endDate.slice(0, 10)}T00:00:00`);
+    resumeDate.setDate(resumeDate.getDate() + 1);
+    const resumeText = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', weekday: 'long'
+    }).format(resumeDate);
+
+    const extraDesc = h.description && h.description.trim().toLowerCase() !== h.title.trim().toLowerCase()
+      ? ` ${h.description.trim()}`
+      : '';
+
+    this.openNoticeDialog(undefined, {
+      selectedHolidayId: h.id,
+      title: `Holiday Notice: ${h.title} (${dateRangeText})`,
+      category: 'Holiday',
+      priority: 'High',
+      targetAudience: 'All',
+      expiryDate: h.endDate.slice(0, 10),
+      content: `Dear Parents, Students & Staff,\n\nThe institution will remain closed on ${dateRangeText} on account of ${h.title}.${extraDesc}\nNormal classes will resume from ${resumeText}.`
+    });
   }
 
   get filteredFilterBatches(): BatchDto[] {
@@ -904,11 +1621,18 @@ export class SchoolNoticesComponent implements OnInit {
   shareNoticeWhatsApp(n: SchoolNoticeDto): void {
     const institute = this.authService.getInstituteName() || this.authService.currentUser()?.instituteName || 'Institution';
     const dateStr = n.publishDate ? n.publishDate.slice(0, 10) : '';
-    let batchDisplay = n.batchName || (n.targetAudience === 'SpecificClass' ? (n.className || 'Class Students') : 'All Students');
-    if (n.batchName && !n.batchName.toLowerCase().includes('shift')) {
-      if (/morning/i.test(n.batchName)) batchDisplay += ' (Morning Shift)';
-      else if (/evening/i.test(n.batchName)) batchDisplay += ' (Evening Shift)';
-      else if (/afternoon/i.test(n.batchName)) batchDisplay += ' (Afternoon Shift)';
+    const hasCoaching = this.authService.hasCoachingModule();
+    let targetLine = '';
+    if (hasCoaching) {
+      let batchDisplay = n.batchName || (n.targetAudience === 'SpecificClass' ? (n.className || 'Class Students') : 'All Students');
+      if (n.batchName && !n.batchName.toLowerCase().includes('shift')) {
+        if (/morning/i.test(n.batchName)) batchDisplay += ' (Morning Shift)';
+        else if (/evening/i.test(n.batchName)) batchDisplay += ' (Evening Shift)';
+        else if (/afternoon/i.test(n.batchName)) batchDisplay += ' (Afternoon Shift)';
+      }
+      targetLine = `🏫 *Batch* : ${batchDisplay}\n`;
+    } else if (n.targetAudience === 'SpecificClass' && n.className) {
+      targetLine = `🏫 *Class* : ${n.className}\n`;
     }
 
     const userName = this.authService.currentUser()?.fullName;
@@ -919,8 +1643,7 @@ export class SchoolNoticesComponent implements OnInit {
 `📢 *NOTICE* - ${institute.toUpperCase()}
 ━━━━━━━━━━━━━━━━━━━━━━
 👥 *Dear Student* : प्रिय विद्यार्थियों,
-🏫 *Batch* : ${batchDisplay}
-📝 *Subject* : ${n.title || 'Notice'}
+${targetLine}📝 *Subject* : ${n.title || 'Notice'}
 📅 *Date* : ${dateStr}
 ━━━━━━━━━━━━━━━━━━━━━━
 👉 *${bodyContent}*
@@ -932,7 +1655,7 @@ export class SchoolNoticesComponent implements OnInit {
     window.open(url, '_blank');
   }
 
-  openNoticeDialog(item?: SchoolNoticeDto): void {
+  openNoticeDialog(item?: SchoolNoticeDto, prefillNotice?: any): void {
     const ref = this.dialog.open(NoticeFormDialogComponent, {
       width: '940px',
       maxWidth: '96vw',
@@ -941,6 +1664,8 @@ export class SchoolNoticesComponent implements OnInit {
       autoFocus: false,
       data: {
         notice: item,
+        prefillNotice,
+        holidays: this.syncedHolidays,
         classes: this.classes,
         batches: this.batches
       }
@@ -1148,6 +1873,24 @@ export class SchoolNoticesComponent implements OnInit {
               </div>
             }
           </div>
+
+          <!-- Quick Import from Holiday Master (when creating new notice) -->
+          @if (!isEdit && data?.holidays?.length > 0) {
+            <div class="holiday-import-bar">
+              <div class="hib-left">
+                <mat-icon>event_available</mat-icon>
+                <span>Import from Holiday Master:</span>
+              </div>
+              <mat-form-field appearance="outline" class="hib-select" subscriptSizing="dynamic">
+                <mat-label>Select Declared Holiday to Auto-Fill</mat-label>
+                <mat-select [formControl]="importHolidayCtrl" (selectionChange)="applyImportedHoliday($event.value)">
+                  @for (h of data.holidays; track h.id) {
+                    <mat-option [value]="h.id">{{ h.startDate | date:'dd MMM yyyy' }} — {{ h.title }} ({{ h.holidayType }})</mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+            </div>
+          }
 
           <!-- Notice Title -->
           <mat-form-field appearance="outline" class="full-field">
@@ -1692,6 +2435,28 @@ export class SchoolNoticesComponent implements OnInit {
       box-sizing: border-box;
     }
 
+    .holiday-import-bar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      background: #f0fdf4;
+      border: 1px solid #bbf7d0;
+      border-radius: 10px;
+      padding: 8px 12px;
+    }
+    .hib-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #166534;
+      white-space: nowrap;
+    }
+    .hib-left mat-icon { font-size: 17px; width: 17px; height: 17px; color: #16a34a; }
+    .hib-select { flex: 1 1 260px; }
+
     /* 3-Column Responsive Grid */
     .form-grid-3 {
       display: grid;
@@ -2180,6 +2945,7 @@ export class NoticeFormDialogComponent implements OnInit, OnDestroy {
   private aiNoticeSub?: Subscription;
 
   filterCoachingClassCtrl = new FormControl('');
+  importHolidayCtrl = new FormControl<string>('');
   batchScope: 'single' | 'combined' | 'all' = 'all';
 
   batchesList: any[] = [];
@@ -2423,6 +3189,21 @@ export class NoticeFormDialogComponent implements OnInit, OnDestroy {
           this.selectedBatchDisplay = `${found.name}${shift ? ' • [' + shift + ' Shift]' : ''}`;
         }
       }
+    } else if (this.data?.prefillNotice) {
+      const pf = this.data.prefillNotice;
+      if (pf.selectedHolidayId) {
+        this.importHolidayCtrl.setValue(pf.selectedHolidayId, { emitEvent: false });
+      }
+      this.form.patchValue({
+        title: pf.title || '',
+        category: pf.category || 'Holiday',
+        priority: pf.priority || 'High',
+        targetAudience: pf.targetAudience || 'All',
+        publishDate: pf.publishDate || this.form.get('publishDate')?.value,
+        expiryDate: pf.expiryDate ?? null,
+        content: pf.content || '',
+        isPinned: !!pf.isPinned
+      });
     }
 
     this.aiNoticeSub = this.aiCopilotService.getSpeechTranscript().subscribe(text => {
@@ -2497,6 +3278,35 @@ export class NoticeFormDialogComponent implements OnInit, OnDestroy {
       this.aiCopilotService.stopListening();
       this.isAiNoticeListening = false;
     }
+  }
+
+  applyImportedHoliday(holidayId: string | null): void {
+    const h = (this.data?.holidays || []).find((x: SyncedHolidayItem) => x.id === holidayId);
+    if (!h) return;
+    const fmt = (iso: string) => new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', weekday: 'short'
+    }).format(new Date(`${iso.slice(0, 10)}T00:00:00`));
+    const s = h.startDate.slice(0, 10);
+    const e = h.endDate.slice(0, 10);
+    const rangeText = s === e ? fmt(s) : `${fmt(s)} – ${fmt(e)}`;
+    const resumeDate = new Date(`${e}T00:00:00`);
+    resumeDate.setDate(resumeDate.getDate() + 1);
+    const resumeText = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', weekday: 'long'
+    }).format(resumeDate);
+
+    const extraDesc = h.description && h.description.trim().toLowerCase() !== h.title.trim().toLowerCase()
+      ? ` ${h.description.trim()}`
+      : '';
+
+    this.form.patchValue({
+      title: `Holiday Notice: ${h.title} (${rangeText})`,
+      category: 'Holiday',
+      priority: 'High',
+      targetAudience: 'All',
+      expiryDate: e,
+      content: `Dear Parents, Students & Staff,\n\nThe institution will remain closed on ${rangeText} on account of ${h.title}.${extraDesc}\nNormal classes will resume from ${resumeText}.`
+    });
   }
 
   onCategoryChange(): void {
@@ -2839,19 +3649,34 @@ export class NoticeFormDialogComponent implements OnInit, OnDestroy {
                     <span class="val-pill pill-cyan">प्रिय विद्यार्थियों,</span>
                   </div>
                 </div>
-                <!-- Batch Row -->
-                <div class="poster-row">
-                  <div class="poster-cell-label bg-green">
-                    <span class="cell-ico">👥</span>
-                    <span class="cell-lbl">Batch</span>
-                    <span class="cell-sep">:</span>
+                <!-- Dynamic Target Row: Coaching Batch ONLY when Coaching subscription is enabled; School Class when targeted -->
+                @if (hasCoachingModule) {
+                  <div class="poster-row">
+                    <div class="poster-cell-label bg-green">
+                      <span class="cell-ico">👥</span>
+                      <span class="cell-lbl">Batch</span>
+                      <span class="cell-sep">:</span>
+                    </div>
+                    <div class="poster-cell-value">
+                      <span class="val-pill pill-yellow">
+                        {{ getDisplayBatchWithShift(data.notice) }}
+                      </span>
+                    </div>
                   </div>
-                  <div class="poster-cell-value">
-                    <span class="val-pill pill-yellow">
-                      {{ getDisplayBatchWithShift(data.notice) }}
-                    </span>
+                } @else if (data.notice.targetAudience === 'SpecificClass' && data.notice.className) {
+                  <div class="poster-row">
+                    <div class="poster-cell-label bg-green">
+                      <span class="cell-ico">🏫</span>
+                      <span class="cell-lbl">Class</span>
+                      <span class="cell-sep">:</span>
+                    </div>
+                    <div class="poster-cell-value">
+                      <span class="val-pill pill-yellow">
+                        {{ data.notice.className }}
+                      </span>
+                    </div>
                   </div>
-                </div>
+                }
                 <!-- Subject Row -->
                 <div class="poster-row">
                   <div class="poster-cell-label bg-red">
@@ -3918,8 +4743,8 @@ export class ViewNoticeDialogComponent implements OnInit {
 
   getDisplayBatchWithShift(n: SchoolNoticeDto): string {
     if (!n.batchName) {
-      if (n.targetAudience === 'SpecificClass') return n.className ? `${n.className} Special Batch` : 'Class Batch';
-      return 'Morning batch';
+      if (n.targetAudience === 'SpecificClass') return n.className || 'Class Students';
+      return this.hasCoachingModule ? 'All Coaching Batches' : (this.getAudienceDesc(n) || 'All Students');
     }
     const name = n.batchName;
     if (/morning/i.test(name)) return name;
@@ -3969,14 +4794,15 @@ export class ViewNoticeDialogComponent implements OnInit {
     const n = this.data.notice;
     const institute = this.instituteName || 'Notice';
     const dateStr = this.getDisplayDate(n.publishDate);
-    const batchDisplay = this.getDisplayBatchWithShift(n);
     const bodyContent = this.getDisplayContent(n);
+    const targetLine = this.hasCoachingModule
+      ? `🏫 *Batch* : ${this.getDisplayBatchWithShift(n)}\n`
+      : (n.targetAudience === 'SpecificClass' && n.className ? `🏫 *Class* : ${n.className}\n` : '');
 
     return `📢 *OFFICIAL CIRCULAR* - ${institute.toUpperCase()}
 ━━━━━━━━━━━━━━━━━━━━━━
 👥 *Dear Student* : प्रिय विद्यार्थियों,
-🏫 *Batch* : ${batchDisplay}
-📝 *Subject* : ${n.title || 'Notice'}
+${targetLine}📝 *Subject* : ${n.title || 'Notice'}
 📅 *Date* : ${dateStr}
 ━━━━━━━━━━━━━━━━━━━━━━
 👉 *${bodyContent}*

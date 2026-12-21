@@ -28,7 +28,7 @@ import { AttendanceShiftSettingsDialogComponent } from '../../shared/components/
 import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.directive';
 import { ClassAttendanceReportDialogComponent } from './class-attendance-report-dialog.component';
 import { StudentMonthlySlipDialogComponent } from './student-monthly-slip-dialog.component';
-import { isWeeklyOffDate } from '../../shared/utils/weekly-off.util';
+import { isWeeklyOffDate, getWeeklyOffLegendLabel } from '../../shared/utils/weekly-off.util';
 import { MonthlyBulkAttendanceDialogComponent } from './monthly-bulk-attendance-dialog.component';
 
 interface StudentItem {
@@ -838,8 +838,7 @@ interface CalendarDay {
               <span class="present-dot">● Present</span>
               <span class="absent-dot">● Absent</span>
               <span class="holiday-dot">● Holiday</span>
-              <span class="sunday-dot">● Sunday</span>
-              <span class="saturday-dot">● Saturday</span>
+              <span class="sunday-dot">● {{ getWeeklyOffLegend() }}</span>
             </div>
           </mat-panel-description>
         </mat-expansion-panel-header>
@@ -878,7 +877,7 @@ interface CalendarDay {
               <div
                 class="day-cell"
                 [class.selected-for-batch]="selectedMatrixDates.has(day.dateStr)"
-                [ngClass]="[day.status.toLowerCase(), (day.isSunday || day.isWeeklyOffDay) ? 'sunday' : '', day.isSaturday ? 'saturday' : '', day.isToday ? 'today' : '', day.isFuture ? 'future' : '', (!day.isToday && !day.isFuture && !attendancePermissions.canCorrectAttendance) ? 'locked-past' : '']"
+                [ngClass]="[day.status.toLowerCase(), (day.isWeeklyOffDay && !day.record && !day.holiday) ? 'sunday' : '', day.isToday ? 'today' : '', day.isFuture ? 'future' : '', (!day.isToday && !day.isFuture && !attendancePermissions.canCorrectAttendance) ? 'locked-past' : '']"
                 [matTooltip]="getDayTooltip(day)"
                 (click)="onDayCellClick(day, $event)">
                 <!-- Smart Checkbox on selectable days -->
@@ -893,7 +892,7 @@ interface CalendarDay {
                 <span class="day-num">{{ day.dayNumber }}</span>
                 <span class="day-name">{{ day.dayOfWeek }}</span>
                 @if (day.status) {
-                  <span class="day-tag">{{ day.status === 'PriorAdmission' ? 'Unenrolled' : (day.status === 'HalfDay' ? 'Half' : day.status) }}</span>
+                  <span class="day-tag">{{ day.status === 'PriorAdmission' ? 'Unenrolled' : (day.status === 'HalfDay' ? 'Half' : (day.status === 'WeekOff' ? 'Weekly Off' : day.status)) }}</span>
                 }
                 <!-- Rich Punch Timings & Duration Display -->
                 @if (day.checkInTime || day.checkOutTime || day.capturedTime) {
@@ -5622,6 +5621,9 @@ export class StudentAttendanceComponent implements OnInit, OnDestroy {
         this.attendanceSettings = settings;
         this.attendanceMode = settings.studentMode;
         this.syncScopeDefaultTimings();
+        if (this.selectedStudentId) {
+          this.buildCalendar();
+        }
       },
       error: () => { this.attendanceMode = 'Both'; }
     });
@@ -5807,7 +5809,7 @@ export class StudentAttendanceComponent implements OnInit, OnDestroy {
       } else if (holiday) {
         status = 'Holiday';
       } else if (isOff) {
-        status = 'Sunday';
+        status = 'WeekOff';
       } else if (!isFuture && dateStr < today) {
         status = 'Absent';
       }
@@ -5843,21 +5845,18 @@ export class StudentAttendanceComponent implements OnInit, OnDestroy {
     }
     if (day.isFuture) {
       if (day.holiday) return `${day.dateStr} - ${day.holiday.title} (Future Holiday)`;
-      if (day.isWeeklyOffDay || day.isSunday) return `${day.dateStr} - Weekly Off (${day.dayOfWeek}) (Future)`;
-      if (day.isSaturday) return `${day.dateStr} - Saturday (Future - Class ON)`;
+      if (day.isWeeklyOffDay) return `${day.dateStr} - Weekly Off (${day.dayOfWeek}) (Future)`;
       return `${day.dateStr} (${day.dayOfWeek}) - Future Date (Attendance cannot be marked in advance)`;
     }
     const details: string[] = [];
     if (day.holiday) details.push(`${day.holiday.title} (${day.holiday.holidayType})${day.holiday.description ? ` - ${day.holiday.description}` : ''}`);
-    if (day.isWeeklyOffDay || day.isSunday) details.push(`Weekly Off (${day.dayOfWeek})`);
-    if (day.isSaturday && !day.isWeeklyOffDay && !day.record && day.status !== 'Absent') details.push('Saturday (Class ON)');
+    if (day.isWeeklyOffDay) details.push(`Weekly Off (${day.dayOfWeek})`);
     if (day.record) {
       const timeStr = day.capturedTime ? ` (${day.capturedTime} IST)` : '';
       const punchDetails = (day.checkInTime || day.checkOutTime) ? ` [In: ${this.formatDisplayTime(day.checkInTime) || '—'}, Out: ${this.formatDisplayTime(day.checkOutTime) || '—'}${day.workDuration ? ` (${day.workDuration})` : ''}]` : '';
       details.push(`Status: ${day.status}${punchDetails}${timeStr}${day.record.remarks ? ` | ${day.record.remarks}` : ''}`);
     } else if (day.status === 'Absent') {
-      const dayType = day.isSaturday ? 'Saturday class' : 'Working day';
-      details.push(`Status: Absent (${dayType} passed without attendance)`);
+      details.push(`Status: Absent (${day.dayOfWeek} working day passed without attendance)`);
     }
 
     if (!day.isToday && !day.isFuture && !this.attendancePermissions.canCorrectAttendance) {
@@ -5877,14 +5876,14 @@ export class StudentAttendanceComponent implements OnInit, OnDestroy {
       return;
     }
     if (this.isPublicHolidayOrSunday(day.dateStr) && !this.canEditPublicHolidayOrSunday) {
-      this.confirmDialog.alert('Editing Disabled', 'Sunday/Public Holiday attendance editing is disabled for this role.', 'warning');
+      this.confirmDialog.alert('Editing Disabled', 'Weekly Off / Public Holiday attendance editing is disabled for this role.', 'warning');
       return;
     }
-    const status = day.record?.status || (day.holiday || day.isSunday ? 'Holiday' : (day.status === 'Absent' ? 'Absent' : 'Present'));
+    const status = day.record?.status || (day.holiday || day.isWeeklyOffDay ? 'Holiday' : (day.status === 'Absent' ? 'Absent' : 'Present'));
     this.formData = {
       attendanceDate: day.dateStr,
       status: status,
-      remarks: day.record?.remarks || (day.holiday?.title || (day.isSunday ? 'Sunday Weekly Off' : '')),
+      remarks: day.record?.remarks || (day.holiday?.title || (day.isWeeklyOffDay ? `${day.dayOfWeek} Weekly Off` : '')),
       checkInTime: day.checkInTime || (status !== 'Absent' && status !== 'Holiday' ? this.bulkCheckInTime : ''),
       checkOutTime: day.checkOutTime || (status !== 'Absent' && status !== 'Holiday' ? this.bulkCheckOutTime : '')
     };
@@ -5907,7 +5906,7 @@ export class StudentAttendanceComponent implements OnInit, OnDestroy {
   editRecord(record: StudentAttendance): void {
     const date = record.attendanceDate.split('T')[0];
     if (this.isPublicHolidayOrSunday(date) && !this.canEditPublicHolidayOrSunday) {
-      this.confirmDialog.alert('Editing Disabled', 'Sunday/Public Holiday attendance editing is disabled for this role.', 'warning');
+      this.confirmDialog.alert('Editing Disabled', 'Weekly Off / Public Holiday attendance editing is disabled for this role.', 'warning');
       return;
     }
     const checkIn = record.checkInTime || (record as any).CheckInTime || '';
@@ -5952,7 +5951,7 @@ export class StudentAttendanceComponent implements OnInit, OnDestroy {
       return;
     }
     if (this.isPublicHolidayOrSunday(this.formData.attendanceDate) && !this.canEditPublicHolidayOrSunday) {
-      this.confirmDialog.alert('Editing Disabled', 'Sunday/Public Holiday attendance editing is disabled for this role.', 'warning');
+      this.confirmDialog.alert('Editing Disabled', 'Weekly Off / Public Holiday attendance editing is disabled for this role.', 'warning');
       return;
     }
     this.saving = true;
@@ -5983,7 +5982,7 @@ export class StudentAttendanceComponent implements OnInit, OnDestroy {
   deleteRecord(id: string): void {
     const record = this.records.find(item => item.id === id);
     if (record && this.isPublicHolidayOrSunday(record.attendanceDate) && !this.canEditPublicHolidayOrSunday) {
-      this.confirmDialog.alert('Editing Disabled', 'Sunday/Public Holiday attendance editing is disabled for this role.', 'warning');
+      this.confirmDialog.alert('Editing Disabled', 'Weekly Off / Public Holiday attendance editing is disabled for this role.', 'warning');
       return;
     }
     this.confirmDialog.danger('Delete Attendance Record', 'Are you sure you want to delete this student attendance record?', 'Delete Record').subscribe(confirmed => {
@@ -6282,7 +6281,8 @@ export class StudentAttendanceComponent implements OnInit, OnDestroy {
         schoolClasses: this.schoolClasses,
         classSections: this.classSections,
         defaultCheckInTime: this.bulkCheckInTime || '08:00',
-        defaultCheckOutTime: this.bulkCheckOutTime || '14:00'
+        defaultCheckOutTime: this.bulkCheckOutTime || '14:00',
+        studentWeeklyOffPattern: this.attendanceSettings?.studentWeeklyOffPattern
       }
     });
 
@@ -6379,6 +6379,10 @@ Regards,
 
   // ================= MULTI-DATE SELECTION METHODS =================
 
+  getWeeklyOffLegend(): string {
+    return getWeeklyOffLegendLabel(this.attendanceSettings?.studentWeeklyOffPattern);
+  }
+
   isWeeklyOff(day: CalendarDay | Date): boolean {
     const date: Date = day instanceof Date ? day : new Date(`${day.dateStr}T00:00:00`);
     const pattern = this.attendanceSettings?.studentWeeklyOffPattern || 'SundayOnly';
@@ -6416,7 +6420,7 @@ Regards,
         this.confirmDialog.alert('Future Date', 'Advance attendance cannot be marked for future dates.', 'warning');
       } else if (day.holiday) {
         this.confirmDialog.alert('Official Holiday', `${day.holiday.title || 'Official Holiday'} on ${this.formatDateDisplay(day.dateStr)}.`, 'info');
-      } else if (day.isWeeklyOffDay || day.isSunday) {
+      } else if (day.isWeeklyOffDay) {
         this.confirmDialog.alert('Weekly Off', `${day.dayOfWeek} Weekly Off on ${this.formatDateDisplay(day.dateStr)}.`, 'info');
       } else if (!this.attendancePermissions.canCorrectAttendance) {
         this.confirmDialog.alert('Permission Denied', 'Past date attendance cannot be modified without Attendance Correction permission.', 'warning');

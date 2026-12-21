@@ -129,6 +129,7 @@ export interface AttendanceSettingsDto {
   coachingEveningStartTime?: string;
   coachingEveningEndTime?: string;
   coachingEveningGraceMinutes?: number;
+  biometricLookbackDays?: number;
 }
 export interface AttendancePermissionsDto {
   canChangeMode: boolean; canManualMark: boolean; canBiometricCapture: boolean;
@@ -388,6 +389,9 @@ export interface LeavePolicySettingsDto {
   latePenaltyThresholdDays?: number;
   latePenaltyDeductionFactor?: number;
   autoCalculateStatutoryPF?: boolean;
+  statutoryPfRatePercent?: number;
+  statutoryPfWageCeiling?: number;
+  standardHraPercentOfBasic?: number;
   autoCalculateStatutoryESI?: boolean;
   autoPostPayrollToDayBook?: boolean;
   autoSendWhatsAppPayslip?: boolean;

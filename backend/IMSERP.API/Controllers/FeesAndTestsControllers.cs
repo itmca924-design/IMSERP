@@ -385,16 +385,10 @@ public class FeesController : ControllerBase
         var isLinkedStudentOrParent = student.UserId == _currentUser.UserId || student.ParentUserId == _currentUser.UserId;
         if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View) || isLinkedStudentOrParent)
         {
-            var isOwn = student.UserId == _currentUser.UserId || student.ParentUserId == _currentUser.UserId;
-            if (!isOwn)
+            if (!await IsOwnStudentRecordAsync(student))
             {
-                var user = await _dbContext.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
-                if (user != null && !string.IsNullOrEmpty(user.PhoneNumber) && (student.ParentWhatsAppPhone == user.PhoneNumber || student.EmergencyContactPhone == user.PhoneNumber))
-                {
-                    isOwn = true;
-                }
+                return Forbid();
             }
-            if (!isOwn) return Forbid();
         }
 
         // If student has an AdvanceBalance credit and any unpaid invoices exist, auto-settle them in FIFO order immediately
@@ -2868,11 +2862,55 @@ public class FeesController : ControllerBase
         return $"{Request.Scheme}://{Request.Host}/receipt/{receiptNo}";
     }
 
+    private async Task<bool> IsOwnStudentRecordAsync(Student student)
+    {
+        if (student.UserId == _currentUser.UserId || student.ParentUserId == _currentUser.UserId)
+        {
+            return true;
+        }
+
+        var user = await _dbContext.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
+        return user != null && !string.IsNullOrEmpty(user.PhoneNumber) &&
+               (student.ParentWhatsAppPhone == user.PhoneNumber || student.EmergencyContactPhone == user.PhoneNumber);
+    }
+
+    private async Task<bool> IsOwnStudentRecordAsync(Guid studentId)
+    {
+        var student = await _dbContext.Students.AsNoTracking().FirstOrDefaultAsync(s => s.Id == studentId);
+        return student != null && await IsOwnStudentRecordAsync(student);
+    }
+
     [HttpGet("receipt/{receiptNumber}")]
     public async Task<ActionResult<FeePaymentReceiptDto>> GetReceiptByNumber(string receiptNumber)
     {
         if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View))
-            return Forbid();
+        {
+            if (!await _menuPermissions.HasPermissionAsync("/my-fees", MenuPermissionOperation.View))
+                return Forbid();
+
+            var receiptStudentIds = await _dbContext.FeePayments.AsNoTracking()
+                .Where(p => p.ReceiptNumber == receiptNumber && p.Invoice != null)
+                .Select(p => p.Invoice!.StudentId)
+                .Distinct()
+                .ToListAsync();
+
+            if (receiptStudentIds.Count == 0)
+            {
+                receiptStudentIds = await _dbContext.LibraryCirculations.AsNoTracking()
+                    .Where(c => c.FinePaymentReceiptNumber == receiptNumber && c.StudentId.HasValue)
+                    .Select(c => c.StudentId!.Value)
+                    .Distinct()
+                    .ToListAsync();
+            }
+
+            if (receiptStudentIds.Count == 0) return NotFound("Receipt not found");
+
+            foreach (var sid in receiptStudentIds)
+            {
+                if (!await IsOwnStudentRecordAsync(sid))
+                    return Forbid();
+            }
+        }
 
         return await BuildReceiptDtoAsync(receiptNumber, ignoreQueryFilters: false);
     }
@@ -3327,6 +3365,16 @@ public class FeesController : ControllerBase
             .FirstOrDefaultAsync(s => s.Id == studentId);
 
         if (student == null) return NotFound("Student not found");
+
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View) &&
+            !await _menuPermissions.HasPermissionAsync("/coaching/fee-vouchers", MenuPermissionOperation.View))
+        {
+            if (!await _menuPermissions.HasPermissionAsync("/my-fees", MenuPermissionOperation.View) ||
+                !await IsOwnStudentRecordAsync(student))
+            {
+                return Forbid();
+            }
+        }
 
         if (student.AdvanceBalance > 0)
         {
@@ -7546,7 +7594,19 @@ public class FeesController : ControllerBase
         [FromBody] CollectUpiPaymentRequestDto dto)
     {
         if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Create))
-            return Forbid();
+        {
+            var canSelfPay = await _menuPermissions.HasAnyPermissionAsync(
+                "/my-fees",
+                operations: [MenuPermissionOperation.Create, MenuPermissionOperation.View]);
+            if (!canSelfPay) return Forbid();
+
+            var invStudentId = await _dbContext.FeeInvoices.AsNoTracking()
+                .Where(i => i.Id == invoiceId)
+                .Select(i => (Guid?)i.StudentId)
+                .FirstOrDefaultAsync();
+            if (!invStudentId.HasValue || !await IsOwnStudentRecordAsync(invStudentId.Value))
+                return Forbid();
+        }
 
         if (dto == null || dto.Amount <= 0)
             return BadRequest(new { message = "Payment amount must be greater than zero." });
@@ -7744,7 +7804,13 @@ public class FeesController : ControllerBase
         [FromBody] CollectStudentFifoUpiPaymentRequestDto dto)
     {
         if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Create))
-            return Forbid();
+        {
+            var canSelfPay = await _menuPermissions.HasAnyPermissionAsync(
+                "/my-fees",
+                operations: [MenuPermissionOperation.Create, MenuPermissionOperation.View]);
+            if (!canSelfPay || !await IsOwnStudentRecordAsync(studentId))
+                return Forbid();
+        }
 
         if (dto == null || dto.Amount <= 0)
             return BadRequest(new { message = "Payment amount must be greater than zero." });

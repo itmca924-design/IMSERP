@@ -35,6 +35,24 @@ public sealed class HeartbeatPayload
 {
     public string serialNumber { get; set; } = "";
     public bool heartbeat { get; set; } = true;
+    public bool? backfillDone { get; set; }
+    public int? backfillSyncedCount { get; set; }
+    public string? backfillError { get; set; }
+}
+
+public sealed class BackfillJobPayload
+{
+    public string? fromDate { get; set; }
+    public string? toDate { get; set; }
+}
+
+public sealed class HeartbeatResponse
+{
+    public string? message { get; set; }
+    public string? device { get; set; }
+    public string? status { get; set; }
+    public int lookbackDays { get; set; }
+    public BackfillJobPayload? pendingBackfill { get; set; }
 }
 
 public sealed class PunchPayload
@@ -47,11 +65,20 @@ public sealed class PunchPayload
     public string verifyMode { get; set; } = "";
 }
 
+public sealed class BatchPunchPayload
+{
+    public string serialNumber { get; set; } = "";
+    public List<PunchPayload> events { get; set; } = new();
+}
+
 [JsonSourceGenerationOptions(WriteIndented = true)]
 [JsonSerializable(typeof(BridgeConfig))]
 [JsonSerializable(typeof(BridgeState))]
 [JsonSerializable(typeof(HeartbeatPayload))]
+[JsonSerializable(typeof(BackfillJobPayload))]
+[JsonSerializable(typeof(HeartbeatResponse))]
 [JsonSerializable(typeof(PunchPayload))]
+[JsonSerializable(typeof(BatchPunchPayload))]
 internal partial class BridgeJsonContext : JsonSerializerContext
 {
 }
@@ -207,8 +234,13 @@ public static class Program
                         }
                         if (deviceReachable)
                         {
-                            await SendHeartbeatAsync(erpClient, config, cts.Token);
+                            var pendingBackfill = await SendHeartbeatAsync(erpClient, config, cts.Token);
                             lastHeartbeatUtc = DateTime.UtcNow;
+                            if (pendingBackfill != null)
+                            {
+                                await RunBackfillJobAsync(deviceClient, erpClient, config, state, pendingBackfill, cts.Token);
+                                lastHeartbeatUtc = DateTime.UtcNow;
+                            }
                         }
                     }
                 }
@@ -220,10 +252,15 @@ public static class Program
                         deviceReachable = false;
                         lastDiscoveryUtc = DateTime.UtcNow;
                     }
-                    else if ((DateTime.UtcNow - lastHeartbeatUtc).TotalSeconds >= 60)
+                    else if ((DateTime.UtcNow - lastHeartbeatUtc).TotalSeconds >= 5)
                     {
-                        await SendHeartbeatAsync(erpClient, config, cts.Token);
+                        var pendingBackfill = await SendHeartbeatAsync(erpClient, config, cts.Token);
                         lastHeartbeatUtc = DateTime.UtcNow;
+                        if (pendingBackfill != null)
+                        {
+                            await RunBackfillJobAsync(deviceClient, erpClient, config, state, pendingBackfill, cts.Token);
+                            lastHeartbeatUtc = DateTime.UtcNow;
+                        }
                     }
                 }
             }
@@ -442,7 +479,13 @@ public static class Program
         return null;
     }
 
-    private static async Task SendHeartbeatAsync(HttpClient erpClient, BridgeConfig config, CancellationToken ct)
+    private static async Task<BackfillJobPayload?> SendHeartbeatAsync(
+        HttpClient erpClient,
+        BridgeConfig config,
+        CancellationToken ct,
+        bool? backfillDone = null,
+        int? backfillSyncedCount = null,
+        string? backfillError = null)
     {
         try
         {
@@ -450,7 +493,10 @@ public static class Program
             var payload = JsonSerializer.Serialize(new HeartbeatPayload
             {
                 serialNumber = config.DeviceSerialNumber,
-                heartbeat = true
+                heartbeat = true,
+                backfillDone = backfillDone,
+                backfillSyncedCount = backfillSyncedCount,
+                backfillError = backfillError
             }, JsonCtx.HeartbeatPayload);
 
             using var req = new HttpRequestMessage(HttpMethod.Post, url)
@@ -462,7 +508,34 @@ public static class Program
             using var resp = await erpClient.SendAsync(req, ct);
             if (resp.IsSuccessStatusCode)
             {
+                var body = await resp.Content.ReadAsStringAsync(ct);
+                BackfillJobPayload? pendingBackfill = null;
+                try
+                {
+                    var hbResp = JsonSerializer.Deserialize(body, JsonCtx.HeartbeatResponse);
+                    if (hbResp != null)
+                    {
+                        if (hbResp.lookbackDays >= 1)
+                        {
+                            var serverLookback = Math.Clamp(hbResp.lookbackDays, 1, 30);
+                            if (serverLookback != config.LookbackDays)
+                            {
+                                config.LookbackDays = serverLookback;
+                                SaveConfig(config);
+                                LogOk($"Cloud Policy Synced -> Offline Lookback Window set to {serverLookback} day(s).");
+                            }
+                        }
+                        if (backfillDone != true && hbResp.pendingBackfill != null &&
+                            !string.IsNullOrWhiteSpace(hbResp.pendingBackfill.fromDate) &&
+                            !string.IsNullOrWhiteSpace(hbResp.pendingBackfill.toDate))
+                        {
+                            pendingBackfill = hbResp.pendingBackfill;
+                        }
+                    }
+                }
+                catch { }
                 LogOk("Cloud ERP Heartbeat OK -> Device marked Online.");
+                return pendingBackfill;
             }
             else
             {
@@ -474,6 +547,76 @@ public static class Program
         {
             LogWarn($"Cloud ERP Heartbeat failed ({ex.Message}). Will retry automatically.");
         }
+        return null;
+    }
+
+    private static async Task RunBackfillJobAsync(
+        HttpClient deviceClient,
+        HttpClient erpClient,
+        BridgeConfig config,
+        BridgeState state,
+        BackfillJobPayload job,
+        CancellationToken ct)
+    {
+        if (!DateTime.TryParseExact(job.fromDate?.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var fromDt) ||
+            !DateTime.TryParseExact(job.toDate?.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var toDt) ||
+            fromDt > toDt)
+        {
+            await SendHeartbeatAsync(erpClient, config, ct, backfillDone: true, backfillSyncedCount: 0, backfillError: "Invalid backfill date range.");
+            return;
+        }
+
+        LogInfo($"Starting queued Historical Backfill Sync: {fromDt:dd MMM yyyy} -> {toDt:dd MMM yyyy}...");
+        var istOffset = TimeSpan.FromHours(5.5);
+        int totalSynced = 0;
+        string? errorMsg = null;
+
+        try
+        {
+            var chunkStart = fromDt.Date;
+            while (chunkStart <= toDt.Date && !ct.IsCancellationRequested)
+            {
+                var chunkEnd = chunkStart.AddDays(6);
+                if (chunkEnd > toDt.Date) chunkEnd = toDt.Date;
+
+                var startIst = new DateTimeOffset(chunkStart, istOffset);
+                var endIst = new DateTimeOffset(chunkEnd.AddDays(1).AddSeconds(-1), istOffset);
+
+                var (reachable, synced, chunkErr) = await FetchAndPushRangeAsync(
+                    deviceClient, erpClient, config, state, startIst, endIst, bypassRecentCache: true, ct);
+
+                totalSynced += synced;
+                if (!reachable)
+                {
+                    errorMsg = chunkErr ?? $"Lost connection to Hikvision terminal while scanning {chunkStart:yyyy-MM-dd} to {chunkEnd:yyyy-MM-dd}.";
+                    break;
+                }
+                if (!string.IsNullOrWhiteSpace(chunkErr))
+                {
+                    errorMsg = chunkErr;
+                    break;
+                }
+
+                // Report live progress count after each 7-day chunk so UI overlay updates in real time
+                await SendHeartbeatAsync(erpClient, config, ct, backfillDone: false, backfillSyncedCount: totalSynced);
+                chunkStart = chunkEnd.AddDays(1);
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMsg = ex.Message;
+        }
+
+        if (string.IsNullOrWhiteSpace(errorMsg))
+        {
+            LogOk($"Historical Backfill Completed ({fromDt:dd MMM yyyy} -> {toDt:dd MMM yyyy}): pushed {totalSynced} event(s).");
+        }
+        else
+        {
+            LogWarn($"Historical Backfill finished with error: {errorMsg}");
+        }
+
+        await SendHeartbeatAsync(erpClient, config, ct, backfillDone: true, backfillSyncedCount: totalSynced, backfillError: errorMsg);
     }
 
     private static async Task<bool> PollAndSyncEventsAsync(
@@ -486,10 +629,30 @@ public static class Program
         var istOffset = TimeSpan.FromHours(5.5);
         var deviceTime = await TryGetDeviceTimeAsync(deviceClient, config, ct);
         var nowIst = deviceTime ?? DateTimeOffset.UtcNow.ToOffset(istOffset);
-        var lookback = Math.Clamp(config.LookbackDays, 1, 14);
+        var lookback = Math.Clamp(config.LookbackDays, 1, 30);
         var startIst = new DateTimeOffset(nowIst.Date.AddDays(-lookback + 1), nowIst.Offset);
         var endIst = nowIst.AddMinutes(10);
 
+        var (reachable, syncedInCycle, _) = await FetchAndPushRangeAsync(
+            deviceClient, erpClient, config, state, startIst, endIst, bypassRecentCache: false, ct);
+
+        if (syncedInCycle > 0)
+        {
+            LogOk($"Synced {syncedInCycle} new attendance punch(es) to Cloud ERP.");
+        }
+        return reachable;
+    }
+
+    private static async Task<(bool DeviceReachable, int SyncedCount, string? ErrorMessage)> FetchAndPushRangeAsync(
+        HttpClient deviceClient,
+        HttpClient erpClient,
+        BridgeConfig config,
+        BridgeState state,
+        DateTimeOffset startIst,
+        DateTimeOffset endIst,
+        bool bypassRecentCache,
+        CancellationToken ct)
+    {
         string startStr = startIst.ToString("yyyy-MM-ddTHH:mm:sszzz");
         string endStr = endIst.ToString("yyyy-MM-ddTHH:mm:sszzz");
 
@@ -528,7 +691,7 @@ public static class Program
             catch (Exception ex)
             {
                 LogWarn($"Lost connection to Hikvision at {config.DeviceIp}:{config.DevicePort} ({ex.Message}). Will re-discover...");
-                return false;
+                return (false, syncedInCycle, ex.Message);
             }
 
             using (resp)
@@ -538,13 +701,15 @@ public static class Program
                     if (resp.StatusCode == HttpStatusCode.Unauthorized)
                     {
                         LogError("Hikvision 401 Unauthorized while polling events. Verify DevicePassword in bridge-config.json.");
+                        return (true, syncedInCycle, "Hikvision returned 401 Unauthorized.");
                     }
                     else
                     {
                         var errBody = await resp.Content.ReadAsStringAsync(ct);
-                        LogWarn($"Hikvision AcsEvent HTTP {(int)resp.StatusCode}: {(errBody.Length > 200 ? errBody[..200] : errBody)}");
+                        var shortErr = errBody.Length > 200 ? errBody[..200] : errBody;
+                        LogWarn($"Hikvision AcsEvent HTTP {(int)resp.StatusCode}: {shortErr}");
+                        return (true, syncedInCycle, $"Hikvision AcsEvent HTTP {(int)resp.StatusCode}");
                     }
-                    return true;
                 }
 
                 var json = await resp.Content.ReadAsStringAsync(ct);
@@ -552,7 +717,7 @@ public static class Program
 
                 if (!doc.RootElement.TryGetProperty("AcsEvent", out var acsEvent))
                 {
-                    return true;
+                    return (true, syncedInCycle, null);
                 }
 
                 int numOfMatches = acsEvent.TryGetProperty("numOfMatches", out var nm) && nm.TryGetInt32(out var n) ? n : 0;
@@ -560,6 +725,7 @@ public static class Program
 
                 if (acsEvent.TryGetProperty("InfoList", out var infoList) && infoList.ValueKind == JsonValueKind.Array)
                 {
+                    var pageEvents = new List<(PunchPayload Payload, long Serial, string EventId)>();
                     foreach (var evt in infoList.EnumerateArray())
                     {
                         string verifyMode = GetJsonString(evt, "currentVerifyMode") ?? "";
@@ -582,33 +748,47 @@ public static class Program
                         }
 
                         long evtSerial = evt.TryGetProperty("serialNo", out var sn) && sn.TryGetInt64(out var s) ? s : 0;
-                        string evtTime = GetJsonString(evt, "time") ?? nowIst.ToString("yyyy-MM-ddTHH:mm:ss+05:30");
-                        string name = GetJsonString(evt, "name") ?? "";
+                        string evtTime = GetJsonString(evt, "time") ?? startIst.ToString("yyyy-MM-ddTHH:mm:ss+05:30");
 
                         string uniqueEventId = evtSerial > 0
                             ? $"HIK-{config.DeviceSerialNumber}-{evtSerial}"
                             : $"HIK-{config.DeviceSerialNumber}-{empNo}-{cardNo}-{evtTime}";
 
-                        if (state.RecentEventIds.Contains(uniqueEventId))
+                        if (!bypassRecentCache && state.RecentEventIds.Contains(uniqueEventId))
                         {
                             continue;
                         }
 
-                        bool pushed = await PushPunchToErpAsync(erpClient, config, empNo, cardNo, evtTime, uniqueEventId, name, verifyMode, ct);
-                        if (pushed)
+                        pageEvents.Add((new PunchPayload
                         {
-                            state.RecentEventIds.Add(uniqueEventId);
-                            if (evtSerial > state.LastHikvisionSerialNo)
+                            serialNumber = config.DeviceSerialNumber,
+                            employeeNoString = empNo,
+                            cardNo = cardNo,
+                            dateTime = evtTime,
+                            deviceEventId = uniqueEventId,
+                            verifyMode = verifyMode
+                        }, evtSerial, uniqueEventId));
+                    }
+
+                    if (pageEvents.Count > 0)
+                    {
+                        bool batchOk = await PushBatchToErpAsync(erpClient, config, pageEvents.Select(p => p.Payload).ToList(), ct);
+                        if (batchOk)
+                        {
+                            foreach (var p in pageEvents)
                             {
-                                state.LastHikvisionSerialNo = evtSerial;
+                                state.RecentEventIds.Add(p.EventId);
+                                if (p.Serial > state.LastHikvisionSerialNo)
+                                {
+                                    state.LastHikvisionSerialNo = p.Serial;
+                                }
                             }
                             state.LastSyncedDateIso = DateTime.UtcNow.ToString("O");
-                            syncedInCycle++;
+                            syncedInCycle += pageEvents.Count;
 
-                            // Keep state set bounded to latest 5000 IDs
-                            if (state.RecentEventIds.Count > 5000)
+                            if (state.RecentEventIds.Count > 15000)
                             {
-                                state.RecentEventIds = state.RecentEventIds.TakeLast(3000).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                                state.RecentEventIds = state.RecentEventIds.TakeLast(10000).ToHashSet(StringComparer.OrdinalIgnoreCase);
                             }
                             SaveState(state);
                         }
@@ -626,11 +806,7 @@ public static class Program
             }
         }
 
-        if (syncedInCycle > 0)
-        {
-            LogOk($"Synced {syncedInCycle} new attendance punch(es) to Cloud ERP.");
-        }
-        return true;
+        return (true, syncedInCycle, null);
     }
 
     private static async Task<bool> PushPunchToErpAsync(
@@ -684,9 +860,75 @@ public static class Program
         }
     }
 
-    private static string BuildWebhookUrl(BridgeConfig config)
+    private static async Task<bool> PushBatchToErpAsync(
+        HttpClient erpClient,
+        BridgeConfig config,
+        List<PunchPayload> events,
+        CancellationToken ct)
     {
-        var baseUrl = config.ErpWebhookUrl.Trim();
+        if (events.Count == 0) return true;
+        try
+        {
+            var batchUrl = BuildBatchWebhookUrl(config);
+            var payload = JsonSerializer.Serialize(new BatchPunchPayload
+            {
+                serialNumber = config.DeviceSerialNumber,
+                events = events
+            }, JsonCtx.BatchPunchPayload);
+
+            using var req = new HttpRequestMessage(HttpMethod.Post, batchUrl)
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            };
+            req.Headers.Add("X-Biometric-Webhook-Key", config.WebhookKey);
+
+            using var resp = await erpClient.SendAsync(req, ct);
+            if (resp.IsSuccessStatusCode)
+            {
+                LogPunch($"Batch synced {events.Count} event(s) -> ERP OK");
+                return true;
+            }
+
+            // Fallback to sequential single-event endpoint only if older API returns 404/405
+            if (resp.StatusCode == HttpStatusCode.NotFound || resp.StatusCode == HttpStatusCode.MethodNotAllowed)
+            {
+                bool allOk = true;
+                foreach (var e in events)
+                {
+                    if (!await PushPunchToErpAsync(erpClient, config, e.employeeNoString, e.cardNo, e.dateTime, e.deviceEventId, "", e.verifyMode, ct))
+                    {
+                        allOk = false;
+                    }
+                }
+                return allOk;
+            }
+
+            var err = await resp.Content.ReadAsStringAsync(ct);
+            LogWarn($"ERP rejected batch ({events.Count} events, HTTP {(int)resp.StatusCode}): {err}");
+            return (int)resp.StatusCode >= 400 && (int)resp.StatusCode < 500 && resp.StatusCode != HttpStatusCode.TooManyRequests;
+        }
+        catch (Exception ex)
+        {
+            LogWarn($"Network error pushing batch ({events.Count} events): {ex.Message}");
+            return false;
+        }
+    }
+
+    private static string BuildWebhookUrl(BridgeConfig config)
+        => AppendWebhookQuery(config.ErpWebhookUrl.Trim(), config);
+
+    private static string BuildBatchWebhookUrl(BridgeConfig config)
+    {
+        var raw = config.ErpWebhookUrl.Trim();
+        var qIdx = raw.IndexOf('?');
+        var pathPart = qIdx >= 0 ? raw[..qIdx].TrimEnd('/') : raw.TrimEnd('/');
+        var batchPath = pathPart.EndsWith("/batch", StringComparison.OrdinalIgnoreCase) ? pathPart : $"{pathPart}/batch";
+        var withQuery = qIdx >= 0 ? $"{batchPath}{raw[qIdx..]}" : batchPath;
+        return AppendWebhookQuery(withQuery, config);
+    }
+
+    private static string AppendWebhookQuery(string baseUrl, BridgeConfig config)
+    {
         var sep = baseUrl.Contains('?') ? "&" : "?";
         var sb = new StringBuilder(baseUrl);
         if (!string.IsNullOrWhiteSpace(config.TenantId))

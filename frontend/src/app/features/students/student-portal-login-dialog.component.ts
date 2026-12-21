@@ -729,7 +729,8 @@ export class StudentPortalLoginDialogComponent implements OnInit {
   }
 
   createStudentAccount(): void {
-    if (!this.studentUsername.trim()) {
+    const cleanSUsername = this.studentUsername.trim().replace(/^@+/, '');
+    if (!cleanSUsername) {
       this.confirmDialog.alert('Validation', 'Please enter student username.', 'warning');
       return;
     }
@@ -741,7 +742,7 @@ export class StudentPortalLoginDialogComponent implements OnInit {
     this.saving = true;
     const payload: CreateStudentPortalLoginRequestDto = {
       accountType: 'Student',
-      studentUsername: this.studentUsername.trim(),
+      studentUsername: cleanSUsername,
       studentPassword: this.studentPassword.trim(),
       resetExistingPassword: !!this.loginInfo?.hasStudentAccount,
       studentProfilePhoto: this.studentPhotoPreview || undefined
@@ -767,7 +768,8 @@ export class StudentPortalLoginDialogComponent implements OnInit {
   }
 
   createParentAccount(): void {
-    if (!this.parentUsername.trim()) {
+    const cleanPUsername = this.parentUsername.trim().replace(/^@+/, '');
+    if (!cleanPUsername) {
       this.confirmDialog.alert('Validation', 'Please enter parent username / phone.', 'warning');
       return;
     }
@@ -779,7 +781,7 @@ export class StudentPortalLoginDialogComponent implements OnInit {
     this.saving = true;
     const payload: CreateStudentPortalLoginRequestDto = {
       accountType: 'Parent',
-      parentUsername: this.parentUsername.trim(),
+      parentUsername: cleanPUsername,
       parentPassword: this.parentPassword.trim(),
       resetExistingPassword: !!this.loginInfo?.hasParentAccount
     };
@@ -799,7 +801,9 @@ export class StudentPortalLoginDialogComponent implements OnInit {
   }
 
   createBothAccounts(): void {
-    if (!this.studentUsername.trim() || !this.parentUsername.trim()) {
+    const cleanSUsername = this.studentUsername.trim().replace(/^@+/, '');
+    const cleanPUsername = this.parentUsername.trim().replace(/^@+/, '');
+    if (!cleanSUsername || !cleanPUsername) {
       this.confirmDialog.alert('Validation', 'Please ensure both usernames are filled.', 'warning');
       return;
     }
@@ -807,9 +811,9 @@ export class StudentPortalLoginDialogComponent implements OnInit {
     this.saving = true;
     const payload: CreateStudentPortalLoginRequestDto = {
       accountType: 'Both',
-      studentUsername: this.studentUsername.trim(),
+      studentUsername: cleanSUsername,
       studentPassword: this.studentPassword.trim(),
-      parentUsername: this.parentUsername.trim(),
+      parentUsername: cleanPUsername,
       parentPassword: this.parentPassword.trim(),
       resetExistingPassword: false,
       studentProfilePhoto: this.studentPhotoPreview || undefined

@@ -40,10 +40,13 @@ import { AuthService } from '../../core/services/auth.service';
               panelClass="teacher-select-panel"
               (openedChange)="onSelectOpened($event)">
     
-              <!-- Custom Trigger when Select is closed (Only Teacher Name) -->
+              <!-- Custom Trigger when Select is closed -->
               <mat-select-trigger>
                 @if (selected) {
-                  <span class="trigger-name">{{ selected.fullName }}</span>
+                  <div class="trigger-chip">
+                    <span class="trigger-code">{{ selected.employeeCode }}</span>
+                    <span class="trigger-name">{{ selected.fullName }}</span>
+                  </div>
                 }
               </mat-select-trigger>
     
@@ -67,7 +70,7 @@ import { AuthService } from '../../core/services/auth.service';
                         class="clear-search-btn"
                         (click)="clearSearch($event)"
                         (mousedown)="$event.stopPropagation()"
-                        matTooltip="Clearsearch" mat-icon-button>
+                        matTooltip="Clear search" mat-icon-button>
                         <mat-icon>close</mat-icon>
                       </button>
                     }
@@ -100,45 +103,54 @@ import { AuthService } from '../../core/services/auth.service';
                 </mat-option>
               }
     
-              <!-- Options List with Full Subject & Department Details -->
-              @for (t of filteredTeachers; track t) {
+              <!-- Options List with Avatar, Code, Role & Metadata -->
+              @for (t of filteredTeachers; track t.id) {
                 <mat-option [value]="t.id" class="teacher-custom-option">
-                  <div class="teacher-option-card">
-                    <!-- Row 1: Code + Full Name + Role Tag + Status Dot -->
-                    <div class="opt-row-primary">
-                      <span class="opt-code-badge">{{ t.employeeCode }}</span>
-                      <span class="opt-name">{{ t.fullName }}</span>
-                      <span class="staff-tag" [class.non-teach]="isNonTeaching(t)">
-                        {{ isNonTeaching(t) ? (t.designation || 'Staff') : 'Faculty' }}
-                      </span>
-                      <span class="opt-dot" [class.active]="t.isActive" [class.inactive]="!t.isActive"
-                      [matTooltip]="t.isActive ? 'Active Staff' : 'Inactive Staff'"></span>
+                  <div class="teacher-option-row">
+                    <!-- Avatar / Photo -->
+                    <div class="opt-avatar-wrap">
+                      @if (getPhotoUrl(t.photoUrl)) {
+                        <img [src]="getPhotoUrl(t.photoUrl)" [alt]="t.fullName" class="opt-avatar-img" (error)="t.photoUrl = ''" />
+                      } @else {
+                        <div class="opt-avatar-initials" [class.non-teach]="isNonTeaching(t)">
+                          {{ getInitials(t.fullName) }}
+                        </div>
+                      }
+                      <span class="opt-status-dot" [class.active]="t.isActive" [class.inactive]="!t.isActive"
+                        [matTooltip]="t.isActive ? 'Active Staff' : 'Inactive Staff'"></span>
                     </div>
-                    <!-- Row 2: Subject Badge + Department + Experience -->
-                    <div class="opt-row-secondary">
-                      <!-- Subject Pill with Theme Color & Icon -->
-                      @if (getTeacherSubject(t)) {
-                        <span class="opt-subject-pill"
-                          [style.background]="getSubjectTheme(getTeacherSubject(t)).bg"
-                          [style.border-color]="getSubjectTheme(getTeacherSubject(t)).border"
-                          [style.color]="getSubjectTheme(getTeacherSubject(t)).darkText">
-                          <mat-icon class="sub-icon">{{ getSubjectTheme(getTeacherSubject(t)).icon }}</mat-icon>
-                          <strong class="sub-name">{{ getTeacherSubject(t) }}</strong>
+
+                    <!-- Details Column -->
+                    <div class="teacher-option-card">
+                      <!-- Row 1: Full Name + Code + Non-Wrapping Role Badge -->
+                      <div class="opt-row-primary">
+                        <span class="opt-name">{{ t.fullName }}</span>
+                        <span class="opt-code-badge">{{ t.employeeCode }}</span>
+                        <span class="staff-tag" [class.non-teach]="isNonTeaching(t)" [matTooltip]="isNonTeaching(t) ? (t.designation || 'Staff') : 'Teaching Faculty'">
+                          {{ isNonTeaching(t) ? (t.designation || 'Staff') : 'Faculty' }}
                         </span>
-                      }
-                      <!-- Department tag -->
-                      @if (t.department && t.department !== getTeacherSubject(t)) {
-                        <span class="opt-dept-chip">
-                          <mat-icon class="dept-icon">apartment</mat-icon>
-                          <span>{{ t.department }}</span>
-                        </span>
-                      }
-                      <!-- Experience tag -->
-                      @if (!isNonTeaching(t) && t.experienceYears) {
-                        <span class="opt-exp-chip">
-                          {{ t.experienceYears }} yrs exp
-                        </span>
-                      }
+                      </div>
+                      <!-- Row 2: Subject + Department + Experience -->
+                      <div class="opt-row-secondary">
+                        @if (getTeacherSubject(t)) {
+                          <span class="opt-subject-pill"
+                            [style.background]="getSubjectTheme(getTeacherSubject(t)).bg"
+                            [style.border-color]="getSubjectTheme(getTeacherSubject(t)).border"
+                            [style.color]="getSubjectTheme(getTeacherSubject(t)).darkText">
+                            <mat-icon class="sub-icon">{{ getSubjectTheme(getTeacherSubject(t)).icon }}</mat-icon>
+                            <strong class="sub-name">{{ getTeacherSubject(t) }}</strong>
+                          </span>
+                        }
+                        @if (t.department && t.department !== getTeacherSubject(t)) {
+                          <span class="opt-dept-chip">
+                            <mat-icon class="dept-icon">apartment</mat-icon>
+                            <span>{{ t.department }}</span>
+                          </span>
+                        }
+                        @if (!isNonTeaching(t) && t.experienceYears) {
+                          <span class="opt-exp-chip">{{ t.experienceYears }} yrs exp</span>
+                        }
+                      </div>
                     </div>
                   </div>
                 </mat-option>
@@ -331,15 +343,32 @@ import { AuthService } from '../../core/services/auth.service';
     }
 
     /* Selected Trigger view */
+    .trigger-chip {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      width: 100%;
+    }
+    .trigger-code {
+      font-size: 0.72rem;
+      font-weight: 800;
+      color: #1d4ed8;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      padding: 1px 6px;
+      border-radius: 5px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
     .trigger-name {
       font-weight: 700;
       color: #0f172a;
-      font-size: 0.94rem;
+      font-size: 0.92rem;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      display: block;
-      width: 100%;
+      min-width: 0;
     }
 
     .selector-v-divider {
@@ -646,35 +675,121 @@ import { AuthService } from '../../core/services/auth.service';
       }
     }
 
+    .teacher-option-row {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      width: 100%;
+      min-width: 0;
+    }
+
+    .opt-avatar-wrap {
+      position: relative;
+      width: 38px;
+      height: 38px;
+      flex-shrink: 0;
+    }
+
+    .opt-avatar-img {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 1.5px solid #cbd5e1;
+      display: block;
+    }
+
+    .opt-avatar-initials {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+      color: #ffffff;
+      font-size: 0.78rem;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      letter-spacing: 0.03em;
+      box-shadow: 0 2px 6px rgba(37, 99, 235, 0.22);
+
+      &.non-teach {
+        background: linear-gradient(135deg, #7c3aed 0%, #5b21b6 100%);
+        box-shadow: 0 2px 6px rgba(124, 58, 237, 0.22);
+      }
+    }
+
+    .opt-status-dot {
+      position: absolute;
+      right: -1px;
+      bottom: -1px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 2px solid #ffffff;
+      background: #94a3b8;
+
+      &.active { background: #22c55e; }
+      &.inactive { background: #ef4444; }
+    }
+
     .teacher-option-card {
       display: flex;
       flex-direction: column;
       gap: 4px;
-      width: 100%;
+      flex: 1 1 auto;
+      min-width: 0;
       line-height: 1.25;
     }
 
     .opt-row-primary {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
+      min-width: 0;
     }
 
     .opt-code-badge {
-      font-size: 0.72rem;
+      font-size: 0.7rem;
       font-weight: 800;
       color: #1e40af;
       background: #eff6ff;
       border: 1px solid #bfdbfe;
-      padding: 1px 5px;
-      border-radius: 4px;
+      padding: 1px 6px;
+      border-radius: 5px;
       letter-spacing: 0.02em;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
 
     .opt-name {
-      font-size: 0.88rem;
+      font-size: 0.9rem;
       font-weight: 700;
       color: #0f172a;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+
+    .staff-tag {
+      margin-left: auto;
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #dbeafe;
+      color: #1d4ed8;
+      white-space: nowrap;
+      max-width: 145px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex-shrink: 0;
+
+      &.non-teach {
+        background: #f3e8ff;
+        color: #6d28d9;
+      }
     }
 
     .opt-row-secondary {
@@ -820,6 +935,24 @@ export class TeacherSelectorComponent implements OnInit, OnChanges {
   private loggedInUserId: string | null = null;
 
   constructor(private http: HttpClient, private auth: AuthService) { }
+
+  getPhotoUrl(photo?: string | null): string {
+    if (!photo) return '';
+    if (photo.startsWith('http://') || photo.startsWith('https://') || photo.startsWith('data:')) {
+      return photo;
+    }
+    const base = API_BASE.replace(/\/api\/?$/, '');
+    return photo.startsWith('/') ? `${base}${photo}` : `${base}/${photo}`;
+  }
+
+  getInitials(name?: string): string {
+    if (!name) return 'ST';
+    const clean = name.replace(/^(Mr|Mrs|Ms|Dr|Er|Prof)\.?\s+/i, '').trim();
+    const parts = clean.split(/\s+/).filter(p => p.length > 0);
+    if (parts.length === 0) return 'ST';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
 
   isNonTeaching(t: TeacherDto | null): boolean {
     if (!t) return false;

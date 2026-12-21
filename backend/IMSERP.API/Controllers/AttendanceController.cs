@@ -80,7 +80,8 @@ public class AttendanceController : ControllerBase
             settings?.CoachingMorningGraceMinutes ?? 15,
             settings?.CoachingEveningStartTime ?? "16:00",
             settings?.CoachingEveningEndTime ?? "19:00",
-            settings?.CoachingEveningGraceMinutes ?? 15
+            settings?.CoachingEveningGraceMinutes ?? 15,
+            Math.Clamp(settings?.BiometricLookbackDays ?? 2, 1, 30)
         ));
     }
 
@@ -656,8 +657,22 @@ public class AttendanceController : ControllerBase
         if (!string.IsNullOrWhiteSpace(dto.CoachingEveningStartTime)) settings.CoachingEveningStartTime = dto.CoachingEveningStartTime.Trim();
         if (!string.IsNullOrWhiteSpace(dto.CoachingEveningEndTime)) settings.CoachingEveningEndTime = dto.CoachingEveningEndTime.Trim();
         if (dto.CoachingEveningGraceMinutes >= 0) settings.CoachingEveningGraceMinutes = dto.CoachingEveningGraceMinutes;
+        if (dto.BiometricLookbackDays > 0) settings.BiometricLookbackDays = Math.Clamp(dto.BiometricLookbackDays, 1, 30);
 
         settings.UpdatedAt = DateTime.UtcNow;
+
+        // Keep LeaveAndAttendancePolicies.LatePenaltyThresholdDays in sync when edited from Shift Settings
+        if (dto.TeacherAllowedLateDaysPerMonth >= 0)
+        {
+            var existingLeavePolicy = await _db.LeaveAndAttendancePolicies
+                .FirstOrDefaultAsync(p => p.TenantId == _currentUser.TenantId);
+            if (existingLeavePolicy != null)
+            {
+                existingLeavePolicy.LatePenaltyThresholdDays = settings.TeacherAllowedLateDaysPerMonth;
+                existingLeavePolicy.UpdatedAt = DateTime.UtcNow;
+            }
+        }
+
         await _db.SaveChangesAsync();
 
         return Ok(new AttendanceSettingsDto(
@@ -687,7 +702,8 @@ public class AttendanceController : ControllerBase
             settings.CoachingMorningGraceMinutes,
             settings.CoachingEveningStartTime,
             settings.CoachingEveningEndTime,
-            settings.CoachingEveningGraceMinutes
+            settings.CoachingEveningGraceMinutes,
+            Math.Clamp(settings.BiometricLookbackDays, 1, 30)
         ));
     }
 
@@ -909,12 +925,12 @@ public class AttendanceController : ControllerBase
             l.TenantId == _currentUser.TenantId &&
             l.TeacherId == teacher.Id &&
             (l.Status == LeaveStatus.Approved || l.Status == LeaveStatus.PartiallyCancelled) &&
-            l.FromDate.Date <= dto.EventTime.Date &&
-            l.ToDate.Date >= dto.EventTime.Date &&
+            l.FromDate.Date <= indiaTime.Date &&
+            l.ToDate.Date >= indiaTime.Date &&
             !(l.IsCancellationApproved == true &&
               l.CancellationFromDate.HasValue && l.CancellationToDate.HasValue &&
-              dto.EventTime.Date >= l.CancellationFromDate.Value.Date &&
-              dto.EventTime.Date <= l.CancellationToDate.Value.Date));
+              indiaTime.Date >= l.CancellationFromDate.Value.Date &&
+              indiaTime.Date <= l.CancellationToDate.Value.Date));
 
         var policy = await _db.LeaveAndAttendancePolicies.AsNoTracking()
             .FirstOrDefaultAsync(p => p.TenantId == _currentUser.TenantId);
@@ -1768,18 +1784,9 @@ public class AttendanceController : ControllerBase
         [FromQuery] Guid? tenantId,
         [FromQuery] string? serialNumber)
     {
-        var webhookKey = _configuration["Biometric:WebhookKey"];
-        var suppliedWebhookKey = Request.Headers["X-Biometric-Webhook-Key"].ToString();
-        if (string.IsNullOrWhiteSpace(webhookKey) || System.Text.Encoding.UTF8.GetByteCount(webhookKey) < 32)
+        if (!ValidateWebhookKey(out var authError))
         {
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Biometric webhook authentication is not configured." });
-        }
-
-        if (!System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
-                System.Text.Encoding.UTF8.GetBytes(webhookKey),
-                System.Text.Encoding.UTF8.GetBytes(suppliedWebhookKey)))
-        {
-            return Unauthorized();
+            return authError!;
         }
 
         string? employeeNo = null;
@@ -1787,6 +1794,9 @@ public class AttendanceController : ControllerBase
         string? serialNo = serialNumber;
         string? verifyMode = null;
         string? incomingDeviceEventId = Request.Query["deviceEventId"].FirstOrDefault();
+        bool backfillDone = false;
+        int? backfillSyncedCount = null;
+        string? backfillError = null;
         DateTime eventTime = DateTime.UtcNow;
         string rawBody = string.Empty;
 
@@ -1864,25 +1874,20 @@ public class AttendanceController : ControllerBase
                 verifyMode ??= GetVal(root, "currentVerifyMode") ?? GetVal(root, "verifyMode");
                 incomingDeviceEventId ??= GetVal(root, "deviceEventId");
 
+                if (root.TryGetProperty("backfillDone", out var bdEl) && bdEl.ValueKind == System.Text.Json.JsonValueKind.True)
+                {
+                    backfillDone = true;
+                }
+                if (root.TryGetProperty("backfillSyncedCount", out var bcEl) && bcEl.TryGetInt32(out var bcVal))
+                {
+                    backfillSyncedCount = bcVal;
+                }
+                backfillError = GetVal(root, "backfillError");
+
                 var rawTimeStr = GetVal(root, "dateTime") ?? GetVal(root, "eventTime");
                 if (!string.IsNullOrWhiteSpace(rawTimeStr))
                 {
-                    // Hikvision terminals ship with China factory timezone (+08:00) while Indian schools set local IST wall-clock time on the screen.
-                    // Preserve the wall-clock IST time when +08:00 is sent so punches show exact Indian time instead of 2.5h behind.
-                    if (rawTimeStr.TrimEnd().EndsWith("+08:00", StringComparison.OrdinalIgnoreCase) &&
-                        DateTime.TryParseExact(
-                            rawTimeStr.Trim()[..^6],
-                            ["yyyy-MM-ddTHH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-ddTHH:mm:ss.fff"],
-                            System.Globalization.CultureInfo.InvariantCulture,
-                            System.Globalization.DateTimeStyles.None,
-                            out var wallClockIst))
-                    {
-                        eventTime = new DateTimeOffset(wallClockIst, TimeSpan.FromHours(5.5)).UtcDateTime;
-                    }
-                    else if (DateTimeOffset.TryParse(rawTimeStr, out var parsedDto))
-                    {
-                        eventTime = parsedDto.UtcDateTime;
-                    }
+                    eventTime = ParseHikvisionEventTimeUtc(rawTimeStr);
                 }
                 else if (root.TryGetProperty("dateTime", out var dt) && dt.TryGetDateTime(out var parsedDt))
                 {
@@ -1950,8 +1955,46 @@ public class AttendanceController : ControllerBase
                     hbDevice.LastSeenAt = DateTime.UtcNow;
                     hbDevice.Status = "Online";
                     hbDevice.LastError = null;
+
+                    object? pendingBackfill = null;
+                    if (backfillDone)
+                    {
+                        hbDevice.BackfillCompletedAt = DateTime.UtcNow;
+                        hbDevice.BackfillSyncedCount = backfillSyncedCount ?? 0;
+                        hbDevice.BackfillError = string.IsNullOrWhiteSpace(backfillError)
+                            ? null
+                            : (backfillError.Length > 480 ? backfillError[..480] : backfillError);
+                        hbDevice.BackfillStatus = string.IsNullOrWhiteSpace(backfillError) ? "Completed" : "Failed";
+                    }
+                    else if (string.Equals(hbDevice.BackfillStatus, "Queued", StringComparison.OrdinalIgnoreCase) &&
+                             !string.IsNullOrWhiteSpace(hbDevice.BackfillFromDate) &&
+                             !string.IsNullOrWhiteSpace(hbDevice.BackfillToDate))
+                    {
+                        pendingBackfill = new
+                        {
+                            fromDate = hbDevice.BackfillFromDate,
+                            toDate = hbDevice.BackfillToDate
+                        };
+                        hbDevice.BackfillStatus = "InProgress";
+                    }
+                    else if (string.Equals(hbDevice.BackfillStatus, "InProgress", StringComparison.OrdinalIgnoreCase) &&
+                             backfillSyncedCount.HasValue)
+                    {
+                        hbDevice.BackfillSyncedCount = backfillSyncedCount.Value;
+                    }
+
                     await _db.SaveChangesAsync();
-                    return Ok(new { message = "Heartbeat received. Biometric terminal marked Online.", device = hbDevice.Name, status = "Online" });
+                    var attSettings = await _db.AttendanceSettings.IgnoreQueryFilters().AsNoTracking()
+                        .FirstOrDefaultAsync(s => s.TenantId == hbDevice.TenantId);
+                    int lookbackDays = Math.Clamp(attSettings?.BiometricLookbackDays ?? 2, 1, 30);
+                    return Ok(new
+                    {
+                        message = "Heartbeat received. Biometric terminal marked Online.",
+                        device = hbDevice.Name,
+                        status = "Online",
+                        lookbackDays,
+                        pendingBackfill
+                    });
                 }
             }
             return Ok(new { message = "Heartbeat or non-punch event received. No employeeNo or cardNo detected." });
@@ -1993,7 +2036,7 @@ public class AttendanceController : ControllerBase
         if (!string.IsNullOrWhiteSpace(incomingDeviceEventId))
         {
             var alreadySynced = await _db.BiometricEventLogs.IgnoreQueryFilters()
-                .AnyAsync(e => e.TenantId == resolvedTenantId && e.DeviceEventId == resolvedEventId);
+                .AnyAsync(e => e.TenantId == resolvedTenantId && e.DeviceEventId == resolvedEventId && e.Status == "Processed");
             if (alreadySynced)
             {
                 await _db.SaveChangesAsync();
@@ -2225,6 +2268,409 @@ public class AttendanceController : ControllerBase
             });
         }
     }
+
+    [HttpPost("biometric/hikvision/batch")]
+    [HttpPost("biometric/push/batch")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ReceiveHikvisionBatchPush(
+        [FromQuery] Guid? tenantId,
+        [FromQuery] string? serialNumber,
+        [FromBody] HikvisionBatchPushRequestDto dto)
+    {
+        if (!ValidateWebhookKey(out var authError))
+        {
+            return authError!;
+        }
+
+        var resolvedSerial = !string.IsNullOrWhiteSpace(dto?.SerialNumber) ? dto.SerialNumber.Trim() : serialNumber?.Trim();
+        if (string.IsNullOrWhiteSpace(resolvedSerial))
+        {
+            return BadRequest(new { message = "A registered biometric device serial number is required." });
+        }
+
+        var matchedDevice = await _db.BiometricDevices.IgnoreQueryFilters()
+            .FirstOrDefaultAsync(d => d.SerialNumber == resolvedSerial && d.IsActive);
+        if (matchedDevice == null || (tenantId.HasValue && tenantId.Value != matchedDevice.TenantId))
+        {
+            return Unauthorized();
+        }
+
+        HttpContext.Items["TrustedTenantWrite"] = true;
+        var resolvedTenantId = matchedDevice.TenantId;
+        var resolvedBranchId = matchedDevice.BranchId;
+        matchedDevice.LastSeenAt = DateTime.UtcNow;
+        matchedDevice.LastSyncAt = DateTime.UtcNow;
+        matchedDevice.Status = "Online";
+        matchedDevice.LastError = null;
+
+        var rawEvents = dto?.Events ?? new List<HikvisionBatchPunchItemDto>();
+        if (rawEvents.Count == 0)
+        {
+            await _db.SaveChangesAsync();
+            return Ok(new { processed = 0, duplicates = 0, skipped = 0, unmapped = 0 });
+        }
+
+        var tz = TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "India Standard Time" : "Asia/Kolkata");
+
+        var prepared = rawEvents
+            .Select(ev =>
+            {
+                var emp = ev.EmployeeNoString?.Trim();
+                if (string.IsNullOrWhiteSpace(emp)) emp = ev.EmployeeNo?.Trim();
+                var card = ev.CardNo?.Trim();
+                var punchId = !string.IsNullOrWhiteSpace(emp) ? emp : card;
+                var utcTime = ParseHikvisionEventTimeUtc(ev.DateTime);
+                var istTime = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utcTime, DateTimeKind.Utc), tz);
+                var evtId = !string.IsNullOrWhiteSpace(ev.DeviceEventId)
+                    ? ev.DeviceEventId.Trim()
+                    : $"HIK-{resolvedSerial}-{punchId}-{utcTime.Ticks}";
+                return new
+                {
+                    PunchId = punchId,
+                    CardNo = card,
+                    VerifyMode = ev.VerifyMode?.Trim(),
+                    EventTimeUtc = utcTime,
+                    IndiaTime = istTime,
+                    IstDate = istTime.Date,
+                    EventId = evtId
+                };
+            })
+            .Where(x => !string.IsNullOrWhiteSpace(x.PunchId) &&
+                        !string.Equals(x.VerifyMode, "invalid", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(x => x.EventTimeUtc)
+            .ToList();
+
+        if (prepared.Count == 0)
+        {
+            await _db.SaveChangesAsync();
+            return Ok(new { processed = 0, duplicates = 0, skipped = rawEvents.Count, unmapped = 0 });
+        }
+
+        var batchEventIds = prepared.Select(x => x.EventId).Distinct().ToList();
+        var processedEventIdSet = (await _db.BiometricEventLogs.IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(e => e.TenantId == resolvedTenantId && e.Status == "Processed" && e.DeviceEventId != null && batchEventIds.Contains(e.DeviceEventId))
+            .Select(e => e.DeviceEventId!)
+            .ToListAsync())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var hasCoachingModule = await _db.Tenants.IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(t => t.Id == resolvedTenantId)
+            .Select(t => t.HasCoachingModule)
+            .FirstOrDefaultAsync();
+
+        var settings = await _db.AttendanceSettings.IgnoreQueryFilters().AsNoTracking()
+            .FirstOrDefaultAsync(s => s.TenantId == resolvedTenantId);
+
+        var batchIds = prepared
+            .SelectMany(x => new[] { x.PunchId, x.CardNo })
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s!)
+            .Distinct()
+            .ToList();
+
+        var candidateStudents = await _db.Students.IgnoreQueryFilters()
+            .Include(s => s.Batch)
+            .Where(s => s.TenantId == resolvedTenantId &&
+                ((s.BiometricUserId != null && batchIds.Contains(s.BiometricUserId)) ||
+                 (s.AdmissionNumber != null && batchIds.Contains(s.AdmissionNumber)) ||
+                 (s.RollNumber != null && batchIds.Contains(s.RollNumber)) ||
+                 (s.CoachingRollNumber != null && batchIds.Contains(s.CoachingRollNumber)) ||
+                 (s.SchoolRollNumber != null && batchIds.Contains(s.SchoolRollNumber)) ||
+                 (s.LibraryCardNumber != null && batchIds.Contains(s.LibraryCardNumber))))
+            .ToListAsync();
+
+        var candidateTeachers = await _db.Teachers.IgnoreQueryFilters()
+            .Include(t => t.BatchAssignments).ThenInclude(a => a.Batch)
+            .Where(t => t.TenantId == resolvedTenantId &&
+                ((t.BiometricUserId != null && batchIds.Contains(t.BiometricUserId)) ||
+                 (t.EmployeeCode != null && batchIds.Contains(t.EmployeeCode))))
+            .ToListAsync();
+
+        var minDate = prepared.Min(x => x.IstDate);
+        var maxDate = prepared.Max(x => x.IstDate);
+        var studentIds = candidateStudents.Select(s => s.Id).Distinct().ToList();
+        var teacherIds = candidateTeachers.Select(t => t.Id).Distinct().ToList();
+
+        var existingStudentAttendance = studentIds.Count == 0
+            ? new List<StudentAttendance>()
+            : await _db.StudentAttendances.IgnoreQueryFilters()
+                .Where(a => a.TenantId == resolvedTenantId && studentIds.Contains(a.StudentId) && a.AttendanceDate >= minDate && a.AttendanceDate <= maxDate)
+                .ToListAsync();
+
+        var existingTeacherAttendance = teacherIds.Count == 0
+            ? new List<TeacherAttendance>()
+            : await _db.TeacherAttendances.IgnoreQueryFilters()
+                .Where(a => a.TenantId == resolvedTenantId && teacherIds.Contains(a.TeacherId) && a.AttendanceDate >= minDate && a.AttendanceDate <= maxDate)
+                .ToListAsync();
+
+        var studentAttMap = existingStudentAttendance
+            .GroupBy(a => (a.StudentId, a.AttendanceDate.Date, a.Stream ?? ""))
+            .ToDictionary(g => g.Key, g => g.First());
+
+        var teacherAttMap = existingTeacherAttendance
+            .GroupBy(a => (a.TeacherId, a.AttendanceDate.Date))
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        int processedCount = 0, duplicateCount = 0, skippedCount = 0, unmappedCount = 0;
+
+        foreach (var item in prepared)
+        {
+            if (processedEventIdSet.Contains(item.EventId))
+            {
+                duplicateCount++;
+                continue;
+            }
+            processedEventIdSet.Add(item.EventId);
+
+            var eventLog = new BiometricEventLog
+            {
+                TenantId = resolvedTenantId,
+                PersonType = "Auto",
+                BiometricUserId = item.PunchId!,
+                EventTime = item.EventTimeUtc,
+                DeviceEventId = item.EventId,
+                Status = "Received"
+            };
+            _db.BiometricEventLogs.Add(eventLog);
+
+            var student = candidateStudents.FirstOrDefault(s =>
+                s.BiometricUserId == item.PunchId ||
+                s.AdmissionNumber == item.PunchId ||
+                s.RollNumber == item.PunchId ||
+                s.CoachingRollNumber == item.PunchId ||
+                s.SchoolRollNumber == item.PunchId ||
+                (item.CardNo != null && (s.BiometricUserId == item.CardNo || s.LibraryCardNumber == item.CardNo)));
+
+            if (student != null)
+            {
+                eventLog.PersonType = "student";
+                var resolvedStream = ResolveBiometricStudentStream(student, item.IndiaTime, settings);
+                var activeStudentMode = resolvedStream == "Coaching" ? settings?.CoachingMode : settings?.StudentMode;
+                if (string.Equals(activeStudentMode, "Manual", StringComparison.OrdinalIgnoreCase))
+                {
+                    eventLog.Status = "Skipped";
+                    eventLog.ErrorMessage = $"Biometric skipped: {resolvedStream} attendance mode is set to Manual Only.";
+                    skippedCount++;
+                    continue;
+                }
+
+                var key = (student.Id, item.IstDate, resolvedStream ?? "");
+                studentAttMap.TryGetValue(key, out var record);
+                if (record == null)
+                {
+                    record = new StudentAttendance
+                    {
+                        TenantId = resolvedTenantId,
+                        BranchId = student.BranchId ?? resolvedBranchId,
+                        StudentId = student.Id,
+                        AttendanceDate = item.IstDate,
+                        Stream = resolvedStream,
+                        CheckInTime = item.IndiaTime.ToString("HH:mm"),
+                        Status = TeacherAttendanceStatus.Present,
+                        CaptureSource = "Biometric",
+                        MarkedBy = "biometric-hikvision",
+                        CapturedAt = item.EventTimeUtc
+                    };
+                    _db.StudentAttendances.Add(record);
+                    studentAttMap[key] = record;
+                }
+                else
+                {
+                    record.Status = TeacherAttendanceStatus.Present;
+                    if (string.IsNullOrEmpty(record.CheckInTime))
+                    {
+                        record.CheckInTime = item.IndiaTime.ToString("HH:mm");
+                    }
+                    else
+                    {
+                        var punchMin = item.IndiaTime.Hour * 60 + item.IndiaTime.Minute;
+                        var inParts = record.CheckInTime.Split(':');
+                        bool isDuplicateScan = inParts.Length >= 2 &&
+                                               int.TryParse(inParts[0], out var inH) &&
+                                               int.TryParse(inParts[1], out var inM) &&
+                                               Math.Abs(punchMin - (inH * 60 + inM)) < 5;
+                        if (!isDuplicateScan)
+                        {
+                            record.CheckOutTime = item.IndiaTime.ToString("HH:mm");
+                        }
+                    }
+                    record.CaptureSource = "Biometric";
+                    record.CapturedAt = item.EventTimeUtc;
+                }
+
+                string shiftScope = resolvedStream == "Coaching"
+                    ? (student.Batch?.Shift ?? (item.IndiaTime.Hour >= 12 ? "coaching_evening" : "coaching_morning"))
+                    : "school";
+
+                record.Status = StudentsController.EvaluateStudentSmartAttendanceStatus(
+                    TeacherAttendanceStatus.Present,
+                    record.CheckInTime,
+                    record.CheckOutTime,
+                    settings,
+                    shiftScope,
+                    resolvedStream == "Coaching" ? student.Batch?.StartTime : null,
+                    resolvedStream == "Coaching" ? student.Batch?.EndTime : null);
+
+                eventLog.Status = "Processed";
+                eventLog.AttendanceId = record.Id;
+                processedCount++;
+                continue;
+            }
+
+            var teacher = candidateTeachers.FirstOrDefault(t =>
+                t.BiometricUserId == item.PunchId ||
+                t.EmployeeCode == item.PunchId ||
+                (item.CardNo != null && t.BiometricUserId == item.CardNo));
+
+            if (teacher != null)
+            {
+                eventLog.PersonType = "teacher";
+                if (string.Equals(settings?.TeacherMode, "Manual", StringComparison.OrdinalIgnoreCase))
+                {
+                    eventLog.Status = "Skipped";
+                    eventLog.ErrorMessage = "Biometric skipped: Staff & Faculty attendance mode is set to Manual Only.";
+                    skippedCount++;
+                    continue;
+                }
+
+                var tKey = (teacher.Id, item.IstDate);
+                if (!teacherAttMap.TryGetValue(tKey, out var dayTeacherRecords))
+                {
+                    dayTeacherRecords = new List<TeacherAttendance>();
+                    teacherAttMap[tKey] = dayTeacherRecords;
+                }
+
+                var (resolvedStream, _) = ResolveBiometricTeacherStream(teacher, item.IndiaTime, settings, dayTeacherRecords, hasCoachingModule);
+                var record = dayTeacherRecords.FirstOrDefault(a => a.Stream == resolvedStream);
+                if (record == null)
+                {
+                    record = new TeacherAttendance
+                    {
+                        TenantId = resolvedTenantId,
+                        BranchId = teacher.BranchId ?? resolvedBranchId,
+                        TeacherId = teacher.Id,
+                        AttendanceDate = item.IstDate,
+                        Stream = resolvedStream,
+                        CheckInTime = item.IndiaTime.ToString("HH:mm"),
+                        Status = TeacherAttendanceStatus.Present,
+                        CaptureSource = "Biometric",
+                        MarkedBy = "biometric-hikvision",
+                        CapturedAt = item.EventTimeUtc
+                    };
+                    _db.TeacherAttendances.Add(record);
+                    dayTeacherRecords.Add(record);
+                }
+                else
+                {
+                    record.Status = TeacherAttendanceStatus.Present;
+                    if (string.IsNullOrEmpty(record.CheckInTime))
+                    {
+                        record.CheckInTime = item.IndiaTime.ToString("HH:mm");
+                    }
+                    else
+                    {
+                        var punchMin = item.IndiaTime.Hour * 60 + item.IndiaTime.Minute;
+                        var inParts = record.CheckInTime.Split(':');
+                        bool isDuplicateScan = inParts.Length >= 2 &&
+                                               int.TryParse(inParts[0], out var inH) &&
+                                               int.TryParse(inParts[1], out var inM) &&
+                                               Math.Abs(punchMin - (inH * 60 + inM)) < 5;
+                        if (!isDuplicateScan)
+                        {
+                            record.CheckOutTime = item.IndiaTime.ToString("HH:mm");
+                        }
+                    }
+                    record.CaptureSource = "Biometric";
+                    record.CapturedAt = item.EventTimeUtc;
+                }
+
+                record.Status = TeachersController.EvaluateSmartAttendanceStatus(
+                    TeacherAttendanceStatus.Present,
+                    record.CheckInTime,
+                    record.CheckOutTime,
+                    settings,
+                    record.Stream);
+
+                eventLog.Status = "Processed";
+                eventLog.AttendanceId = record.Id;
+                processedCount++;
+                continue;
+            }
+
+            eventLog.Status = "Unmapped";
+            eventLog.ErrorMessage = $"Unrecognized Biometric ID '{item.PunchId}' (Card: '{item.CardNo}'). Assign this ID to a Student or Teacher in Biometric Mapping UI.";
+            unmappedCount++;
+        }
+
+        await _db.SaveChangesAsync();
+        return Ok(new
+        {
+            message = "Biometric batch processed.",
+            processed = processedCount,
+            duplicates = duplicateCount,
+            skipped = skippedCount,
+            unmapped = unmappedCount
+        });
+    }
+
+    private bool ValidateWebhookKey(out IActionResult? errorResult)
+    {
+        var webhookKey = _configuration["Biometric:WebhookKey"];
+        var suppliedWebhookKey = Request.Headers["X-Biometric-Webhook-Key"].ToString();
+        if (string.IsNullOrWhiteSpace(webhookKey) || System.Text.Encoding.UTF8.GetByteCount(webhookKey) < 32)
+        {
+            errorResult = StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Biometric webhook authentication is not configured." });
+            return false;
+        }
+
+        if (!System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                System.Text.Encoding.UTF8.GetBytes(webhookKey),
+                System.Text.Encoding.UTF8.GetBytes(suppliedWebhookKey)))
+        {
+            errorResult = Unauthorized();
+            return false;
+        }
+
+        errorResult = null;
+        return true;
+    }
+
+    private static DateTime ParseHikvisionEventTimeUtc(string? rawTimeStr)
+    {
+        if (!string.IsNullOrWhiteSpace(rawTimeStr))
+        {
+            // Hikvision terminals ship with China factory timezone (+08:00) while Indian schools set local IST wall-clock time on the screen.
+            if (rawTimeStr.TrimEnd().EndsWith("+08:00", StringComparison.OrdinalIgnoreCase) &&
+                DateTime.TryParseExact(
+                    rawTimeStr.Trim()[..^6],
+                    ["yyyy-MM-ddTHH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-ddTHH:mm:ss.fff"],
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None,
+                    out var wallClockIst))
+            {
+                return new DateTimeOffset(wallClockIst, TimeSpan.FromHours(5.5)).UtcDateTime;
+            }
+            if (DateTimeOffset.TryParse(rawTimeStr, out var parsedDto))
+            {
+                return parsedDto.UtcDateTime;
+            }
+        }
+        return DateTime.UtcNow;
+    }
+
+    public sealed record HikvisionBatchPunchItemDto(
+        string? EmployeeNoString,
+        string? EmployeeNo,
+        string? CardNo,
+        string? DateTime,
+        string? DeviceEventId,
+        string? VerifyMode);
+
+    public sealed record HikvisionBatchPushRequestDto(
+        string? SerialNumber,
+        List<HikvisionBatchPunchItemDto> Events);
 
     private static string ResolveBiometricStudentStream(Student student, DateTime indiaTime, AttendanceSettings? settings)
     {

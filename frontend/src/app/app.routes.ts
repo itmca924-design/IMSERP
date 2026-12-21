@@ -282,6 +282,12 @@ export const routes: Routes = [
         loadComponent: () => import('./features/school/school-notices.component').then(m => m.SchoolNoticesComponent)
       },
       {
+        path: 'online-classes',
+        loadComponent: () => import('./features/online-classes/online-classes.component').then(m => m.OnlineClassesComponent)
+      },
+      { path: 'live-classes', redirectTo: 'online-classes', pathMatch: 'full' },
+      { path: 'school/online-classes', redirectTo: 'online-classes', pathMatch: 'full' },
+      {
         path: 'students/enquiries',
         loadComponent: () => import('./features/students/admission-enquiries.component').then(m => m.AdmissionEnquiriesComponent)
       },

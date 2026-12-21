@@ -29,6 +29,11 @@ public class HomeworkController : ControllerBase
         _menuPermissions = menuPermissions;
     }
 
+    private async Task<bool> HasFeatureOrHomeworkPermissionAsync(string featureRoute, MenuPermissionOperation operation)
+        => await _menuPermissions.HasPermissionAsync(featureRoute, operation) ||
+           (!string.Equals(featureRoute, "/school/homework", StringComparison.OrdinalIgnoreCase) &&
+            await _menuPermissions.HasPermissionAsync("/school/homework", operation));
+
     [HttpGet]
     public async Task<ActionResult<IEnumerable<StudentHomeworkDto>>> GetHomeworkList(
         [FromQuery] Guid? classId,
@@ -2417,7 +2422,7 @@ public class HomeworkController : ControllerBase
         [FromBody] DailyBehaviourWhatsAppDispatchRequestDto dto,
         [FromServices] IWhatsAppService whatsAppService)
     {
-        if (!await _menuPermissions.HasPermissionAsync("/school/homework", MenuPermissionOperation.Create)) return Forbid();
+        if (!await HasFeatureOrHomeworkPermissionAsync("/school/good-manners", MenuPermissionOperation.Create)) return Forbid();
         var tenantId = _currentUser.TenantId;
         if (dto.Items == null || dto.Items.Count == 0)
         {

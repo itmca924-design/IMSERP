@@ -26,6 +26,8 @@ export interface UserDto {
   isActive: boolean;
   createdAt: string;
   profilePhoto?: string;
+  identityTitle?: string | null;
+  identitySubtitle?: string | null;
 }
 
 export interface CreateUserDto {

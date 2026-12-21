@@ -172,6 +172,8 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
     public DbSet<OrnamentPartyLedger> OrnamentPartyLedgers => Set<OrnamentPartyLedger>();
     public DbSet<OrnamentBillSequence> OrnamentBillSequences => Set<OrnamentBillSequence>();
     public DbSet<GeoDirectoryEntry> GeoDirectoryEntries => Set<GeoDirectoryEntry>();
+    public DbSet<OnlineClassSession> OnlineClassSessions => Set<OnlineClassSession>();
+    public DbSet<OnlineClassAttendance> OnlineClassAttendances => Set<OnlineClassAttendance>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -271,6 +273,31 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
             (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
 
         modelBuilder.Entity<CustomFieldDefinition>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+
+        modelBuilder.Entity<OnlineClassSession>(entity =>
+        {
+            entity.HasOne(s => s.Class).WithMany().HasForeignKey(s => s.ClassId).IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+            entity.HasOne(s => s.Section).WithMany().HasForeignKey(s => s.SectionId).IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+            entity.HasOne(s => s.Batch).WithMany().HasForeignKey(s => s.BatchId).IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+            entity.HasOne(s => s.Teacher).WithMany().HasForeignKey(s => s.TeacherId).IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+            entity.HasIndex(s => new { s.TenantId, s.ScheduledDate, s.Status });
+            entity.HasIndex(s => new { s.TenantId, s.ClassId, s.SectionId, s.BatchId });
+        });
+
+        modelBuilder.Entity<OnlineClassSession>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+
+        modelBuilder.Entity<OnlineClassAttendance>(entity =>
+        {
+            entity.HasOne(a => a.Session).WithMany(s => s.Attendances).HasForeignKey(a => a.SessionId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(a => a.Student).WithMany().HasForeignKey(a => a.StudentId).IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+            entity.HasIndex(a => new { a.TenantId, a.SessionId, a.UserId });
+        });
+
+        modelBuilder.Entity<OnlineClassAttendance>().HasQueryFilter(x =>
             (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
             (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
 

@@ -19,7 +19,7 @@ import { AttendanceShiftSettingsDialogComponent } from '../../shared/components/
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { LocalDatetimePipe } from '../../shared/pipes/local-datetime.pipe';
 import { AuthService } from '../../core/services/auth.service';
-import { isWeeklyOffDate } from '../../shared/utils/weekly-off.util';
+import { isWeeklyOffDate, getWeeklyOffLegendLabel } from '../../shared/utils/weekly-off.util';
 
 export interface CalendarDayItem {
   dayNumber: number;
@@ -194,7 +194,7 @@ export interface CalendarDayItem {
             <span class="leg reg-approved">✓ Reg Approved</span>
             <span class="leg cancel-req">⏳ Cancel Pending</span>
             <span class="leg pub-holiday">★ Public Holiday</span>
-            <span class="leg sunday">● Sunday Off</span>
+            <span class="leg sunday">● {{ getWeeklyOffLegend() }}</span>
             <span class="leg prior-joining">◌ Prior to Joining</span>
             <span class="leg unmarked">○ Unmarked</span>
           </div>
@@ -1870,6 +1870,10 @@ export class TeacherAttendanceComponent implements OnInit {
   }
 
   // ================= UNIFIED MULTI-DATE SELECTION METHODS =================
+  getWeeklyOffLegend(): string {
+    return getWeeklyOffLegendLabel(this.attendanceSettings?.teacherWeeklyOffPattern);
+  }
+
   isWeeklyOffDay(d: CalendarDayItem | Date): boolean {
     const date: Date = d instanceof Date ? d : new Date(`${d.dateStr}T00:00:00`);
     const pattern = this.attendanceSettings?.teacherWeeklyOffPattern || 'SundayOnly';
@@ -2177,6 +2181,9 @@ export class TeacherAttendanceComponent implements OnInit {
         if (settings.teacherShiftStartTime) {
           this.batchTargetCheckIn = settings.teacherShiftStartTime;
           this.markData.checkInTime = settings.teacherShiftStartTime;
+        }
+        if (this.selectedTeacher) {
+          this.buildCalendarGrid();
         }
       },
       error: () => { this.attendanceMode = 'Both'; }
@@ -2541,8 +2548,8 @@ export class TeacherAttendanceComponent implements OnInit {
       this.confirmDialog.alert('Public Holiday', `${d.holidayTitle || 'Official Holiday'} on ${d.dateStr}. Attendance marking is not applicable on official holidays.`, 'info');
       return;
     }
-    if (d.isSunday) {
-      this.confirmDialog.alert('Sunday Weekly Off', `Date ${d.dateStr} is Sunday Weekly Off.`, 'info');
+    if (this.isWeeklyOffDay(d)) {
+      this.confirmDialog.alert('Weekly Off', `Date ${d.dateStr} (${d.dayOfWeek}) is configured as Weekly Off.`, 'info');
       return;
     }
     if (d.dateStr < this.todayStr && !this.canCorrectAttendance) {
@@ -3014,7 +3021,7 @@ export class TeacherAttendanceComponent implements OnInit {
       return 'Past-date attendance editing requires Admin permission (Use Regularize)';
     }
     if (this.isPublicHolidayOrSunday(a.attendanceDate) && !this.canEditPublicHolidayOrSunday) {
-      return 'Attendance editing on Sunday / Public Holiday is restricted';
+      return 'Attendance editing on Weekly Off / Public Holiday is restricted';
     }
     return 'Edit attendance record';
   }
@@ -3030,7 +3037,7 @@ export class TeacherAttendanceComponent implements OnInit {
       return 'Deleting past attendance records requires Admin permission';
     }
     if (this.isPublicHolidayOrSunday(a.attendanceDate) && !this.canEditPublicHolidayOrSunday) {
-      return 'Attendance deleting on Sunday / Public Holiday is restricted';
+      return 'Attendance deleting on Weekly Off / Public Holiday is restricted';
     }
     return 'Delete attendance record';
   }

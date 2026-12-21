@@ -153,26 +153,67 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
               <mat-slide-toggle formControlName="excludeSundaysFromLeaveCount" color="primary"></mat-slide-toggle>
             </div>
 
-            <!-- Section 6: Payroll Calculation & Daily Divisor Policy (Zero Hardcoding) -->
+            <!-- Section 6: Payroll Calculation & Statutory EPF / PF Policy (Zero Hardcoding) -->
             <div class="section-title">
               <mat-icon>calculate</mat-icon>
-              <span>Payroll Calculation & Daily Salary Divisor (Zero Hardcoding)</span>
+              <span>Payroll Calculation, EPF / PF &amp; Daily Salary Divisor (Zero Hardcoding)</span>
             </div>
+            <div class="toggle-card">
+              <div class="toggle-info">
+                <strong>Enable Statutory EPF / PF Deduction for Institute</strong>
+                <p>Turn OFF for small / non-EPF schools (default PF = ₹0). Turn ON for EPFO-registered schools to enable dynamic PF % &amp; ceiling rules.</p>
+              </div>
+              <mat-slide-toggle formControlName="autoCalculateStatutoryPF" color="primary"></mat-slide-toggle>
+            </div>
+            @if (form.get('autoCalculateStatutoryPF')?.value) {
+              <div class="form-row">
+                <mat-form-field appearance="outline" class="form-col">
+                  <mat-label>EPF Employee Contribution Rate (%)</mat-label>
+                  <input matInput type="number" formControlName="statutoryPfRatePercent" min="1" max="24" step="0.5" />
+                  <mat-hint>Standard EPFO employee share: 12% of Basic</mat-hint>
+                </mat-form-field>
+                <mat-form-field appearance="outline" class="form-col">
+                  <mat-label>EPF Monthly Wage Ceiling Cap</mat-label>
+                  <mat-select formControlName="statutoryPfWageCeiling">
+                    <mat-option [value]="25000">₹25,000 Current EPFO Ceiling (Max ₹3,000/mo @ 12%)</mat-option>
+                    <mat-option [value]="15000">₹15,000 Legacy EPFO Ceiling (Max ₹1,800/mo @ 12%)</mat-option>
+                    <mat-option [value]="0">No Cap (12% on Full Actual Basic Salary)</mat-option>
+                  </mat-select>
+                  <mat-hint>Restricts PF above ceiling or applies on full Basic</mat-hint>
+                </mat-form-field>
+              </div>
+            }
             <div class="form-row">
+              <mat-form-field appearance="outline" class="form-col">
+                <mat-label>Standard HRA Split (% of Basic)</mat-label>
+                <mat-select formControlName="standardHraPercentOfBasic">
+                  <mat-option [value]="0">0% — Basic-Only / Manual HRA</mat-option>
+                  <mat-option [value]="40">40% of Basic (Standard Split)</mat-option>
+                  <mat-option [value]="50">50% of Basic (Metro Split)</mat-option>
+                </mat-select>
+                <mat-hint>Optional HRA reference when breaking down salary</mat-hint>
+              </mat-form-field>
               <mat-form-field appearance="outline" class="form-col">
                 <mat-label>Salary Daily Divisor Mode</mat-label>
                 <mat-select formControlName="salaryDivisorMode">
-                  <mat-option value="WorkingDays">Actual Monthly Working Days (Institutional Standard)</mat-option>
-                  <mat-option value="Fixed30Days">Fixed 30 Days (Corporate Payroll Standard)</mat-option>
-                  <mat-option value="Standard26Days">Standard 26 Days (Factories / 6-Day Work Week)</mat-option>
-                  <mat-option value="CalendarDays">Total Calendar Days in Month (28, 29, 30, or 31)</mat-option>
+                  <mat-option value="WorkingDays">Working Days (Actual Month)</mat-option>
+                  <mat-option value="Fixed30Days">Fixed 30 Days (Corporate)</mat-option>
+                  <mat-option value="Standard26Days">Standard 26 Days (6-Day Week)</mat-option>
+                  <mat-option value="CalendarDays">Calendar Days (28–31 Days)</mat-option>
                 </mat-select>
                 <mat-hint>Formula used to compute daily salary rate (PerDay = Gross / Divisor)</mat-hint>
               </mat-form-field>
+            </div>
+            <div class="form-row">
               <mat-form-field appearance="outline" class="form-col">
                 <mat-label>Late Penalty Threshold (Days)</mat-label>
                 <input matInput type="number" formControlName="latePenaltyThresholdDays" min="0" max="15" />
                 <mat-hint>Allowed late days per month before penalties trigger (default: 3)</mat-hint>
+              </mat-form-field>
+              <mat-form-field appearance="outline" class="form-col">
+                <mat-label>Notice Period Required (Days)</mat-label>
+                <input matInput type="number" formControlName="noticePeriodDays" min="0" max="180" />
+                <mat-hint>Standard notice period for staff exits / FNF settlement (default: 30)</mat-hint>
               </mat-form-field>
             </div>
             <div class="form-row">
@@ -184,11 +225,6 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
                   <mat-option [value]="0.0">No Financial Penalty (Warnings Only)</mat-option>
                 </mat-select>
                 <mat-hint>Deduction multiplier per penalty cycle</mat-hint>
-              </mat-form-field>
-              <mat-form-field appearance="outline" class="form-col">
-                <mat-label>Notice Period Required (Days)</mat-label>
-                <input matInput type="number" formControlName="noticePeriodDays" min="0" max="180" />
-                <mat-hint>Standard notice period for staff exits / FNF settlement (default: 30)</mat-hint>
               </mat-form-field>
             </div>
 
@@ -289,6 +325,10 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
       overflow-y: auto;
       overflow-x: hidden;
       box-sizing: border-box;
+      &::-webkit-scrollbar { width: 5px; }
+      &::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 6px; }
+      scrollbar-width: thin;
+      scrollbar-color: #cbd5e1 #f8fafc;
     }
     .section-title {
       display: flex;
@@ -413,6 +453,10 @@ export class LeavePolicySettingsDialogComponent implements OnInit {
           excludeHolidaysFromLeaveCount: [res.excludeHolidaysFromLeaveCount ?? true],
           excludeSundaysFromLeaveCount: [res.excludeSundaysFromLeaveCount ?? true],
           salaryDivisorMode: [res.salaryDivisorMode || 'WorkingDays', Validators.required],
+          autoCalculateStatutoryPF: [res.autoCalculateStatutoryPF ?? false],
+          statutoryPfRatePercent: [res.statutoryPfRatePercent ?? 12, [Validators.required, Validators.min(0), Validators.max(24)]],
+          statutoryPfWageCeiling: [res.statutoryPfWageCeiling ?? 25000, Validators.required],
+          standardHraPercentOfBasic: [res.standardHraPercentOfBasic ?? 0, Validators.required],
           latePenaltyThresholdDays: [res.latePenaltyThresholdDays ?? 3, [Validators.required, Validators.min(0)]],
           latePenaltyDeductionFactor: [res.latePenaltyDeductionFactor ?? 0.5, Validators.required],
           noticePeriodDays: [res.noticePeriodDays ?? 30, [Validators.required, Validators.min(0)]],
@@ -434,10 +478,13 @@ export class LeavePolicySettingsDialogComponent implements OnInit {
       'Confirm Policy & Calculation Rules Update',
       `Are you sure you want to update institutional <strong>Leave & Payroll Calculation Policies</strong>?<br><br>` +
       `<div style="font-size:12px; color:#475569; background:#f1f5f9; padding:10px 14px; border-radius:8px; border:1px solid #cbd5e1; line-height: 1.5;">` +
+      `• <strong>EPF / PF Rule:</strong> ${this.form.value.autoCalculateStatutoryPF ? `${this.form.value.statutoryPfRatePercent}% of Basic` + (this.form.value.statutoryPfWageCeiling > 0 ? ` (Cap ₹${this.form.value.statutoryPfWageCeiling})` : ' (Uncapped)') : 'Disabled (₹0 Default)'}<br>` +
+      `• <strong>Standard HRA Split:</strong> ${this.form.value.standardHraPercentOfBasic}% of Basic<br>` +
       `• <strong>Salary Divisor Mode:</strong> ${this.form.value.salaryDivisorMode}<br>` +
       `• <strong>Late Penalty Threshold:</strong> ${this.form.value.latePenaltyThresholdDays} Days (Factor: ${this.form.value.latePenaltyDeductionFactor}x)<br>` +
       `• <strong>Notice Period Required:</strong> ${this.form.value.noticePeriodDays} Days<br>` +
-      `• <strong>Day Book & P&L Auto-Posting:</strong> ${this.form.value.autoPostPayrollToDayBook ? 'Enabled' : 'Disabled'}<br>` +
+      `• <strong>Day Book &amp; P&amp;L Auto-Posting:</strong> ${this.form.value.autoPostPayrollToDayBook ? 'Enabled' : 'Disabled'}<br>` +
+      `• <strong>Auto WhatsApp Payslip:</strong> ${this.form.value.autoSendWhatsAppPayslip ? 'Enabled' : 'Disabled'}<br>` +
       `• Changes will take effect immediately for all subsequent payroll runs and attendance evaluations across all branches.</div>`,
       'Save Policies',
       'Cancel',

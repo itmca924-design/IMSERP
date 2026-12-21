@@ -1159,9 +1159,12 @@ public class TeachersController : ControllerBase
             .SelectMany(a => a.Batch?.Students ?? new List<Student>())
             .Select(s => s.Id).Distinct().Count();
 
-        const int allowedLateDays = 3;
+        var dashPolicy = await _db.LeaveAndAttendancePolicies.AsNoTracking().FirstOrDefaultAsync(p => p.TenantId == teacher.TenantId);
+        var dashAttSettings = await _db.AttendanceSettings.AsNoTracking().FirstOrDefaultAsync(s => s.TenantId == teacher.TenantId);
+        int allowedLateDays = dashPolicy?.LatePenaltyThresholdDays ?? dashAttSettings?.TeacherAllowedLateDaysPerMonth ?? 3;
+        decimal dashLateFactor = dashPolicy?.LatePenaltyDeductionFactor ?? 0.5m;
         int excessLateDays = Math.Max(0, late - allowedLateDays);
-        decimal latePenaltyDays = Math.Floor(excessLateDays / 3.0m) * 0.5m;
+        decimal latePenaltyDays = Math.Floor(excessLateDays / 3.0m) * dashLateFactor;
         decimal payableDays = Math.Max(0, present + (half * 0.5m) + holiday - latePenaltyDays);
 
         return Ok(new TeacherDashboardDto(
@@ -2291,9 +2294,11 @@ public class TeachersController : ControllerBase
             pct = Math.Min(100m, Math.Round((attendedEffective / (decimal)denominator) * 100, 1));
         }
 
-        int allowedLateDays = attSettings?.TeacherAllowedLateDaysPerMonth ?? 3;
+        var sumPolicy = await _db.LeaveAndAttendancePolicies.AsNoTracking().FirstOrDefaultAsync(p => p.TenantId == teacher.TenantId);
+        int allowedLateDays = sumPolicy?.LatePenaltyThresholdDays ?? attSettings?.TeacherAllowedLateDaysPerMonth ?? 3;
+        decimal sumLateFactor = sumPolicy?.LatePenaltyDeductionFactor ?? 0.5m;
         int excessLateDays = Math.Max(0, late - allowedLateDays);
-        decimal latePenaltyDays = Math.Floor(excessLateDays / 3.0m) * 0.5m;
+        decimal latePenaltyDays = Math.Floor(excessLateDays / 3.0m) * sumLateFactor;
         decimal payableDays = Math.Max(0, present + (half * 0.5m) + holiday - latePenaltyDays);
 
         return Ok(new TeacherAttendanceSummaryDto(
@@ -3525,7 +3530,7 @@ public class TeachersController : ControllerBase
     }
 
     [HttpPost("bulk-salary-payments")]
-    public async Task<ActionResult<object>> RecordBulkSalaryPayments([FromBody] BulkSalaryPaymentRequestDto dto)
+    public async Task<ActionResult<object>> RecordBulkSalaryPayments([FromBody] BulkSalaryPaymentRequestDto dto, [FromServices] IWhatsAppService whatsApp)
     {
         var canManage = await CanManageStaffAsync();
         if (!canManage) return Forbid();
@@ -3603,6 +3608,7 @@ public class TeachersController : ControllerBase
             .ToListAsync();
 
         string bulkMonthLabel = new DateTime(dto.PaymentYear, dto.PaymentMonth, 1).ToString("MMMM yyyy");
+        var createdPayments = new List<(TeacherSalaryPayment Payment, Teacher Teacher)>();
 
         foreach (var item in dto.Payments)
         {
@@ -3657,6 +3663,7 @@ public class TeachersController : ControllerBase
             ApplyPayslipSnapshot(payment, pv);
 
             _db.TeacherSalaryPayments.Add(payment);
+            createdPayments.Add((payment, teacher));
 
             if (advance > 0)
             {
@@ -3714,6 +3721,21 @@ public class TeachersController : ControllerBase
 
         await _db.SaveChangesAsync();
 
+        if (payrollPolicy?.AutoSendWhatsAppPayslip == true && createdPayments.Count > 0)
+        {
+            string slipMonthName = new DateTime(dto.PaymentYear, dto.PaymentMonth, 1).ToString("MMMM");
+            foreach (var (p, t) in createdPayments)
+            {
+                var phone = !string.IsNullOrWhiteSpace(t.WhatsAppPhone) ? t.WhatsAppPhone : t.PhoneNumber;
+                if (string.IsNullOrWhiteSpace(phone)) continue;
+                try
+                {
+                    await whatsApp.SendTeacherSalarySlipAsync(_currentUser.TenantId, phone, t.FullName, slipMonthName, dto.PaymentYear, p.NetPaid, p.ReceiptNumber);
+                }
+                catch { }
+            }
+        }
+
         return Ok(new
         {
             successCount,
@@ -3743,7 +3765,7 @@ public class TeachersController : ControllerBase
     }
 
     [HttpPost("salary-payments")]
-    public async Task<ActionResult<TeacherSalaryPaymentDto>> RecordSalaryPayment([FromBody] CreateSalaryPaymentDto dto)
+    public async Task<ActionResult<TeacherSalaryPaymentDto>> RecordSalaryPayment([FromBody] CreateSalaryPaymentDto dto, [FromServices] IWhatsAppService whatsApp)
     {
         var teacher = await _db.Teachers
             .Include(t => t.Salaries)
@@ -3891,6 +3913,20 @@ public class TeachersController : ControllerBase
         }
 
         await _db.SaveChangesAsync();
+
+        if (payrollPolicy?.AutoSendWhatsAppPayslip == true)
+        {
+            var phone = !string.IsNullOrWhiteSpace(teacher.WhatsAppPhone) ? teacher.WhatsAppPhone : teacher.PhoneNumber;
+            if (!string.IsNullOrWhiteSpace(phone))
+            {
+                try
+                {
+                    var slipMonthName = new DateTime(payment.PaymentYear, payment.PaymentMonth, 1).ToString("MMMM");
+                    await whatsApp.SendTeacherSalarySlipAsync(_currentUser.TenantId, phone, teacher.FullName, slipMonthName, payment.PaymentYear, payment.NetPaid, payment.ReceiptNumber);
+                }
+                catch { }
+            }
+        }
 
         return Ok(MapSalaryPaymentDto(payment, teacher.FullName, teacher.EmployeeCode));
     }
@@ -5085,7 +5121,10 @@ public class TeachersController : ControllerBase
             policy.AutoCalculateStatutoryESI,
             policy.AutoPostPayrollToDayBook,
             policy.AutoSendWhatsAppPayslip,
-            policy.NoticePeriodDays
+            policy.NoticePeriodDays,
+            policy.StatutoryPfRatePercent,
+            policy.StatutoryPfWageCeiling,
+            policy.StandardHraPercentOfBasic
         ));
     }
 
@@ -5093,7 +5132,8 @@ public class TeachersController : ControllerBase
     public async Task<ActionResult<LeavePolicySettingsDto>> UpdateLeavePolicySettings([FromBody] LeavePolicySettingsDto dto)
     {
         var tenantId = _currentUser.TenantId;
-        if (!await _menuPermissions.HasPermissionAsync("/teachers/leaves", MenuPermissionOperation.Edit))
+        if (!await _menuPermissions.HasPermissionAsync("/teachers/leaves", MenuPermissionOperation.Edit) &&
+            !await _menuPermissions.HasPermissionAsync("/teachers/salary", MenuPermissionOperation.Edit))
         {
             return Forbid();
         }
@@ -5112,14 +5152,25 @@ public class TeachersController : ControllerBase
         policy.ExcludeSundaysFromLeaveCount = dto.ExcludeSundaysFromLeaveCount;
         policy.SalaryDivisorMode = !string.IsNullOrWhiteSpace(dto.SalaryDivisorMode) ? dto.SalaryDivisorMode : "WorkingDays";
         policy.LatePenaltyMode = !string.IsNullOrWhiteSpace(dto.LatePenaltyMode) ? dto.LatePenaltyMode : "StandardRule";
-        policy.LatePenaltyThresholdDays = dto.LatePenaltyThresholdDays > 0 ? dto.LatePenaltyThresholdDays : 3;
-        policy.LatePenaltyDeductionFactor = dto.LatePenaltyDeductionFactor > 0 ? dto.LatePenaltyDeductionFactor : 0.5m;
+        policy.LatePenaltyThresholdDays = dto.LatePenaltyThresholdDays >= 0 ? dto.LatePenaltyThresholdDays : 3;
+        policy.LatePenaltyDeductionFactor = dto.LatePenaltyDeductionFactor >= 0 ? dto.LatePenaltyDeductionFactor : 0.5m;
         policy.AutoCalculateStatutoryPF = dto.AutoCalculateStatutoryPF;
+        policy.StatutoryPfRatePercent = dto.StatutoryPfRatePercent > 0 ? dto.StatutoryPfRatePercent : 12.0m;
+        policy.StatutoryPfWageCeiling = dto.StatutoryPfWageCeiling >= 0 ? dto.StatutoryPfWageCeiling : 25000.0m;
+        policy.StandardHraPercentOfBasic = dto.StandardHraPercentOfBasic >= 0 ? dto.StandardHraPercentOfBasic : 0.0m;
         policy.AutoCalculateStatutoryESI = dto.AutoCalculateStatutoryESI;
         policy.AutoPostPayrollToDayBook = dto.AutoPostPayrollToDayBook;
         policy.AutoSendWhatsAppPayslip = dto.AutoSendWhatsAppPayslip;
-        policy.NoticePeriodDays = dto.NoticePeriodDays > 0 ? dto.NoticePeriodDays : 30;
+        policy.NoticePeriodDays = dto.NoticePeriodDays >= 0 ? dto.NoticePeriodDays : 30;
         policy.UpdatedAt = DateTime.UtcNow;
+
+        // Keep AttendanceSettings.TeacherAllowedLateDaysPerMonth in sync with Leave Policy LatePenaltyThresholdDays
+        var attSettings = await _db.AttendanceSettings.FirstOrDefaultAsync(s => s.TenantId == tenantId);
+        if (attSettings != null)
+        {
+            attSettings.TeacherAllowedLateDaysPerMonth = policy.LatePenaltyThresholdDays;
+            attSettings.UpdatedAt = DateTime.UtcNow;
+        }
 
         await _db.SaveChangesAsync();
 
@@ -5143,7 +5194,10 @@ public class TeachersController : ControllerBase
             policy.AutoCalculateStatutoryESI,
             policy.AutoPostPayrollToDayBook,
             policy.AutoSendWhatsAppPayslip,
-            policy.NoticePeriodDays
+            policy.NoticePeriodDays,
+            policy.StatutoryPfRatePercent,
+            policy.StatutoryPfWageCeiling,
+            policy.StandardHraPercentOfBasic
         ));
     }
 

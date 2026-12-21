@@ -819,7 +819,16 @@ export interface BreadcrumbItem {
               </div>
               <div class="user-info-text">
                 <span class="user-name">{{ currentUser()?.fullName || currentUser()?.username || 'Administrator' }}</span>
-                <span class="user-role">{{ currentUser()?.role || 'Admin' }} &bull; {{ getCurrentBranchLabel() }}</span>
+                <span class="user-role">{{ getUserIdentityLine() }}</span>
+                @if (getUserIdentitySubtitle()) {
+                  <span class="user-identity-sub">{{ getUserIdentitySubtitle() }}</span>
+                }
+                @if (getUserPhone()) {
+                  <span class="user-phone">
+                    <mat-icon>call</mat-icon>
+                    <span>{{ getUserPhone() }}</span>
+                  </span>
+                }
                 <span class="user-inst">{{ authService.getInstituteName() }}</span>
               </div>
             </div>
@@ -4969,13 +4978,38 @@ export class LayoutComponent implements OnInit {
     this.userAvatarFailed.set(true);
   }
 
+  getUserIdentityLine(): string {
+    const user = this.currentUser();
+    const identity = user?.identityTitle?.trim() || user?.role || 'Admin';
+    const branch = this.getCurrentBranchLabel();
+    return branch ? `${identity} \u2022 ${branch}` : identity;
+  }
+
+  getUserIdentitySubtitle(): string | null {
+    const sub = this.currentUser()?.identitySubtitle?.trim();
+    return sub ? sub : null;
+  }
+
+  getUserPhone(): string | null {
+    const phone = this.currentUser()?.phoneNumber?.trim();
+    return phone ? phone : null;
+  }
+
   loadUserProfile(): void {
     if (this.authService.isLoggedIn()) {
       this.usersService.getCurrentUserProfile().subscribe({
         next: (profile) => {
-          if (profile && profile.profilePhoto) {
-            this.userAvatarFailed.set(false);
-            this.authService.updateUserProfilePhoto(profile.profilePhoto);
+          if (profile) {
+            if (profile.profilePhoto) {
+              this.userAvatarFailed.set(false);
+            }
+            this.authService.syncCurrentUserProfile({
+              fullName: profile.fullName || this.currentUser()?.fullName,
+              userProfilePhoto: profile.profilePhoto ?? this.currentUser()?.userProfilePhoto ?? null,
+              phoneNumber: profile.phoneNumber ?? null,
+              identityTitle: profile.identityTitle ?? null,
+              identitySubtitle: profile.identitySubtitle ?? null
+            });
           }
         },
         error: () => { }

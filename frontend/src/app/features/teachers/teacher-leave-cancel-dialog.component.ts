@@ -10,7 +10,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatRadioModule } from '@angular/material/radio';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { API_BASE, AttendanceSettingsDto, HolidayDto, LeaveDto, RequestLeaveCancellationDto, ReviewLeaveCancellationDto } from './teacher.models';
-import { isWeeklyOffDate } from '../../shared/utils/weekly-off.util';
+import { getWeeklyOffLegendLabel, isWeeklyOffDate } from '../../shared/utils/weekly-off.util';
 
 // ─── Calendar Day Model ───────────────────────────────────────────────────────
 interface CalDay {
@@ -132,7 +132,7 @@ const DOW_LABELS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
                   <span class="legend-dot holiday-dot"></span> 🏖️ Holiday (Exempt)
                 </span>
                 <span class="legend-item">
-                  <span class="legend-dot off-dot"></span> ☀️ Sunday (Exempt)
+                  <span class="legend-dot off-dot"></span> ☀️ {{ weeklyOffLegendLabel }} (Exempt)
                 </span>
                 @if (hasAnyCancelled) {
                   <span class="legend-item">
@@ -170,7 +170,7 @@ const DOW_LABELS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
                         <!-- 2. Sunday / Weekly Off (Exempt - Not deducted from quota) -->
                         @if (cell && cell.isWeeklyOff) {
                           <div class="cal-cell cal-exempt cal-weekly-off"
-                            matTooltip="Sunday (Weekly Off) — Not deducted from leave quota">
+                            matTooltip="Weekly Off — Not deducted from leave quota">
                             <span class="cal-num">{{cell.day}}</span>
                             <span class="cal-tag">☀️ Off</span>
                           </div>
@@ -684,10 +684,15 @@ export class RequestLeaveCancellationDialogComponent implements OnInit {
 
   teacherWeeklyOffPattern = 'SundayOnly';
 
+  get weeklyOffLegendLabel(): string {
+    return getWeeklyOffLegendLabel(this.teacherWeeklyOffPattern);
+  }
+
   ngOnInit() {
     this.http.get<AttendanceSettingsDto>(`${API_BASE}/attendance/settings`).subscribe({
       next: s => {
         this.teacherWeeklyOffPattern = s?.teacherWeeklyOffPattern || 'SundayOnly';
+        this.buildCalendar();
       },
       error: () => {}
     });

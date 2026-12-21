@@ -3,6 +3,7 @@ import { forkJoin, of } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 
 import { FormsModule } from '@angular/forms';
+import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -24,6 +25,8 @@ import {
 } from '../../core/services/school.service';
 import { BatchesService, BatchDto } from '../../core/services/batches.service';
 import { SectionRoutineDialogComponent } from '../school/section-routine-dialog.component';
+import { environment } from '../../../environments/environment';
+import { getWorkingFullDays, getWorkingRangeLabel } from '../../shared/utils/weekly-off.util';
 
 @Component({
   selector: 'app-student-timetable',
@@ -366,7 +369,7 @@ import { SectionRoutineDialogComponent } from '../school/section-routine-dialog.
               } @else {
                 <div class="weekly-matrix-tag">
                   <mat-icon>calendar_view_week</mat-icon>
-                  <span>6-Day Academic Routine Matrix (Mon – Sat)</span>
+                  <span>{{ daysList.length }}-Day Academic Routine Matrix ({{ workingRangeLabel }})</span>
                 </div>
               }
             </div>
@@ -3536,7 +3539,10 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
   
   viewMode: 'daily' | 'weekly' = 'daily';
   selectedDay: string = 'Monday';
-  daysList: string[] = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  daysList: string[] = getWorkingFullDays('SundayOnly');
+  studentWeeklyOffPattern = 'SundayOnly';
+  coachingWeeklyOffPattern = 'SundayOnly';
+  private lastSectionRoutine: { cls: SchoolClassDto; sec: SchoolSectionDto; list: SectionPeriodRoutineDto[] } | null = null;
   maxPeriodsList: number[] = [1, 2, 3, 4, 5, 6, 7, 8];
 
   showFacultyModal = false;
@@ -3597,11 +3603,20 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
     return Object.values(this.timetableData.weeklySchedule).reduce((acc, list) => acc + (list?.length || 0), 0);
   }
 
+  get activeWeeklyOffPattern(): string {
+    return this.targetScope === 'coaching' ? this.coachingWeeklyOffPattern : this.studentWeeklyOffPattern;
+  }
+
+  get workingRangeLabel(): string {
+    return getWorkingRangeLabel(this.activeWeeklyOffPattern);
+  }
+
   constructor(
     private coachingService: CoachingService,
     private schoolService: SchoolService,
     private batchesService: BatchesService,
     private authService: AuthService,
+    private http: HttpClient,
     private dialog: MatDialog,
     private route: ActivatedRoute,
     private router: Router,
@@ -3610,6 +3625,7 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.startLiveClock();
+    this.loadAttendancePolicyDays();
     
     const isCoachingMode = this.forcedScope === 'coaching' || this.router.url.includes('/coaching');
     if (isCoachingMode) {
@@ -3755,8 +3771,9 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
     this.schoolService.getSectionRoutine(sectionId).subscribe({
       next: (routine) => {
         this.loading = false;
+        this.lastSectionRoutine = { cls, sec, list: routine || [] };
         this.timetableData = this.buildTimetableDtoFromSectionRoutine(cls, sec, routine || []);
-        this.selectedDay = this.timetableData.todayDayOfWeek || 'Monday';
+        this.selectedDay = this.resolveInitialSelectedDay(this.timetableData.todayDayOfWeek);
         this.computeMaxPeriods();
         this.cdr.markForCheck();
       },
@@ -3768,16 +3785,55 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
     });
   }
 
+  loadAttendancePolicyDays(): void {
+    this.http.get<any>(`${environment.apiUrl}/attendance/settings`, {
+      headers: { 'X-Skip-Loader': 'true' }
+    }).subscribe({
+      next: s => {
+        if (s?.studentWeeklyOffPattern) this.studentWeeklyOffPattern = s.studentWeeklyOffPattern;
+        if (s?.coachingWeeklyOffPattern) this.coachingWeeklyOffPattern = s.coachingWeeklyOffPattern;
+        this.refreshDynamicDaysList();
+        if (this.lastSectionRoutine) {
+          this.timetableData = this.buildTimetableDtoFromSectionRoutine(
+            this.lastSectionRoutine.cls,
+            this.lastSectionRoutine.sec,
+            this.lastSectionRoutine.list
+          );
+          this.selectedDay = this.resolveInitialSelectedDay(this.timetableData.todayDayOfWeek);
+          this.computeMaxPeriods();
+        }
+        this.cdr.markForCheck();
+      },
+      error: () => {}
+    });
+  }
+
+  private refreshDynamicDaysList(): void {
+    this.daysList = getWorkingFullDays(this.activeWeeklyOffPattern);
+    if (!this.daysList.includes(this.selectedDay) && this.daysList.length > 0) {
+      this.selectedDay = this.daysList[0];
+    }
+  }
+
+  private resolveInitialSelectedDay(todayName?: string): string {
+    if (todayName && this.daysList.includes(todayName)) {
+      return todayName;
+    }
+    return this.daysList[0] || 'Monday';
+  }
+
   private buildTimetableDtoFromSectionRoutine(
     cls: SchoolClassDto,
     sec: SchoolSectionDto,
     routine: SectionPeriodRoutineDto[]
   ): StudentWeeklyTimetableDto {
-    const daysList = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    const daysShort = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const daysList = getWorkingFullDays(this.activeWeeklyOffPattern);
+    this.daysList = daysList;
+    const daysShort = daysList.map(d => d.slice(0, 3));
+    const defaultRange = this.workingRangeLabel;
 
-    const todayIndex = new Date().getDay();
-    const todayDayName = todayIndex === 0 ? 'Sunday' : daysList[todayIndex - 1];
+    const fullNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const todayDayName = fullNames[new Date().getDay()];
 
     const weeklySchedule: { [key: string]: StudentTimetableSlotDto[] } = {};
 
@@ -3805,7 +3861,7 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
           teacherPhoto: undefined,
           isClassTeacher: r.isClassTeacher || (sec.classTeacherId === r.teacherId),
           roomNumber: sec.roomNumber || 'Classroom',
-          daysOfWeek: r.daysOfWeek || 'Mon-Sat',
+          daysOfWeek: r.daysOfWeek || defaultRange,
           stream: 'School',
           isLiveNow: false,
           isUpcoming: false,
@@ -3881,7 +3937,8 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
             classTeacherId: sec.classTeacherId,
             classTeacherName: sec.classTeacherName,
             classTeacherPhone: sec.classTeacherPhone,
-            teachers: teachersList || []
+            teachers: teachersList || [],
+            weeklyOffPattern: this.studentWeeklyOffPattern
           }
         });
 
@@ -3894,6 +3951,7 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
 
   setScope(scope: 'school' | 'coaching'): void {
     this.targetScope = scope;
+    this.refreshDynamicDaysList();
     if (scope === 'coaching') {
       if (this.batches.length === 0) {
         this.loadBatches(true);
@@ -3975,7 +4033,8 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
     this.batchesService.getBatchTimetable(batchId).subscribe({
       next: (res) => {
         this.timetableData = res;
-        this.selectedDay = res.todayDayOfWeek || 'Monday';
+        this.refreshDynamicDaysList();
+        this.selectedDay = this.resolveInitialSelectedDay(res.todayDayOfWeek);
         this.computeMaxPeriods();
         this.loading = false;
         this.cdr.markForCheck();
@@ -4008,7 +4067,8 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
             mentorTeacherId: batch.mentorTeacherId,
             mentorTeacherName: batch.mentorTeacherName,
             batchSubjects: batch.subject,
-            teachers: teachersList || []
+            teachers: teachersList || [],
+            weeklyOffPattern: this.coachingWeeklyOffPattern
           }
         });
 
@@ -4032,7 +4092,8 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
     call$.subscribe({
       next: (res) => {
         this.timetableData = res;
-        this.selectedDay = res.todayDayOfWeek || 'Monday';
+        this.refreshDynamicDaysList();
+        this.selectedDay = this.resolveInitialSelectedDay(res.todayDayOfWeek);
         this.computeMaxPeriods();
         this.loading = false;
         this.cdr.markForCheck();

@@ -21,6 +21,18 @@ export interface BiometricDeviceDto {
   branchName?: string | null;
   tenantId?: string;
   tenantName?: string | null;
+  backfillStatus?: string | null;
+  backfillFromDate?: string | null;
+  backfillToDate?: string | null;
+  backfillRequestedAt?: string | null;
+  backfillCompletedAt?: string | null;
+  backfillSyncedCount?: number | null;
+  backfillError?: string | null;
+}
+
+export interface RequestBackfillSyncDto {
+  fromDate: string;
+  toDate: string;
 }
 
 export interface SaveBiometricDeviceDto {
@@ -119,6 +131,14 @@ export class BiometricDevicesService {
       responseType: 'blob',
       observe: 'response'
     });
+  }
+
+  requestBackfillSync(id: string, dto: RequestBackfillSyncDto): Observable<BiometricDeviceDto> {
+    return this.http.post<BiometricDeviceDto>(`${this.apiUrl}/${id}/backfill-sync`, dto);
+  }
+
+  cancelBackfillSync(id: string): Observable<BiometricDeviceDto> {
+    return this.http.delete<BiometricDeviceDto>(`${this.apiUrl}/${id}/backfill-sync`);
   }
 
   getModels(includeInactive = false): Observable<BiometricDeviceModelDto[]> {

@@ -28,6 +28,7 @@ public class MenuController : ControllerBase
     {
         await EnsureCoachingMenuItemsSeededAsync(_dbContext);
         await EnsureAcademicRoutineMenuItemsSeededAsync(_dbContext);
+        await EnsureOnlineClassesMenuSeededAsync(_dbContext);
         await EnsureCoCurricularMenuItemSeededAsync(_dbContext);
 
         var userId = _currentUser.UserId;
@@ -1241,6 +1242,79 @@ public class MenuController : ControllerBase
         catch (Exception ex)
         {
             Console.WriteLine($"[Menu Warning] Academic routine auto-seed notice: {ex.Message}");
+        }
+    }
+
+    private static bool _onlineClassesMenuSeeded = false;
+
+    public static async Task EnsureOnlineClassesMenuSeededAsync(IIMSERPDbContext dbContext)
+    {
+        if (_onlineClassesMenuSeeded) return;
+
+        try
+        {
+            var academicParentId = Guid.Parse("00000000-0000-0000-0000-000000000004");
+            var academicParent = await dbContext.MenuItems.IgnoreQueryFilters()
+                .FirstOrDefaultAsync(m => m.Id == academicParentId);
+
+            if (academicParent == null)
+            {
+                academicParent = await dbContext.MenuItems.IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(m => m.Title == "Academic Operations" && m.ParentId == null);
+            }
+
+            if (academicParent == null) return;
+
+            var existing = await dbContext.MenuItems.IgnoreQueryFilters()
+                .FirstOrDefaultAsync(m => m.RouteUrl == "/online-classes");
+
+            if (existing == null)
+            {
+                existing = new IMSERP.Domain.Entities.MenuItem
+                {
+                    Id = Guid.NewGuid(),
+                    ParentId = academicParent.Id,
+                    Title = "Online Live Classes",
+                    RouteUrl = "/online-classes",
+                    Icon = "ondemand_video",
+                    SortOrder = 2,
+                    Module = "Academic",
+                    IsActive = true
+                };
+                dbContext.MenuItems.Add(existing);
+                await dbContext.SaveChangesAsync();
+            }
+
+            var allRoles = await dbContext.Roles.IgnoreQueryFilters().ToListAsync();
+            foreach (var role in allRoles)
+            {
+                var hasPerm = await dbContext.RolePermissions.IgnoreQueryFilters()
+                    .AnyAsync(rp => rp.RoleId == role.Id && rp.MenuItemId == existing.Id);
+
+                if (!hasPerm)
+                {
+                    var rName = (role.Name ?? "").ToLower();
+                    bool isAdmin = rName.Contains("admin") || rName.Contains("principal") || rName.Contains("director") || rName.Contains("owner") || rName.Contains("manager");
+                    bool isTeacher = rName.Contains("teacher") || rName.Contains("faculty");
+
+                    dbContext.RolePermissions.Add(new IMSERP.Domain.Entities.RolePermission
+                    {
+                        Id = Guid.NewGuid(),
+                        RoleId = role.Id,
+                        MenuItemId = existing.Id,
+                        CanView = true,
+                        CanCreate = isAdmin || isTeacher,
+                        CanEdit = isAdmin || isTeacher,
+                        CanDelete = isAdmin
+                    });
+                }
+            }
+            await dbContext.SaveChangesAsync();
+            _onlineClassesMenuSeeded = true;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[Menu Warning] Online classes menu auto-seed notice: {ex.Message}");
         }
     }
 

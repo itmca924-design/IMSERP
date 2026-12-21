@@ -68,6 +68,9 @@ export interface LoginResponse {
   maxBiometricDevicesLimit?: number;
   allowCustomerBiometricDeviceManage?: boolean;
   isSubscriptionExpired?: boolean;
+  phoneNumber?: string | null;
+  identityTitle?: string | null;
+  identitySubtitle?: string | null;
 }
 
 export interface RegisterTrialTenantDto {
@@ -709,9 +712,13 @@ export class AuthService {
   }
 
   updateUserProfilePhoto(photo?: string | null): void {
+    this.syncCurrentUserProfile({ userProfilePhoto: photo });
+  }
+
+  syncCurrentUserProfile(patch: Partial<Pick<LoginResponse, 'userProfilePhoto' | 'phoneNumber' | 'identityTitle' | 'identitySubtitle' | 'fullName'>>): void {
     const user = this.currentUser();
     if (user) {
-      const updated = { ...user, userProfilePhoto: photo };
+      const updated = { ...user, ...patch };
       this.currentUser.set(updated);
       const storage = this.isRememberMe() ? localStorage : sessionStorage;
       storage.setItem('user_info', JSON.stringify(updated));

@@ -162,6 +162,8 @@ public interface IIMSERPDbContext
     DbSet<OrnamentPartyLedger> OrnamentPartyLedgers { get; }
     DbSet<OrnamentBillSequence> OrnamentBillSequences { get; }
     DbSet<GeoDirectoryEntry> GeoDirectoryEntries { get; }
+    DbSet<OnlineClassSession> OnlineClassSessions { get; }
+    DbSet<OnlineClassAttendance> OnlineClassAttendances { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

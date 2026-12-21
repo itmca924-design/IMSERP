@@ -73,3 +73,81 @@ export function getWeeklyOffShortLabel(pattern?: string | null): string {
   const found = WEEKLY_OFF_OPTIONS.find(o => o.value === (pattern || 'SundayOnly'));
   return found ? found.label : 'Sunday Only Off';
 }
+
+export function getWeeklyOffLegendLabel(pattern?: string | null): string {
+  const p = (pattern || 'SundayOnly').trim();
+  const map: Record<string, string> = {
+    SundayOnly: 'Sunday Off',
+    MondayOnly: 'Monday Off',
+    TuesdayOnly: 'Tuesday Off',
+    WednesdayOnly: 'Wednesday Off',
+    ThursdayOnly: 'Thursday Off',
+    FridayOnly: 'Friday Off',
+    SaturdayOnly: 'Saturday Off',
+    SaturdaySunday: 'Sat & Sun Off',
+    SundayFriday: 'Fri & Sun Off',
+    SecondFourthSaturday: '2nd/4th Sat + Sun Off',
+    NoWeeklyOff: 'No Weekly Off',
+    AllWorking: 'No Weekly Off',
+    None: 'No Weekly Off'
+  };
+  return map[p] || 'Weekly Off';
+}
+
+const ORDERED_WEEK_DAYS = [
+  { full: 'Monday', short: 'Mon', sampleDate: '2026-11-30' },
+  { full: 'Tuesday', short: 'Tue', sampleDate: '2026-12-01' },
+  { full: 'Wednesday', short: 'Wed', sampleDate: '2026-12-02' },
+  { full: 'Thursday', short: 'Thu', sampleDate: '2026-12-03' },
+  { full: 'Friday', short: 'Fri', sampleDate: '2026-12-04' },
+  { full: 'Saturday', short: 'Sat', sampleDate: '2026-12-05' },
+  { full: 'Sunday', short: 'Sun', sampleDate: '2026-12-06' }
+];
+
+export function getWorkingFullDays(pattern?: string | null): string[] {
+  const active = ORDERED_WEEK_DAYS.filter(d => !isWeeklyOffDate(d.sampleDate, pattern)).map(d => d.full);
+  return active.length > 0 ? active : ORDERED_WEEK_DAYS.map(d => d.full);
+}
+
+export function getWorkingShortDays(pattern?: string | null): string[] {
+  const active = ORDERED_WEEK_DAYS.filter(d => !isWeeklyOffDate(d.sampleDate, pattern)).map(d => d.short);
+  return active.length > 0 ? active : ORDERED_WEEK_DAYS.map(d => d.short);
+}
+
+export function getWorkingRangeLabel(pattern?: string | null): string {
+  const days = getWorkingShortDays(pattern);
+  if (days.length === 7) return 'Mon – Sun';
+  if (days.length <= 1) return days[0] || 'Mon – Sat';
+  return `${days[0]} – ${days[days.length - 1]}`;
+}
+
+export interface WorkingSchedulePresets {
+  allLabel: string;
+  allDays: string[];
+  fiveDayLabel: string;
+  fiveDayDays: string[];
+  oddLabel: string;
+  oddDays: string[];
+  evenLabel: string;
+  evenDays: string[];
+}
+
+export function getWorkingSchedulePresets(pattern?: string | null): WorkingSchedulePresets {
+  const working = getWorkingShortDays(pattern);
+  const allRange = working.length === 7 ? 'Mon–Sun' : `${working[0]}–${working[working.length - 1]}`;
+  const five = working.slice(0, Math.min(5, working.length));
+  const fiveRange = five.length > 1 ? `${five[0]}–${five[five.length - 1]}` : (five[0] || '');
+  const odd = working.filter((_, i) => i % 2 === 0).slice(0, 3);
+  const even = working.filter((_, i) => i % 2 === 1).slice(0, 3);
+
+  return {
+    allLabel: `${allRange} (All)`,
+    allDays: working,
+    fiveDayLabel: fiveRange,
+    fiveDayDays: five,
+    oddLabel: odd.join(', '),
+    oddDays: odd,
+    evenLabel: even.join(', '),
+    evenDays: even
+  };
+}

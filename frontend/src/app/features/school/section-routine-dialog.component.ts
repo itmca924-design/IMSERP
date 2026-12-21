@@ -1,6 +1,7 @@
 import { Component, Inject, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { HttpClient } from '@angular/common/http';
 import { MAT_DIALOG_DATA, MatDialogRef, MatDialogModule } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -15,7 +16,8 @@ import { SchoolService, SectionPeriodRoutineDto, CreateSectionPeriodRequestDto }
 import { SubjectsService, ClassSubjectDto } from '../../core/services/subjects.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { BatchesService } from '../../core/services/batches.service';
-import { TeacherDto } from '../teachers/teacher.models';
+import { TeacherDto, API_BASE } from '../teachers/teacher.models';
+import { getWorkingSchedulePresets, getWorkingShortDays, WorkingSchedulePresets } from '../../shared/utils/weekly-off.util';
 
 export interface SectionRoutineDialogData {
   sectionId?: string;
@@ -32,6 +34,7 @@ export interface SectionRoutineDialogData {
   mentorTeacherId?: string | null;
   mentorTeacherName?: string | null;
   batchSubjects?: string | null;
+  weeklyOffPattern?: string | null;
 }
 
 @Component({
@@ -368,16 +371,16 @@ export interface SectionRoutineDialogData {
                     </div>
                     <div class="quick-days-btns">
                       <button type="button" class="q-day-btn" [class.active]="isPresetActive('all')" (click)="setAllDays()">
-                        <mat-icon class="q-mini-ic">done_all</mat-icon> Mon-Sat (All)
+                        <mat-icon class="q-mini-ic">done_all</mat-icon> {{ schedulePresets.allLabel }}
                       </button>
                       <button type="button" class="q-day-btn" [class.active]="isPresetActive('weekdays')" (click)="setWeekdays()">
-                        Mon-Fri
+                        {{ schedulePresets.fiveDayLabel }}
                       </button>
                       <button type="button" class="q-day-btn" [class.active]="isPresetActive('mwf')" (click)="setAltDays()">
-                        Mon, Wed, Fri
+                        {{ schedulePresets.oddLabel }}
                       </button>
                       <button type="button" class="q-day-btn" [class.active]="isPresetActive('tts')" (click)="setTtsDays()">
-                        Tue, Thu, Sat
+                        {{ schedulePresets.evenLabel }}
                       </button>
                     </div>
                   </div>
@@ -2244,7 +2247,9 @@ export class SectionRoutineDialogComponent implements OnInit {
     'Social Science', 'Computer', 'Drawing', 'EVS', 'Moral Science'
   ];
 
-  readonly weekDaysList = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  weeklyOffPattern = 'SundayOnly';
+  weekDaysList: string[] = getWorkingShortDays('SundayOnly');
+  schedulePresets: WorkingSchedulePresets = getWorkingSchedulePresets('SundayOnly');
 
   presetPeriods: { name: string; slot: string; isBreak?: boolean; slotType?: string }[] = [];
 
@@ -2296,7 +2301,7 @@ export class SectionRoutineDialogComponent implements OnInit {
       if (this.mentorTeacherObj && !this.isTeacherClashed(this.mentorTeacherObj.id)) {
         this.selectedTeacherId = this.mentorTeacherObj.id;
       }
-      this.selectedDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      this.selectedDays = [...this.weekDaysList];
       this.applyCoachingDuration(120);
     } else {
       // Single Subject Mode (Case 1: Individual slot per subject)
@@ -2314,7 +2319,7 @@ export class SectionRoutineDialogComponent implements OnInit {
   }
 
   setTtsDays(): void {
-    this.selectedDays = ['Tue', 'Thu', 'Sat'];
+    this.selectedDays = [...this.schedulePresets.evenDays];
   }
 
   get mentorTeacherFirstName(): string {
@@ -2449,7 +2454,7 @@ export class SectionRoutineDialogComponent implements OnInit {
 
   newSubject = '';
   selectedTeacherId = '';
-  selectedDays: string[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  selectedDays: string[] = [...getWorkingShortDays('SundayOnly')];
   selectedTimeSlot = '';
 
   classSubjects: ClassSubjectDto[] = [];
@@ -2462,8 +2467,13 @@ export class SectionRoutineDialogComponent implements OnInit {
     private schoolService: SchoolService,
     private subjectsService: SubjectsService,
     private batchesService: BatchesService,
-    private confirmDialog: ConfirmDialogService
-  ) {}
+    private confirmDialog: ConfirmDialogService,
+    private http: HttpClient
+  ) {
+    if (data?.weeklyOffPattern) {
+      this.applyWeeklyOffPattern(data.weeklyOffPattern);
+    }
+  }
 
   displaySubjects: { name: string; teacherId?: string; isCurriculum: boolean }[] = [];
 
@@ -2533,8 +2543,8 @@ export class SectionRoutineDialogComponent implements OnInit {
         this.selectedTeacherId = this.mentorTeacherObj.id;
       }
 
-      // Auto-prefill Daily Mon-Sat
-      this.selectedDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      // Auto-prefill Daily active working days
+      this.selectedDays = [...this.weekDaysList];
 
       // Auto-prefill 2hr evening timing if empty
       if (!this.selectedTimeSlot) {
@@ -2834,6 +2844,7 @@ export class SectionRoutineDialogComponent implements OnInit {
   }
 
   ngOnInit() {
+    this.loadWeeklyOffPolicy();
     this.updateDisplaySubjects();
     this.loadRoutine();
     this.loadPeriodSlots();
@@ -2848,6 +2859,33 @@ export class SectionRoutineDialogComponent implements OnInit {
       this.selectedTeacherId = this.data.classTeacherId;
     } else {
       this.selectedTeacherId = '';
+    }
+  }
+
+  loadWeeklyOffPolicy(): void {
+    this.http.get<any>(`${API_BASE}/attendance/settings`, {
+      headers: { 'X-Skip-Loader': 'true' }
+    }).subscribe({
+      next: s => {
+        const pattern = this.isCoachingMode
+          ? (s?.coachingWeeklyOffPattern || s?.studentWeeklyOffPattern || 'SundayOnly')
+          : (s?.studentWeeklyOffPattern || 'SundayOnly');
+        this.applyWeeklyOffPattern(pattern);
+      },
+      error: () => {}
+    });
+  }
+
+  private applyWeeklyOffPattern(pattern: string): void {
+    const prevAll = [...this.weekDaysList];
+    this.weeklyOffPattern = pattern || 'SundayOnly';
+    this.weekDaysList = getWorkingShortDays(this.weeklyOffPattern);
+    this.schedulePresets = getWorkingSchedulePresets(this.weeklyOffPattern);
+    if (!this.editingPeriodId) {
+      const wasAllSelected = this.selectedDays.length === prevAll.length && prevAll.every(d => this.selectedDays.includes(d));
+      if (wasAllSelected || this.selectedDays.length === 0) {
+        this.selectedDays = [...this.weekDaysList];
+      }
     }
   }
 
@@ -3048,32 +3086,27 @@ export class SectionRoutineDialogComponent implements OnInit {
   }
 
   setAllDays() {
-    this.selectedDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    this.selectedDays = [...this.schedulePresets.allDays];
   }
 
   setWeekdays() {
-    this.selectedDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+    this.selectedDays = [...this.schedulePresets.fiveDayDays];
   }
 
   setAltDays() {
-    this.selectedDays = ['Mon', 'Wed', 'Fri'];
+    this.selectedDays = [...this.schedulePresets.oddDays];
   }
 
   isPresetActive(preset: 'all' | 'weekdays' | 'mwf' | 'tts'): boolean {
     if (!this.selectedDays || this.selectedDays.length === 0) return false;
-    if (preset === 'all') {
-      return this.selectedDays.length === 6 && ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].every(d => this.selectedDays.includes(d));
-    }
-    if (preset === 'weekdays') {
-      return this.selectedDays.length === 5 && ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].every(d => this.selectedDays.includes(d));
-    }
-    if (preset === 'mwf') {
-      return this.selectedDays.length === 3 && ['Mon', 'Wed', 'Fri'].every(d => this.selectedDays.includes(d));
-    }
-    if (preset === 'tts') {
-      return this.selectedDays.length === 3 && ['Tue', 'Thu', 'Sat'].every(d => this.selectedDays.includes(d));
-    }
-    return false;
+    const map: Record<'all' | 'weekdays' | 'mwf' | 'tts', string[]> = {
+      all: this.schedulePresets.allDays,
+      weekdays: this.schedulePresets.fiveDayDays,
+      mwf: this.schedulePresets.oddDays,
+      tts: this.schedulePresets.evenDays
+    };
+    const target = map[preset] || [];
+    return target.length > 0 && this.selectedDays.length === target.length && target.every(d => this.selectedDays.includes(d));
   }
 
   isShiftPresetActive(sp: { start: string; end: string; slotString?: string }): boolean {

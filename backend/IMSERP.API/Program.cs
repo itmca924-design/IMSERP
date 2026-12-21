@@ -329,6 +329,8 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE AttendanceSettings ADD AbsenceFineAmount DECIMAL(18,2) NOT NULL DEFAULT 10.00;
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('AttendanceSettings') AND name = 'AbsenceFineMode')
                         ALTER TABLE AttendanceSettings ADD AbsenceFineMode NVARCHAR(50) NOT NULL DEFAULT 'PerBlock';
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('AttendanceSettings') AND name = 'BiometricLookbackDays')
+                        ALTER TABLE AttendanceSettings ADD BiometricLookbackDays INT NOT NULL DEFAULT 2;
                 END");
         }
         catch (Exception ex)
@@ -508,6 +510,60 @@ using (var scope = app.Services.CreateScope())
                     );
                     CREATE UNIQUE INDEX IX_TenantAiConfigs_TenantId ON TenantAiConfigs (TenantId);
                 END
+                IF OBJECT_ID('dbo.OnlineClassSessions', 'U') IS NULL
+                BEGIN
+                    CREATE TABLE dbo.OnlineClassSessions (
+                        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
+                        TenantId UNIQUEIDENTIFIER NOT NULL,
+                        BranchId UNIQUEIDENTIFIER NULL,
+                        Title NVARCHAR(250) NOT NULL,
+                        SubjectName NVARCHAR(150) NOT NULL DEFAULT '',
+                        Topic NVARCHAR(300) NULL,
+                        AcademicScope NVARCHAR(30) NOT NULL DEFAULT 'School',
+                        ClassId UNIQUEIDENTIFIER NULL,
+                        SectionId UNIQUEIDENTIFIER NULL,
+                        BatchId UNIQUEIDENTIFIER NULL,
+                        TeacherId UNIQUEIDENTIFIER NULL,
+                        TeacherName NVARCHAR(180) NOT NULL DEFAULT '',
+                        CreatedByUserId UNIQUEIDENTIFIER NOT NULL,
+                        ScheduledDate DATETIME2 NOT NULL,
+                        StartTime NVARCHAR(20) NOT NULL DEFAULT '09:00',
+                        EndTime NVARCHAR(20) NOT NULL DEFAULT '09:45',
+                        RoomCode NVARCHAR(120) NOT NULL,
+                        ProviderType NVARCHAR(40) NOT NULL DEFAULT 'BuiltInVideoRoom',
+                        MeetingUrl NVARCHAR(600) NULL,
+                        RecordingUrl NVARCHAR(600) NULL,
+                        Status NVARCHAR(30) NOT NULL DEFAULT 'Scheduled',
+                        AllowStudentMic BIT NOT NULL DEFAULT 0,
+                        AllowStudentCamera BIT NOT NULL DEFAULT 0,
+                        AllowStudentChat BIT NOT NULL DEFAULT 1,
+                        AutoMarkAttendance BIT NOT NULL DEFAULT 1,
+                        StartedAt DATETIME2 NULL,
+                        EndedAt DATETIME2 NULL,
+                        CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                    );
+                    CREATE INDEX IX_OnlineClassSessions_Tenant_Date_Status ON dbo.OnlineClassSessions (TenantId, ScheduledDate, Status);
+                END
+                IF OBJECT_ID('dbo.OnlineClassAttendances', 'U') IS NULL
+                BEGIN
+                    CREATE TABLE dbo.OnlineClassAttendances (
+                        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
+                        TenantId UNIQUEIDENTIFIER NOT NULL,
+                        BranchId UNIQUEIDENTIFIER NULL,
+                        SessionId UNIQUEIDENTIFIER NOT NULL,
+                        StudentId UNIQUEIDENTIFIER NULL,
+                        UserId UNIQUEIDENTIFIER NOT NULL,
+                        ParticipantName NVARCHAR(180) NOT NULL DEFAULT '',
+                        ParticipantRole NVARCHAR(40) NOT NULL DEFAULT 'Student',
+                        JoinedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                        LeftAt DATETIME2 NULL,
+                        DurationMinutes INT NOT NULL DEFAULT 0,
+                        JoinCount INT NOT NULL DEFAULT 1,
+                        IsAutoMarkedPresent BIT NOT NULL DEFAULT 0,
+                        CONSTRAINT FK_OnlineClassAttendances_Session FOREIGN KEY (SessionId) REFERENCES dbo.OnlineClassSessions(Id) ON DELETE CASCADE
+                    );
+                    CREATE INDEX IX_OnlineClassAttendances_Tenant_Session_User ON dbo.OnlineClassAttendances (TenantId, SessionId, UserId);
+                END
                 IF OBJECT_ID('CoachingExamHallAllocations') IS NULL
                 BEGIN
                     CREATE TABLE CoachingExamHallAllocations (
@@ -586,6 +642,17 @@ using (var scope = app.Services.CreateScope())
                     IF OBJECT_ID('dbo.Tenants', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tenants') AND name = 'AllowCustomerBiometricDeviceManage')
                     BEGIN
                         ALTER TABLE dbo.Tenants ADD AllowCustomerBiometricDeviceManage BIT NOT NULL DEFAULT 0;
+                    END
+
+                    IF OBJECT_ID('dbo.BiometricDevices', 'U') IS NOT NULL
+                    BEGIN
+                        IF COL_LENGTH('BiometricDevices', 'BackfillStatus') IS NULL ALTER TABLE dbo.BiometricDevices ADD BackfillStatus NVARCHAR(40) NULL;
+                        IF COL_LENGTH('BiometricDevices', 'BackfillFromDate') IS NULL ALTER TABLE dbo.BiometricDevices ADD BackfillFromDate NVARCHAR(20) NULL;
+                        IF COL_LENGTH('BiometricDevices', 'BackfillToDate') IS NULL ALTER TABLE dbo.BiometricDevices ADD BackfillToDate NVARCHAR(20) NULL;
+                        IF COL_LENGTH('BiometricDevices', 'BackfillRequestedAt') IS NULL ALTER TABLE dbo.BiometricDevices ADD BackfillRequestedAt DATETIME2 NULL;
+                        IF COL_LENGTH('BiometricDevices', 'BackfillCompletedAt') IS NULL ALTER TABLE dbo.BiometricDevices ADD BackfillCompletedAt DATETIME2 NULL;
+                        IF COL_LENGTH('BiometricDevices', 'BackfillSyncedCount') IS NULL ALTER TABLE dbo.BiometricDevices ADD BackfillSyncedCount INT NULL;
+                        IF COL_LENGTH('BiometricDevices', 'BackfillError') IS NULL ALTER TABLE dbo.BiometricDevices ADD BackfillError NVARCHAR(500) NULL;
                     END
 
                     IF OBJECT_ID('dbo.BiometricDeviceModels', 'U') IS NULL
@@ -2189,6 +2256,18 @@ using (var scope = app.Services.CreateScope())
                         IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'AutoCalculateStatutoryPF' AND object_id = OBJECT_ID('LeaveAndAttendancePolicies'))
                         BEGIN
                             ALTER TABLE LeaveAndAttendancePolicies ADD AutoCalculateStatutoryPF BIT NOT NULL DEFAULT 0;
+                        END
+                        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'StatutoryPfRatePercent' AND object_id = OBJECT_ID('LeaveAndAttendancePolicies'))
+                        BEGIN
+                            ALTER TABLE LeaveAndAttendancePolicies ADD StatutoryPfRatePercent DECIMAL(5,2) NOT NULL DEFAULT 12.00;
+                        END
+                        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'StatutoryPfWageCeiling' AND object_id = OBJECT_ID('LeaveAndAttendancePolicies'))
+                        BEGIN
+                            ALTER TABLE LeaveAndAttendancePolicies ADD StatutoryPfWageCeiling DECIMAL(10,2) NOT NULL DEFAULT 25000.00;
+                        END
+                        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'StandardHraPercentOfBasic' AND object_id = OBJECT_ID('LeaveAndAttendancePolicies'))
+                        BEGIN
+                            ALTER TABLE LeaveAndAttendancePolicies ADD StandardHraPercentOfBasic DECIMAL(5,2) NOT NULL DEFAULT 0.00;
                         END
                         IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'AutoCalculateStatutoryESI' AND object_id = OBJECT_ID('LeaveAndAttendancePolicies'))
                         BEGIN
@@ -5263,5 +5342,6 @@ app.Use(async (context, next) =>
 app.MapControllers();
 app.MapHub<IMSERP.API.Hubs.PresenceHub>("/hubs/presence");
 app.MapHub<IMSERP.API.Hubs.ChatHub>("/hubs/chat");
+app.MapHub<IMSERP.API.Hubs.OnlineClassHub>("/hubs/online-class");
 
 app.Run();

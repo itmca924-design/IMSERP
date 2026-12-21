@@ -7,6 +7,7 @@ public interface ILoginAttemptTracker
     bool IsLockedOut(string tenantCode, string username, string clientIp, out TimeSpan remainingTime);
     int RecordFailedAttempt(string tenantCode, string username, string clientIp, out bool nowLockedOut, out TimeSpan lockoutDuration);
     void ResetAttempts(string tenantCode, string username, string clientIp);
+    void ClearUserLockouts(string tenantCode, string username);
 }
 
 public class LoginAttemptTracker : ILoginAttemptTracker
@@ -27,9 +28,23 @@ public class LoginAttemptTracker : ILoginAttemptTracker
     private static string BuildKey(string tenantCode, string username, string clientIp)
     {
         var cleanTenant = (tenantCode ?? "unknown").Trim().ToLowerInvariant();
-        var cleanUser = (username ?? "unknown").Trim().ToLowerInvariant();
+        var cleanUser = (username ?? "unknown").Trim().TrimStart('@').ToLowerInvariant();
         var cleanIp = (clientIp ?? "0.0.0.0").Split(',')[0].Trim();
         return $"{cleanTenant}:{cleanUser}:{cleanIp}";
+    }
+
+    public void ClearUserLockouts(string tenantCode, string username)
+    {
+        var cleanTenant = (tenantCode ?? "unknown").Trim().ToLowerInvariant();
+        var cleanUser = (username ?? "unknown").Trim().TrimStart('@').ToLowerInvariant();
+        var prefix = $"{cleanTenant}:{cleanUser}:";
+        foreach (var key in _records.Keys)
+        {
+            if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                _records.TryRemove(key, out _);
+            }
+        }
     }
 
     public bool IsLockedOut(string tenantCode, string username, string clientIp, out TimeSpan remainingTime)

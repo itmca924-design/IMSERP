@@ -163,11 +163,18 @@ export interface BatchTimingRow {
                     <mat-hint>{{ getHoursFromMinutes(settings.teacherHalfDayThresholdMinutes) }} hrs minimum (Work below this = Half Day)</mat-hint>
                   </mat-form-field>
                   <!-- Allowed Free Late Days -->
-                  <mat-form-field appearance="outline" class="col-full">
+                  <mat-form-field appearance="outline" class="col-half">
                     <mat-label>Free Grace Late Marks Per Month</mat-label>
                     <input matInput type="number" min="0" max="31" [(ngModel)]="settings.teacherAllowedLateDaysPerMonth" required>
                     <mat-icon matPrefix>event_busy</mat-icon>
-                    <mat-hint>Number of late arrivals per calendar month before salary deduction begins.</mat-hint>
+                    <mat-hint>Late marks per month before salary deduction begins.</mat-hint>
+                  </mat-form-field>
+                  <!-- Biometric Offline Recovery Window -->
+                  <mat-form-field appearance="outline" class="col-half">
+                    <mat-label>Biometric Bridge Offline Lookback (Days)</mat-label>
+                    <input matInput type="number" min="1" max="30" [(ngModel)]="settings.biometricLookbackDays" required>
+                    <mat-icon matPrefix>history</mat-icon>
+                    <mat-hint>Auto-syncs missed punches from last {{ settings.biometricLookbackDays || 2 }} day(s) when Bridge starts (1–30).</mat-hint>
                   </mat-form-field>
                 </div>
               </div>
@@ -255,11 +262,18 @@ export interface BatchTimingRow {
                     <mat-hint>{{ getHoursFromMinutes(settings.studentHalfDayThresholdMinutes) }} hrs minimum required for full attendance</mat-hint>
                   </mat-form-field>
                   <!-- Allowed Free Late Days -->
-                  <mat-form-field appearance="outline" class="col-full">
+                  <mat-form-field appearance="outline" class="col-half">
                     <mat-label>Allowed Late Marks Per Month</mat-label>
                     <input matInput type="number" min="0" max="31" [(ngModel)]="settings.studentAllowedLateDaysPerMonth" required>
                     <mat-icon matPrefix>warning_amber</mat-icon>
-                    <mat-hint>Late occurrences allowed per month before triggering parent alerts or disciplinary note.</mat-hint>
+                    <mat-hint>Late occurrences allowed before parent alert/note.</mat-hint>
+                  </mat-form-field>
+                  <!-- Biometric Offline Recovery Window -->
+                  <mat-form-field appearance="outline" class="col-half">
+                    <mat-label>Biometric Bridge Offline Lookback (Days)</mat-label>
+                    <input matInput type="number" min="1" max="30" [(ngModel)]="settings.biometricLookbackDays" required>
+                    <mat-icon matPrefix>history</mat-icon>
+                    <mat-hint>Auto-syncs missed punches from last {{ settings.biometricLookbackDays || 2 }} day(s) (1–30).</mat-hint>
                   </mat-form-field>
                   <!-- ================= STUDENT ABSENCE FINE POLICY (100% Dynamic UI) ================= -->
                   <div class="col-full fine-policy-card" [class.active-fine]="settings.enableStudentAbsenceFine">
@@ -1230,7 +1244,8 @@ export class AttendanceShiftSettingsDialogComponent implements OnInit {
     coachingMorningGraceMinutes: 15,
     coachingEveningStartTime: '16:00',
     coachingEveningEndTime: '19:00',
-    coachingEveningGraceMinutes: 15
+    coachingEveningGraceMinutes: 15,
+    biometricLookbackDays: 2
   };
 
   get moduleScope(): ModuleScopeInfo {
@@ -1378,7 +1393,8 @@ export class AttendanceShiftSettingsDialogComponent implements OnInit {
           coachingMorningGraceMinutes: res.coachingMorningGraceMinutes ?? 15,
           coachingEveningStartTime: res.coachingEveningStartTime || '16:00',
           coachingEveningEndTime: res.coachingEveningEndTime || '19:00',
-          coachingEveningGraceMinutes: res.coachingEveningGraceMinutes ?? 15
+          coachingEveningGraceMinutes: res.coachingEveningGraceMinutes ?? 15,
+          biometricLookbackDays: res.biometricLookbackDays ?? 2
         };
         this.loading = false;
       },

@@ -20,18 +20,17 @@ import { Subject, Subscription } from 'rxjs';
 import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
 import { TeacherSelectorComponent } from './teacher-selector.component';
 import { LeavePolicySettingsDialogComponent } from './leave-policy-settings-dialog.component';
-import { API_BASE, TeacherDto, SalaryDto, StaffSalaryOverviewItem, StaffSalaryDirectoryResponse, StaffSalaryDirectoryKpis } from './teacher.models';
+import { API_BASE, TeacherDto, SalaryDto, StaffSalaryOverviewItem, StaffSalaryDirectoryResponse, LeavePolicySettingsDto } from './teacher.models';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 
-interface ExperienceSlabRecommendation {
-  slabName: string;
-  expRange: string;
-  grossSalary: number;
-  basicSalary: number;
+interface BulkCustomSalaryRow {
+  teacher: TeacherDto;
+  basicSalary: number | null;
   hra: number;
   otherAllowances: number;
   pfDeduction: number;
-  description: string;
+  tdsDeduction: number;
+  otherDeductions: number;
 }
 
 @Component({
@@ -178,41 +177,97 @@ interface ExperienceSlabRecommendation {
               </button>
             </div>
           </div>
-          <!-- Experience-Based Pay Matrix Smart Recommendation Card -->
+          <!-- Compensation & Statutory PF Standard Guide Banner (100% Dynamic, Zero Hardcoding) -->
           @if (showForm) {
-            <div class="smart-exp-card">
-              <div class="exp-card-header">
-                <div class="exp-header-left">
-                  <mat-icon class="ai-spark-icon">auto_awesome</mat-icon>
+            <div class="comp-guide-card">
+              <div class="guide-card-header">
+                <div class="guide-header-left">
+                  <mat-icon class="ai-spark-icon">policy</mat-icon>
                   <div>
-                    <h4 class="exp-title">Experience-Based Pay Scale Recommendation (अनुभव अनुसार वेतनमान)</h4>
-                    <p class="exp-desc">
-                      {{ selectedTeacher.fullName }} has <strong>{{ selectedTeacher.experienceYears || 0 }} Years</strong> experience as
-                      <strong>{{ selectedTeacher.designation || 'Faculty' }}</strong>. Recommended Pay Band:
-                      <span class="band-tag">{{ getExpBandName(selectedTeacher.experienceYears || 0) }}</span>
+                    <div class="guide-title-row">
+                      <h4 class="guide-title">Compensation &amp; Statutory PF Standard Guide (वेतन एवं पीएफ मानक नियम)</h4>
+                      <button type="button" class="policy-pill-link" (click)="openPolicySettings()" matTooltip="Configure institute EPF & salary rules in Policy Settings">
+                        <mat-icon>tune</mat-icon>
+                        <span>{{ activePolicySummaryLabel }}</span>
+                      </button>
+                    </div>
+                    <p class="guide-desc">
+                      Configuring structure for <strong>{{ selectedTeacher.fullName }}</strong> ({{ selectedTeacher.designation || 'Faculty' }}). Apni real <strong>Basic Salary</strong> aur <strong>PF</strong> daal kar <strong>Calculate</strong> dabayein.
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
-                  class="auto-fill-btn"
-                  (click)="applyExperienceRecommendation(selectedTeacher)"
-                  matTooltip="Instantly fill Basic, HRA, Allowances, and PF according to experience slab" matButton="filled">
-                  <mat-icon>bolt</mat-icon>
-                  <span>Auto-Calculate by Exp ({{ selectedTeacher.experienceYears || 0 }}y)</span>
+                  color="primary"
+                  class="auto-fill-btn action-btn"
+                  (click)="calculateFromInputs()"
+                  matTooltip="Calculate Gross Salary, Total Deductions & Net Take-Home from entered Basic & PF" matButton="filled">
+                  <mat-icon>calculate</mat-icon>
+                  <span>Calculate</span>
                 </button>
               </div>
-              <!-- Quick Standard Slab Chips -->
-              <div class="slab-chips-row">
-                <span class="slab-chips-lbl">Quick Pay Slabs:</span>
-                @for (slab of getStandardSlabs(selectedTeacher.designation || ''); track slab) {
-                  <button
-                    type="button"
-                    class="slab-chip"
-                    (click)="applySlab(slab)" matButton="filled">
-                    <span class="slab-chip-name">{{ slab.slabName }} ({{ slab.expRange }})</span>
-                    <span class="slab-chip-val">₹{{ slab.grossSalary | number:'1.0-0' }}</span>
-                  </button>
+              <!-- Standard School Salary & EPFO PF Reference Rules -->
+              <div class="guide-rules-grid">
+                <div class="guide-rule-box">
+                  <div class="rule-head">
+                    <div class="rule-title-wrap">
+                      <mat-icon>account_balance_wallet</mat-icon>
+                      <strong>{{ basicRuleLang === 'hi' ? 'मूल वेतन (Basic) एवं HRA नियम' : 'Basic Salary & HRA Rule' }}</strong>
+                    </div>
+                    <div class="mini-lang-toggle" role="group" aria-label="Basic & HRA Rule Language">
+                      <button type="button" [class.active]="basicRuleLang === 'en'" (click)="basicRuleLang = 'en'">EN</button>
+                      <button type="button" [class.active]="basicRuleLang === 'hi'" (click)="basicRuleLang = 'hi'">हिं</button>
+                    </div>
+                  </div>
+                  @if (basicRuleLang === 'en') {
+                    <p>
+                      No fixed salary slab — enter actual <strong>Basic Salary</strong> (e.g. ₹4,000, ₹8,000, or ₹40,000+). Small schools may keep <strong>HRA = ₹0</strong> for simple consolidated pay. For structured payroll: <strong>Basic ≈ 50–60% of Gross</strong> and <strong>HRA ≈ 40% of Basic</strong> (20–25% of Gross; <em>PF is not deducted on HRA</em>).
+                    </p>
+                  } @else {
+                    <p>
+                      छोटे या बड़े स्कूल के लिए कोई तय सीमा नहीं है — अपना वास्तविक <strong>मूल वेतन (Basic Salary)</strong> डालें (₹4,000 से ₹50,000+ कुछ भी)। छोटे स्कूल में सीधी सैलरी हेतु <strong>HRA = ₹0</strong> रख सकते हैं; मानक सैलरी में <strong>Basic ≈ कुल का 50–60%</strong> और <strong>HRA ≈ Basic का 40%</strong> (कुल का 20–25%) होता है <em>(HRA पर PF नहीं कटता)</em>।
+                    </p>
+                  }
+                </div>
+                <div class="guide-rule-box">
+                  <div class="rule-head">
+                    <div class="rule-title-wrap">
+                      <mat-icon>verified_user</mat-icon>
+                      <strong>{{ pfRuleLang === 'hi' ? 'PF कब और कितना कटेगा (EPFO मानक नियम)' : 'When & How Much PF Deducts (EPFO Rule)' }}</strong>
+                    </div>
+                    <div class="mini-lang-toggle" role="group" aria-label="PF Rule Language">
+                      <button type="button" [class.active]="pfRuleLang === 'en'" (click)="pfRuleLang = 'en'">EN</button>
+                      <button type="button" [class.active]="pfRuleLang === 'hi'" (click)="pfRuleLang = 'hi'">हिं</button>
+                    </div>
+                  </div>
+                  @if (pfRuleLang === 'en') {
+                    <p>
+                      <strong>&lt; 20 Total Staff / Non-EPF Schools:</strong> PF is not mandatory — keep <strong>PF = ₹0</strong>.
+                      <strong>20+ Staff / EPFO Schools:</strong> PF applies at <strong>{{ effectivePfRate }}%</strong> on <strong>Basic (+ DA)</strong> only — Actual Basic × {{ effectivePfRate }}% for Basic ≤ <strong>₹25,000</strong>, and capped at <strong>₹3,000/mo</strong> above ₹25,000 <em>(or legacy ₹15k cap ₹1,800 / full {{ effectivePfRate }}% per school policy)</em>.
+                    </p>
+                  } @else {
+                    <p>
+                      <strong>&lt; 20 स्टाफ / गैर-EPF स्कूल:</strong> PF अनिवार्य नहीं है — <strong>PF = ₹0</strong> रखें।
+                      <strong>20+ स्टाफ / EPFO स्कूल:</strong> PF केवल <strong>Basic (+ DA)</strong> पर <strong>{{ effectivePfRate }}%</strong> कटता है — Basic ≤ <strong>₹25,000</strong> पर वास्तविक Basic का {{ effectivePfRate }}%, और ₹25,000 से अधिक पर स्कूल नियम के अनुसार <strong>₹3,000 Cap</strong> <em>(या पुराने ₹15k नियम में ₹1,800 / पूरा {{ effectivePfRate }}%)</em> लागू होता है।
+                    </p>
+                  }
+                </div>
+              </div>
+              <!-- Dynamic Live Basic Reference Strip -->
+              <div class="live-guide-ref">
+                <mat-icon>tips_and_updates</mat-icon>
+                @if (enteredBasicAmount > 0) {
+                  <span>
+                    <strong>Live Guide (Basic ₹{{ enteredBasicAmount | number:'1.0-0' }}):</strong>
+                    Active School Policy PF = <strong>₹{{ computePolicyPf(enteredBasicAmount) | number:'1.0-0' }}</strong>
+                    • Uncapped {{ effectivePfRate }}% EPF = <strong>₹{{ computePfAmount(enteredBasicAmount, false) | number:'1.0-0' }}</strong>
+                    @if (effectivePfCeiling > 0 && enteredBasicAmount > effectivePfCeiling) {
+                      <span> • Capped (₹{{ effectivePfCeiling | number:'1.0-0' }}) = <strong>₹{{ computePfAmount(enteredBasicAmount, true) | number:'1.0-0' }}</strong></span>
+                    }
+                    • Optional 40% HRA Reference = <strong>₹{{ (enteredBasicAmount * 0.4) | number:'1.0-0' }}</strong>
+                  </span>
+                } @else {
+                  <span>Neeche <strong>Basic Salary</strong> aur <strong>PF Deduction</strong> (e.g. ₹0 ya 12%) enter karke <strong>Calculate</strong> click karein — system poora CTC &amp; Take-Home calculation update kar dega.</span>
                 }
               </div>
             </div>
@@ -230,17 +285,23 @@ interface ExperienceSlabRecommendation {
                     </div>
                     <mat-form-field appearance="outline" class="full-width">
                       <mat-label>Basic Salary (मूल वेतन) ₹ *</mat-label>
-                      <input matInput type="number" formControlName="basicSalary" (input)="recalcLiveSalary()" min="1" placeholder="e.g. 25000">
-                      <mat-hint>Standard: ~50-60% of total Gross</mat-hint>
+                      <input matInput type="number" formControlName="basicSalary" (input)="recalcLiveSalary()" min="1" placeholder="Enter actual Basic e.g. 8000">
+                      <mat-hint>Base salary (eligible wage for PF calculation)</mat-hint>
                     </mat-form-field>
                     <mat-form-field appearance="outline" class="full-width">
                       <mat-label>HRA (मकान किराया भत्ता) ₹</mat-label>
-                      <input matInput type="number" formControlName="hra" (input)="recalcLiveSalary()" min="0" placeholder="e.g. 5000">
-                      <mat-hint>Standard: ~20-25% of Gross</mat-hint>
+                      <input matInput type="number" formControlName="hra" (input)="recalcLiveSalary()" min="0" placeholder="0">
+                      <mat-hint>Optional (standard ~40% of Basic; ₹0 if consolidated)</mat-hint>
                     </mat-form-field>
+                    @if (enteredBasicAmount > 0) {
+                      <div class="quick-helper-chips">
+                        <button type="button" class="q-chip" (click)="setHraAmount(0)">HRA ₹0</button>
+                        <button type="button" class="q-chip" (click)="setHraAmount(enteredBasicAmount * 0.4)">40% Basic (₹{{ (enteredBasicAmount * 0.4) | number:'1.0-0' }})</button>
+                      </div>
+                    }
                     <mat-form-field appearance="outline" class="full-width">
                       <mat-label>Other Allowances (विशेष/अन्य भत्ते) ₹</mat-label>
-                      <input matInput type="number" formControlName="otherAllowances" (input)="recalcLiveSalary()" min="0" placeholder="e.g. 3000">
+                      <input matInput type="number" formControlName="otherAllowances" (input)="recalcLiveSalary()" min="0" placeholder="0">
                       <mat-hint>DA / Conveyance / Academic Allowances</mat-hint>
                     </mat-form-field>
                   </div>
@@ -253,12 +314,25 @@ interface ExperienceSlabRecommendation {
                     <mat-form-field appearance="outline" class="full-width">
                       <mat-label>PF Deduction (भविष्य निधि) ₹</mat-label>
                       <input matInput type="number" formControlName="pfDeduction" (input)="recalcLiveSalary()" min="0" placeholder="0">
-                      <mat-hint>12% of Basic Salary (if opted)</mat-hint>
+                      <mat-hint>₹0 for Non-PF school; or {{ effectivePfRate }}% of Basic</mat-hint>
                     </mat-form-field>
+                    @if (enteredBasicAmount > 0) {
+                      <div class="quick-helper-chips">
+                        <button type="button" class="q-chip" [class.active-chip]="Number(salaryForm.get('pfDeduction')?.value || 0) === 0" (click)="setPfAmount(0)">₹0 (No PF)</button>
+                        <button type="button" class="q-chip" [class.active-chip]="Number(salaryForm.get('pfDeduction')?.value || 0) === computePfAmount(enteredBasicAmount, false)" (click)="setPfAmount(computePfAmount(enteredBasicAmount, false))">
+                          {{ effectivePfRate }}% (₹{{ computePfAmount(enteredBasicAmount, false) | number:'1.0-0' }})
+                        </button>
+                        @if (effectivePfCeiling > 0 && enteredBasicAmount > effectivePfCeiling) {
+                          <button type="button" class="q-chip" [class.active-chip]="Number(salaryForm.get('pfDeduction')?.value || 0) === computePfAmount(enteredBasicAmount, true)" (click)="setPfAmount(computePfAmount(enteredBasicAmount, true))">
+                            EPF Cap (₹{{ computePfAmount(enteredBasicAmount, true) | number:'1.0-0' }})
+                          </button>
+                        }
+                      </div>
+                    }
                     <mat-form-field appearance="outline" class="full-width">
                       <mat-label>TDS Deduction (आयकर) ₹</mat-label>
                       <input matInput type="number" formControlName="tdsDeduction" (input)="recalcLiveSalary()" min="0" placeholder="0">
-                      <mat-hint>Income Tax deduction</mat-hint>
+                      <mat-hint>Income Tax deduction (if applicable)</mat-hint>
                     </mat-form-field>
                     <mat-form-field appearance="outline" class="full-width">
                       <mat-label>Other Deductions (अन्य कटौती) ₹</mat-label>
@@ -277,7 +351,7 @@ interface ExperienceSlabRecommendation {
                       <input matInput type="date" formControlName="effectiveFrom">
                     </mat-form-field>
                     <!-- Live Calculated CTC Card -->
-                    <div class="live-calc-box">
+                    <div class="live-calc-box" [class.calc-pulse]="calcHighlight">
                       <div class="live-row">
                         <span>Gross Salary (CTC):</span>
                         <strong class="val-gross">₹{{ liveGrossSalary | number:'1.0-0' }}</strong>
@@ -292,6 +366,12 @@ interface ExperienceSlabRecommendation {
                         <strong class="val-net">₹{{ liveNetSalary | number:'1.0-0' }}</strong>
                       </div>
                     </div>
+                    @if (liveTotalDeductions > liveGrossSalary && liveGrossSalary > 0) {
+                      <div class="ded-warn-hint">
+                        <mat-icon>warning</mat-icon>
+                        <span>Deductions exceed Gross Salary! Please review.</span>
+                      </div>
+                    }
                   </div>
                 </div>
                 <div class="form-actions">
@@ -680,60 +760,67 @@ interface ExperienceSlabRecommendation {
               <button
                 type="button"
                 class="strategy-chip"
-                [class.active]="bulkStrategy === 'matrix'"
-                (click)="bulkStrategy = 'matrix'" matButton="filled">
-                <mat-icon>auto_awesome</mat-icon>
+                [class.active]="bulkStrategy === 'uniform'"
+                (click)="bulkStrategy = 'uniform'" matButton="filled">
+                <mat-icon>payments</mat-icon>
                 <div>
-                  <strong>Smart Experience Matrix (अनुभव अनुसार स्वतः अलग-अलग गणना)</strong>
-                  <small>Calculates fair salary automatically for each staff member based on their individual experience &amp; cadre</small>
+                  <strong>Uniform Custom Pay Scale (समान वेतनमान)</strong>
+                  <small>Applies your exact Basic, HRA, Allowances &amp; PF figures across all selected staff</small>
                 </div>
               </button>
               <button
                 type="button"
                 class="strategy-chip"
-                [class.active]="bulkStrategy === 'uniform'"
-                (click)="bulkStrategy = 'uniform'" matButton="filled">
-                <mat-icon>payments</mat-icon>
+                [class.active]="bulkStrategy === 'custom'"
+                (click)="bulkStrategy = 'custom'" matButton="filled">
+                <mat-icon>tune</mat-icon>
                 <div>
-                  <strong>Uniform Pay Scale (समान वेतनमान)</strong>
-                  <small>Applies identical Basic, HRA, and Allowance figures across all selected staff</small>
+                  <strong>Staff-Wise Custom Salary Entry (प्रत्येक स्टाफ के लिए अलग वेतन)</strong>
+                  <small>Enter actual Basic, HRA &amp; PF per staff member (small or large scale — zero hardcoded slabs)</small>
                 </div>
               </button>
             </div>
           </div>
-          <!-- Strategy 1: Smart Experience Matrix Preview -->
-          @if (bulkStrategy === 'matrix') {
+          <!-- Strategy 1: Custom Staff-Wise Editable Table -->
+          @if (bulkStrategy === 'custom') {
             <div class="strategy-details">
               <div class="info-alert-box">
                 <mat-icon>info</mat-icon>
-                <div>
-                  <strong>Dynamic Experience Matrix Formula:</strong>
-                  <span>Suggested Gross = Cadre Base + (Exp Years &times; Step Increments). Breakdown: 55% Basic, 25% HRA, 20% Allowances, 12% PF.</span>
+                <div style="flex:1;">
+                  <strong>Dynamic Policy Rule:</strong>
+                  <span>{{ activePolicySummaryLabel }}. Enter each teacher's real Basic salary &amp; PF below, or click <strong>Apply Policy PF</strong>.</span>
                 </div>
+                <button type="button" class="bulk-pf-btn" (click)="applyPolicyPfToBulkRows()">
+                  <mat-icon>calculate</mat-icon> Apply Policy PF
+                </button>
               </div>
               <div class="bulk-preview-table-wrap">
                 <table class="preview-mini-table">
                   <thead>
                     <tr>
                       <th>Staff Member</th>
-                      <th>Designation</th>
-                      <th>Exp</th>
-                      <th>Calculated Basic</th>
-                      <th>HRA</th>
-                      <th>Allowances</th>
-                      <th>Total Gross</th>
+                      <th>Basic ₹ *</th>
+                      <th>HRA ₹</th>
+                      <th>Allowances ₹</th>
+                      <th>PF ₹</th>
+                      <th class="text-right">Gross / Net</th>
                     </tr>
                   </thead>
                   <tbody>
-                    @for (s of getSelectedStaffList(); track s) {
+                    @for (row of bulkCustomRows; track row.teacher.id) {
                       <tr>
-                        <td><strong>{{ s.fullName }}</strong></td>
-                        <td>{{ s.designation || 'Faculty' }}</td>
-                        <td><span class="exp-tag">{{ s.experienceYears || 0 }}y</span></td>
-                        <td>₹{{ calculateExpSalary(s).basic | number:'1.0-0' }}</td>
-                        <td>₹{{ calculateExpSalary(s).hra | number:'1.0-0' }}</td>
-                        <td>₹{{ calculateExpSalary(s).allowances | number:'1.0-0' }}</td>
-                        <td><strong class="gross-highlight">₹{{ calculateExpSalary(s).gross | number:'1.0-0' }}</strong></td>
+                        <td>
+                          <strong>{{ row.teacher.fullName }}</strong>
+                          <small style="display:block;color:#64748b;font-size:0.7rem;">{{ row.teacher.designation || 'Faculty' }}</small>
+                        </td>
+                        <td><input type="number" class="mini-num-inp" [(ngModel)]="row.basicSalary" min="1" placeholder="e.g. 8000"></td>
+                        <td><input type="number" class="mini-num-inp" [(ngModel)]="row.hra" min="0" placeholder="0"></td>
+                        <td><input type="number" class="mini-num-inp" [(ngModel)]="row.otherAllowances" min="0" placeholder="0"></td>
+                        <td><input type="number" class="mini-num-inp" [(ngModel)]="row.pfDeduction" min="0" placeholder="0"></td>
+                        <td class="text-right">
+                          <strong class="gross-highlight">₹{{ getBulkRowGross(row) | number:'1.0-0' }}</strong>
+                          <small style="display:block;color:#0369a1;font-size:0.7rem;">Net ₹{{ getBulkRowNet(row) | number:'1.0-0' }}</small>
+                        </td>
                       </tr>
                     }
                   </tbody>
@@ -741,35 +828,45 @@ interface ExperienceSlabRecommendation {
               </div>
             </div>
           }
-          <!-- Strategy 2: Uniform Pay Inputs -->
+          <!-- Strategy 2: Uniform Pay Inputs (Reactive Form) -->
           @if (bulkStrategy === 'uniform') {
-            <div class="strategy-details">
+            <div class="strategy-details" [formGroup]="bulkUniformForm">
+              <div class="info-alert-box">
+                <mat-icon>info</mat-icon>
+                <div style="flex:1;">
+                  <strong>Standard Rule:</strong>
+                  <span>PF default ₹0 for non-PF schools. For EPFO schools, enter Basic and click <strong>Calculate PF</strong> if applicable.</span>
+                </div>
+                <button type="button" class="bulk-pf-btn" (click)="applyPolicyPfToUniformForm()">
+                  <mat-icon>calculate</mat-icon> Calculate PF
+                </button>
+              </div>
               <div class="form-row three-cols">
                 <mat-form-field appearance="outline" class="flex-1">
                   <mat-label>Basic Salary ₹ *</mat-label>
-                  <input matInput type="number" [(ngModel)]="uniformData.basicSalary" min="1" placeholder="e.g. 25000">
+                  <input matInput type="number" formControlName="basicSalary" min="1" placeholder="e.g. 8000">
                 </mat-form-field>
                 <mat-form-field appearance="outline" class="flex-1">
                   <mat-label>HRA ₹</mat-label>
-                  <input matInput type="number" [(ngModel)]="uniformData.hra" min="0" placeholder="e.g. 5000">
+                  <input matInput type="number" formControlName="hra" min="0" placeholder="0">
                 </mat-form-field>
                 <mat-form-field appearance="outline" class="flex-1">
                   <mat-label>Other Allowances ₹</mat-label>
-                  <input matInput type="number" [(ngModel)]="uniformData.otherAllowances" min="0" placeholder="e.g. 3000">
+                  <input matInput type="number" formControlName="otherAllowances" min="0" placeholder="0">
                 </mat-form-field>
               </div>
               <div class="form-row three-cols">
                 <mat-form-field appearance="outline" class="flex-1">
                   <mat-label>PF Deduction ₹</mat-label>
-                  <input matInput type="number" [(ngModel)]="uniformData.pfDeduction" min="0" placeholder="0">
+                  <input matInput type="number" formControlName="pfDeduction" min="0" placeholder="0">
                 </mat-form-field>
                 <mat-form-field appearance="outline" class="flex-1">
                   <mat-label>TDS Deduction ₹</mat-label>
-                  <input matInput type="number" [(ngModel)]="uniformData.tdsDeduction" min="0" placeholder="0">
+                  <input matInput type="number" formControlName="tdsDeduction" min="0" placeholder="0">
                 </mat-form-field>
                 <mat-form-field appearance="outline" class="flex-1">
                   <mat-label>Other Deductions ₹</mat-label>
-                  <input matInput type="number" [(ngModel)]="uniformData.otherDeductions" min="0" placeholder="0">
+                  <input matInput type="number" formControlName="otherDeductions" min="0" placeholder="0">
                 </mat-form-field>
               </div>
             </div>
@@ -784,7 +881,7 @@ interface ExperienceSlabRecommendation {
           <button
             color="primary"
             class="btn-save app-button-save"
-            [disabled]="batchProcessing || (bulkStrategy === 'uniform' && (!uniformData.basicSalary || uniformData.basicSalary <= 0))"
+            [disabled]="batchProcessing || isBulkSaveDisabled"
             (click)="executeBulkSalarySetup()" matButton="filled">
             <mat-icon>{{ batchProcessing ? 'hourglass_empty' : 'check_circle' }}</mat-icon>
             <span>{{ batchProcessing ? 'Applying (' + batchProgressCount + '/' + selectedStaffCount + ')...' : 'Apply & Save (' + selectedStaffCount + ' Staff)' }}</span>
@@ -1085,9 +1182,9 @@ interface ExperienceSlabRecommendation {
       }
     }
 
-    /* Experience-Based Smart Matrix Recommendation Box */
-    .smart-exp-card {
-      background: linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%);
+    /* Compensation & PF Standard Guide Banner */
+    .comp-guide-card {
+      background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%);
       border: 1px solid #bfdbfe;
       border-radius: 12px;
       padding: 14px 18px;
@@ -1095,70 +1192,191 @@ interface ExperienceSlabRecommendation {
       flex-direction: column;
       gap: 12px;
 
-      .exp-card-header {
+      .guide-card-header {
         display: flex;
         justify-content: space-between;
-        align-items: center;
+        align-items: flex-start;
         gap: 14px;
         flex-wrap: wrap;
 
-        .exp-header-left {
+        .guide-header-left {
           display: flex;
           align-items: flex-start;
           gap: 10px;
-          flex: 1;
-          min-width: 240px;
+          flex: 1 1 320px;
+          min-width: 0;
 
-          .ai-spark-icon { color: #2563eb; font-size: 22px; width: 22px; height: 22px; margin-top: 2px; }
-          .exp-title { margin: 0; font-size: 0.95rem; font-weight: 700; color: #1e3a8a; }
-          .exp-desc { margin: 3px 0 0; font-size: 0.8rem; color: #334155; }
-          .band-tag { background: #2563eb; color: #ffffff; padding: 1px 6px; border-radius: 4px; font-weight: 600; font-size: 0.74rem; }
+          .ai-spark-icon { color: #2563eb; font-size: 22px; width: 22px; height: 22px; margin-top: 2px; flex-shrink: 0; }
+          .guide-title-row {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+          }
+          .guide-title { margin: 0; font-size: 0.96rem; font-weight: 700; color: #1e3a8a; }
+          .policy-pill-link {
+            border: 1px solid #93c5fd;
+            background: #ffffff;
+            color: #1d4ed8;
+            border-radius: 999px;
+            padding: 2px 10px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            cursor: pointer;
+            mat-icon { font-size: 14px; width: 14px; height: 14px; }
+            &:hover { background: #dbeafe; }
+          }
+          .guide-desc { margin: 4px 0 0; font-size: 0.8rem; color: #334155; }
         }
 
         .auto-fill-btn {
-          border: none;
-          background: #2563eb;
-          color: #ffffff;
-          padding: 8px 14px;
-          border-radius: 8px;
-          font-size: 0.82rem;
-          font-weight: 600;
-          cursor: pointer;
+          background: #2563eb !important;
+          color: #ffffff !important;
+          padding: 0 18px !important;
+          height: 38px !important;
+          border-radius: 999px !important;
+          font-size: 0.84rem;
+          font-weight: 700;
           display: inline-flex;
           align-items: center;
           gap: 6px;
-          box-shadow: 0 2px 4px rgba(37, 99, 235, 0.25);
-          transition: background 0.15s ease;
-          mat-icon { font-size: 18px; width: 18px; height: 18px; }
-          &:hover { background: #1d4ed8; }
+          flex-shrink: 0;
+          box-shadow: 0 2px 6px rgba(37, 99, 235, 0.28);
+          mat-icon { font-size: 18px; width: 18px; height: 18px; color: #ffffff !important; }
+          &:hover { background: #1d4ed8 !important; }
         }
       }
 
-      .slab-chips-row {
+      .guide-rules-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+
+        @media (max-width: 768px) {
+          grid-template-columns: 1fr;
+        }
+
+        .guide-rule-box {
+          background: #ffffff;
+          border: 1px solid #dbeafe;
+          border-radius: 10px;
+          padding: 10px 12px;
+
+          .rule-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            font-size: 0.8rem;
+            color: #1e3a8a;
+            margin-bottom: 5px;
+
+            .rule-title-wrap {
+              display: flex;
+              align-items: center;
+              gap: 6px;
+              min-width: 0;
+              mat-icon { font-size: 16px; width: 16px; height: 16px; color: #2563eb; flex-shrink: 0; }
+            }
+
+            .mini-lang-toggle {
+              display: inline-flex;
+              align-items: center;
+              background: #f1f5f9;
+              border: 1px solid #cbd5e1;
+              border-radius: 999px;
+              padding: 2px;
+              gap: 2px;
+              flex-shrink: 0;
+
+              button {
+                border: none;
+                background: transparent;
+                color: #64748b;
+                font-size: 0.68rem;
+                font-weight: 700;
+                padding: 2px 8px;
+                border-radius: 999px;
+                cursor: pointer;
+                line-height: 1.25;
+                transition: all 0.15s ease;
+
+                &:hover:not(.active) {
+                  color: #1e293b;
+                }
+
+                &.active {
+                  background: #2563eb;
+                  color: #ffffff;
+                  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.25);
+                }
+              }
+            }
+          }
+
+          p {
+            margin: 0;
+            font-size: 0.76rem;
+            color: #475569;
+            line-height: 1.48;
+            strong { color: #0f172a; }
+          }
+        }
+      }
+
+      .live-guide-ref {
         display: flex;
         align-items: center;
         gap: 8px;
-        flex-wrap: wrap;
-        border-top: 1px dashed #bfdbfe;
-        padding-top: 10px;
-
-        .slab-chips-lbl { font-size: 0.74rem; font-weight: 600; color: #475569; }
-        .slab-chip {
-          border: 1px solid #cbd5e1;
-          background: #ffffff;
-          border-radius: 6px;
-          padding: 4px 10px;
-          font-size: 0.76rem;
-          cursor: pointer;
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          transition: all 0.15s ease;
-          .slab-chip-name { color: #334155; font-weight: 500; }
-          .slab-chip-val { color: #15803d; font-weight: 700; }
-          &:hover { background: #eff6ff; border-color: #93c5fd; }
-        }
+        background: #ecfdf5;
+        border: 1px solid #a7f3d0;
+        border-radius: 8px;
+        padding: 8px 12px;
+        font-size: 0.78rem;
+        color: #065f46;
+        line-height: 1.4;
+        mat-icon { font-size: 18px; width: 18px; height: 18px; color: #059669; flex-shrink: 0; }
+        strong { color: #064e3b; }
       }
+    }
+
+    .quick-helper-chips {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: -2px 0 6px;
+
+      .q-chip {
+        border: 1px solid #cbd5e1;
+        background: #f8fafc;
+        color: #334155;
+        border-radius: 999px;
+        padding: 3px 10px;
+        font-size: 0.72rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.14s ease;
+        &:hover { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
+        &.active-chip { background: #2563eb; border-color: #2563eb; color: #ffffff; }
+      }
+    }
+
+    .ded-warn-hint {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #b91c1c;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      mat-icon { font-size: 16px; width: 16px; height: 16px; }
     }
 
     /* Form Styles */
@@ -1217,6 +1435,13 @@ interface ExperienceSlabRecommendation {
         }
 
         .live-divider { border-top: 1px dashed #cbd5e1; margin: 4px 0; }
+
+        &.calc-pulse {
+          border-color: #2563eb;
+          background: #eff6ff;
+          box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+          transition: all 0.25s ease;
+        }
       }
 
       .form-actions {
@@ -1756,6 +1981,7 @@ interface ExperienceSlabRecommendation {
 
     .info-alert-box {
       display: flex;
+      align-items: center;
       gap: 10px;
       padding: 10px 14px;
       background: #eff6ff;
@@ -1763,8 +1989,38 @@ interface ExperienceSlabRecommendation {
       border-radius: 8px;
       font-size: 0.8rem;
       color: #1e40af;
+      flex-wrap: wrap;
       mat-icon { font-size: 20px; width: 20px; height: 20px; color: #2563eb; flex-shrink: 0; }
       strong { display: block; margin-bottom: 2px; }
+    }
+
+    .bulk-pf-btn {
+      border: 1px solid #93c5fd;
+      background: #ffffff;
+      color: #1d4ed8;
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      flex-shrink: 0;
+      mat-icon { font-size: 16px; width: 16px; height: 16px; }
+      &:hover { background: #dbeafe; }
+    }
+
+    .mini-num-inp {
+      width: 84px;
+      padding: 4px 7px;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      font-size: 0.8rem;
+      color: #0f172a;
+      background: #ffffff;
+      box-sizing: border-box;
+      &:focus { outline: none; border-color: #2563eb; }
     }
 
     .bulk-preview-table-wrap {
@@ -1927,25 +2183,23 @@ export class TeacherSalaryComponent implements OnInit, OnDestroy {
 
   // Bulk Modal State
   showBulkModal = false;
-  bulkStrategy: 'matrix' | 'uniform' = 'matrix';
+  bulkStrategy: 'uniform' | 'custom' = 'uniform';
   batchProcessing = false;
   batchProgressCount = 0;
   bulkEffectiveDate = new Date().toISOString().split('T')[0];
+  bulkUniformForm!: FormGroup;
+  bulkCustomRows: BulkCustomSalaryRow[] = [];
 
-  uniformData = {
-    basicSalary: 25000,
-    hra: 5000,
-    otherAllowances: 2500,
-    pfDeduction: 0,
-    tdsDeduction: 0,
-    otherDeductions: 0
-  };
-
-  // Single Form State
+  // Single Form & Dynamic Policy State
+  readonly Number = Number;
+  basicRuleLang: 'en' | 'hi' = 'en';
+  pfRuleLang: 'en' | 'hi' = 'en';
   salaryForm!: FormGroup;
+  leavePolicy: LeavePolicySettingsDto | null = null;
   liveGrossSalary = 0;
   liveTotalDeductions = 0;
   liveNetSalary = 0;
+  calcHighlight = false;
 
   constructor(
     private http: HttpClient,
@@ -1956,10 +2210,15 @@ export class TeacherSalaryComponent implements OnInit, OnDestroy {
   ) {}
 
   openPolicySettings() {
-    this.dialog.open(LeavePolicySettingsDialogComponent, {
+    const ref = this.dialog.open(LeavePolicySettingsDialogComponent, {
       width: '850px',
       maxWidth: '96vw',
       disableClose: true
+    });
+    ref.afterClosed().subscribe(saved => {
+      if (saved) {
+        this.loadLeavePolicy();
+      }
     });
   }
 
@@ -1982,6 +2241,15 @@ export class TeacherSalaryComponent implements OnInit, OnDestroy {
       effectiveFrom: [today, Validators.required]
     });
 
+    this.bulkUniformForm = this.fb.group({
+      basicSalary: [null, [Validators.required, Validators.min(1)]],
+      hra: [0],
+      otherAllowances: [0],
+      pfDeduction: [0],
+      tdsDeduction: [0],
+      otherDeductions: [0]
+    });
+
     this.searchSub = this.searchSubject.pipe(
       debounceTime(350),
       distinctUntilChanged()
@@ -1990,7 +2258,15 @@ export class TeacherSalaryComponent implements OnInit, OnDestroy {
       this.loadSalaryDirectory();
     });
 
+    this.loadLeavePolicy();
     this.loadSalaryDirectory();
+  }
+
+  loadLeavePolicy(): void {
+    this.http.get<LeavePolicySettingsDto>(`${this.api}/teachers/leave-policy-settings`).subscribe({
+      next: res => { this.leavePolicy = res || null; },
+      error: () => { this.leavePolicy = null; }
+    });
   }
 
   ngOnDestroy() {
@@ -2073,16 +2349,11 @@ export class TeacherSalaryComponent implements OnInit, OnDestroy {
           effectiveFrom: this.salaryStructure.effectiveFrom?.split('T')[0] || new Date().toISOString().split('T')[0]
         });
       } else {
-        // Auto-recommend by experience if new
-        if (this.selectedTeacher) {
-          this.applyExperienceRecommendation(this.selectedTeacher);
-        } else {
-          this.salaryForm.reset({
-            basicSalary: null, hra: 0, otherAllowances: 0,
-            pfDeduction: 0, tdsDeduction: 0, otherDeductions: 0,
-            effectiveFrom: new Date().toISOString().split('T')[0]
-          });
-        }
+        this.salaryForm.reset({
+          basicSalary: null, hra: 0, otherAllowances: 0,
+          pfDeduction: 0, tdsDeduction: 0, otherDeductions: 0,
+          effectiveFrom: new Date().toISOString().split('T')[0]
+        });
       }
       this.recalcLiveSalary();
     }
@@ -2130,127 +2401,101 @@ export class TeacherSalaryComponent implements OnInit, OnDestroy {
   }
 
   // =========================================================================
-  // EXPERIENCE & CADRE CALCULATION ENGINE
+  // DYNAMIC EPF / PF & SALARY CALCULATION ENGINE (ZERO HARDCODING)
   // =========================================================================
-  getExpBandName(exp: number): string {
-    if (exp <= 2) return 'Fresher Band (0-2 Yrs)';
-    if (exp <= 5) return 'Mid-Level Band (2-5 Yrs)';
-    if (exp <= 8) return 'Senior Faculty (5-8 Yrs)';
-    return 'Lead / HOD Band (8+ Yrs)';
+  get enteredBasicAmount(): number {
+    return Math.max(0, Number(this.salaryForm?.get('basicSalary')?.value || 0));
   }
 
-  calculateExpSalary(teacher: TeacherDto) {
-    const exp = Number(teacher.experienceYears || 0);
-    const des = (teacher.designation || '').toLowerCase();
+  get effectivePfRate(): number {
+    const rate = Number(this.leavePolicy?.statutoryPfRatePercent);
+    return rate > 0 ? rate : 12;
+  }
 
-    // Base Gross based on Cadre
-    let baseGross = 25000;
-    let stepIncrement = 1800; // Increment per year of experience
+  getExpBandName(exp: number): string {
+    if (exp <= 2) return '0-2 Yrs';
+    if (exp <= 5) return '2-5 Yrs';
+    if (exp <= 8) return '5-8 Yrs';
+    return '8+ Yrs';
+  }
 
-    if (des.includes('pgt')) {
-      baseGross = 34000;
-      stepIncrement = 2500;
-    } else if (des.includes('tgt')) {
-      baseGross = 28000;
-      stepIncrement = 2000;
-    } else if (des.includes('prt') || des.includes('primary')) {
-      baseGross = 22000;
-      stepIncrement = 1500;
-    } else if (des.includes('hod') || des.includes('principal') || des.includes('coordinator')) {
-      baseGross = 50000;
-      stepIncrement = 3500;
-    } else if (teacher.staffType === 'NonTeaching' || des.includes('accountant') || des.includes('admin')) {
-      baseGross = 20000;
-      stepIncrement = 1500;
+  get effectivePfCeiling(): number {
+    const cap = this.leavePolicy?.statutoryPfWageCeiling;
+    return (cap !== undefined && cap !== null && cap >= 0) ? Number(cap) : 25000;
+  }
+
+  get activePolicySummaryLabel(): string {
+    if (!this.leavePolicy?.autoCalculateStatutoryPF) {
+      return 'School Rule: Non-PF / ₹0 Default';
+    }
+    const capTxt = this.effectivePfCeiling > 0
+      ? `Cap ₹${this.effectivePfCeiling.toLocaleString('en-IN')}`
+      : 'Uncapped';
+    return `School Rule: ${this.effectivePfRate}% PF (${capTxt})`;
+  }
+
+  computePfAmount(basic: number, applyCeiling: boolean): number {
+    const cleanBasic = Math.max(0, Number(basic || 0));
+    if (cleanBasic <= 0) return 0;
+    const cap = this.effectivePfCeiling;
+    const pfWage = (applyCeiling && cap > 0) ? Math.min(cleanBasic, cap) : cleanBasic;
+    return Math.round((pfWage * this.effectivePfRate) / 100);
+  }
+
+  computePolicyPf(basic: number): number {
+    if (!this.leavePolicy?.autoCalculateStatutoryPF) return 0;
+    return this.computePfAmount(basic, this.effectivePfCeiling > 0);
+  }
+
+  setHraAmount(amount: number): void {
+    this.salaryForm.patchValue({ hra: Math.max(0, Math.round(amount)) });
+    this.recalcLiveSalary();
+  }
+
+  setPfAmount(amount: number): void {
+    this.salaryForm.patchValue({ pfDeduction: Math.max(0, Math.round(amount)) });
+    this.recalcLiveSalary();
+  }
+
+  calculateFromInputs(): void {
+    const raw = this.salaryForm.getRawValue();
+    const basic = Number(raw.basicSalary || 0);
+    if (!basic || basic <= 0) {
+      this.confirmDialog.alert('Enter Basic Salary', 'Kripya pehle Basic Salary enter karein, uske baad Calculate click karein.', 'warning');
+      return;
     }
 
-    const calculatedGross = Math.round(baseGross + (exp * stepIncrement));
+    const hraPercent = Number(this.leavePolicy?.standardHraPercentOfBasic || 0);
+    const hra = (raw.hra === null || raw.hra === undefined || raw.hra === '')
+      ? (hraPercent > 0 ? Math.round((basic * hraPercent) / 100) : 0)
+      : Math.max(0, Number(raw.hra));
+    const otherAllow = Math.max(0, Number(raw.otherAllowances || 0));
 
-    // Breakdown: 55% Basic, 25% HRA, 20% Other Allowances
-    const basic = Math.round(calculatedGross * 0.55);
-    const hra = Math.round(calculatedGross * 0.25);
-    const allowances = Math.round(calculatedGross - (basic + hra));
-    const pf = Math.round(basic * 0.12); // Optional 12% PF on Basic
+    let pf = raw.pfDeduction;
+    if (pf === null || pf === undefined || pf === '') {
+      pf = this.computePolicyPf(basic);
+    } else {
+      pf = Math.max(0, Number(pf));
+    }
+    const tds = Math.max(0, Number(raw.tdsDeduction || 0));
+    const otherDed = Math.max(0, Number(raw.otherDeductions || 0));
 
-    return { gross: calculatedGross, basic, hra, allowances, pf };
-  }
-
-  getStandardSlabs(designation: string): ExperienceSlabRecommendation[] {
-    const des = (designation || '').toLowerCase();
-    let mult = 1.0;
-    if (des.includes('pgt')) mult = 1.35;
-    else if (des.includes('prt')) mult = 0.85;
-    else if (des.includes('hod') || des.includes('principal')) mult = 1.8;
-
-    return [
-      {
-        slabName: 'Fresher / Entry Band',
-        expRange: '0-2 Yrs',
-        grossSalary: Math.round(24000 * mult),
-        basicSalary: Math.round(24000 * mult * 0.55),
-        hra: Math.round(24000 * mult * 0.25),
-        otherAllowances: Math.round(24000 * mult * 0.20),
-        pfDeduction: Math.round(24000 * mult * 0.55 * 0.12),
-        description: 'Entry grade faculty compensation'
-      },
-      {
-        slabName: 'Mid-Level Band',
-        expRange: '2-5 Yrs',
-        grossSalary: Math.round(34000 * mult),
-        basicSalary: Math.round(34000 * mult * 0.55),
-        hra: Math.round(34000 * mult * 0.25),
-        otherAllowances: Math.round(34000 * mult * 0.20),
-        pfDeduction: Math.round(34000 * mult * 0.55 * 0.12),
-        description: 'Experienced classroom faculty'
-      },
-      {
-        slabName: 'Senior Faculty Band',
-        expRange: '5-8 Yrs',
-        grossSalary: Math.round(45000 * mult),
-        basicSalary: Math.round(45000 * mult * 0.55),
-        hra: Math.round(45000 * mult * 0.25),
-        otherAllowances: Math.round(45000 * mult * 0.20),
-        pfDeduction: Math.round(45000 * mult * 0.55 * 0.12),
-        description: 'Senior grade educator'
-      },
-      {
-        slabName: 'Lead / HOD Band',
-        expRange: '8+ Yrs',
-        grossSalary: Math.round(60000 * mult),
-        basicSalary: Math.round(60000 * mult * 0.55),
-        hra: Math.round(60000 * mult * 0.25),
-        otherAllowances: Math.round(60000 * mult * 0.20),
-        pfDeduction: Math.round(60000 * mult * 0.55 * 0.12),
-        description: 'Department Head & Academic leadership'
-      }
-    ];
-  }
-
-  applyExperienceRecommendation(teacher: TeacherDto) {
-    const calc = this.calculateExpSalary(teacher);
     this.salaryForm.patchValue({
-      basicSalary: calc.basic,
-      hra: calc.hra,
-      otherAllowances: calc.allowances,
-      pfDeduction: calc.pf,
-      tdsDeduction: 0,
-      otherDeductions: 0,
-      effectiveFrom: new Date().toISOString().split('T')[0]
+      basicSalary: basic,
+      hra,
+      otherAllowances: otherAllow,
+      pfDeduction: pf,
+      tdsDeduction: tds,
+      otherDeductions: otherDed
     });
-    this.recalcLiveSalary();
-  }
 
-  applySlab(slab: ExperienceSlabRecommendation) {
-    this.salaryForm.patchValue({
-      basicSalary: slab.basicSalary,
-      hra: slab.hra,
-      otherAllowances: slab.otherAllowances,
-      pfDeduction: slab.pfDeduction,
-      tdsDeduction: 0,
-      otherDeductions: 0,
-      effectiveFrom: new Date().toISOString().split('T')[0]
-    });
     this.recalcLiveSalary();
+    this.calcHighlight = true;
+    setTimeout(() => { this.calcHighlight = false; }, 900);
+
+    if (this.liveTotalDeductions > this.liveGrossSalary) {
+      this.confirmDialog.alert('Deductions Exceed Gross', 'Total Deductions Gross Salary se zyada hain. Kripya PF / TDS / Other Deductions check karein.', 'warning');
+    }
   }
 
   saveSalary() {
@@ -2382,6 +2627,26 @@ export class TeacherSalaryComponent implements OnInit, OnDestroy {
 
   openBulkModal() {
     this.bulkEffectiveDate = new Date().toISOString().split('T')[0];
+    this.bulkUniformForm.reset({
+      basicSalary: null,
+      hra: 0,
+      otherAllowances: 0,
+      pfDeduction: 0,
+      tdsDeduction: 0,
+      otherDeductions: 0
+    });
+    this.bulkCustomRows = this.getSelectedStaffList().map(t => {
+      const existing = this.salaryMap.get(t.id);
+      return {
+        teacher: t,
+        basicSalary: existing?.basicSalary || null,
+        hra: existing?.hra || 0,
+        otherAllowances: existing?.otherAllowances || 0,
+        pfDeduction: existing?.pfDeduction || 0,
+        tdsDeduction: existing?.tdsDeduction || 0,
+        otherDeductions: existing?.otherDeductions || 0
+      };
+    });
     this.showBulkModal = true;
   }
 
@@ -2389,10 +2654,85 @@ export class TeacherSalaryComponent implements OnInit, OnDestroy {
     this.showBulkModal = false;
   }
 
-  executeBulkSalarySetup() {
-    const targets = this.getSelectedStaffList();
-    if (targets.length === 0) return;
+  getBulkRowGross(row: BulkCustomSalaryRow): number {
+    return Math.max(0, Number(row.basicSalary || 0)) + Math.max(0, Number(row.hra || 0)) + Math.max(0, Number(row.otherAllowances || 0));
+  }
 
+  getBulkRowNet(row: BulkCustomSalaryRow): number {
+    const ded = Math.max(0, Number(row.pfDeduction || 0)) + Math.max(0, Number(row.tdsDeduction || 0)) + Math.max(0, Number(row.otherDeductions || 0));
+    return Math.max(0, this.getBulkRowGross(row) - ded);
+  }
+
+  get isBulkSaveDisabled(): boolean {
+    if (this.bulkStrategy === 'uniform') {
+      return this.bulkUniformForm.invalid;
+    }
+    return this.bulkCustomRows.length === 0 || this.bulkCustomRows.some(r => !r.basicSalary || r.basicSalary <= 0);
+  }
+
+  applyPolicyPfToUniformForm(): void {
+    const basic = Number(this.bulkUniformForm.get('basicSalary')?.value || 0);
+    if (basic <= 0) {
+      this.confirmDialog.alert('Enter Basic Salary', 'Pehle Basic Salary daalein.', 'warning');
+      return;
+    }
+    const pf = this.computePolicyPf(basic);
+    this.bulkUniformForm.patchValue({ pfDeduction: pf });
+  }
+
+  applyPolicyPfToBulkRows(): void {
+    for (const row of this.bulkCustomRows) {
+      row.pfDeduction = row.basicSalary && row.basicSalary > 0 ? this.computePolicyPf(row.basicSalary) : 0;
+    }
+  }
+
+  executeBulkSalarySetup() {
+    if (this.bulkStrategy === 'custom') {
+      const targets = this.bulkCustomRows.filter(r => r.basicSalary && r.basicSalary > 0);
+      if (targets.length === 0) return;
+
+      this.batchProcessing = true;
+      this.batchProgressCount = 0;
+      let completed = 0;
+      const total = targets.length;
+
+      targets.forEach(row => {
+        const payload = {
+          basicSalary: Number(row.basicSalary),
+          hra: Math.max(0, Number(row.hra || 0)),
+          otherAllowances: Math.max(0, Number(row.otherAllowances || 0)),
+          pfDeduction: Math.max(0, Number(row.pfDeduction || 0)),
+          tdsDeduction: Math.max(0, Number(row.tdsDeduction || 0)),
+          otherDeductions: Math.max(0, Number(row.otherDeductions || 0)),
+          effectiveFrom: this.bulkEffectiveDate
+        };
+        this.http.post<SalaryDto>(`${this.api}/teachers/${row.teacher.id}/salary`, payload).subscribe({
+          next: (res) => {
+            completed++;
+            this.batchProgressCount = completed;
+            this.salaryMap.set(row.teacher.id, res);
+            const item = this.filteredBatchList.find(b => b.teacher.id === row.teacher.id);
+            if (item) {
+              item.salary = res;
+              item.status = 'configured';
+              item.selected = false;
+            }
+            if (completed === total) this.finishBulkOperation(total);
+          },
+          error: () => {
+            completed++;
+            this.batchProgressCount = completed;
+            if (completed === total) this.finishBulkOperation(total);
+          }
+        });
+      });
+      return;
+    }
+
+    const targets = this.getSelectedStaffList();
+    if (targets.length === 0 || this.bulkUniformForm.invalid) return;
+
+    const u = this.bulkUniformForm.getRawValue();
     this.batchProcessing = true;
     this.batchProgressCount = 0;
 
@@ -2400,30 +2740,15 @@ export class TeacherSalaryComponent implements OnInit, OnDestroy {
     const total = targets.length;
 
     targets.forEach(t => {
-      let payload: any;
-
-      if (this.bulkStrategy === 'matrix') {
-        const calc = this.calculateExpSalary(t);
-        payload = {
-          basicSalary: calc.basic,
-          hra: calc.hra,
-          otherAllowances: calc.allowances,
-          pfDeduction: calc.pf,
-          tdsDeduction: 0,
-          otherDeductions: 0,
-          effectiveFrom: this.bulkEffectiveDate
-        };
-      } else {
-        payload = {
-          basicSalary: this.uniformData.basicSalary,
-          hra: this.uniformData.hra,
-          otherAllowances: this.uniformData.otherAllowances,
-          pfDeduction: this.uniformData.pfDeduction,
-          tdsDeduction: this.uniformData.tdsDeduction,
-          otherDeductions: this.uniformData.otherDeductions,
-          effectiveFrom: this.bulkEffectiveDate
-        };
-      }
+      const payload = {
+        basicSalary: Number(u.basicSalary),
+        hra: Math.max(0, Number(u.hra || 0)),
+        otherAllowances: Math.max(0, Number(u.otherAllowances || 0)),
+        pfDeduction: Math.max(0, Number(u.pfDeduction || 0)),
+        tdsDeduction: Math.max(0, Number(u.tdsDeduction || 0)),
+        otherDeductions: Math.max(0, Number(u.otherDeductions || 0)),
+        effectiveFrom: this.bulkEffectiveDate
+      };
 
       this.http.post<SalaryDto>(`${this.api}/teachers/${t.id}/salary`, payload).subscribe({
         next: (res) => {

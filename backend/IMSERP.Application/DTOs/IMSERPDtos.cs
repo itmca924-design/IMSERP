@@ -42,7 +42,10 @@ public record LoginResponseDto(
     int IdleTimeoutMinutes = 60,
     bool AllowMultiBranch = false,
     int MaxBiometricDevicesLimit = 1,
-    bool AllowCustomerBiometricDeviceManage = false
+    bool AllowCustomerBiometricDeviceManage = false,
+    string? PhoneNumber = null,
+    string? IdentityTitle = null,
+    string? IdentitySubtitle = null
 );
 
 public record BranchDto(
@@ -191,7 +194,10 @@ public record TenantDto(
     int IdleTimeoutMinutes = 60,
     bool AllowMultiBranch = false,
     int MaxBiometricDevicesLimit = 1,
-    bool AllowCustomerBiometricDeviceManage = false
+    bool AllowCustomerBiometricDeviceManage = false,
+    string? PhoneNumber = null,
+    string? IdentityTitle = null,
+    string? IdentitySubtitle = null
 );
 
 public record CreateTenantDto(
@@ -226,7 +232,10 @@ public record CreateTenantDto(
     string? DigitalSignature = null,
     bool AllowMultiBranch = false,
     int MaxBiometricDevicesLimit = 1,
-    bool AllowCustomerBiometricDeviceManage = false
+    bool AllowCustomerBiometricDeviceManage = false,
+    string? PhoneNumber = null,
+    string? IdentityTitle = null,
+    string? IdentitySubtitle = null
 );
 
 public record RegisterTrialTenantDto(
@@ -1663,7 +1672,9 @@ public record UserDto(
     DateTime CreatedAt,
     Guid? BranchId = null,
     string? BranchName = null,
-    string? ProfilePhoto = null
+    string? ProfilePhoto = null,
+    string? IdentityTitle = null,
+    string? IdentitySubtitle = null
 );
 
 public record CreateUserDto(
@@ -2582,7 +2593,8 @@ public record AttendanceSettingsDto(
     int CoachingMorningGraceMinutes = 15,
     string CoachingEveningStartTime = "16:00",
     string CoachingEveningEndTime = "19:00",
-    int CoachingEveningGraceMinutes = 15
+    int CoachingEveningGraceMinutes = 15,
+    int BiometricLookbackDays = 2
 );
 
 public record BiometricAttendanceEventDto(
@@ -2608,8 +2620,13 @@ public record BiometricDeviceDto(
     Guid Id, string Name, string? Brand, string? Model, string? SerialNumber,
     string? IpAddress, int Port, string ConnectionMode, bool IsActive,
     string Status, DateTime? LastSeenAt, DateTime? LastSyncAt, string? LastError,
-    Guid? BranchId = null, string? BranchName = null, Guid TenantId = default, string? TenantName = null
+    Guid? BranchId = null, string? BranchName = null, Guid TenantId = default, string? TenantName = null,
+    string? BackfillStatus = null, string? BackfillFromDate = null, string? BackfillToDate = null,
+    DateTime? BackfillRequestedAt = null, DateTime? BackfillCompletedAt = null,
+    int? BackfillSyncedCount = null, string? BackfillError = null
 );
+
+public record RequestBackfillSyncDto(string FromDate, string ToDate);
 
 public record SaveBiometricDeviceDto(
     string Name, string? Brand, string? Model, string? SerialNumber,
@@ -3153,7 +3170,10 @@ public record LeavePolicySettingsDto(
     bool AutoCalculateStatutoryESI = false,
     bool AutoPostPayrollToDayBook = true,
     bool AutoSendWhatsAppPayslip = false,
-    int NoticePeriodDays = 30
+    int NoticePeriodDays = 30,
+    decimal StatutoryPfRatePercent = 12.0m,
+    decimal StatutoryPfWageCeiling = 25000.0m,
+    decimal StandardHraPercentOfBasic = 0.0m
 );
 
 public record TeacherPayrollMonthLockDto(
@@ -8193,6 +8213,127 @@ public record CoCurricularSummaryDto(
     int LinkedEventsCount,
     decimal OverallAttendancePct,
     int CoScholasticAssessmentsCount
+);
+
+public record OnlineClassSessionDto(
+    Guid Id,
+    Guid TenantId,
+    Guid? BranchId,
+    string? BranchName,
+    string Title,
+    string SubjectName,
+    string? Topic,
+    string AcademicScope,
+    Guid? ClassId,
+    string? ClassName,
+    Guid? SectionId,
+    string? SectionName,
+    Guid? BatchId,
+    string? BatchName,
+    Guid? TeacherId,
+    string TeacherName,
+    DateTime ScheduledDate,
+    string StartTime,
+    string EndTime,
+    string RoomCode,
+    string ProviderType,
+    string? MeetingUrl,
+    string? RecordingUrl,
+    string Status,
+    bool AllowStudentMic,
+    bool AllowStudentCamera,
+    bool AllowStudentChat,
+    bool AutoMarkAttendance,
+    DateTime? StartedAt,
+    DateTime? EndedAt,
+    DateTime CreatedAt,
+    int JoinedCount,
+    bool CurrentUserJoined
+);
+
+public record CreateOnlineClassSessionDto(
+    string Title,
+    string SubjectName,
+    string? Topic,
+    string AcademicScope,
+    Guid? ClassId,
+    Guid? SectionId,
+    Guid? BatchId,
+    Guid? TeacherId,
+    DateTime ScheduledDate,
+    string StartTime,
+    string EndTime,
+    string ProviderType = "BuiltInVideoRoom",
+    string? MeetingUrl = null,
+    bool AllowStudentMic = false,
+    bool AllowStudentCamera = false,
+    bool AllowStudentChat = true,
+    bool AutoMarkAttendance = true,
+    bool StartImmediately = false
+);
+
+public record GoLiveFromSlotDto(
+    Guid AssignmentId,
+    DateTime? ScheduledDate = null,
+    string? Topic = null,
+    string ProviderType = "BuiltInVideoRoom",
+    string? MeetingUrl = null,
+    bool AllowStudentMic = false,
+    bool AllowStudentChat = true,
+    bool AutoMarkAttendance = true
+);
+
+public record EndOnlineClassDto(string? RecordingUrl = null);
+
+public record OnlineClassTimetableSlotDto(
+    Guid AssignmentId,
+    string SubjectName,
+    string AcademicScope,
+    Guid? ClassId,
+    string? ClassName,
+    Guid? SectionId,
+    string? SectionName,
+    Guid? BatchId,
+    string? BatchName,
+    Guid TeacherId,
+    string TeacherName,
+    string TimeSlot,
+    string StartTime,
+    string EndTime,
+    Guid? ExistingSessionId,
+    string? ExistingSessionStatus
+);
+
+public record OnlineClassAttendanceDto(
+    Guid Id,
+    Guid SessionId,
+    Guid? StudentId,
+    string? StudentCode,
+    Guid UserId,
+    string ParticipantName,
+    string ParticipantRole,
+    DateTime JoinedAt,
+    DateTime? LeftAt,
+    int DurationMinutes,
+    int JoinCount,
+    bool IsAutoMarkedPresent
+);
+
+public record OnlineClassAbsentStudentDto(
+    Guid StudentId,
+    string StudentName,
+    string? RollNumber,
+    string? AdmissionNumber
+);
+
+public record OnlineClassAttendanceReportDto(
+    Guid SessionId,
+    string Title,
+    string SubjectName,
+    int TotalEligibleStudents,
+    int JoinedStudentsCount,
+    List<OnlineClassAttendanceDto> Participants,
+    List<OnlineClassAbsentStudentDto> AbsentStudents
 );
 
 

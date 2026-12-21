@@ -1082,6 +1082,9 @@ public class AttendanceSettings
     public decimal AbsenceFineAmount { get; set; } = 10.00m;
     public string AbsenceFineMode { get; set; } = "PerBlock"; // "PerBlock" (e.g. ₹10 per 3 days) or "Flat" (e.g. ₹10 flat for 3+ days)
 
+    // Dynamic Biometric Offline Recovery Lookback Window (Days: 1-30)
+    public int BiometricLookbackDays { get; set; } = 2;
+
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 
     [ForeignKey("BranchId")]
@@ -1182,6 +1185,13 @@ public class BiometricDevice
     public DateTime? LastSeenAt { get; set; }
     public DateTime? LastSyncAt { get; set; }
     public string? LastError { get; set; }
+    public string? BackfillStatus { get; set; }
+    public string? BackfillFromDate { get; set; }
+    public string? BackfillToDate { get; set; }
+    public DateTime? BackfillRequestedAt { get; set; }
+    public DateTime? BackfillCompletedAt { get; set; }
+    public int? BackfillSyncedCount { get; set; }
+    public string? BackfillError { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
@@ -1451,6 +1461,9 @@ public class LeaveAndAttendancePolicySettings
     public int LatePenaltyThresholdDays { get; set; } = 3;
     public decimal LatePenaltyDeductionFactor { get; set; } = 0.5m;
     public bool AutoCalculateStatutoryPF { get; set; } = false;
+    public decimal StatutoryPfRatePercent { get; set; } = 12.0m;
+    public decimal StatutoryPfWageCeiling { get; set; } = 25000.0m;
+    public decimal StandardHraPercentOfBasic { get; set; } = 0.0m;
     public bool AutoCalculateStatutoryESI { get; set; } = false;
     public bool AutoPostPayrollToDayBook { get; set; } = true;
     public bool AutoSendWhatsAppPayslip { get; set; } = true;
@@ -3925,6 +3938,81 @@ public class GeoDirectoryEntry
     public string? LgdCode { get; set; }
     public string? Source { get; set; } // LGD_API, VILLAGE_FINDER, ALLMAP, OVERPASS, INDIA_POST, USER
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class OnlineClassSession
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? BranchId { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string SubjectName { get; set; } = string.Empty;
+    public string? Topic { get; set; }
+    public string AcademicScope { get; set; } = "School"; // School | Coaching
+    public Guid? ClassId { get; set; }
+    public Guid? SectionId { get; set; }
+    public Guid? BatchId { get; set; }
+    public Guid? TeacherId { get; set; }
+    public string TeacherName { get; set; } = string.Empty;
+    public Guid CreatedByUserId { get; set; }
+    public DateTime ScheduledDate { get; set; }
+    public string StartTime { get; set; } = "09:00";
+    public string EndTime { get; set; } = "09:45";
+    public string RoomCode { get; set; } = string.Empty;
+    public string ProviderType { get; set; } = "BuiltInVideoRoom"; // BuiltInVideoRoom | ExternalLink
+    public string? MeetingUrl { get; set; }
+    public string? RecordingUrl { get; set; }
+    public string Status { get; set; } = "Scheduled"; // Scheduled | Live | Completed | Cancelled
+    public bool AllowStudentMic { get; set; } = false;
+    public bool AllowStudentCamera { get; set; } = false;
+    public bool AllowStudentChat { get; set; } = true;
+    public bool AutoMarkAttendance { get; set; } = true;
+    public DateTime? StartedAt { get; set; }
+    public DateTime? EndedAt { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    [ForeignKey("BranchId")]
+    public Branch? Branch { get; set; }
+
+    [ForeignKey("ClassId")]
+    public SchoolClass? Class { get; set; }
+
+    [ForeignKey("SectionId")]
+    public SchoolSection? Section { get; set; }
+
+    [ForeignKey("BatchId")]
+    public Batch? Batch { get; set; }
+
+    [ForeignKey("TeacherId")]
+    public Teacher? Teacher { get; set; }
+
+    public ICollection<OnlineClassAttendance> Attendances { get; set; } = new List<OnlineClassAttendance>();
+}
+
+public class OnlineClassAttendance
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? BranchId { get; set; }
+    public Guid SessionId { get; set; }
+    public Guid? StudentId { get; set; }
+    public Guid UserId { get; set; }
+    public string ParticipantName { get; set; } = string.Empty;
+    public string ParticipantRole { get; set; } = "Student"; // Student | Parent | Teacher | Admin
+    public DateTime JoinedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? LeftAt { get; set; }
+    public int DurationMinutes { get; set; } = 0;
+    public int JoinCount { get; set; } = 1;
+    public bool IsAutoMarkedPresent { get; set; } = false;
+
+    [ForeignKey("BranchId")]
+    public Branch? Branch { get; set; }
+
+    [ForeignKey("SessionId")]
+    public OnlineClassSession? Session { get; set; }
+
+    [ForeignKey("StudentId")]
+    public Student? Student { get; set; }
 }
 
 
