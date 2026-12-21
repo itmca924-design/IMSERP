@@ -534,7 +534,7 @@ import { getWorkingFullDays, getWorkingRangeLabel } from '../../shared/utils/wee
                       <mat-icon>calendar_month</mat-icon>
                     </div>
                     <div>
-                      <h3 class="matrix-title">Weekly Routine Matrix (Mon &ndash; Sat)</h3>
+                      <h3 class="matrix-title">Weekly Routine Matrix ({{ workingRangeLabel }})</h3>
                       <p class="matrix-sub">Dynamic color-coded timetable grid &bull; Synchronized with real-time academic schedule</p>
                     </div>
                   </div>
