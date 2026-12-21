@@ -164,6 +164,7 @@ public interface IIMSERPDbContext
     DbSet<GeoDirectoryEntry> GeoDirectoryEntries { get; }
     DbSet<OnlineClassSession> OnlineClassSessions { get; }
     DbSet<OnlineClassAttendance> OnlineClassAttendances { get; }
+    DbSet<OnlineClassChatMessage> OnlineClassChatMessages { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

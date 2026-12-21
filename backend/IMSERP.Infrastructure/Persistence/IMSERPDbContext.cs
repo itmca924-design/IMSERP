@@ -174,6 +174,7 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
     public DbSet<GeoDirectoryEntry> GeoDirectoryEntries => Set<GeoDirectoryEntry>();
     public DbSet<OnlineClassSession> OnlineClassSessions => Set<OnlineClassSession>();
     public DbSet<OnlineClassAttendance> OnlineClassAttendances => Set<OnlineClassAttendance>();
+    public DbSet<OnlineClassChatMessage> OnlineClassChatMessages => Set<OnlineClassChatMessage>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -298,6 +299,17 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
         });
 
         modelBuilder.Entity<OnlineClassAttendance>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+
+        modelBuilder.Entity<OnlineClassChatMessage>(entity =>
+        {
+            entity.HasOne(m => m.Session).WithMany(s => s.ChatMessages).HasForeignKey(m => m.SessionId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(m => new { m.TenantId, m.SessionId, m.SentAtUtc });
+            entity.HasIndex(m => new { m.TenantId, m.BranchId });
+        });
+
+        modelBuilder.Entity<OnlineClassChatMessage>().HasQueryFilter(x =>
             (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
             (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
 

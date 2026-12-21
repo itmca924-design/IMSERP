@@ -1,4 +1,4 @@
-import { Component, OnInit, TemplateRef, ViewChild, inject, signal, computed } from '@angular/core';
+import { Component, OnDestroy, OnInit, TemplateRef, ViewChild, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
@@ -10,13 +10,21 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
+import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { MatSortModule, Sort } from '@angular/material/sort';
+import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
+import { Subscription } from 'rxjs';
+import { debounceTime } from 'rxjs/operators';
 import {
+  OnlineClassAttachmentItemDto,
   OnlineClassAttendanceReportDto,
   OnlineClassSessionDto,
   OnlineClassTimetableSlotDto,
-  OnlineClassesService
+  OnlineClassesService,
+  OnlineRoomChatMsg
 } from '../../core/services/online-classes.service';
+import { environment } from '../../../environments/environment';
 import { SchoolClassDto, SchoolSectionDto, SchoolService } from '../../core/services/school.service';
 import { BatchDto, BatchesService } from '../../core/services/batches.service';
 import { SubjectDto, SubjectsService } from '../../core/services/subjects.service';
@@ -40,7 +48,10 @@ import { OnlineVideoRoomComponent } from './online-video-room.component';
     MatSelectModule,
     MatProgressBarModule,
     MatSlideToggleModule,
+    MatCheckboxModule,
     MatTooltipModule,
+    MatSortModule,
+    MatPaginatorModule,
     MatDialogModule,
     LocalDatetimePipe
   ],
@@ -140,6 +151,10 @@ import { OnlineVideoRoomComponent } from './online-video-room.component';
                 <mat-icon>video_call</mat-icon>
                 <span>{{ isStudentOrParent ? 'Join Live Class' : 'Enter Classroom' }}</span>
               </button>
+              <button type="button" color="primary" matButton="filled" class="action-btn" (click)="openNotesModal(s)">
+                <mat-icon>folder_open</mat-icon>
+                <span>Notes{{ (s.attachmentCount || 0) > 0 ? ' (' + s.attachmentCount + ')' : '' }}</span>
+              </button>
               @if (canEditClass) {
                 <button type="button" color="warn" matButton="filled" class="action-btn" (click)="openEndModal(s)">
                   <mat-icon>stop_circle</mat-icon>
@@ -218,18 +233,29 @@ import { OnlineVideoRoomComponent } from './online-video-room.component';
         <input matInput type="date" formControlName="date" />
       </mat-form-field>
 
-      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="f-status">
-        <mat-label>Status</mat-label>
-        <mat-select formControlName="status">
-          <mat-option value="All">All Statuses</mat-option>
-          <mat-option value="Live">Live Now</mat-option>
-          <mat-option value="Scheduled">Scheduled</mat-option>
-          <mat-option value="Completed">Completed</mat-option>
-        </mat-select>
-      </mat-form-field>
+      @if (viewMode() === 'schedule') {
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="f-status">
+          <mat-label>Status</mat-label>
+          <mat-select formControlName="status">
+            <mat-option value="All">All Statuses</mat-option>
+            <mat-option value="Live">Live Now</mat-option>
+            <mat-option value="Scheduled">Scheduled</mat-option>
+            <mat-option value="Completed">Completed</mat-option>
+          </mat-select>
+        </mat-form-field>
+      } @else {
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="f-status">
+          <mat-label>File Type</mat-label>
+          <mat-select formControlName="messageType">
+            <mat-option value="All">All Files</mat-option>
+            <mat-option value="Image">Images Only</mat-option>
+            <mat-option value="File">PDF / Documents</mat-option>
+          </mat-select>
+        </mat-form-field>
+      }
 
       <mat-form-field appearance="outline" subscriptSizing="dynamic" class="f-search">
-        <mat-label>Search Subject / Teacher / Class</mat-label>
+        <mat-label>{{ viewMode() === 'files' ? 'Search File / Class / Sender' : 'Search Subject / Teacher / Class' }}</mat-label>
         <input matInput formControlName="search" placeholder="Type to filter..." />
         <mat-icon matIconPrefix>search</mat-icon>
       </mat-form-field>
@@ -241,17 +267,38 @@ import { OnlineVideoRoomComponent } from './online-video-room.component';
     </form>
   </mat-card>
 
-  <!-- Sessions Directory -->
+  <!-- Sessions Directory & Shared Files Toggle Desk -->
   <mat-card class="sessions-card">
     <div class="section-head">
       <div>
-        <h3><mat-icon>video_library</mat-icon> Online Class Schedule &amp; History</h3>
-        <p>Showing {{ filteredSessions().length }} session(s) in IST.</p>
+        <h3>
+          <mat-icon>{{ viewMode() === 'schedule' ? 'video_library' : 'folder_shared' }}</mat-icon>
+          <span>{{ viewMode() === 'schedule' ? 'Online Class Schedule & History' : 'Shared Class Notes & Attachments' }}</span>
+        </h3>
+        <p>
+          @if (viewMode() === 'schedule') {
+            Showing {{ filteredSessions().length }} session(s) in IST.
+          } @else {
+            Showing {{ attachments().length }} of {{ attachmentsTotalCount() }} uploaded file(s) ({{ formatFileSize(attachmentsTotalBytes()) }} total) · Managed by Admin &amp; Teacher.
+          }
+        </p>
+      </div>
+
+      <div class="view-toggle-bar">
+        <button type="button" class="vtb-btn" [class.active]="viewMode() === 'schedule'" (click)="switchViewMode('schedule')">
+          <mat-icon>calendar_view_day</mat-icon>
+          <span>Class Schedule ({{ filteredSessions().length }})</span>
+        </button>
+        <button type="button" class="vtb-btn" [class.active]="viewMode() === 'files'" (click)="switchViewMode('files')">
+          <mat-icon>attach_file</mat-icon>
+          <span>Shared Files Grid ({{ totalAttachmentsBadgeCount() }})</span>
+        </button>
       </div>
     </div>
 
-    <div class="table-responsive">
-      <table class="sessions-table">
+    @if (viewMode() === 'schedule') {
+      <div class="table-responsive">
+        <table class="sessions-table">
         <thead>
           <tr>
             <th>Class &amp; Subject</th>
@@ -321,6 +368,12 @@ import { OnlineVideoRoomComponent } from './online-video-room.component';
                     </a>
                   }
 
+                  <button type="button" color="primary" matButton="filled" class="action-btn sm"
+                    (click)="openNotesModal(s)" matTooltip="View Shared Notes & Chat History">
+                    <mat-icon>folder_open</mat-icon>
+                    <span>Notes{{ (s.attachmentCount || 0) > 0 ? ' (' + s.attachmentCount + ')' : '' }}</span>
+                  </button>
+
                   @if (canManageAttendanceReport) {
                     <button type="button" color="primary" matButton="filled" class="action-btn sm"
                       (click)="openAttendanceReport(s)" matTooltip="View Joined & Absent Students">
@@ -353,6 +406,197 @@ import { OnlineVideoRoomComponent } from './online-video-room.component';
         </tbody>
       </table>
     </div>
+    } @else {
+      @if (!isStudentOrParent && !canDeleteClass) {
+        <div class="perm-notice-bar">
+          <mat-icon>lock_outline</mat-icon>
+          <span>Bulk &amp; Row Delete is disabled for your role. Admin can enable <strong>Delete</strong> under <strong>Roles &amp; Permissions &rarr; Online Live Classes</strong>.</span>
+        </div>
+      }
+
+      @if (canDeleteClass && selectedAttachmentCount() > 0) {
+        <div class="bulk-cleanup-bar">
+          <div class="bcb-left">
+            <mat-icon>delete_sweep</mat-icon>
+            <span>
+              <strong>{{ selectedAttachmentCount() }}</strong> file(s) selected
+              ({{ formatFileSize(selectedAttachmentBytes()) }} to free)
+            </span>
+          </div>
+          <div class="bcb-actions">
+            <button type="button" class="action-btn sm" matButton="filled" color="primary" (click)="clearAttachmentSelection()">
+              <mat-icon>clear</mat-icon>
+              <span>Clear</span>
+            </button>
+            <button type="button" class="action-btn sm" matButton="filled" color="warn" [disabled]="saving()" (click)="bulkDeleteSelectedAttachments()">
+              <mat-icon>delete_forever</mat-icon>
+              <span>Delete Selected</span>
+            </button>
+          </div>
+        </div>
+      }
+
+      <div class="files-grid-wrap" [class.is-loading]="loading()">
+        <div class="table-responsive">
+          <table class="sessions-table files-grid-table"
+            matSort
+            (matSortChange)="onAttachmentSort($event)"
+            [matSortActive]="attachmentSortBy()"
+            [matSortDirection]="attachmentSortDesc() ? 'desc' : 'asc'">
+            <thead>
+              <tr>
+                @if (canDeleteClass) {
+                  <th class="col-check">
+                    <mat-checkbox
+                      [checked]="isAllAttachmentsSelected()"
+                      [indeterminate]="isSomeAttachmentsSelected()"
+                      (change)="toggleAllAttachments($event.checked)"
+                      matTooltip="Select all visible files on this page">
+                    </mat-checkbox>
+                  </th>
+                }
+                <th mat-sort-header="fileName">File &amp; Preview</th>
+                <th mat-sort-header="classSubject">Class &amp; Subject</th>
+                <th mat-sort-header="senderName">Shared By</th>
+                <th mat-sort-header="fileSizeBytes">Size</th>
+                <th mat-sort-header="sentAtUtc">Uploaded At (IST)</th>
+                <th>Actions</th>
+              </tr>
+              <tr class="header-filter-row">
+                @if (canDeleteClass) {
+                  <th class="col-check">
+                    <mat-icon class="hdr-filter-ico" matTooltip="Column Filters">filter_list</mat-icon>
+                  </th>
+                }
+                <th>
+                  <div class="hdr-input-wrap">
+                    <mat-icon class="hdr-search-ico">search</mat-icon>
+                    <input type="text" class="hdr-filter-input" [formControl]="attachmentHeaderForm.controls.fileFilter"
+                      placeholder="Filter file or note..." />
+                    @if (attachmentHeaderForm.controls.fileFilter.value) {
+                      <button type="button" class="hdr-x-btn" (click)="attachmentHeaderForm.controls.fileFilter.setValue('')" title="Clear">
+                        <mat-icon>close</mat-icon>
+                      </button>
+                    }
+                  </div>
+                </th>
+                <th>
+                  <div class="hdr-input-wrap">
+                    <mat-icon class="hdr-search-ico">search</mat-icon>
+                    <input type="text" class="hdr-filter-input" [formControl]="attachmentHeaderForm.controls.classFilter"
+                      placeholder="Filter class / subject..." />
+                    @if (attachmentHeaderForm.controls.classFilter.value) {
+                      <button type="button" class="hdr-x-btn" (click)="attachmentHeaderForm.controls.classFilter.setValue('')" title="Clear">
+                        <mat-icon>close</mat-icon>
+                      </button>
+                    }
+                  </div>
+                </th>
+                <th>
+                  <div class="hdr-input-wrap">
+                    <mat-icon class="hdr-search-ico">search</mat-icon>
+                    <input type="text" class="hdr-filter-input" [formControl]="attachmentHeaderForm.controls.senderFilter"
+                      placeholder="Filter sender / role..." />
+                    @if (attachmentHeaderForm.controls.senderFilter.value) {
+                      <button type="button" class="hdr-x-btn" (click)="attachmentHeaderForm.controls.senderFilter.setValue('')" title="Clear">
+                        <mat-icon>close</mat-icon>
+                      </button>
+                    }
+                  </div>
+                </th>
+                <th>
+                  <span class="hdr-meta-tag">{{ formatFileSize(attachmentsTotalBytes()) }}</span>
+                </th>
+                <th>
+                  <span class="hdr-meta-tag">{{ filterForm.controls.date.value || 'All Dates (IST)' }}</span>
+                </th>
+                <th>
+                  @if (hasActiveAttachmentFilters()) {
+                    <button type="button" matButton="filled" color="primary" class="action-btn sm" (click)="clearFilters()">
+                      <mat-icon>filter_alt_off</mat-icon>
+                      <span>Clear</span>
+                    </button>
+                  }
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (item of attachments(); track item.id) {
+                <tr>
+                  @if (canDeleteClass) {
+                    <td class="col-check">
+                      <mat-checkbox
+                        [checked]="isAttachmentSelected(item.id)"
+                        (change)="toggleAttachmentSelection(item.id, $event.checked)">
+                      </mat-checkbox>
+                    </td>
+                  }
+                  <td>
+                    <div class="file-cell">
+                      @if (item.messageType === 'Image') {
+                        <img [src]="getAttachmentFullUrl(item.attachmentUrl)" [alt]="item.attachmentFileName" class="file-thumb" loading="lazy" />
+                      } @else {
+                        <div class="file-doc-ico"><mat-icon>description</mat-icon></div>
+                      }
+                      <div class="cell-title">
+                        <strong>{{ item.attachmentFileName }}</strong>
+                        @if (item.message) {
+                          <small>{{ item.message }}</small>
+                        }
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <span class="scope-badge" [class.coaching]="item.academicScope === 'Coaching'">{{ item.academicScope }}</span>
+                    <div class="cell-title">
+                      <strong>{{ item.sessionTitle }}</strong>
+                      <small>{{ item.subjectName }} &middot; {{ item.audienceLabel }}</small>
+                    </div>
+                  </td>
+                  <td>
+                    <strong>{{ item.senderName }}</strong>
+                    <small class="code-sub">{{ item.senderRole }}</small>
+                  </td>
+                  <td class="nowrap"><strong>{{ formatFileSize(item.fileSizeBytes) }}</strong></td>
+                  <td class="nowrap">{{ item.sentAtUtc | localDatetime:'shortDatetime' }}</td>
+                  <td>
+                    <div class="row-actions">
+                      <a [href]="getAttachmentFullUrl(item.attachmentUrl)" target="_blank" rel="noopener"
+                        [attr.download]="item.attachmentFileName" matButton="filled" color="primary" class="action-btn sm">
+                        <mat-icon>download</mat-icon>
+                        <span>Download</span>
+                      </a>
+                      @if (canDeleteClass) {
+                        <button type="button" mat-icon-button color="warn" (click)="deleteSingleAttachment(item)" matTooltip="Delete File (DB + Disk)">
+                          <mat-icon>delete_outline</mat-icon>
+                        </button>
+                      }
+                    </div>
+                  </td>
+                </tr>
+              }
+              @if (!attachments().length) {
+                <tr>
+                  <td [attr.colspan]="canDeleteClass ? 7 : 6" class="empty-td">
+                    <mat-icon>folder_off</mat-icon>
+                    <div>{{ loading() ? 'Loading shared class files...' : 'No shared class files or attachments match the current filters.' }}</div>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <mat-paginator
+          [length]="attachmentsTotalCount()"
+          [pageIndex]="attachmentPage() - 1"
+          [pageSize]="attachmentPageSize()"
+          [pageSizeOptions]="[10, 25, 50, 100]"
+          showFirstLastButtons
+          (page)="onAttachmentPage($event)">
+        </mat-paginator>
+      </div>
+    }
   </mat-card>
 
   <!-- Schedule / Create Online Class Dialog Template (MatDialog at root viewport) -->
@@ -589,6 +833,81 @@ import { OnlineVideoRoomComponent } from './online-video-room.component';
 
           <div class="modal-actions">
             <button type="button" color="primary" matButton="filled" class="action-btn" (click)="closeReportModal()">Close</button>
+          </div>
+        </div>
+      </div>
+    }
+  </ng-template>
+
+  <!-- Class Shared Notes & Chat History Popup (Light Blue Gradient Header) -->
+  <ng-template #notesDialogTpl>
+    @if (notesSession(); as ns) {
+      <div class="modal-card lg">
+        <div class="modal-header">
+          <div class="mh-left">
+            <div class="mh-icon-box"><mat-icon>folder_open</mat-icon></div>
+            <div>
+              <h2>Class Shared Notes &amp; Chat History</h2>
+              <p>
+                <strong>{{ ns.title }}</strong> · {{ ns.subjectName }} ·
+                <span>{{ ns.scheduledDate | localDatetime:'date' }}</span>
+              </p>
+            </div>
+          </div>
+          <button type="button" mat-icon-button class="mh-close" (click)="closeNotesModal()">
+            <mat-icon>close</mat-icon>
+          </button>
+        </div>
+
+        <div class="modal-body">
+          <div class="notes-msg-list">
+            @for (m of notesMessages(); track m.id) {
+              <div class="notes-msg-item" [class.host]="m.isHost">
+                <div class="nmi-head">
+                  <strong>{{ m.senderName }}</strong>
+                  <span class="scope-badge">{{ m.isHost ? 'Teacher/Host' : m.senderRole }}</span>
+                  <span class="nmi-time">{{ m.sentAtUtc | localDatetime:'shortDatetime' }}</span>
+                  @if (m.attachmentUrl && canDeleteClass) {
+                    <button type="button" mat-icon-button color="warn" class="nmi-del-btn"
+                      (click)="deleteNoteMessageAttachment(m)" matTooltip="Delete attachment from DB & Server">
+                      <mat-icon>delete_outline</mat-icon>
+                    </button>
+                  }
+                </div>
+                @if (m.attachmentUrl) {
+                  <div class="nmi-attach">
+                    @if (m.messageType === 'Image') {
+                      <a [href]="getAttachmentFullUrl(m.attachmentUrl)" target="_blank" rel="noopener">
+                        <img [src]="getAttachmentFullUrl(m.attachmentUrl)" [alt]="m.attachmentFileName || 'Image'" class="nmi-img" loading="lazy" />
+                      </a>
+                    } @else {
+                      <a [href]="getAttachmentFullUrl(m.attachmentUrl)" target="_blank" rel="noopener"
+                        [attr.download]="m.attachmentFileName || 'file'" class="nmi-file-link">
+                        <mat-icon>description</mat-icon>
+                        <span>{{ m.attachmentFileName || 'Download File' }}</span>
+                        @if (m.fileSizeBytes) {
+                          <small>({{ formatFileSize(m.fileSizeBytes) }})</small>
+                        }
+                        <mat-icon>download</mat-icon>
+                      </a>
+                    }
+                  </div>
+                }
+                @if (m.message) {
+                  <p class="nmi-text">{{ m.message }}</p>
+                }
+              </div>
+            }
+            @if (!notesMessages().length) {
+              <div class="empty-td">
+                <mat-icon>forum</mat-icon>
+                <div>No notes, attachments, or chat messages recorded for this class yet.</div>
+              </div>
+            }
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" color="primary" matButton="filled" class="action-btn" (click)="closeNotesModal()">Close</button>
           </div>
         </div>
       </div>
@@ -1076,16 +1395,257 @@ import { OnlineVideoRoomComponent } from './online-video-room.component';
     @media (max-width: 1024px) {
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
+    .view-toggle-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 999px;
+      background: #f1f5f9;
+      border: 1px solid #cbd5e1;
+      flex-wrap: wrap;
+    }
+    .vtb-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: none;
+      background: transparent;
+      color: #475569;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .vtb-btn mat-icon {
+      font-size: 17px;
+      width: 17px;
+      height: 17px;
+    }
+    .vtb-btn.active {
+      background: #2563eb;
+      color: #ffffff;
+      box-shadow: 0 2px 6px rgba(37, 99, 235, 0.28);
+    }
+    .perm-notice-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 14px;
+      margin-bottom: 12px;
+      border-radius: 10px;
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      color: #92400e;
+      font-size: 0.82rem;
+    }
+    .perm-notice-bar mat-icon {
+      font-size: 18px;
+      width: 18px;
+      height: 18px;
+      flex-shrink: 0;
+    }
+    .files-grid-wrap.is-loading {
+      opacity: 0.6;
+      pointer-events: none;
+      transition: opacity 0.15s ease;
+    }
+    .header-filter-row th {
+      background: #f1f5f9 !important;
+      padding: 6px 8px !important;
+      border-bottom: 2px solid #cbd5e1 !important;
+      vertical-align: middle;
+    }
+    .hdr-filter-ico {
+      font-size: 18px;
+      width: 18px;
+      height: 18px;
+      color: #64748b;
+    }
+    .hdr-input-wrap {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 3px 8px;
+      min-width: 140px;
+    }
+    .hdr-input-wrap:focus-within {
+      border-color: #2563eb;
+      box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+    }
+    .hdr-search-ico {
+      font-size: 15px;
+      width: 15px;
+      height: 15px;
+      color: #94a3b8;
+      flex-shrink: 0;
+    }
+    .hdr-filter-input {
+      border: none;
+      outline: none;
+      background: transparent;
+      width: 100%;
+      font-size: 0.78rem;
+      color: #0f172a;
+      min-width: 0;
+    }
+    .hdr-x-btn {
+      border: none;
+      background: transparent;
+      color: #94a3b8;
+      cursor: pointer;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+    }
+    .hdr-x-btn mat-icon {
+      font-size: 14px;
+      width: 14px;
+      height: 14px;
+    }
+    .hdr-meta-tag {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      color: #334155;
+      font-size: 0.72rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .bulk-cleanup-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      margin-bottom: 12px;
+      border-radius: 10px;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #991b1b;
+    }
+    .bcb-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.86rem;
+    }
+    .bcb-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .col-check {
+      width: 44px;
+      text-align: center;
+    }
+    .file-cell {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 180px;
+    }
+    .file-thumb {
+      width: 44px;
+      height: 44px;
+      border-radius: 8px;
+      object-fit: cover;
+      border: 1px solid #cbd5e1;
+      flex-shrink: 0;
+    }
+    .file-doc-ico {
+      width: 44px;
+      height: 44px;
+      border-radius: 8px;
+      background: #eff6ff;
+      color: #2563eb;
+      border: 1px solid #bfdbfe;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .notes-msg-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 55vh;
+      overflow-y: auto;
+    }
+    .notes-msg-item {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+    }
+    .notes-msg-item.host {
+      background: #eff6ff;
+      border-color: #bfdbfe;
+    }
+    .nmi-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 5px;
+      font-size: 0.82rem;
+    }
+    .nmi-time {
+      margin-left: auto;
+      color: #64748b;
+      font-size: 0.74rem;
+    }
+    .nmi-del-btn {
+      width: 28px !important;
+      height: 28px !important;
+      padding: 2px !important;
+    }
+    .nmi-attach {
+      margin: 6px 0;
+    }
+    .nmi-img {
+      max-width: 240px;
+      max-height: 160px;
+      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+      display: block;
+    }
+    .nmi-file-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 8px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      color: #1e3a8a;
+      font-weight: 600;
+      font-size: 0.82rem;
+      text-decoration: none;
+    }
+    .nmi-text {
+      margin: 2px 0 0;
+      font-size: 0.85rem;
+      color: #1e293b;
+    }
     @media (max-width: 640px) {
       .kpi-grid { grid-template-columns: 1fr; }
       .form-grid-2 { grid-template-columns: 1fr; }
     }
   `]
 })
-export class OnlineClassesComponent implements OnInit {
+export class OnlineClassesComponent implements OnInit, OnDestroy {
   @ViewChild('createDialogTpl') createDialogTpl?: TemplateRef<any>;
   @ViewChild('endDialogTpl') endDialogTpl?: TemplateRef<any>;
   @ViewChild('reportDialogTpl') reportDialogTpl?: TemplateRef<any>;
+  @ViewChild('notesDialogTpl') notesDialogTpl?: TemplateRef<any>;
 
   public authService = inject(AuthService);
   private menuService = inject(MenuService);
@@ -1099,7 +1659,17 @@ export class OnlineClassesComponent implements OnInit {
   loading = signal<boolean>(false);
   saving = signal<boolean>(false);
   startingSlotId = signal<string>('');
+  viewMode = signal<'schedule' | 'files'>('schedule');
   sessions = signal<OnlineClassSessionDto[]>([]);
+  attachments = signal<OnlineClassAttachmentItemDto[]>([]);
+  attachmentsTotalCount = signal<number>(0);
+  attachmentsTotalBytes = signal<number>(0);
+  attachmentPage = signal<number>(1);
+  attachmentPageSize = signal<number>(10);
+  attachmentSortBy = signal<string>('sentAtUtc');
+  attachmentSortDesc = signal<boolean>(true);
+  selectedAttachmentIds = signal<Set<string>>(new Set());
+  private filterSubs = new Subscription();
   timetableSlots = signal<OnlineClassTimetableSlotDto[]>([]);
   classes = signal<SchoolClassDto[]>([]);
   batches = signal<BatchDto[]>([]);
@@ -1107,16 +1677,26 @@ export class OnlineClassesComponent implements OnInit {
 
   endingSession = signal<OnlineClassSessionDto | null>(null);
   attendanceReport = signal<OnlineClassAttendanceReportDto | null>(null);
+  notesSession = signal<OnlineClassSessionDto | null>(null);
+  notesMessages = signal<OnlineRoomChatMsg[]>([]);
 
   private createDialogRef?: MatDialogRef<any>;
   private endDialogRef?: MatDialogRef<any>;
   private reportDialogRef?: MatDialogRef<any>;
+  private notesDialogRef?: MatDialogRef<any>;
 
   filterForm = new FormGroup({
     academicScope: new FormControl<string>('All', { nonNullable: true }),
     date: new FormControl<string>('', { nonNullable: true }),
     status: new FormControl<string>('All', { nonNullable: true }),
+    messageType: new FormControl<string>('All', { nonNullable: true }),
     search: new FormControl<string>('', { nonNullable: true })
+  });
+
+  attachmentHeaderForm = new FormGroup({
+    fileFilter: new FormControl<string>('', { nonNullable: true }),
+    classFilter: new FormControl<string>('', { nonNullable: true }),
+    senderFilter: new FormControl<string>('', { nonNullable: true })
   });
 
   createForm = new FormGroup({
@@ -1225,6 +1805,28 @@ export class OnlineClassesComponent implements OnInit {
     this.createForm.controls.classId.valueChanges.subscribe(() => {
       this.createForm.patchValue({ sectionId: '', batchId: '' }, { emitEvent: false });
     });
+
+    // Server-side reactive filtering for Shared Files Grid (debounced 320ms)
+    this.filterSubs.add(
+      this.filterForm.valueChanges.pipe(debounceTime(320)).subscribe(() => {
+        if (this.viewMode() === 'files') {
+          this.attachmentPage.set(1);
+          this.loadAttachments();
+        }
+      })
+    );
+    this.filterSubs.add(
+      this.attachmentHeaderForm.valueChanges.pipe(debounceTime(320)).subscribe(() => {
+        if (this.viewMode() === 'files') {
+          this.attachmentPage.set(1);
+          this.loadAttachments();
+        }
+      })
+    );
+  }
+
+  ngOnDestroy(): void {
+    this.filterSubs.unsubscribe();
   }
 
   loadAll(): void {
@@ -1248,8 +1850,246 @@ export class OnlineClassesComponent implements OnInit {
     }
   }
 
+  totalAttachmentsBadgeCount = computed(() =>
+    this.viewMode() === 'files'
+      ? this.attachmentsTotalCount()
+      : this.sessions().reduce((acc, s) => acc + (s.attachmentCount || 0), 0)
+  );
+
+  selectedAttachmentCount = computed(() => this.selectedAttachmentIds().size);
+
+  selectedAttachmentBytes = computed(() => {
+    const sel = this.selectedAttachmentIds();
+    return this.attachments()
+      .filter(a => sel.has(a.id))
+      .reduce((acc, a) => acc + (a.fileSizeBytes || 0), 0);
+  });
+
+  hasActiveAttachmentFilters(): boolean {
+    const f = this.filterForm.getRawValue();
+    const h = this.attachmentHeaderForm.getRawValue();
+    return (
+      f.academicScope !== 'All' ||
+      !!f.date ||
+      f.messageType !== 'All' ||
+      !!f.search.trim() ||
+      !!h.fileFilter.trim() ||
+      !!h.classFilter.trim() ||
+      !!h.senderFilter.trim()
+    );
+  }
+
   clearFilters(): void {
-    this.filterForm.reset({ academicScope: 'All', date: '', status: 'All', search: '' });
+    this.filterForm.reset({ academicScope: 'All', date: '', status: 'All', messageType: 'All', search: '' }, { emitEvent: false });
+    this.attachmentHeaderForm.reset({ fileFilter: '', classFilter: '', senderFilter: '' }, { emitEvent: false });
+    if (this.viewMode() === 'files') {
+      this.attachmentPage.set(1);
+      this.loadAttachments();
+    }
+  }
+
+  switchViewMode(mode: 'schedule' | 'files'): void {
+    this.viewMode.set(mode);
+    if (mode === 'files') {
+      this.attachmentPage.set(1);
+      this.loadAttachments();
+    }
+  }
+
+  onAttachmentSort(sort: Sort): void {
+    if (!sort.direction) {
+      this.attachmentSortBy.set('sentAtUtc');
+      this.attachmentSortDesc.set(true);
+    } else {
+      this.attachmentSortBy.set(sort.active || 'sentAtUtc');
+      this.attachmentSortDesc.set(sort.direction === 'desc');
+    }
+    this.attachmentPage.set(1);
+    this.loadAttachments();
+  }
+
+  onAttachmentPage(event: PageEvent): void {
+    this.attachmentPage.set(event.pageIndex + 1);
+    this.attachmentPageSize.set(event.pageSize);
+    this.loadAttachments();
+  }
+
+  loadAttachments(): void {
+    this.loading.set(true);
+    const f = this.filterForm.getRawValue();
+    const h = this.attachmentHeaderForm.getRawValue();
+    this.onlineService.getAttachments({
+      academicScope: f.academicScope,
+      messageType: f.messageType,
+      date: f.date || null,
+      branchId: this.authService.selectedBranchId(),
+      search: f.search || null,
+      fileFilter: h.fileFilter || null,
+      classFilter: h.classFilter || null,
+      senderFilter: h.senderFilter || null,
+      sortBy: this.attachmentSortBy(),
+      sortDescending: this.attachmentSortDesc(),
+      pageNumber: this.attachmentPage(),
+      pageSize: this.attachmentPageSize()
+    }).subscribe({
+      next: res => {
+        this.attachments.set(res?.items || []);
+        this.attachmentsTotalCount.set(res?.totalCount || 0);
+        this.attachmentsTotalBytes.set(res?.totalBytes || 0);
+        this.selectedAttachmentIds.set(new Set());
+        this.loading.set(false);
+      },
+      error: err => {
+        this.loading.set(false);
+        this.confirmDialog.alert('Error', err?.error?.message || 'Unable to load shared class files.', 'danger');
+      }
+    });
+  }
+
+  getAttachmentFullUrl(url?: string | null): string {
+    if (!url) return '';
+    if (url.startsWith('http://') || url.startsWith('https://')) return url;
+    return `${environment.apiBaseUrl}${url.startsWith('/') ? url : '/' + url}`;
+  }
+
+  formatFileSize(bytes?: number | null): string {
+    if (!bytes || bytes <= 0) return '0 B';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  isAttachmentSelected(id: string): boolean {
+    return this.selectedAttachmentIds().has(id);
+  }
+
+  isAllAttachmentsSelected(): boolean {
+    const visible = this.attachments();
+    return visible.length > 0 && visible.every(a => this.selectedAttachmentIds().has(a.id));
+  }
+
+  isSomeAttachmentsSelected(): boolean {
+    const visible = this.attachments();
+    const count = visible.filter(a => this.selectedAttachmentIds().has(a.id)).length;
+    return count > 0 && count < visible.length;
+  }
+
+  toggleAttachmentSelection(id: string, checked: boolean): void {
+    this.selectedAttachmentIds.update(curr => {
+      const next = new Set(curr);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  toggleAllAttachments(checked: boolean): void {
+    const visibleIds = this.attachments().map(a => a.id);
+    this.selectedAttachmentIds.update(curr => {
+      const next = new Set(curr);
+      for (const id of visibleIds) {
+        if (checked) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+  }
+
+  clearAttachmentSelection(): void {
+    this.selectedAttachmentIds.set(new Set());
+  }
+
+  deleteSingleAttachment(item: OnlineClassAttachmentItemDto): void {
+    if (!this.canDeleteClass) return;
+    this.confirmDialog.confirm(
+      'Delete Shared File?',
+      `Delete "${item.attachmentFileName}" (${this.formatFileSize(item.fileSizeBytes)}) permanently from Database & Server?`,
+      'warning'
+    ).subscribe(ok => {
+      if (!ok) return;
+      this.onlineService.deleteAttachment(item.id).subscribe({
+        next: res => {
+          this.confirmDialog.alert('Deleted', `${res.message} Freed ${this.formatFileSize(res.freedBytes)}.`, 'success');
+          this.loadAttachments();
+          this.loadAll();
+        },
+        error: err => this.confirmDialog.alert('Delete Failed', err?.error?.message || 'Permission denied or error deleting file.', 'danger')
+      });
+    });
+  }
+
+  bulkDeleteSelectedAttachments(): void {
+    if (!this.canDeleteClass) return;
+    const ids = Array.from(this.selectedAttachmentIds());
+    if (ids.length === 0) return;
+    const totalLabel = this.formatFileSize(this.selectedAttachmentBytes());
+    this.confirmDialog.confirm(
+      'Bulk Delete Shared Files?',
+      `Permanently delete ${ids.length} selected file(s) (~${totalLabel}) from SQL Database & Server storage? This cannot be undone.`,
+      'warning'
+    ).subscribe(ok => {
+      if (!ok) return;
+      this.saving.set(true);
+      this.onlineService.bulkDeleteAttachments(ids).subscribe({
+        next: res => {
+          this.saving.set(false);
+          this.selectedAttachmentIds.set(new Set());
+          this.confirmDialog.alert('Cleanup Complete', `${res.message} Freed ${this.formatFileSize(res.freedBytes)}.`, 'success');
+          this.loadAttachments();
+          this.loadAll();
+        },
+        error: err => {
+          this.saving.set(false);
+          this.confirmDialog.alert('Bulk Delete Failed', err?.error?.message || 'Unable to delete selected attachments.', 'danger');
+        }
+      });
+    });
+  }
+
+  openNotesModal(session: OnlineClassSessionDto): void {
+    this.notesSession.set(session);
+    this.onlineService.getSessionMessages(session.id).subscribe({
+      next: msgs => {
+        this.notesMessages.set(msgs || []);
+        if (this.notesDialogTpl) {
+          this.notesDialogRef = this.dialog.open(this.notesDialogTpl, {
+            width: '780px',
+            maxWidth: '95vw',
+            maxHeight: '92vh'
+          });
+        }
+      },
+      error: err => this.confirmDialog.alert('Error', err?.error?.message || 'Unable to load class notes & chat.', 'danger')
+    });
+  }
+
+  closeNotesModal(): void {
+    this.notesDialogRef?.close();
+    this.notesDialogRef = undefined;
+    this.notesSession.set(null);
+    this.notesMessages.set([]);
+  }
+
+  deleteNoteMessageAttachment(msg: OnlineRoomChatMsg): void {
+    if (!this.canDeleteClass) return;
+    this.confirmDialog.confirm(
+      'Delete Attachment?',
+      `Permanently remove "${msg.attachmentFileName || 'this file'}" from DB & Server?`,
+      'warning'
+    ).subscribe(ok => {
+      if (!ok) return;
+      this.onlineService.deleteAttachment(msg.id).subscribe({
+        next: res => {
+          this.notesMessages.update(list => list.filter(x => x.id !== msg.id));
+          this.confirmDialog.alert('Deleted', `${res.message} Freed ${this.formatFileSize(res.freedBytes)}.`, 'success');
+          this.loadAll();
+          if (this.viewMode() === 'files') {
+            this.loadAttachments();
+          }
+        },
+        error: err => this.confirmDialog.alert('Delete Failed', err?.error?.message || 'Unable to delete attachment.', 'danger')
+      });
+    });
   }
 
   filteredModalClasses(): SchoolClassDto[] {

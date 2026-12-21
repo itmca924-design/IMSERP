@@ -208,7 +208,9 @@ export class MenuService {
     if (!forceRefresh && this.cachedMyMenu && this.cachedToken === currentToken && this.cachedUserId === currentUserId && this.cachedTenantId === currentTenantId) {
       return of(this.cachedMyMenu);
     }
-    return this.http.get<MenuItem[]>(`${this.BASE_URL}/my-menu`).pipe(
+    return this.http.get<MenuItem[]>(`${this.BASE_URL}/my-menu`, {
+      headers: { 'X-Skip-Loader': 'true' }
+    }).pipe(
       tap(menu => {
         this.cachedMyMenu = menu;
         this.cachedToken = currentToken;
@@ -220,7 +222,9 @@ export class MenuService {
   }
 
   refreshMyPermissions(): Observable<RoutePermission[]> {
-    return this.http.get<RoutePermission[]>(`${this.BASE_URL}/my-permissions`).pipe(
+    return this.http.get<RoutePermission[]>(`${this.BASE_URL}/my-permissions`, {
+      headers: { 'X-Skip-Loader': 'true' }
+    }).pipe(
       tap(list => {
         const map: Record<string, RoutePermission> = {};
         for (const item of list || []) {

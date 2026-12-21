@@ -254,6 +254,17 @@ public sealed class DynamicMenuPermissionFilter : IAsyncActionFilter
             }
         }
         else if (!permitted &&
+                 action.ControllerName.Equals("OnlineClasses", StringComparison.OrdinalIgnoreCase) &&
+                 action.ActionName.Equals("UploadChatAttachment", StringComparison.OrdinalIgnoreCase))
+        {
+            permitted = await _permissions.HasAnyPermissionAsync(
+                "/online-classes",
+                cancellationToken,
+                MenuPermissionOperation.Create,
+                MenuPermissionOperation.Edit,
+                MenuPermissionOperation.View);
+        }
+        else if (!permitted &&
                  action.ControllerName.Equals("School", StringComparison.OrdinalIgnoreCase) &&
                  path.Contains("/exam-settings", StringComparison.OrdinalIgnoreCase))
         {
@@ -487,6 +498,11 @@ public sealed class DynamicMenuPermissionFilter : IAsyncActionFilter
         if (HasAnyToken(action, "Search", "Find", "Lookup", "Preview", "Validate", "Check", "Calculate", "Export", "Download", "Ask", "Query"))
         {
             return [MenuPermissionOperation.View];
+        }
+
+        if (HasAnyToken(action, "Delete", "Remove", "Purge"))
+        {
+            return [MenuPermissionOperation.Delete];
         }
 
         if (HasAnyToken(action, "Update", "Edit", "Toggle", "Approve", "Reject", "Cancel", "Complete", "Close", "Checkout", "Checkin", "Review", "Lock", "Unlock", "Revert", "Reset", "Resolve", "Verify", "Discontinue", "Vacate", "Retry", "Sync"))

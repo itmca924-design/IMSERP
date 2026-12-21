@@ -3987,6 +3987,7 @@ public class OnlineClassSession
     public Teacher? Teacher { get; set; }
 
     public ICollection<OnlineClassAttendance> Attendances { get; set; } = new List<OnlineClassAttendance>();
+    public ICollection<OnlineClassChatMessage> ChatMessages { get; set; } = new List<OnlineClassChatMessage>();
 }
 
 public class OnlineClassAttendance
@@ -4017,3 +4018,26 @@ public class OnlineClassAttendance
 
 
 
+public class OnlineClassChatMessage
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? BranchId { get; set; }
+    public Guid SessionId { get; set; }
+    public Guid SenderUserId { get; set; }
+    public string SenderName { get; set; } = string.Empty;
+    public string SenderRole { get; set; } = "Student";
+    public bool IsHost { get; set; } = false;
+    public string Message { get; set; } = string.Empty;
+    public string? AttachmentUrl { get; set; }
+    public string? AttachmentFileName { get; set; }
+    public long? FileSizeBytes { get; set; }
+    public string MessageType { get; set; } = "Text"; // Text | Image | File
+    public DateTime SentAtUtc { get; set; } = DateTime.UtcNow;
+
+    [ForeignKey("BranchId")]
+    public Branch? Branch { get; set; }
+
+    [ForeignKey("SessionId")]
+    public OnlineClassSession? Session { get; set; }
+}

@@ -8248,7 +8248,8 @@ public record OnlineClassSessionDto(
     DateTime? EndedAt,
     DateTime CreatedAt,
     int JoinedCount,
-    bool CurrentUserJoined
+    bool CurrentUserJoined,
+    int AttachmentCount = 0
 );
 
 public record CreateOnlineClassSessionDto(
@@ -8334,6 +8335,49 @@ public record OnlineClassAttendanceReportDto(
     int JoinedStudentsCount,
     List<OnlineClassAttendanceDto> Participants,
     List<OnlineClassAbsentStudentDto> AbsentStudents
+);
+
+public record OnlineClassChatMessageDto(
+    Guid Id,
+    Guid SessionId,
+    string SenderName,
+    string SenderRole,
+    bool IsHost,
+    string Message,
+    string? AttachmentUrl,
+    string? AttachmentFileName,
+    long? FileSizeBytes,
+    string MessageType,
+    DateTime SentAtUtc
+);
+
+public record OnlineClassAttachmentItemDto(
+    Guid Id,
+    Guid SessionId,
+    string SessionTitle,
+    string SubjectName,
+    string AcademicScope,
+    string AudienceLabel,
+    DateTime ScheduledDate,
+    string SenderName,
+    string SenderRole,
+    string AttachmentUrl,
+    string AttachmentFileName,
+    long FileSizeBytes,
+    string MessageType,
+    string Message,
+    DateTime SentAtUtc
+);
+
+public record BulkDeleteOnlineAttachmentsDto(List<Guid> Ids);
+
+public record OnlineClassAttachmentsPagedResultDto(
+    List<OnlineClassAttachmentItemDto> Items,
+    int TotalCount,
+    int PageNumber,
+    int PageSize,
+    int TotalPages,
+    long TotalBytes
 );
 
 

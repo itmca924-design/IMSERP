@@ -564,6 +564,27 @@ using (var scope = app.Services.CreateScope())
                     );
                     CREATE INDEX IX_OnlineClassAttendances_Tenant_Session_User ON dbo.OnlineClassAttendances (TenantId, SessionId, UserId);
                 END
+                IF OBJECT_ID('dbo.OnlineClassChatMessages', 'U') IS NULL
+                BEGIN
+                    CREATE TABLE dbo.OnlineClassChatMessages (
+                        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
+                        TenantId UNIQUEIDENTIFIER NOT NULL,
+                        BranchId UNIQUEIDENTIFIER NULL,
+                        SessionId UNIQUEIDENTIFIER NOT NULL,
+                        SenderUserId UNIQUEIDENTIFIER NOT NULL,
+                        SenderName NVARCHAR(180) NOT NULL DEFAULT '',
+                        SenderRole NVARCHAR(40) NOT NULL DEFAULT 'Student',
+                        IsHost BIT NOT NULL DEFAULT 0,
+                        Message NVARCHAR(1000) NOT NULL DEFAULT '',
+                        AttachmentUrl NVARCHAR(600) NULL,
+                        AttachmentFileName NVARCHAR(300) NULL,
+                        FileSizeBytes BIGINT NULL,
+                        MessageType NVARCHAR(30) NOT NULL DEFAULT 'Text',
+                        SentAtUtc DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                        CONSTRAINT FK_OnlineClassChatMessages_Session FOREIGN KEY (SessionId) REFERENCES dbo.OnlineClassSessions(Id) ON DELETE CASCADE
+                    );
+                    CREATE INDEX IX_OnlineClassChatMessages_Tenant_Session_Time ON dbo.OnlineClassChatMessages (TenantId, SessionId, SentAtUtc);
+                END
                 IF OBJECT_ID('CoachingExamHallAllocations') IS NULL
                 BEGIN
                     CREATE TABLE CoachingExamHallAllocations (

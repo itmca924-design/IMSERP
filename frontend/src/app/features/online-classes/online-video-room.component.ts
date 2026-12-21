@@ -15,7 +15,9 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
+import { MatMenuModule } from '@angular/material/menu';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import {
   OnlineClassSessionDto,
@@ -27,6 +29,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { MenuService } from '../../core/services/menu.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { LocalDatetimePipe } from '../../shared/pipes/local-datetime.pipe';
+import { environment } from '../../../environments/environment';
 
 @Component({
   selector: 'app-online-video-room',
@@ -39,7 +42,9 @@ import { LocalDatetimePipe } from '../../shared/pipes/local-datetime.pipe';
     MatIconModule,
     MatFormFieldModule,
     MatInputModule,
+    MatMenuModule,
     MatProgressBarModule,
+    MatProgressSpinnerModule,
     MatTooltipModule,
     LocalDatetimePipe
   ],
@@ -239,7 +244,29 @@ import { LocalDatetimePipe } from '../../shared/pipes/local-datetime.pipe';
                         <span class="ci-role">{{ msg.isHost ? 'Teacher/Host' : msg.senderRole }}</span>
                         <span class="ci-time">{{ msg.sentAtUtc | localDatetime:'time' }}</span>
                       </div>
-                      <p class="ci-text">{{ msg.message }}</p>
+                      @if (msg.attachmentUrl) {
+                        <div class="ci-attachment">
+                          @if (msg.messageType === 'Image') {
+                            <a [href]="getAttachmentFullUrl(msg.attachmentUrl)" target="_blank" rel="noopener" class="ci-img-link">
+                              <img [src]="getAttachmentFullUrl(msg.attachmentUrl)" [alt]="msg.attachmentFileName || 'Attachment'" class="ci-img-preview" loading="lazy" />
+                            </a>
+                          } @else {
+                            <a [href]="getAttachmentFullUrl(msg.attachmentUrl)" target="_blank" rel="noopener" [attr.download]="msg.attachmentFileName || 'attachment'" class="ci-file-card">
+                              <mat-icon>description</mat-icon>
+                              <div class="ci-file-meta">
+                                <strong>{{ msg.attachmentFileName || 'Download File' }}</strong>
+                                @if (msg.fileSizeBytes) {
+                                  <small>{{ formatFileSize(msg.fileSizeBytes) }}</small>
+                                }
+                              </div>
+                              <mat-icon class="ci-dl-ico">download</mat-icon>
+                            </a>
+                          }
+                        </div>
+                      }
+                      @if (msg.message) {
+                        <p class="ci-text">{{ msg.message }}</p>
+                      }
                     </div>
                   }
                   @if (!chatMessages().length) {
@@ -251,13 +278,59 @@ import { LocalDatetimePipe } from '../../shared/pipes/local-datetime.pipe';
                 </div>
 
                 @if (isHost || session.allowStudentChat) {
+                  @if (pendingAttachment(); as pending) {
+                    <div class="pending-attach-bar">
+                      <mat-icon>attach_file</mat-icon>
+                      <span class="pa-name">{{ pending.fileName }}</span>
+                      <small class="pa-size">({{ formatFileSize(pending.fileSizeBytes) }})</small>
+                      <button type="button" mat-icon-button class="pa-remove" (click)="removePendingAttachment()" matTooltip="Remove attachment">
+                        <mat-icon>close</mat-icon>
+                      </button>
+                    </div>
+                  }
                   <form [formGroup]="chatForm" class="chat-input-row" (ngSubmit)="sendChat()">
+                    <input #chatFileInput type="file" style="display: none;"
+                      accept=".jpg,.jpeg,.png,.gif,.webp,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt"
+                      (change)="onChatFileSelected($event)" />
+                    <button type="button" mat-icon-button class="chat-tool-btn"
+                      [disabled]="uploadingAttachment()"
+                      (click)="chatFileInput.click()"
+                      matTooltip="Attach Notes / Image / PDF">
+                      @if (!uploadingAttachment()) {
+                        <mat-icon>attach_file</mat-icon>
+                      } @else {
+                        <mat-spinner diameter="18"></mat-spinner>
+                      }
+                    </button>
+                    <button type="button" mat-icon-button class="chat-tool-btn"
+                      [matMenuTriggerFor]="classEmojiMenu"
+                      matTooltip="Insert Smiley / Emoji">
+                      <mat-icon>sentiment_satisfied_alt</mat-icon>
+                    </button>
+                    <mat-menu #classEmojiMenu="matMenu" xPosition="before" yPosition="above">
+                      <div class="room-emoji-box" (click)="$event.stopPropagation()">
+                        <div class="reb-tabs">
+                          @for (cat of emojiCategories; track cat.name; let idx = $index) {
+                            <button type="button" class="reb-tab"
+                              [class.active]="selectedEmojiCategory() === idx"
+                              (click)="selectedEmojiCategory.set(idx)">
+                              {{ cat.name }}
+                            </button>
+                          }
+                        </div>
+                        <div class="reb-grid">
+                          @for (em of emojiCategories[selectedEmojiCategory()].emojis; track em) {
+                            <button type="button" class="reb-emoji" (click)="insertEmoji(em)">{{ em }}</button>
+                          }
+                        </div>
+                      </div>
+                    </mat-menu>
                     <mat-form-field appearance="outline" subscriptSizing="dynamic" class="chat-field">
                       <input matInput formControlName="message" placeholder="Type doubt or message..."
                         (keydown.enter)="$event.preventDefault(); sendChat()" />
                     </mat-form-field>
                     <button type="button" color="primary" matButton="filled" class="send-chat-btn"
-                      [disabled]="!chatForm.controls.message.value.trim()" (click)="sendChat()">
+                      [disabled]="!chatForm.controls.message.value.trim() && !pendingAttachment()" (click)="sendChat()">
                       <mat-icon>send</mat-icon>
                     </button>
                   </form>
@@ -642,22 +715,168 @@ import { LocalDatetimePipe } from '../../shared/pipes/local-datetime.pipe';
       color: #1e293b;
       word-break: break-word;
     }
-    .chat-input-row {
+    .ci-attachment {
+      margin: 4px 0;
+    }
+    .ci-img-link {
+      display: block;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+    }
+    .ci-img-preview {
+      display: block;
+      max-width: 100%;
+      max-height: 165px;
+      object-fit: cover;
+    }
+    .ci-file-card {
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 10px 12px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      text-decoration: none;
+      color: #0f172a;
+    }
+    .ci-file-card:hover {
+      border-color: #2563eb;
+      background: #f8fafc;
+    }
+    .ci-file-card mat-icon {
+      font-size: 20px;
+      width: 20px;
+      height: 20px;
+      color: #2563eb;
+      flex-shrink: 0;
+    }
+    .ci-file-meta {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .ci-file-meta strong {
+      font-size: 0.78rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .ci-file-meta small {
+      font-size: 0.68rem;
+      color: #64748b;
+    }
+    .ci-dl-ico {
+      color: #64748b !important;
+      font-size: 18px !important;
+    }
+    .pending-attach-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      background: #eff6ff;
+      border-top: 1px solid #bfdbfe;
+      font-size: 0.76rem;
+      color: #1e3a8a;
+    }
+    .pending-attach-bar mat-icon {
+      font-size: 16px;
+      width: 16px;
+      height: 16px;
+      color: #2563eb;
+    }
+    .pa-name {
+      font-weight: 700;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1 1 auto;
+    }
+    .pa-size {
+      color: #3b82f6;
+      flex-shrink: 0;
+    }
+    .pa-remove {
+      width: 26px !important;
+      height: 26px !important;
+      padding: 2px !important;
+    }
+    .chat-input-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 8px 10px;
       border-top: 1px solid #e2e8f0;
       background: #ffffff;
     }
+    .chat-tool-btn {
+      width: 34px !important;
+      height: 34px !important;
+      padding: 5px !important;
+      color: #475569;
+      flex-shrink: 0;
+    }
+    .chat-tool-btn:hover {
+      color: #2563eb;
+    }
+    .room-emoji-box {
+      width: 258px;
+      padding: 8px;
+    }
+    .reb-tabs {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 8px;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 6px;
+    }
+    .reb-tab {
+      border: none;
+      background: #f1f5f9;
+      color: #475569;
+      border-radius: 999px;
+      padding: 3px 9px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .reb-tab.active {
+      background: #2563eb;
+      color: #ffffff;
+    }
+    .reb-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 4px;
+      max-height: 170px;
+      overflow-y: auto;
+    }
+    .reb-emoji {
+      border: none;
+      background: transparent;
+      font-size: 1.15rem;
+      padding: 4px;
+      border-radius: 6px;
+      cursor: pointer;
+      line-height: 1.2;
+    }
+    .reb-emoji:hover {
+      background: #eff6ff;
+    }
     .chat-field {
       flex: 1 1 auto;
+      min-width: 0;
     }
     .send-chat-btn {
       border-radius: 999px !important;
-      min-width: 44px !important;
-      height: 40px !important;
-      padding: 0 12px !important;
+      min-width: 40px !important;
+      height: 38px !important;
+      padding: 0 10px !important;
+      flex-shrink: 0;
     }
     .chat-locked-note {
       padding: 10px 12px;
@@ -1058,6 +1277,24 @@ export class OnlineVideoRoomComponent implements OnInit, OnDestroy {
   attendanceJoinedInfo = signal<string>('');
   remoteAudioStreams = signal<{ connectionId: string; stream: MediaStream }[]>([]);
   spotlightConnectionId = signal<string | null>(null);
+  uploadingAttachment = signal<boolean>(false);
+  pendingAttachment = signal<{ url: string; fileName: string; fileSizeBytes: number; messageType: string } | null>(null);
+  selectedEmojiCategory = signal<number>(0);
+
+  readonly emojiCategories = [
+    {
+      name: 'Smileys',
+      emojis: ['😀', '😃', '😄', '😁', '😊', '🥰', '😍', '🤩', '😎', '🤔', '😅', '😂', '🙌', '🙏', '👋', '👍', '👏', '🤝', '💪', '🎉', '❤️']
+    },
+    {
+      name: 'Class',
+      emojis: ['📚', '📖', '📝', '✏️', '🖍️', '📐', '📏', '🔬', '🧪', '💻', '🖥️', '🎓', '🏫', '📌', '📎', '✅', '💯', '⭐', '🌟', '🏆', '💡']
+    },
+    {
+      name: 'Signals',
+      emojis: ['✋', '🙋', '👂', '👀', '📢', '🔔', '⏰', '✔️', '❌', '❓', '❗', '🔥', '🚀', '🥳']
+    }
+  ];
 
   chatForm = new FormGroup({
     message: new FormControl<string>('', { nonNullable: true })
@@ -1608,16 +1845,76 @@ export class OnlineVideoRoomComponent implements OnInit, OnDestroy {
     } catch {}
   }
 
+  getAttachmentFullUrl(url?: string | null): string {
+    if (!url) return '';
+    if (url.startsWith('http://') || url.startsWith('https://')) return url;
+    return `${environment.apiBaseUrl}${url.startsWith('/') ? url : '/' + url}`;
+  }
+
+  formatFileSize(bytes?: number | null): string {
+    if (!bytes || bytes <= 0) return '';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  insertEmoji(emoji: string): void {
+    const curr = this.chatForm.controls.message.value || '';
+    this.chatForm.controls.message.setValue(`${curr}${emoji}`);
+  }
+
+  onChatFileSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+
+    if (file.size > 10 * 1024 * 1024) {
+      this.confirmDialog.alert('File Too Large', 'Attachment size cannot exceed 10 MB.', 'warning');
+      return;
+    }
+
+    this.uploadingAttachment.set(true);
+    this.onlineService.uploadChatAttachment(file).subscribe({
+      next: res => {
+        this.uploadingAttachment.set(false);
+        this.pendingAttachment.set(res);
+      },
+      error: err => {
+        this.uploadingAttachment.set(false);
+        this.confirmDialog.alert(
+          'Upload Failed',
+          err?.error?.message || 'Unable to upload attachment.',
+          'danger'
+        );
+      }
+    });
+  }
+
+  removePendingAttachment(): void {
+    this.pendingAttachment.set(null);
+  }
+
   async sendChat(): Promise<void> {
     const msg = this.chatForm.controls.message.value.trim();
-    if (!msg) return;
+    const attach = this.pendingAttachment();
+    if (!msg && !attach) return;
     try {
       const hub = await this.onlineService.ensureHubConnected();
       if (!this.myConnectionId || hub.connectionId !== this.myConnectionId) {
         await this.bindAndJoinRoom(hub);
       }
-      await hub.invoke('SendClassChat', this.session.id, msg);
+      await hub.invoke(
+        'SendClassChat',
+        this.session.id,
+        msg,
+        attach?.url ?? null,
+        attach?.fileName ?? null,
+        attach?.fileSizeBytes ?? null,
+        attach?.messageType ?? null
+      );
       this.chatForm.controls.message.setValue('');
+      this.pendingAttachment.set(null);
     } catch (err: any) {
       this.confirmDialog.alert(
         'Message Not Sent',

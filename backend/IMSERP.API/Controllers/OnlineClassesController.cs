@@ -22,17 +22,20 @@ public class OnlineClassesController : ControllerBase
     private readonly ICurrentUserService _currentUser;
     private readonly IHubContext<OnlineClassHub> _hubContext;
     private readonly IMenuPermissionService _menuPermissions;
+    private readonly IWebHostEnvironment _env;
 
     public OnlineClassesController(
         IIMSERPDbContext db,
         ICurrentUserService currentUser,
         IHubContext<OnlineClassHub> hubContext,
-        IMenuPermissionService menuPermissions)
+        IMenuPermissionService menuPermissions,
+        IWebHostEnvironment env)
     {
         _db = db;
         _currentUser = currentUser;
         _hubContext = hubContext;
         _menuPermissions = menuPermissions;
+        _env = env;
     }
 
     private static DateTime GetIstTodayDate()
@@ -109,6 +112,7 @@ public class OnlineClassesController : ControllerBase
             .Include(s => s.Section)
             .Include(s => s.Batch)
             .Include(s => s.Attendances)
+            .Include(s => s.ChatMessages)
             .Where(s => s.TenantId == tenantId);
 
         if (effectiveBranchId.HasValue && effectiveBranchId.Value != Guid.Empty)
@@ -674,6 +678,352 @@ public class OnlineClassesController : ControllerBase
         ));
     }
 
+    [HttpPost("upload-attachment")]
+    [RequestSizeLimit(10_485_760)]
+    public async Task<IActionResult> UploadChatAttachment([FromForm] IFormFile? file)
+    {
+        if (!await _menuPermissions.HasAnyPermissionAsync("/online-classes", default, MenuPermissionOperation.Create, MenuPermissionOperation.Edit, MenuPermissionOperation.View))
+        {
+            return Forbid();
+        }
+
+        if (file == null || file.Length == 0)
+        {
+            return BadRequest(new { message = "Please select a file to attach." });
+        }
+
+        if (file.Length > 10 * 1024 * 1024)
+        {
+            return BadRequest(new { message = "Attachment size cannot exceed 10 MB." });
+        }
+
+        var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+        var allowedExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".jpg", ".jpeg", ".png", ".gif", ".webp", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt"
+        };
+        if (!allowedExts.Contains(ext))
+        {
+            return BadRequest(new { message = "Unsupported file format. Only images, PDFs, Office documents, and text files are allowed." });
+        }
+
+        var tenantId = _currentUser.TenantId;
+        var uploadsFolder = Path.Combine(_env.ContentRootPath, "wwwroot", "uploads", "online-class", tenantId.ToString());
+        Directory.CreateDirectory(uploadsFolder);
+
+        var safeFileName = $"{Guid.NewGuid():N}{ext}";
+        var fullPath = Path.Combine(uploadsFolder, safeFileName);
+        using (var stream = new FileStream(fullPath, FileMode.Create))
+        {
+            await file.CopyToAsync(stream);
+        }
+
+        var isImage = ext is ".jpg" or ".jpeg" or ".png" or ".gif" or ".webp";
+        return Ok(new
+        {
+            url = $"/uploads/online-class/{tenantId}/{safeFileName}",
+            fileName = file.FileName,
+            fileSizeBytes = file.Length,
+            messageType = isImage ? "Image" : "File"
+        });
+    }
+
+    [HttpGet("{id:guid}/messages")]
+    public async Task<ActionResult<IEnumerable<OnlineClassChatMessageDto>>> GetSessionMessages(Guid id)
+    {
+        var tenantId = _currentUser.TenantId;
+        var session = await _db.OnlineClassSessions
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == id && s.TenantId == tenantId);
+        if (session == null) return NotFound();
+
+        if (IsStudentOrParentRole())
+        {
+            var linkedStudents = await ResolveCurrentStudentsAsync();
+            if (linkedStudents.Count == 0 || !linkedStudents.Any(st => StudentMatchesSession(st, session)))
+            {
+                return Forbid();
+            }
+        }
+
+        var msgs = await _db.OnlineClassChatMessages
+            .AsNoTracking()
+            .Where(m => m.TenantId == tenantId && m.SessionId == id)
+            .OrderBy(m => m.SentAtUtc)
+            .Select(m => new OnlineClassChatMessageDto(
+                m.Id,
+                m.SessionId,
+                m.SenderName,
+                m.SenderRole,
+                m.IsHost,
+                m.Message,
+                m.AttachmentUrl,
+                m.AttachmentFileName,
+                m.FileSizeBytes,
+                m.MessageType,
+                m.SentAtUtc
+            ))
+            .ToListAsync();
+
+        return Ok(msgs);
+    }
+
+    [HttpGet("attachments")]
+    public async Task<ActionResult<OnlineClassAttachmentsPagedResultDto>> GetAttachments(
+        [FromQuery] string? academicScope,
+        [FromQuery] string? messageType,
+        [FromQuery] DateTime? date,
+        [FromQuery] Guid? branchId,
+        [FromQuery] string? search,
+        [FromQuery] string? fileFilter,
+        [FromQuery] string? classFilter,
+        [FromQuery] string? senderFilter,
+        [FromQuery] string? sortBy = "sentAtUtc",
+        [FromQuery] bool sortDescending = true,
+        [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 10)
+    {
+        var page = pageNumber < 1 ? 1 : pageNumber;
+        var size = pageSize < 1 ? 10 : Math.Min(pageSize, 100);
+
+        var tenantId = _currentUser.TenantId;
+        var effectiveBranchId = _currentUser.BranchId ?? branchId;
+
+        var query = _db.OnlineClassChatMessages
+            .AsNoTracking()
+            .Include(m => m.Session!)
+                .ThenInclude(s => s.Class)
+            .Include(m => m.Session!)
+                .ThenInclude(s => s.Section)
+            .Include(m => m.Session!)
+                .ThenInclude(s => s.Batch)
+            .Where(m => m.TenantId == tenantId && m.AttachmentUrl != null && m.AttachmentUrl != "");
+
+        if (effectiveBranchId.HasValue && effectiveBranchId.Value != Guid.Empty)
+        {
+            query = query.Where(m => !m.BranchId.HasValue || m.BranchId == effectiveBranchId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(academicScope) && !academicScope.Equals("All", StringComparison.OrdinalIgnoreCase))
+        {
+            query = query.Where(m => m.Session != null && m.Session.AcademicScope == academicScope);
+        }
+
+        if (!string.IsNullOrWhiteSpace(messageType) && !messageType.Equals("All", StringComparison.OrdinalIgnoreCase))
+        {
+            query = query.Where(m => m.MessageType == messageType);
+        }
+
+        if (date.HasValue)
+        {
+            var d = date.Value.Date;
+            query = query.Where(m => m.Session != null && m.Session.ScheduledDate.Date == d);
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(m =>
+                (m.AttachmentFileName != null && m.AttachmentFileName.ToLower().Contains(term)) ||
+                m.SenderName.ToLower().Contains(term) ||
+                m.Message.ToLower().Contains(term) ||
+                (m.Session != null && (m.Session.Title.ToLower().Contains(term) || m.Session.SubjectName.ToLower().Contains(term))));
+        }
+
+        if (!string.IsNullOrWhiteSpace(fileFilter))
+        {
+            var term = fileFilter.Trim().ToLower();
+            query = query.Where(m =>
+                (m.AttachmentFileName != null && m.AttachmentFileName.ToLower().Contains(term)) ||
+                m.Message.ToLower().Contains(term));
+        }
+
+        if (!string.IsNullOrWhiteSpace(classFilter))
+        {
+            var term = classFilter.Trim().ToLower();
+            query = query.Where(m => m.Session != null && (
+                m.Session.Title.ToLower().Contains(term) ||
+                m.Session.SubjectName.ToLower().Contains(term) ||
+                m.Session.AcademicScope.ToLower().Contains(term) ||
+                (m.Session.Class != null && m.Session.Class.Name.ToLower().Contains(term)) ||
+                (m.Session.Section != null && m.Session.Section.Name.ToLower().Contains(term)) ||
+                (m.Session.Batch != null && m.Session.Batch.Name.ToLower().Contains(term))));
+        }
+
+        if (!string.IsNullOrWhiteSpace(senderFilter))
+        {
+            var term = senderFilter.Trim().ToLower();
+            query = query.Where(m =>
+                m.SenderName.ToLower().Contains(term) ||
+                m.SenderRole.ToLower().Contains(term));
+        }
+
+        static OnlineClassAttachmentItemDto MapItem(OnlineClassChatMessage m)
+        {
+            var s = m.Session;
+            var audience = s == null
+                ? "General"
+                : (s.Batch != null
+                    ? $"{s.Class?.Name ?? ""} · {s.Batch.Name}".Trim(' ', '·')
+                    : $"{s.Class?.Name ?? "All Classes"}{(s.Section != null ? " - " + s.Section.Name : "")}");
+
+            return new OnlineClassAttachmentItemDto(
+                m.Id,
+                m.SessionId,
+                s?.Title ?? "Online Class",
+                s?.SubjectName ?? string.Empty,
+                s?.AcademicScope ?? "School",
+                audience,
+                s?.ScheduledDate ?? m.SentAtUtc,
+                m.SenderName,
+                m.SenderRole,
+                m.AttachmentUrl!,
+                m.AttachmentFileName ?? "Attachment",
+                m.FileSizeBytes ?? 0,
+                m.MessageType,
+                m.Message,
+                m.SentAtUtc
+            );
+        }
+
+        if (IsStudentOrParentRole())
+        {
+            var linkedStudents = await ResolveCurrentStudentsAsync();
+            if (linkedStudents.Count == 0)
+            {
+                return Ok(new OnlineClassAttachmentsPagedResultDto(new List<OnlineClassAttachmentItemDto>(), 0, page, size, 0, 0));
+            }
+
+            var candidateRows = await query.OrderByDescending(m => m.SentAtUtc).ToListAsync();
+            var matched = candidateRows
+                .Where(m => m.Session != null && linkedStudents.Any(st => StudentMatchesSession(st, m.Session)))
+                .ToList();
+
+            IEnumerable<OnlineClassChatMessage> sortedMatched = (sortBy ?? "sentAtUtc").ToLowerInvariant() switch
+            {
+                "filename" => sortDescending ? matched.OrderByDescending(m => m.AttachmentFileName) : matched.OrderBy(m => m.AttachmentFileName),
+                "classsubject" => sortDescending ? matched.OrderByDescending(m => m.Session?.Title).ThenByDescending(m => m.Session?.SubjectName) : matched.OrderBy(m => m.Session?.Title).ThenBy(m => m.Session?.SubjectName),
+                "sendername" => sortDescending ? matched.OrderByDescending(m => m.SenderName) : matched.OrderBy(m => m.SenderName),
+                "filesizebytes" => sortDescending ? matched.OrderByDescending(m => m.FileSizeBytes ?? 0) : matched.OrderBy(m => m.FileSizeBytes ?? 0),
+                _ => sortDescending ? matched.OrderByDescending(m => m.SentAtUtc) : matched.OrderBy(m => m.SentAtUtc)
+            };
+
+            var totalCountSt = matched.Count;
+            var totalBytesSt = matched.Sum(m => m.FileSizeBytes ?? 0L);
+            var totalPagesSt = totalCountSt == 0 ? 0 : (int)Math.Ceiling(totalCountSt / (double)size);
+            var pagedSt = sortedMatched.Skip((page - 1) * size).Take(size).Select(MapItem).ToList();
+
+            return Ok(new OnlineClassAttachmentsPagedResultDto(pagedSt, totalCountSt, page, size, totalPagesSt, totalBytesSt));
+        }
+
+        var totalCount = await query.CountAsync();
+        var totalBytes = await query.SumAsync(m => (long)(m.FileSizeBytes ?? 0));
+        var totalPages = totalCount == 0 ? 0 : (int)Math.Ceiling(totalCount / (double)size);
+
+        IOrderedQueryable<OnlineClassChatMessage> sortedQuery = (sortBy ?? "sentAtUtc").ToLowerInvariant() switch
+        {
+            "filename" => sortDescending ? query.OrderByDescending(m => m.AttachmentFileName) : query.OrderBy(m => m.AttachmentFileName),
+            "classsubject" => sortDescending ? query.OrderByDescending(m => m.Session!.Title).ThenByDescending(m => m.Session!.SubjectName) : query.OrderBy(m => m.Session!.Title).ThenBy(m => m.Session!.SubjectName),
+            "sendername" => sortDescending ? query.OrderByDescending(m => m.SenderName) : query.OrderBy(m => m.SenderName),
+            "filesizebytes" => sortDescending ? query.OrderByDescending(m => m.FileSizeBytes ?? 0) : query.OrderBy(m => m.FileSizeBytes ?? 0),
+            _ => sortDescending ? query.OrderByDescending(m => m.SentAtUtc) : query.OrderBy(m => m.SentAtUtc)
+        };
+
+        var rows = await sortedQuery
+            .Skip((page - 1) * size)
+            .Take(size)
+            .ToListAsync();
+
+        var items = rows.Select(MapItem).ToList();
+        return Ok(new OnlineClassAttachmentsPagedResultDto(items, totalCount, page, size, totalPages, totalBytes));
+    }
+
+    [HttpDelete("attachments/{messageId:guid}")]
+    public async Task<IActionResult> DeleteAttachment(Guid messageId)
+    {
+        if (IsStudentOrParentRole() || !await _menuPermissions.HasPermissionAsync("/online-classes", MenuPermissionOperation.Delete))
+        {
+            return Forbid();
+        }
+
+        var tenantId = _currentUser.TenantId;
+        var msg = await _db.OnlineClassChatMessages.FirstOrDefaultAsync(m => m.Id == messageId && m.TenantId == tenantId);
+        if (msg == null) return NotFound(new { message = "Attachment record not found." });
+
+        var freedBytes = DeletePhysicalAttachmentFile(msg.AttachmentUrl);
+        _db.OnlineClassChatMessages.Remove(msg);
+        await _db.SaveChangesAsync();
+
+        return Ok(new
+        {
+            deletedCount = 1,
+            freedBytes,
+            message = "Shared file deleted from database and server storage."
+        });
+    }
+
+    [HttpPost("attachments/bulk-delete")]
+    public async Task<IActionResult> BulkDeleteAttachments([FromBody] BulkDeleteOnlineAttachmentsDto dto)
+    {
+        if (IsStudentOrParentRole() || !await _menuPermissions.HasPermissionAsync("/online-classes", MenuPermissionOperation.Delete))
+        {
+            return Forbid();
+        }
+
+        if (dto?.Ids == null || dto.Ids.Count == 0)
+        {
+            return BadRequest(new { message = "Please select at least one attachment to delete." });
+        }
+
+        var tenantId = _currentUser.TenantId;
+        var targetIds = dto.Ids.Distinct().ToList();
+        var msgs = await _db.OnlineClassChatMessages
+            .Where(m => m.TenantId == tenantId && targetIds.Contains(m.Id))
+            .ToListAsync();
+
+        if (msgs.Count == 0)
+        {
+            return NotFound(new { message = "No matching attachments found for deletion." });
+        }
+
+        long totalFreedBytes = 0;
+        foreach (var msg in msgs)
+        {
+            totalFreedBytes += DeletePhysicalAttachmentFile(msg.AttachmentUrl);
+        }
+
+        _db.OnlineClassChatMessages.RemoveRange(msgs);
+        await _db.SaveChangesAsync();
+
+        return Ok(new
+        {
+            deletedCount = msgs.Count,
+            freedBytes = totalFreedBytes,
+            message = $"Deleted {msgs.Count} attachment(s) from database & disk."
+        });
+    }
+
+    private long DeletePhysicalAttachmentFile(string? attachmentUrl)
+    {
+        if (string.IsNullOrWhiteSpace(attachmentUrl)) return 0;
+        try
+        {
+            var cleanRel = attachmentUrl.Trim().TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
+            var uploadsRoot = Path.GetFullPath(Path.Combine(_env.ContentRootPath, "wwwroot", "uploads", "online-class"));
+            var fullPath = Path.GetFullPath(Path.Combine(_env.ContentRootPath, "wwwroot", cleanRel));
+            if (!fullPath.StartsWith(uploadsRoot, StringComparison.OrdinalIgnoreCase)) return 0;
+            if (!System.IO.File.Exists(fullPath)) return 0;
+
+            var len = new FileInfo(fullPath).Length;
+            System.IO.File.Delete(fullPath);
+            return len;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> DeleteSession(Guid id)
     {
@@ -703,6 +1053,7 @@ public class OnlineClassesController : ControllerBase
             .Include(s => s.Section)
             .Include(s => s.Batch)
             .Include(s => s.Attendances)
+            .Include(s => s.ChatMessages)
             .FirstOrDefaultAsync(s => s.Id == id);
 
     private async Task<(Guid? TeacherId, string TeacherName)> ResolveTeacherForCreateAsync(Guid? requestedTeacherId)
@@ -765,6 +1116,7 @@ public class OnlineClassesController : ControllerBase
         EndedAt: s.EndedAt,
         CreatedAt: s.CreatedAt,
         JoinedCount: s.Attendances?.Count ?? 0,
-        CurrentUserJoined: s.Attendances?.Any(a => a.UserId == currentUserId) ?? false
+        CurrentUserJoined: s.Attendances?.Any(a => a.UserId == currentUserId) ?? false,
+        AttachmentCount: s.ChatMessages?.Count(m => !string.IsNullOrEmpty(m.AttachmentUrl)) ?? 0
     );
 }

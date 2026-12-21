@@ -16,6 +16,7 @@ import { MatExpansionModule } from '@angular/material/expansion';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { HttpClient } from '@angular/common/http';
 import { AuthService, BranchInfo } from '../core/services/auth.service';
 import { UsersService } from '../core/services/users.service';
@@ -60,6 +61,7 @@ export interface BreadcrumbItem {
     MatDividerModule,
     MatMenuModule,
     MatTooltipModule,
+    MatProgressBarModule,
     StudentDuesAssistantComponent,
     FooterComponent,
     QuickSettingsDrawerComponent
@@ -911,7 +913,13 @@ export interface BreadcrumbItem {
             </nav>
           }
     
-          <router-outlet></router-outlet>
+          @if (menuReady()) {
+            <router-outlet></router-outlet>
+          } @else {
+            <div class="erp-sync-gate">
+              <mat-progress-bar mode="indeterminate"></mat-progress-bar>
+            </div>
+          }
         </main>
     
         <!-- Global ERP Footer Component -->
@@ -3872,6 +3880,7 @@ export class LayoutComponent implements OnInit {
     return (parts[0][0] + parts[1][0]).toUpperCase();
   }
   menuTree = signal<MenuItem[]>([]);
+  menuReady = signal<boolean>(false);
   isMobile = signal<boolean>(
     typeof window !== 'undefined' ? window.innerWidth <= 960 : false
   );
@@ -4631,6 +4640,7 @@ export class LayoutComponent implements OnInit {
   private onWindowOffline = () => this.isOnline.set(false);
 
   ngOnInit(): void {
+    this.hydrateCachedMenuImmediately();
     this.breakpointObserver.observe(['(max-width: 960px)']).subscribe((result) => {
       if (this.isMobile() !== result.matches) {
         setTimeout(() => {
@@ -5272,6 +5282,19 @@ export class LayoutComponent implements OnInit {
     }
   }
 
+  private hydrateCachedMenuImmediately(): void {
+    const cached = this.menuService.getMenuFromStorage();
+    if (cached && cached.length > 0) {
+      this.rawMenu = cached;
+      let filtered = this.filterMenuByModules(cached);
+      if (this.authService.isStudentOrParent()) {
+        filtered = this.adjustStudentMenu(filtered);
+      }
+      this.menuTree.set(filtered);
+      this.menuReady.set(true);
+    }
+  }
+
   loadMenu(forceRefresh: boolean = true): void {
     this.menuService.refreshMyPermissions().subscribe({ error: () => {} });
     this.menuService.getMyMenu(forceRefresh).subscribe({
@@ -5284,6 +5307,7 @@ export class LayoutComponent implements OnInit {
             filtered = this.adjustStudentMenu(filtered);
           }
           this.menuTree.set(filtered);
+          this.menuReady.set(true);
           this.updateActiveMenuPanel();
           if (this.translationService.isHindi()) { this.translationService.retranslate(); }
         } else {
@@ -5306,6 +5330,7 @@ export class LayoutComponent implements OnInit {
         filtered = this.adjustStudentMenu(filtered);
       }
       this.menuTree.set(filtered);
+      this.menuReady.set(true);
       this.updateActiveMenuPanel();
       if (this.translationService.isHindi()) { this.translationService.retranslate(); }
     } else {
@@ -5315,6 +5340,7 @@ export class LayoutComponent implements OnInit {
         ...(isStudent ? [{ id: 'my-student-360', title: 'My 360° Profile & Wall of Fame', routeUrl: '/students/my-profile', icon: 'military_tech', sortOrder: 2, module: 'Master', isActive: true, children: [] }] : [])
       ];
       this.menuTree.set(safeItems);
+      this.menuReady.set(true);
       this.updateActiveMenuPanel();
     }
   }

@@ -1305,7 +1305,7 @@ public class MenuController : ControllerBase
                         CanView = true,
                         CanCreate = isAdmin || isTeacher,
                         CanEdit = isAdmin || isTeacher,
-                        CanDelete = isAdmin
+                        CanDelete = isAdmin || isTeacher
                     });
                 }
             }

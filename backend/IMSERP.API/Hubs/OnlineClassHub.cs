@@ -38,10 +38,6 @@ public class OnlineClassHub : Hub
     private static readonly ConcurrentDictionary<string, string> ConnectionRooms =
         new(StringComparer.OrdinalIgnoreCase);
 
-    // Recent room chat history per session so refresh/rejoin keeps context
-    private static readonly ConcurrentDictionary<string, List<object>> RoomChatHistories =
-        new(StringComparer.OrdinalIgnoreCase);
-
     public OnlineClassHub(IIMSERPDbContext db, IMenuPermissionService menuPermissions)
     {
         _db = db;
@@ -138,20 +134,35 @@ public class OnlineClassHub : Hub
 
         await Clients.OthersInGroup(groupName).SendAsync("ParticipantJoined", participant);
 
-        List<object> chatHistory = new();
-        if (RoomChatHistories.TryGetValue(roomKey, out var historyList))
-        {
-            lock (historyList)
+        var recentDbMessages = await _db.OnlineClassChatMessages
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(m => m.TenantId == tenantId && m.SessionId == sessionGuid)
+            .OrderByDescending(m => m.SentAtUtc)
+            .Take(100)
+            .OrderBy(m => m.SentAtUtc)
+            .Select(m => new
             {
-                chatHistory = historyList.ToList();
-            }
-        }
+                id = m.Id.ToString(),
+                sessionId = roomKey,
+                senderConnectionId = string.Empty,
+                senderName = m.SenderName,
+                senderRole = m.SenderRole,
+                isHost = m.IsHost,
+                message = m.Message,
+                attachmentUrl = m.AttachmentUrl,
+                attachmentFileName = m.AttachmentFileName,
+                fileSizeBytes = m.FileSizeBytes,
+                messageType = m.MessageType,
+                sentAtUtc = m.SentAtUtc
+            })
+            .ToListAsync();
 
         return new
         {
             self = participant,
             participants = roomDict.Values.OrderByDescending(p => p.IsHost).ThenBy(p => p.JoinedAtUtc).ToList(),
-            chatHistory,
+            chatHistory = recentDbMessages,
             status = session.Status
         };
     }
@@ -289,9 +300,18 @@ public class OnlineClassHub : Hub
         await Clients.Group($"online_room_{roomKey}").SendAsync("AllStudentsUnmuted", new { sessionId = roomKey });
     }
 
-    public async Task SendClassChat(string sessionId, string message)
+    public async Task SendClassChat(
+        string sessionId,
+        string? message,
+        string? attachmentUrl = null,
+        string? attachmentFileName = null,
+        long? fileSizeBytes = null,
+        string? messageType = null)
     {
-        if (string.IsNullOrWhiteSpace(message)) return;
+        var hasText = !string.IsNullOrWhiteSpace(message);
+        var hasAttachment = !string.IsNullOrWhiteSpace(attachmentUrl);
+        if (!hasText && !hasAttachment) return;
+
         var roomKey = NormalizeRoomKey(sessionId);
         if (!Rooms.TryGetValue(roomKey, out var roomDict) || !roomDict.TryGetValue(Context.ConnectionId, out var sender))
         {
@@ -303,30 +323,59 @@ public class OnlineClassHub : Hub
             }
         }
 
-        var cleanMsg = message.Trim();
+        var cleanMsg = (message ?? string.Empty).Trim();
         if (cleanMsg.Length > 600) cleanMsg = cleanMsg[..600];
+
+        Guid.TryParse(sender.UserId, out var senderUserGuid);
+        var sessionMeta = Guid.TryParse(roomKey, out var sessionGuid)
+            ? await _db.OnlineClassSessions.IgnoreQueryFilters().AsNoTracking()
+                .Where(s => s.Id == sessionGuid)
+                .Select(s => new { s.TenantId, s.BranchId })
+                .FirstOrDefaultAsync()
+            : null;
+
+        Guid.TryParse(Context.User?.FindFirst("tenantId")?.Value, out var claimTenantId);
+        Guid? claimBranchId = Guid.TryParse(Context.User?.FindFirst("branchId")?.Value, out var cb) ? cb : null;
+
+        var msgEntity = new IMSERP.Domain.Entities.OnlineClassChatMessage
+        {
+            Id = Guid.NewGuid(),
+            TenantId = sessionMeta?.TenantId ?? claimTenantId,
+            BranchId = sessionMeta?.BranchId ?? claimBranchId,
+            SessionId = sessionGuid,
+            SenderUserId = senderUserGuid,
+            SenderName = sender.FullName,
+            SenderRole = sender.UserRole,
+            IsHost = sender.IsHost,
+            Message = cleanMsg,
+            AttachmentUrl = hasAttachment ? attachmentUrl!.Trim() : null,
+            AttachmentFileName = hasAttachment ? (attachmentFileName ?? "Attachment").Trim() : null,
+            FileSizeBytes = hasAttachment ? fileSizeBytes : null,
+            MessageType = hasAttachment ? (messageType ?? "File") : "Text",
+            SentAtUtc = DateTime.UtcNow
+        };
+
+        if (msgEntity.TenantId != Guid.Empty && msgEntity.SessionId != Guid.Empty)
+        {
+            _db.OnlineClassChatMessages.Add(msgEntity);
+            await _db.SaveChangesAsync();
+        }
 
         var payload = new
         {
-            id = Guid.NewGuid().ToString(),
+            id = msgEntity.Id.ToString(),
             sessionId = roomKey,
             senderConnectionId = Context.ConnectionId,
-            senderName = sender.FullName,
-            senderRole = sender.UserRole,
-            isHost = sender.IsHost,
-            message = cleanMsg,
-            sentAtUtc = DateTime.UtcNow
+            senderName = msgEntity.SenderName,
+            senderRole = msgEntity.SenderRole,
+            isHost = msgEntity.IsHost,
+            message = msgEntity.Message,
+            attachmentUrl = msgEntity.AttachmentUrl,
+            attachmentFileName = msgEntity.AttachmentFileName,
+            fileSizeBytes = msgEntity.FileSizeBytes,
+            messageType = msgEntity.MessageType,
+            sentAtUtc = msgEntity.SentAtUtc
         };
-
-        var history = RoomChatHistories.GetOrAdd(roomKey, _ => new List<object>());
-        lock (history)
-        {
-            history.Add(payload);
-            if (history.Count > 100)
-            {
-                history.RemoveAt(0);
-            }
-        }
 
         await Clients.Group($"online_room_{roomKey}").SendAsync("ReceiveClassChat", payload);
     }
