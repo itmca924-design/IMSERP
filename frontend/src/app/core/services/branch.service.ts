@@ -74,8 +74,8 @@ export class BranchService {
 
   constructor(private http: HttpClient) {}
 
-  getAllBranches(): Observable<BranchDto[]> {
-    return this.http.get<BranchDto[]>(this.API_URL);
+  getAllBranches(skipLoader: boolean = false): Observable<BranchDto[]> {
+    return this.http.get<BranchDto[]>(this.API_URL, skipLoader ? { headers: { 'X-Skip-Loader': 'true' } } : {});
   }
 
   getBranches(): Observable<BranchDto[]> {

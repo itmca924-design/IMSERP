@@ -920,6 +920,7 @@ export class TeacherSelectorComponent implements OnInit, OnChanges {
   @Input() activeOnly: boolean = true;
   @Input() staffTypeFilter: 'All' | 'Teaching' | 'NonTeaching' = 'All';
   @Input() selfOnly: boolean | null = null;
+  @Input() preloadedTeachers?: TeacherDto[] | null = null;
   @Output() teacherSelected = new EventEmitter<TeacherDto>();
 
   @ViewChild('searchInput') searchInputElement?: ElementRef<HTMLInputElement>;
@@ -965,79 +966,97 @@ export class TeacherSelectorComponent implements OnInit, OnChanges {
       ? this.selfOnly
       : !this.auth.canManageStaff();
     this.loggedInUserId = user?.userId ?? null;
-    this.loadTeachers();
+    if (this.preloadedTeachers && this.preloadedTeachers.length > 0) {
+      this.applyTeacherList(this.preloadedTeachers);
+    } else {
+      this.loadTeachers();
+    }
   }
 
   loadTeachers() {
     const url = `${API_BASE}/teachers/paged?pageSize=500&sortBy=fullName&isActive=true`;
 
-    this.http.get<any>(url).subscribe({
+    this.http.get<any>(url, { headers: { 'X-Skip-Loader': 'true' } }).subscribe({
       next: r => {
-        let raw: TeacherDto[] = (r.items || []).filter((t: TeacherDto) => t.isActive);
-
-        // ── Role-based filtering ──────────────────────────────────────────
-        if (this.isSelfOnlyMode) {
-          const user = this.auth.currentUser();
-          const selfFiltered = raw.filter(t => {
-            const matchUserId = !!(this.loggedInUserId && t.userId && t.userId.toLowerCase() === this.loggedInUserId.toLowerCase());
-            const matchUsername = !!(user?.username && t.username && t.username.toLowerCase() === user.username.toLowerCase());
-            const matchName = !!(user?.fullName && t.fullName && t.fullName.trim().toLowerCase() === user.fullName.trim().toLowerCase());
-            const uEmail = (user as any)?.email;
-            const matchEmail = !!(uEmail && t.email && t.email.trim().toLowerCase() === uEmail.trim().toLowerCase());
-            return matchUserId || matchUsername || matchName || matchEmail;
-          });
-
-          if (selfFiltered.length > 0) {
-            raw = selfFiltered;
-          } else {
-            // Self-service user profile not found in paged list -> fallback fetch /my-profile
-            this.http.get<any>(`${API_BASE}/teachers/my-profile`).subscribe({
-              next: profile => {
-                if (profile && profile.id) {
-                  this.teachers = [profile];
-                  this.filteredTeachers = [profile];
-                  this.selectedId = profile.id;
-                  this.selected = profile;
-                  this.teacherSelected.emit(profile);
-                }
-              }
-            });
-            return;
-          }
-        }
-
-        if (this.staffTypeFilter === 'Teaching') {
-          raw = raw.filter(t => !this.isNonTeaching(t));
-        } else if (this.staffTypeFilter === 'NonTeaching') {
-          raw = raw.filter(t => this.isNonTeaching(t));
-        }
-
-        this.teachers = raw;
-        this.filterTeachers();
-
-        // Auto-select: preSelectId takes priority (if matches self in self-only mode), then self-only auto-pick
-        if (this.preSelectId && (!this.isSelfOnlyMode || raw.some(t => t.id === this.preSelectId))) {
-          this.applyPreSelect();
-        } else if (this.isSelfOnlyMode && raw.length >= 1) {
-          this.selectedId = raw[0].id;
-          this.selected = raw[0];
-          this.teacherSelected.emit(raw[0]);
-        }
+        this.applyTeacherList(r.items || []);
       }
     });
   }
 
+  private applyTeacherList(items: TeacherDto[]) {
+    let raw: TeacherDto[] = (items || []).filter((t: TeacherDto) => t.isActive);
+
+    // ── Role-based filtering ──────────────────────────────────────────
+    if (this.isSelfOnlyMode) {
+      const user = this.auth.currentUser();
+      const selfFiltered = raw.filter(t => {
+        const matchUserId = !!(this.loggedInUserId && t.userId && t.userId.toLowerCase() === this.loggedInUserId.toLowerCase());
+        const matchUsername = !!(user?.username && t.username && t.username.toLowerCase() === user.username.toLowerCase());
+        const matchName = !!(user?.fullName && t.fullName && t.fullName.trim().toLowerCase() === user.fullName.trim().toLowerCase());
+        const uEmail = (user as any)?.email;
+        const matchEmail = !!(uEmail && t.email && t.email.trim().toLowerCase() === uEmail.trim().toLowerCase());
+        return matchUserId || matchUsername || matchName || matchEmail;
+      });
+
+      if (selfFiltered.length > 0) {
+        raw = selfFiltered;
+      } else {
+        this.http.get<any>(`${API_BASE}/teachers/my-profile`, { headers: { 'X-Skip-Loader': 'true' } }).subscribe({
+          next: profile => {
+            if (profile && profile.id) {
+              this.teachers = [profile];
+              this.filteredTeachers = [profile];
+              this.selectedId = profile.id;
+              this.selected = profile;
+              this.teacherSelected.emit(profile);
+            }
+          }
+        });
+        return;
+      }
+    }
+
+    if (this.staffTypeFilter === 'Teaching') {
+      raw = raw.filter(t => !this.isNonTeaching(t));
+    } else if (this.staffTypeFilter === 'NonTeaching') {
+      raw = raw.filter(t => this.isNonTeaching(t));
+    }
+
+    this.teachers = raw;
+    this.filterTeachers();
+
+    if (this.preSelectId && (!this.isSelfOnlyMode || raw.some(t => t.id === this.preSelectId))) {
+      this.applyPreSelect();
+    } else if (this.isSelfOnlyMode && raw.length >= 1) {
+      this.selectedId = raw[0].id;
+      this.selected = raw[0];
+      this.teacherSelected.emit(raw[0]);
+    }
+  }
+
   ngOnChanges(changes: SimpleChanges) {
-    if (changes['selfOnly']) {
+    if (changes['selfOnly'] && !changes['selfOnly'].isFirstChange()) {
       this.isSelfOnlyMode = this.selfOnly !== null && this.selfOnly !== undefined
         ? this.selfOnly
         : !this.auth.canManageStaff();
-      this.loadTeachers();
+      if (this.preloadedTeachers && this.preloadedTeachers.length > 0) {
+        this.applyTeacherList(this.preloadedTeachers);
+      } else {
+        this.loadTeachers();
+      }
+      return;
+    }
+    if (changes['preloadedTeachers'] && !changes['preloadedTeachers'].isFirstChange() && this.preloadedTeachers && this.preloadedTeachers.length > 0) {
+      this.applyTeacherList(this.preloadedTeachers);
       return;
     }
     if ((changes['preSelectId'] || changes['staffTypeFilter']) && this.teachers.length > 0) {
-      if (changes['staffTypeFilter']) {
-        this.loadTeachers();
+      if (changes['staffTypeFilter'] && !changes['staffTypeFilter'].isFirstChange()) {
+        if (this.preloadedTeachers && this.preloadedTeachers.length > 0) {
+          this.applyTeacherList(this.preloadedTeachers);
+        } else {
+          this.loadTeachers();
+        }
       } else {
         this.applyPreSelect();
       }

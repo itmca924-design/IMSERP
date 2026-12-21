@@ -48,7 +48,7 @@ export interface QuickAssignDialogData {
     <!-- Batch Info Strip -->
     <div class="batch-summary-strip">
       <div class="strip-item">
-        <span class="label">Batch Name</span>
+        <span class="label">{{data.batch.category === 'School' ? 'Class / Section' : 'Batch Name'}}</span>
         <span class="val font-bold">{{data.batch.name}}</span>
       </div>
       <div class="strip-item">

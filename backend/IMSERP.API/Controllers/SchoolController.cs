@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -21,6 +22,7 @@ public class SchoolController : ControllerBase
     private readonly IWhatsAppService _whatsAppService;
     private readonly IWebHostEnvironment _env;
     private readonly IMenuPermissionService _menuPermissions;
+    private static readonly ConcurrentDictionary<Guid, bool> _sectionCPurgedTenants = new();
 
     public SchoolController(
         IIMSERPDbContext db,
@@ -44,20 +46,23 @@ public class SchoolController : ControllerBase
     {
         var tenantId = _currentUser.TenantId;
 
-        // Auto-purge any Section C from the database (Permanent rule: Class sections are strictly Section A and B)
-        var secCToDelete = await _db.SchoolSections
-            .Where(s => s.TenantId == tenantId && (s.Name == "C" || s.Name == "Section C" || s.Name == "SEC-C"))
-            .ToListAsync();
-        if (secCToDelete.Count > 0)
+        // Auto-purge any Section C from the database once per tenant in process (Permanent rule: Class sections are strictly Section A and B)
+        if (_sectionCPurgedTenants.TryAdd(tenantId, true))
         {
-            var secCIds = secCToDelete.Select(s => s.Id).ToList();
-            var studentsInSecC = await _db.Students.Where(st => st.SectionId.HasValue && secCIds.Contains(st.SectionId.Value)).ToListAsync();
-            foreach (var st in studentsInSecC)
+            var secCToDelete = await _db.SchoolSections
+                .Where(s => s.TenantId == tenantId && (s.Name == "C" || s.Name == "Section C" || s.Name == "SEC-C"))
+                .ToListAsync();
+            if (secCToDelete.Count > 0)
             {
-                st.SectionId = null;
+                var secCIds = secCToDelete.Select(s => s.Id).ToList();
+                var studentsInSecC = await _db.Students.Where(st => st.SectionId.HasValue && secCIds.Contains(st.SectionId.Value)).ToListAsync();
+                foreach (var st in studentsInSecC)
+                {
+                    st.SectionId = null;
+                }
+                _db.SchoolSections.RemoveRange(secCToDelete);
+                await _db.SaveChangesAsync();
             }
-            _db.SchoolSections.RemoveRange(secCToDelete);
-            await _db.SaveChangesAsync();
         }
 
         var query = _db.SchoolClasses.AsNoTracking().Where(c => c.TenantId == tenantId);
@@ -83,6 +88,7 @@ public class SchoolController : ControllerBase
                 .ThenInclude(s => s.Room)
             .Include(c => c.Sections)
                 .ThenInclude(s => s.ClassTeacher)
+            .AsSplitQuery()
             .OrderBy(c => c.DisplayOrder)
             .ThenBy(c => c.Name)
             .ToListAsync();
@@ -452,19 +458,23 @@ public class SchoolController : ControllerBase
     public async Task<ActionResult<IEnumerable<ClassTeacherMatrixItemDto>>> GetClassTeachersMatrix()
     {
         var classes = await _db.SchoolClasses
+            .AsNoTracking()
             .Include(c => c.Sections)
                 .ThenInclude(s => s.ClassTeacher)
+            .AsSplitQuery()
             .OrderBy(c => c.DisplayOrder)
             .ThenBy(c => c.Name)
             .ToListAsync();
 
         var studentCounts = await _db.Students
+            .AsNoTracking()
             .Where(st => st.SectionId.HasValue && st.IsActive)
             .GroupBy(st => st.SectionId!.Value)
             .Select(g => new { SectionId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.SectionId, x => x.Count);
 
         var sectionAssignments = await _db.TeacherBatchAssignments
+            .AsNoTracking()
             .Where(a => a.SectionId.HasValue && a.IsActive)
             .Select(a => new { a.SectionId, a.Subject })
             .ToListAsync();
@@ -509,20 +519,37 @@ public class SchoolController : ControllerBase
         return Ok(matrix);
     }
 
+    private static int ParseTimeSlotSortMinutes(string? timeSlot)
+    {
+        if (string.IsNullOrWhiteSpace(timeSlot)) return int.MaxValue;
+        var startToken = timeSlot.Split('-')[0].Trim();
+        var match = System.Text.RegularExpressions.Regex.Match(startToken, @"^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (!match.Success) return int.MaxValue;
+        int hr = int.Parse(match.Groups[1].Value);
+        int min = int.Parse(match.Groups[2].Value);
+        string mer = match.Groups[3].Value.ToUpperInvariant();
+        if (mer == "PM" && hr < 12) hr += 12;
+        if (mer == "AM" && hr == 12) hr = 0;
+        return hr * 60 + min;
+    }
+
     [HttpGet("sections/{sectionId}/routine")]
     public async Task<ActionResult<IEnumerable<SectionPeriodRoutineDto>>> GetSectionRoutine(Guid sectionId)
     {
-        var section = await _db.SchoolSections
+        var section = await _db.SchoolSections.AsNoTracking()
             .Include(s => s.Class)
             .FirstOrDefaultAsync(s => s.Id == sectionId);
         if (section == null) return NotFound(new { message = "Section not found." });
 
-        var assignments = await _db.TeacherBatchAssignments
+        var assignmentsRaw = await _db.TeacherBatchAssignments.AsNoTracking()
             .Include(a => a.Teacher)
             .Where(a => a.SectionId == sectionId && a.IsActive)
-            .OrderBy(a => a.TimeSlot)
-            .ThenBy(a => a.Subject)
             .ToListAsync();
+
+        var assignments = assignmentsRaw
+            .OrderBy(a => ParseTimeSlotSortMinutes(a.TimeSlot))
+            .ThenBy(a => a.Subject)
+            .ToList();
 
         var list = assignments.Select(a => new SectionPeriodRoutineDto(
             a.Id,
@@ -548,13 +575,17 @@ public class SchoolController : ControllerBase
     public async Task<ActionResult<IEnumerable<SectionPeriodRoutineDto>>> GetAllSchoolRoutines()
     {
         var tenantId = _currentUser.TenantId;
-        var assignments = await _db.TeacherBatchAssignments.AsNoTracking()
+        var assignmentsRaw = await _db.TeacherBatchAssignments.AsNoTracking()
             .Include(a => a.Teacher)
             .Include(a => a.Class)
             .Include(a => a.Section)
             .Where(a => a.TenantId == tenantId && a.IsActive && a.SectionId.HasValue)
-            .OrderBy(a => a.TimeSlot)
             .ToListAsync();
+
+        var assignments = assignmentsRaw
+            .OrderBy(a => ParseTimeSlotSortMinutes(a.TimeSlot))
+            .ThenBy(a => a.Subject)
+            .ToList();
 
         var list = assignments.Select(a => new SectionPeriodRoutineDto(
             a.Id,

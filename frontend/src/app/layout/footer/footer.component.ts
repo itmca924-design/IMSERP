@@ -24,7 +24,7 @@ import { AuthService } from '../../core/services/auth.service';
                 &copy; {{ currentYear }} <strong>{{ instituteName }}</strong>. All rights reserved.
               </span>
             </div>
-            <span class="tagline">{{ isOrnamentsOnly ? 'Enterprise Ornaments &amp; Jewellery ERP' : 'Enterprise Coaching Management &amp; Analytics ERP' }}</span>
+            <span class="tagline">{{ tagline }}</span>
           </div>
 
           <!-- Center: Quick Helpful Links -->
@@ -44,7 +44,7 @@ import { AuthService } from '../../core/services/auth.service';
               <span class="pulse-dot"></span>
               <span class="status-text">System Live</span>
             </div>
-            <div class="version-badge" matTooltip="School ERP Engine Version">
+            <div class="version-badge" matTooltip="IMSERP Cloud Platform Version">
               {{ appVersion }}
             </div>
             <button 
@@ -538,6 +538,24 @@ export class FooterComponent {
 
   get isOrnamentsOnly(): boolean {
     return this.authService.isPureOrnamentsTenant();
+  }
+
+  get tagline(): string {
+    if (this.isOrnamentsOnly) {
+      return 'Enterprise Ornaments & Jewellery ERP';
+    }
+    const hasSchool = this.authService.hasSchoolModule();
+    const hasCoaching = this.authService.hasCoachingModule();
+    if (hasSchool && hasCoaching) {
+      return 'Enterprise School & Coaching Management ERP';
+    }
+    if (hasSchool) {
+      return 'Enterprise School Management & Analytics ERP';
+    }
+    if (hasCoaching) {
+      return 'Enterprise Coaching Management & Analytics ERP';
+    }
+    return 'Enterprise Institution Management & Analytics ERP';
   }
 
   get dashboardRoute(): string {

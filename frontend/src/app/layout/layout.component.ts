@@ -4599,7 +4599,7 @@ export class LayoutComponent implements OnInit {
 
   loadHeaderBranches(): void {
     if (!this.canSwitchBranches) return;
-    this.branchService.getAllBranches().subscribe({
+    this.branchService.getAllBranches(true).subscribe({
       next: (list) => {
         if (list && list.length > 0) {
           const branchInfos: BranchInfo[] = list.map(b => ({

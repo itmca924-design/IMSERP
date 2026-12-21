@@ -3822,6 +3822,25 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
     return this.daysList[0] || 'Monday';
   }
 
+  private parseTimeMinutes(token?: string | null): number {
+    if (!token) return Number.MAX_SAFE_INTEGER;
+    const m = token.trim().match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+    if (!m) return Number.MAX_SAFE_INTEGER;
+    let hr = parseInt(m[1], 10);
+    const min = parseInt(m[2], 10);
+    const mer = (m[3] || '').toUpperCase();
+    if (mer === 'PM' && hr < 12) hr += 12;
+    if (mer === 'AM' && hr === 12) hr = 0;
+    return hr * 60 + min;
+  }
+
+  private to24Str(mins: number): string {
+    if (!isFinite(mins) || mins >= 24 * 60) return '';
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return `${h < 10 ? '0' + h : h}:${m < 10 ? '0' + m : m}`;
+  }
+
   private buildTimetableDtoFromSectionRoutine(
     cls: SchoolClassDto,
     sec: SchoolSectionDto,
@@ -3833,7 +3852,16 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
     const defaultRange = this.workingRangeLabel;
 
     const fullNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    const todayDayName = fullNames[new Date().getDay()];
+    const istNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+    const todayDayName = fullNames[istNow.getDay()];
+    const nowMinutes = istNow.getHours() * 60 + istNow.getMinutes();
+
+    const sortedRoutine = [...(routine || [])].sort((a, b) => {
+      const sa = this.parseTimeMinutes(a.timeSlot?.split('-')[0]);
+      const sb = this.parseTimeMinutes(b.timeSlot?.split('-')[0]);
+      if (sa !== sb) return sa - sb;
+      return (a.subject || '').localeCompare(b.subject || '');
+    });
 
     const weeklySchedule: { [key: string]: StudentTimetableSlotDto[] } = {};
 
@@ -3841,20 +3869,26 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
       const shortDay = daysShort[idx];
       const daySlots: StudentTimetableSlotDto[] = [];
       let periodNum = 1;
+      const isCurrentDay = fullDay === todayDayName;
 
-      const matching = (routine || []).filter(r => {
+      const matching = sortedRoutine.filter(r => {
         const days = (r.daysOfWeek || 'All Days').toLowerCase();
         return days.includes(shortDay.toLowerCase()) || days.includes(fullDay.toLowerCase()) || days.includes('all');
       });
 
       matching.forEach(r => {
+        const parts = (r.timeSlot || '').split('-');
+        const startMins = parts.length === 2 ? this.parseTimeMinutes(parts[0]) : Number.MAX_SAFE_INTEGER;
+        const endMins = parts.length === 2 ? this.parseTimeMinutes(parts[1]) : Number.MAX_SAFE_INTEGER;
+        const validRange = startMins < Number.MAX_SAFE_INTEGER && endMins < Number.MAX_SAFE_INTEGER;
+
         daySlots.push({
           assignmentId: r.id,
           periodNumber: periodNum++,
           subject: r.subject,
           timeSlot: r.timeSlot || `Period ${periodNum - 1}`,
-          startTime: '',
-          endTime: '',
+          startTime: validRange ? this.to24Str(startMins) : '',
+          endTime: validRange ? this.to24Str(endMins) : '',
           teacherId: r.teacherId,
           teacherName: r.teacherName || 'Faculty',
           teacherPhone: r.teacherPhone,
@@ -3863,9 +3897,9 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
           roomNumber: sec.roomNumber || 'Classroom',
           daysOfWeek: r.daysOfWeek || defaultRange,
           stream: 'School',
-          isLiveNow: false,
-          isUpcoming: false,
-          isCompleted: false,
+          isLiveNow: isCurrentDay && validRange && nowMinutes >= startMins && nowMinutes <= endMins,
+          isUpcoming: isCurrentDay && validRange && nowMinutes < startMins,
+          isCompleted: isCurrentDay && validRange && nowMinutes > endMins,
           isSubstituted: false
         });
       });

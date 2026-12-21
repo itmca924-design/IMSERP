@@ -640,7 +640,9 @@ export class SchoolService {
   }
 
   getClassTeachersMatrix(): Observable<ClassTeacherMatrixItemDto[]> {
-    return this.http.get<ClassTeacherMatrixItemDto[]>(`${this.apiUrl}/class-teachers-matrix`);
+    return this.http.get<ClassTeacherMatrixItemDto[]>(`${this.apiUrl}/class-teachers-matrix`, {
+      headers: { 'X-Skip-Loader': 'true' }
+    });
   }
 
   quickAssignClassTeacher(sectionId: string, classTeacherId: string | null, forceReassign: boolean = false): Observable<any> {

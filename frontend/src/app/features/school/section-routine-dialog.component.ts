@@ -544,10 +544,11 @@ export interface SectionRoutineDialogData {
                     </tr>
                   </thead>
                   <tbody>
-                    @for (p of routine; track p) {
+                    @for (p of routine; track p.id; let idx = $index) {
                       <tr [class.is-ct-row]="p.isClassTeacher">
                         <td class="col-slot">
                           <div class="slot-pill">
+                            <span class="period-seq-chip">P{{ idx + 1 }}</span>
                             <mat-icon>alarm</mat-icon>
                             <span>{{ p.timeSlot || 'Timing Unspecified' }}</span>
                           </div>
@@ -1982,6 +1983,18 @@ export interface SectionRoutineDialogData {
         color: #2563eb;
       }
     }
+    .period-seq-chip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: #2563eb;
+      color: #ffffff;
+      font-size: 0.72rem;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
 
     .subject-tag {
       display: inline-flex;
@@ -3009,12 +3022,34 @@ export class SectionRoutineDialogComponent implements OnInit {
     });
   }
 
+  private parseSlotStartMinutes(timeSlot?: string | null): number {
+    if (!timeSlot) return Number.MAX_SAFE_INTEGER;
+    const startPart = timeSlot.split('-')[0].trim();
+    const m = startPart.match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+    if (!m) return Number.MAX_SAFE_INTEGER;
+    let hr = parseInt(m[1], 10);
+    const min = parseInt(m[2], 10);
+    const mer = (m[3] || '').toUpperCase();
+    if (mer === 'PM' && hr < 12) hr += 12;
+    if (mer === 'AM' && hr === 12) hr = 0;
+    return hr * 60 + min;
+  }
+
+  private sortRoutineChronologically(): void {
+    this.routine = [...(this.routine || [])].sort((a, b) => {
+      const diff = this.parseSlotStartMinutes(a.timeSlot) - this.parseSlotStartMinutes(b.timeSlot);
+      if (diff !== 0) return diff;
+      return (a.subject || '').localeCompare(b.subject || '');
+    });
+  }
+
   loadRoutine() {
     this.loading = true;
     if (this.data.batchId) {
       this.batchesService.getBatchRoutine(this.data.batchId).subscribe({
         next: (res) => {
           this.routine = res || [];
+          this.sortRoutineChronologically();
           this.loading = false;
         },
         error: () => {
@@ -3028,6 +3063,7 @@ export class SectionRoutineDialogComponent implements OnInit {
       this.schoolService.getSectionRoutine(this.data.sectionId).subscribe({
         next: (res) => {
           this.routine = res || [];
+          this.sortRoutineChronologically();
           this.loading = false;
         },
         error: () => {
@@ -3287,6 +3323,7 @@ export class SectionRoutineDialogComponent implements OnInit {
           } else {
             this.routine.push(updated);
           }
+          this.sortRoutineChronologically();
           const allIdx = this.allSchoolRoutines.findIndex(r => r.id === updated.id);
           if (allIdx !== -1) {
             this.allSchoolRoutines[allIdx] = updated;
@@ -3307,6 +3344,7 @@ export class SectionRoutineDialogComponent implements OnInit {
           } else {
             this.routine.push(res);
           }
+          this.sortRoutineChronologically();
           const allIdx = this.allSchoolRoutines.findIndex(r => r.id === res.id);
           if (allIdx !== -1) {
             this.allSchoolRoutines[allIdx] = res;

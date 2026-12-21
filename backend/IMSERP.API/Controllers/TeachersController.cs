@@ -518,6 +518,7 @@ public class TeachersController : ControllerBase
             .Include(t => t.Branch)
             .Include(t => t.User)
             .Include(t => t.Classification)
+            .AsSplitQuery()
             .AsQueryable();
 
         var settledTeacherIds = _db.TeacherFnFSettlements
@@ -1629,15 +1630,26 @@ public class TeachersController : ControllerBase
     public async Task<ActionResult<TeacherBatchCoverageReportDto>> GetBatchCoverageReport()
     {
         var batches = await _db.Batches.AsNoTracking()
-            .Include(b => b.Students)
-            .Include(b => b.Branch)
-            .Include(b => b.Room)
             .OrderBy(b => b.Name)
+            .Select(b => new
+            {
+                b.Id,
+                b.Name,
+                b.Subject,
+                b.AcademicYear,
+                b.StandardMonthlyFee,
+                StudentCount = b.Students.Count(s => s.IsActive),
+                b.BranchId,
+                BranchName = b.Branch != null ? b.Branch.Name : null,
+                b.RoomId,
+                RoomNumber = b.Room != null ? b.Room.RoomNumber : null
+            })
             .ToListAsync();
 
         var schoolClasses = await _db.SchoolClasses.AsNoTracking()
             .Include(c => c.Sections)
                 .ThenInclude(s => s.Room)
+            .AsSplitQuery()
             .Where(c => c.IsActive)
             .OrderBy(c => c.DisplayOrder)
             .ThenBy(c => c.Name)
@@ -1648,8 +1660,21 @@ public class TeachersController : ControllerBase
             .Include(a => a.Batch)
             .Include(a => a.Class)
             .Include(a => a.Section)
+            .AsSplitQuery()
             .Where(a => a.IsActive && a.Teacher != null && a.Teacher.IsActive)
             .ToListAsync();
+
+        var studentCountsBySection = await _db.Students.AsNoTracking()
+            .Where(s => s.IsActive && s.SectionId.HasValue)
+            .GroupBy(s => s.SectionId!.Value)
+            .Select(g => new { SectionId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.SectionId, x => x.Count);
+
+        var studentCountsByClass = await _db.Students.AsNoTracking()
+            .Where(s => s.IsActive && s.ClassId.HasValue)
+            .GroupBy(s => s.ClassId!.Value)
+            .Select(g => new { ClassId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.ClassId, x => x.Count);
 
         var assignedBatchIds = assignments.Where(a => a.BatchId.HasValue).Select(a => a.BatchId!.Value).ToHashSet();
         var assignedSectionIds = assignments.Where(a => a.SectionId.HasValue).Select(a => a.SectionId!.Value).ToHashSet();
@@ -1666,11 +1691,11 @@ public class TeachersController : ControllerBase
                 b.Subject,
                 b.AcademicYear,
                 b.StandardMonthlyFee,
-                b.Students.Count,
+                b.StudentCount,
                 b.BranchId,
-                b.Branch != null ? b.Branch.Name : null,
+                b.BranchName,
                 b.RoomId,
-                b.Room != null ? b.Room.RoomNumber : null,
+                b.RoomNumber,
                 "Coaching",
                 null,
                 null,
@@ -1687,7 +1712,7 @@ public class TeachersController : ControllerBase
                 {
                     if (!assignedSectionIds.Contains(sec.Id))
                     {
-                        var studentCount = await _db.Students.CountAsync(s => s.SectionId == sec.Id && s.IsActive);
+                        var studentCount = studentCountsBySection.GetValueOrDefault(sec.Id, 0);
                         unassignedUnits.Add(new BatchDto(
                             sec.Id,
                             $"{cls.Name} - {sec.Name}",
@@ -1711,7 +1736,7 @@ public class TeachersController : ControllerBase
             {
                 if (!assignedClassIds.Contains(cls.Id))
                 {
-                    var studentCount = await _db.Students.CountAsync(s => s.ClassId == cls.Id && s.IsActive);
+                    var studentCount = studentCountsByClass.GetValueOrDefault(cls.Id, 0);
                     unassignedUnits.Add(new BatchDto(
                         cls.Id,
                         cls.Name,

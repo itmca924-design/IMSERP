@@ -25,7 +25,7 @@ import {
 import { SchoolClassDto, SchoolSectionDto, ClassTeacherMatrixItemDto, SchoolService } from '../../core/services/school.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { AuthService } from '../../core/services/auth.service';
-import { getWorkingSchedulePresets, getWorkingRangeLabel, WorkingSchedulePresets } from '../../shared/utils/weekly-off.util';
+import { getWorkingSchedulePresets, getWorkingRangeLabel, getWorkingShortDays, WorkingSchedulePresets } from '../../shared/utils/weekly-off.util';
 
 export interface AssignmentSlot {
   id: string;
@@ -161,15 +161,15 @@ export interface AssignmentSlot {
             </div>
             <div class="hub-title-group">
               <div class="hub-title-row">
-                <h3 class="hub-title">Batches Awaiting Teacher Assignment</h3>
-                <span class="hub-count-badge">{{filteredUnassignedBatches.length}} of {{batchCoverage.unassignedBatches.length}} Batches</span>
+                <h3 class="hub-title">{{ isCoachingScope ? 'Batches Awaiting Teacher Assignment' : 'Classes & Sections Awaiting Teacher Assignment' }}</h3>
+                <span class="hub-count-badge">{{filteredUnassignedBatches.length}} of {{scopedUnassignedSource.length}} {{ unitPluralLabel }}</span>
                 @if (totalUnassignedStudents > 0) {
                   <span class="hub-students-badge">
                     <mat-icon>groups</mat-icon> {{totalUnassignedStudents}} Students Impacted
                   </span>
                 }
               </div>
-              <p class="hub-subtitle">Filter, search, and instantly assign batches to teachers with automatic timetable slot loading.</p>
+              <p class="hub-subtitle">Filter, search, and instantly assign {{ isCoachingScope ? 'batches' : 'classes & sections' }} to teachers with automatic timetable slot loading.</p>
             </div>
           </div>
           <div class="hub-header-controls">
@@ -193,7 +193,7 @@ export interface AssignmentSlot {
         <div class="hub-toolbar">
           <div class="search-box">
             <mat-icon class="search-icon">search</mat-icon>
-            <input type="text" [(ngModel)]="unassignedSearch" (ngModelChange)="onUnassignedFilterChange()" placeholder="Search by batch name, code, or subject (e.g. NEET, 12, Physics)..." />
+            <input type="text" [(ngModel)]="unassignedSearch" (ngModelChange)="onUnassignedFilterChange()" [placeholder]="isCoachingScope ? 'Search by batch name, code, or subject (e.g. NEET, 12, Physics)...' : 'Search by class, section, or subject (e.g. LKG, UKG, Maths)...'" />
             @if (unassignedSearch) {
               <button type="button" class="clear-search-btn" (click)="unassignedSearch = ''; onUnassignedFilterChange()" mat-icon-button>
                 <mat-icon>close</mat-icon>
@@ -249,7 +249,7 @@ export interface AssignmentSlot {
           <div class="active-teacher-context">
             <div class="context-content">
               <mat-icon class="context-icon">person</mat-icon>
-              <span>Selected Faculty: <strong>{{selectedTeacher.fullName}}</strong> ({{selectedTeacher.employeeCode}}). Click <em>"Assign to {{selectedTeacher.fullName}}"</em> to load this batch into the assignment schedule builder below.</span>
+              <span>Selected Faculty: <strong>{{selectedTeacher.fullName}}</strong> ({{selectedTeacher.employeeCode}}). Click <em>"Assign to {{selectedTeacher.fullName}}"</em> to load this {{ unitLabel | lowercase }} into the assignment schedule builder below.</span>
             </div>
           </div>
         }
@@ -257,7 +257,7 @@ export interface AssignmentSlot {
           <div class="active-teacher-context hint">
             <div class="context-content">
               <mat-icon class="context-icon">lightbulb</mat-icon>
-              <span>No faculty selected yet. Click <strong>"Assign Faculty"</strong> on any batch to choose a teacher, or pick one from the teacher selector below.</span>
+              <span>No faculty selected yet. Click <strong>"Assign Faculty"</strong> on any {{ unitLabel | lowercase }} to choose a teacher, or pick one from the teacher selector below.</span>
             </div>
           </div>
         }
@@ -314,7 +314,7 @@ export interface AssignmentSlot {
               <thead>
                 <tr>
                   <th>Type</th>
-                  <th>Batch / Class Name</th>
+                  <th>{{ isCoachingScope ? 'Batch / Class Name' : 'Class / Section Name' }}</th>
                   <th>Subject</th>
                   <th>Enrolled Students</th>
                   <th>Academic Year</th>
@@ -368,8 +368,8 @@ export interface AssignmentSlot {
         @if (filteredUnassignedBatches.length === 0) {
           <div class="hub-empty-state">
             <mat-icon class="empty-icon">search_off</mat-icon>
-            <h4>No Unassigned Batches Found</h4>
-            <p>No batches match the search term "{{unassignedSearch}}" or the selected filters.</p>
+            <h4>No Unassigned {{ unitPluralLabel }} Found</h4>
+            <p>No {{ unitPluralLabel | lowercase }} match the search term "{{unassignedSearch}}" or the selected filters.</p>
             <button color="primary" (click)="resetUnassignedFilters()" matButton="filled">
               <mat-icon>refresh</mat-icon> Reset Filters
             </button>
@@ -380,7 +380,7 @@ export interface AssignmentSlot {
           <div class="hub-footer">
             <div class="footer-left">
               <span class="page-info">
-                Showing <strong>{{unassignedStartIndex + 1}} – {{unassignedEndIndex}}</strong> of <strong>{{filteredUnassignedBatches.length}}</strong> batches
+                Showing <strong>{{unassignedStartIndex + 1}} – {{unassignedEndIndex}}</strong> of <strong>{{filteredUnassignedBatches.length}}</strong> {{ unitPluralLabel | lowercase }}
               </span>
               <div class="page-size-selector">
                 <label>Page Size:</label>
@@ -405,14 +405,14 @@ export interface AssignmentSlot {
       </div>
     }
     <!-- Teacher Selector (Teaching Faculty only) -->
-    <app-teacher-selector [preSelectId]="preSelectId" [staffTypeFilter]="'Teaching'" [selfOnly]="!canManage" (teacherSelected)="onTeacherSelected($event)"></app-teacher-selector>
+    <app-teacher-selector [preSelectId]="preSelectId" [staffTypeFilter]="'Teaching'" [selfOnly]="!canManage" [preloadedTeachers]="allTeachers" (teacherSelected)="onTeacherSelected($event)"></app-teacher-selector>
     @if (loading) {
       <mat-progress-bar mode="indeterminate"></mat-progress-bar>
     }
     @if (!selectedTeacher) {
       <div class="no-selection">
         <mat-icon>person_search</mat-icon>
-        <p>Select a teacher above to view existing batch assignments or configure weekly timetable.</p>
+        <p>Select a teacher above to view existing {{ isCoachingScope ? 'batch assignments' : 'class & subject allocations' }} or configure weekly timetable.</p>
       </div>
     }
     @if (selectedTeacher) {
@@ -577,7 +577,7 @@ export interface AssignmentSlot {
                     </button>
                     <button type="button" class="preset-pill" (click)="applyDayPreset(slot, 'ALL')"
                       [class.preset-active]="isPresetActive(slot,'ALL')">
-                      All 7 Days
+                      {{ allDays.length === 7 ? 'All 7 Days' : ('All ' + allDays.length + ' Working Days') }}
                     </button>
                     @if (slot.selectedDays.length > 0) {
                       <button type="button" class="preset-pill clear-pill" (click)="clearDays(slot)">
@@ -632,13 +632,20 @@ export interface AssignmentSlot {
                         <button type="button"
                           class="time-chip"
                           [class.time-chip-selected]="slot.presetSlot === ps.value"
+                          [class.time-chip-busy]="!!getPresetBusyReason(slot, ps.value)"
+                          [matTooltip]="getPresetBusyReason(slot, ps.value) || 'Available teaching time slot'"
                           (click)="selectPresetSlot(slot, ps.value)">
                           <div class="chip-icon-wrap">
                             <mat-icon class="chip-icon">access_time</mat-icon>
                           </div>
                           <div class="chip-info">
                             <span class="chip-label">{{ps.value}}</span>
-                            <span class="chip-duration">{{ps.duration}}</span>
+                            <span class="chip-duration">
+                              {{ps.duration}}
+                              @if (getPresetBusyReason(slot, ps.value)) {
+                                &bull; <strong class="busy-tag-txt">Assigned</strong>
+                              }
+                            </span>
                           </div>
                           @if (slot.presetSlot === ps.value) {
                             <mat-icon class="chip-check">check_circle</mat-icon>
@@ -679,7 +686,7 @@ export interface AssignmentSlot {
                     </div>
                     <div class="clash-override-action">
                       <mat-checkbox [(ngModel)]="slot.allowClashOverride" color="primary">
-                        This is a <strong>Combined / Merged Batch</strong> (Assign anyway)
+                        This is a <strong>Combined / Merged {{ unitLabel }}</strong> (Assign anyway)
                       </mat-checkbox>
                     </div>
                   </div>
@@ -692,13 +699,13 @@ export interface AssignmentSlot {
         <div class="form-footer">
           <button color="primary" class="add-slot-btn" (click)="addSlot()" matButton="filled">
             <mat-icon>add_circle_outline</mat-icon>
-            Add Another Batch Slot
+            {{ isCoachingScope ? 'Add Another Batch Slot' : 'Add Another Class Period' }}
           </button>
           <div class="action-buttons">
             <button (click)="showForm = false" matButton="filled" class="app-button-cancel">Cancel</button>
             <button color="primary" class="save-all-btn app-button-save" (click)="saveAllSlots()" [disabled]="saving || !isFormValid()" matButton="filled">
               <mat-icon>{{saving ? 'hourglass_empty' : 'save'}}</mat-icon>
-              {{slots.length > 1 ? ('Save All ' + slots.length + ' Batches') : 'Assign Batch'}}
+              {{slots.length > 1 ? ('Save All ' + slots.length + ' ' + (isCoachingScope ? 'Batches' : 'Periods')) : assignActionLabel}}
             </button>
           </div>
         </div>
@@ -709,10 +716,27 @@ export interface AssignmentSlot {
       <div class="assignments-section">
         @if (filteredActiveAssignments.length > 0) {
           <div class="assignments-grid">
-            @for (a of filteredActiveAssignments; track a) {
+            @for (a of filteredActiveAssignments; track a.id; let idx = $index) {
               <mat-card class="assign-card mat-elevation-z2">
                 <div class="card-status-strip"></div>
                 <div class="card-content-wrap">
+                  <div class="period-sequence-bar">
+                    <div class="psb-left">
+                      <span class="period-num-pill">P{{ idx + 1 }}</span>
+                      @if (a.timeSlot) {
+                        <span class="period-time-pill">
+                          <mat-icon>schedule</mat-icon>
+                          <span>{{ a.timeSlot }}</span>
+                        </span>
+                      }
+                    </div>
+                    @if (canManage) {
+                      <button color="warn" class="remove-btn" (click)="removeAssignment(a.id)"
+                        matTooltip="Remove this class allocation" mat-icon-button>
+                        <mat-icon>delete_outline</mat-icon>
+                      </button>
+                    }
+                  </div>
                   <div class="assign-header">
                     <div class="batch-title-row">
                       <mat-icon class="batch-icon">{{a.classId ? 'account_balance' : 'biotech'}}</mat-icon>
@@ -732,24 +756,12 @@ export interface AssignmentSlot {
                         </div>
                       </div>
                     </div>
-                    @if (canManage) {
-                      <button color="warn" class="remove-btn" (click)="removeAssignment(a.id)"
-                        matTooltip="Remove this class allocation" mat-icon-button>
-                        <mat-icon>delete_outline</mat-icon>
-                      </button>
-                    }
                   </div>
                   <div class="assign-details-grid">
                     @if (a.daysOfWeek) {
                       <div class="detail-item">
                         <mat-icon>date_range</mat-icon>
                         <span><strong>Days:</strong> {{a.daysOfWeek}}</span>
-                      </div>
-                    }
-                    @if (a.timeSlot) {
-                      <div class="detail-item">
-                        <mat-icon>schedule</mat-icon>
-                        <span><strong>Time:</strong> {{a.timeSlot}}</span>
                       </div>
                     }
                     <div class="detail-item">
@@ -766,11 +778,11 @@ export interface AssignmentSlot {
         @if (assignments.length === 0 && !loading && !showForm) {
           <div class="empty-state">
             <mat-icon class="empty-icon">calendar_month</mat-icon>
-            <h3>No Batches Assigned Yet</h3>
-            <p>{{selectedTeacher.fullName}} currently has no active batch assignments. Click "Assign New Batch" above to configure routine schedule.</p>
+            <h3>No {{ isCoachingScope ? 'Batches' : 'Classes & Subjects' }} Assigned Yet</h3>
+            <p>{{selectedTeacher.fullName}} currently has no active {{ isCoachingScope ? 'batch assignments' : 'class & subject allocations' }}. Click "{{ assignActionLabel }}" above to configure routine schedule.</p>
             @if (canManage) {
               <button color="primary" (click)="showForm = true" matButton="filled">
-                <mat-icon>add</mat-icon> Assign Batch
+                <mat-icon>add</mat-icon> {{ assignActionLabel }}
               </button>
             }
           </div>
@@ -841,8 +853,8 @@ export interface AssignmentSlot {
   <div class="printable-timetable-sheet" id="printable-routine">
     <div class="print-header">
       <div class="print-institute">
-        <h2>IMSERP Coaching & Tuition Institute</h2>
-        <p>Faculty Weekly Routine & Timetable</p>
+        <h2>{{ authService.getInstituteName() }}</h2>
+        <p>Faculty Weekly Routine &amp; Timetable ({{ activeWorkingRangeLabel }})</p>
       </div>
       <div class="print-teacher-info">
         <h3>{{selectedTeacher.fullName}} ({{selectedTeacher.employeeCode}})</h3>
@@ -878,7 +890,7 @@ export interface AssignmentSlot {
       </tbody>
     </table>
     <div class="print-footer">
-      <p>Generated via IMSERP Coaching Management ERP on {{todayDate | date:'dd MMM yyyy, hh:mm a'}}</p>
+      <p>Generated via {{ authService.getInstituteName() }} ERP on {{todayDate | date:'dd MMM yyyy, hh:mm a'}}</p>
     </div>
   </div>
 }
@@ -3280,6 +3292,20 @@ export interface AssignmentSlot {
         }
       }
 
+      &.time-chip-busy:not(.time-chip-selected) {
+        background: #fffbeb;
+        border-color: #fcd34d;
+
+        .chip-icon-wrap {
+          background: #fef3c7;
+          mat-icon { color: #d97706; }
+        }
+      }
+      .busy-tag-txt {
+        color: #b45309;
+        font-weight: 700;
+      }
+
       &.time-chip-selected {
         background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
         border-color: #3b82f6;
@@ -3401,8 +3427,53 @@ export interface AssignmentSlot {
     .assignments-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:16px; }
     .assign-card { border-radius:12px; overflow:hidden; border:1px solid #e2e8f0; background:#fff; position:relative; display:flex; flex-direction:column; transition:transform .2s, box-shadow .2s; }
     .assign-card:hover { transform:translateY(-2px); box-shadow:0 8px 24px rgba(0,0,0,0.08); }
-    .card-status-strip { height:5px; background:linear-gradient(90deg, #1976d2, #6366f1); }
-    .card-content-wrap { padding:16px; display:flex; flex-direction:column; gap:12px; }
+    .card-status-strip { height:5px; background:linear-gradient(90deg, #2563eb, #4f46e5); }
+    .card-content-wrap { padding:14px 16px; display:flex; flex-direction:column; gap:10px; }
+    .period-sequence-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%);
+      border: 1px solid #dbeafe;
+    }
+    .psb-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+    .period-num-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: #2563eb;
+      color: #ffffff;
+      font-size: 0.74rem;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      flex-shrink: 0;
+    }
+    .period-time-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: #1e3a8a;
+      font-size: 0.84rem;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .period-time-pill mat-icon {
+      font-size: 16px;
+      width: 16px;
+      height: 16px;
+      color: #2563eb;
+    }
     .assign-header { display:flex; justify-content:space-between; align-items:flex-start; }
     .batch-title-row { display:flex; align-items:flex-start; gap:10px;
       .batch-icon{font-size:24px;width:24px;height:24px;color:#1976d2;margin-top:2px;} }
@@ -3613,7 +3684,38 @@ export class TeacherAssignmentsComponent implements OnInit {
   activeView: 'cards' | 'timetable' = 'cards';
   todayDate = new Date();
 
-  readonly allDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  get isCoachingScope(): boolean {
+    return !this.authService.hasSchoolModule() || this.selectedScope === 'COACHING';
+  }
+
+  get unitLabel(): string {
+    return this.isCoachingScope ? 'Batch' : 'Class';
+  }
+
+  get unitPluralLabel(): string {
+    return this.isCoachingScope ? 'Batches' : 'Classes';
+  }
+
+  get assignActionLabel(): string {
+    return this.isCoachingScope ? 'Assign Batch' : 'Assign Class & Subject';
+  }
+
+  get scopedUnassignedSource(): BatchDto[] {
+    if (!this.batchCoverage?.unassignedBatches) return [];
+    const raw = this.batchCoverage.unassignedBatches;
+    if (this.selectedScope === 'SCHOOL') {
+      return raw.filter(b => b.category === 'School');
+    }
+    if (this.selectedScope === 'COACHING') {
+      return raw.filter(b => b.category !== 'School');
+    }
+    return raw;
+  }
+
+  get allDays(): string[] {
+    return getWorkingShortDays(this.activeWeeklyOffPattern);
+  }
+
   studentWeeklyOffPattern = 'SundayOnly';
   coachingWeeklyOffPattern = 'SundayOnly';
 
@@ -3629,7 +3731,18 @@ export class TeacherAssignmentsComponent implements OnInit {
     return getWorkingRangeLabel(this.activeWeeklyOffPattern);
   }
 
-  readonly popularTimeSlots = [
+  private readonly defaultSchoolTimeSlots = [
+    { value: '08:00 AM - 08:45 AM', duration: '45 mins', start: '08:00', end: '08:45' },
+    { value: '08:45 AM - 09:30 AM', duration: '45 mins', start: '08:45', end: '09:30' },
+    { value: '09:30 AM - 10:15 AM', duration: '45 mins', start: '09:30', end: '10:15' },
+    { value: '10:15 AM - 11:00 AM', duration: '45 mins', start: '10:15', end: '11:00' },
+    { value: '11:00 AM - 11:45 AM', duration: '45 mins', start: '11:00', end: '11:45' },
+    { value: '11:45 AM - 12:30 PM', duration: '45 mins', start: '11:45', end: '12:30' },
+    { value: '12:30 PM - 01:15 PM', duration: '45 mins', start: '12:30', end: '13:15' },
+    { value: '01:15 PM - 02:00 PM', duration: '45 mins', start: '13:15', end: '14:00' }
+  ];
+
+  private readonly coachingTimeSlots = [
     { value: '07:00 AM - 08:30 AM', duration: '1.5 hrs', start: '07:00', end: '08:30' },
     { value: '08:00 AM - 09:30 AM', duration: '1.5 hrs', start: '08:00', end: '09:30' },
     { value: '09:30 AM - 11:00 AM', duration: '1.5 hrs', start: '09:30', end: '11:00' },
@@ -3639,6 +3752,15 @@ export class TeacherAssignmentsComponent implements OnInit {
     { value: '05:30 PM - 07:00 PM', duration: '1.5 hrs', start: '17:30', end: '19:00' },
     { value: '07:00 PM - 08:30 PM', duration: '1.5 hrs', start: '19:00', end: '20:30' }
   ];
+
+  schoolConfiguredSlots: { value: string; duration: string; start: string; end: string }[] = [];
+
+  get popularTimeSlots(): { value: string; duration: string; start: string; end: string }[] {
+    if (this.isCoachingScope) {
+      return this.coachingTimeSlots;
+    }
+    return this.schoolConfiguredSlots.length > 0 ? this.schoolConfiguredSlots : this.defaultSchoolTimeSlots;
+  }
 
   slots: AssignmentSlot[] = [];
   allTeachers: TeacherDto[] = [];
@@ -3650,6 +3772,7 @@ export class TeacherAssignmentsComponent implements OnInit {
   groupedMatrixByClass: { classId: string; className: string; sections: ClassTeacherMatrixItemDto[] }[] = [];
   matrixLoading = false;
   matrixLoaded = false;
+  private timetableDataLoaded = false;
   matrixSearch = '';
   matrixClassFilter = 'ALL';
   matrixStatusFilter: 'ALL' | 'ASSIGNED' | 'UNASSIGNED' = 'ALL';
@@ -3665,16 +3788,27 @@ export class TeacherAssignmentsComponent implements OnInit {
   unassignedPage = 1;
   unassignedPageSize = 9;
 
-  readonly classFilterOptions = [
-    { id: 'ALL', label: 'All Classes/Levels' },
-    { id: '09', label: 'Class 9' },
-    { id: '10', label: 'Class 10' },
-    { id: '11', label: 'Class 11' },
-    { id: '12', label: 'Class 12' },
-    { id: 'NEET', label: 'NEET' },
-    { id: 'JEE', label: 'JEE' },
-    { id: 'FND', label: 'Foundation' }
-  ];
+  get classFilterOptions(): { id: string; label: string }[] {
+    if (!this.isCoachingScope && this.schoolClasses.length > 0) {
+      return [
+        { id: 'ALL', label: 'All Classes' },
+        ...this.schoolClasses.map(c => ({ id: c.name, label: c.name }))
+      ];
+    }
+    if (!this.authService.hasCoachingModule()) {
+      return [{ id: 'ALL', label: 'All Classes' }];
+    }
+    return [
+      { id: 'ALL', label: 'All Classes/Levels' },
+      { id: '09', label: 'Class 9' },
+      { id: '10', label: 'Class 10' },
+      { id: '11', label: 'Class 11' },
+      { id: '12', label: 'Class 12' },
+      { id: 'NEET', label: 'NEET' },
+      { id: 'JEE', label: 'JEE' },
+      { id: 'FND', label: 'Foundation' }
+    ];
+  }
 
   constructor(
     private http: HttpClient,
@@ -3709,18 +3843,70 @@ export class TeacherAssignmentsComponent implements OnInit {
         this.setMainTab('CLASS_TEACHER');
       }
     });
-    this.loadBatches();
-    if (this.authService.hasSchoolModule() && this.canManage) {
-      this.loadSchoolClasses();
+
+    if (this.mainTab === 'CLASS_TEACHER') {
       this.loadClassTeachersMatrix();
+      this.loadAllTeachers();
+    } else {
+      this.loadTimetableMetadata();
+      this.loadAllTeachers();
+    }
+    this.loadWeeklyOffPolicy();
+    this.initSlots();
+  }
+
+  private loadTimetableMetadata() {
+    if (this.timetableDataLoaded) return;
+    this.timetableDataLoaded = true;
+    if (this.authService.hasCoachingModule()) {
+      this.loadBatches();
+    }
+    if (this.authService.hasSchoolModule()) {
+      this.loadSchoolPeriodSlots();
+      if (this.canManage) {
+        this.loadSchoolClasses();
+      }
     }
     this.loadSubjects();
     if (this.canManage) {
       this.loadBatchCoverage();
     }
-    this.loadAllTeachers();
-    this.loadWeeklyOffPolicy();
-    this.initSlots();
+  }
+
+  private formatMinutesTo24h(mins: number): string {
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return `${h < 10 ? '0' + h : h}:${m < 10 ? '0' + m : m}`;
+  }
+
+  loadSchoolPeriodSlots() {
+    this.http.get<any[]>(`${this.api}/school/period-slots?activeOnly=true`, {
+      headers: { 'X-Skip-Loader': 'true' }
+    }).subscribe({
+      next: rows => {
+        const mapped = (rows || [])
+          .filter(r => !r.isBreak && (r.timeSlot || (r.startTime && r.endTime)))
+          .map(r => {
+            const label = (r.timeSlot || `${r.startTime} - ${r.endTime}`).trim();
+            const parsed = this.parseTimeRangeMinutes(label);
+            const diffMin = parsed ? (parsed.end - parsed.start) : 45;
+            const durationText = diffMin >= 60 && diffMin % 60 === 0
+              ? `${diffMin / 60} hr${diffMin > 60 ? 's' : ''}`
+              : `${diffMin} mins`;
+            return {
+              value: label,
+              duration: durationText,
+              start: parsed ? this.formatMinutesTo24h(parsed.start) : '08:00',
+              end: parsed ? this.formatMinutesTo24h(parsed.end) : '08:45'
+            };
+          });
+        if (mapped.length > 0) {
+          this.schoolConfiguredSlots = mapped;
+          this.syncEmptyBuilderDefaults();
+        }
+      },
+      error: () => {}
+    });
   }
 
   loadWeeklyOffPolicy() {
@@ -3730,6 +3916,12 @@ export class TeacherAssignmentsComponent implements OnInit {
       next: s => {
         if (s?.studentWeeklyOffPattern) this.studentWeeklyOffPattern = s.studentWeeklyOffPattern;
         if (s?.coachingWeeklyOffPattern) this.coachingWeeklyOffPattern = s.coachingWeeklyOffPattern;
+        if (!this.showForm && this.slots.length > 0) {
+          const workingDays = [...this.activeSchedulePresets.allDays];
+          this.slots.forEach(sl => {
+            sl.selectedDays = [...workingDays];
+          });
+        }
       },
       error: () => {}
     });
@@ -3742,6 +3934,8 @@ export class TeacherAssignmentsComponent implements OnInit {
     this.mainTab = tab;
     if (tab === 'CLASS_TEACHER' && !this.matrixLoaded) {
       this.loadClassTeachersMatrix();
+    } else if (tab === 'TIMETABLE') {
+      this.loadTimetableMetadata();
     }
   }
 
@@ -3886,28 +4080,39 @@ export class TeacherAssignmentsComponent implements OnInit {
   }
 
   loadAllTeachers() {
-    this.http.get<any>(`${this.api}/teachers/paged?pageSize=500&sortBy=fullName&isActive=true`).subscribe({
+    this.http.get<any>(`${this.api}/teachers/paged?pageSize=500&sortBy=fullName&isActive=true`, {
+      headers: { 'X-Skip-Loader': 'true' }
+    }).subscribe({
       next: r => this.allTeachers = (r.items || []).filter((t: TeacherDto) => t.isActive),
       error: () => this.allTeachers = []
     });
   }
 
   loadBatches() {
-    this.http.get<BatchDto[]>(`${this.api}/batches`).subscribe({
+    this.http.get<BatchDto[]>(`${this.api}/batches`, {
+      headers: { 'X-Skip-Loader': 'true' }
+    }).subscribe({
       next: b => this.batches = b,
       error: () => {}
     });
   }
 
   loadSchoolClasses() {
-    this.http.get<SchoolClassDto[]>(`${this.api}/school/classes?activeOnly=true`).subscribe({
-      next: c => this.schoolClasses = c || [],
+    this.http.get<SchoolClassDto[]>(`${this.api}/school/classes?activeOnly=true`, {
+      headers: { 'X-Skip-Loader': 'true' }
+    }).subscribe({
+      next: c => {
+        this.schoolClasses = c || [];
+        this.syncEmptyBuilderDefaults();
+      },
       error: () => {}
     });
   }
 
   loadSubjects() {
-    this.http.get<SubjectDto[]>(`${this.api}/Subjects?activeOnly=true`).subscribe({
+    this.http.get<SubjectDto[]>(`${this.api}/Subjects?activeOnly=true`, {
+      headers: { 'X-Skip-Loader': 'true' }
+    }).subscribe({
       next: s => {
         if (s && s.length > 0) {
           this.subjects = s;
@@ -3920,7 +4125,9 @@ export class TeacherAssignmentsComponent implements OnInit {
   }
 
   loadBatchCoverage() {
-    this.http.get<TeacherBatchCoverageReportDto>(`${this.api}/teachers/reports/batch-coverage`).subscribe({
+    this.http.get<TeacherBatchCoverageReportDto>(`${this.api}/teachers/reports/batch-coverage`, {
+      headers: { 'X-Skip-Loader': 'true' }
+    }).subscribe({
       next: res => this.batchCoverage = res,
       error: () => {}
     });
@@ -3982,23 +4189,44 @@ export class TeacherAssignmentsComponent implements OnInit {
 
   get filteredActiveAssignments(): BatchAssignmentDto[] {
     if (!this.assignments) return [];
-    if (this.selectedScope === 'ALL') return this.assignments;
-    if (this.selectedScope === 'SCHOOL') return this.assignments.filter(a => !!a.classId);
-    return this.assignments.filter(a => !a.classId);
+    let list: BatchAssignmentDto[];
+    if (this.selectedScope === 'ALL') list = [...this.assignments];
+    else if (this.selectedScope === 'SCHOOL') list = this.assignments.filter(a => !!a.classId);
+    else list = this.assignments.filter(a => !a.classId);
+
+    return list.sort((a, b) => {
+      const ra = this.parseTimeRangeMinutes(a.timeSlot);
+      const rb = this.parseTimeRangeMinutes(b.timeSlot);
+      const startA = ra ? ra.start : 9999;
+      const startB = rb ? rb.start : 9999;
+      if (startA !== startB) return startA - startB;
+      const endA = ra ? ra.end : 9999;
+      const endB = rb ? rb.end : 9999;
+      if (endA !== endB) return endA - endB;
+      return (a.batchName || '').localeCompare(b.batchName || '');
+    });
   }
 
   onTeacherSelected(t: TeacherDto) {
     this.selectedTeacher = t;
+    this.assignments = [];
     this.loadAssignments();
   }
 
   loadAssignments() {
     if (!this.selectedTeacher) return;
     this.loading = true;
-    this.http.get<BatchAssignmentDto[]>(`${this.api}/teachers/${this.selectedTeacher.id}/batch-assignments`).subscribe({
+    this.http.get<BatchAssignmentDto[]>(`${this.api}/teachers/${this.selectedTeacher.id}/batch-assignments`, {
+      headers: { 'X-Skip-Loader': 'true' }
+    }).subscribe({
       next: r => {
-        this.assignments = r;
+        this.assignments = r || [];
         this.loading = false;
+        if (!this.showForm) {
+          this.initSlots();
+        } else {
+          this.syncEmptyBuilderDefaults();
+        }
         this.checkClashes();
       },
       error: () => this.loading = false
@@ -4007,16 +4235,161 @@ export class TeacherAssignmentsComponent implements OnInit {
 
   toggleForm() {
     this.showForm = !this.showForm;
-    if (this.showForm && this.slots.length === 0) {
-      this.initSlots();
+    if (this.showForm) {
+      if (this.slots.length === 0) {
+        this.initSlots();
+      } else {
+        this.syncEmptyBuilderDefaults();
+      }
+      this.checkClashes();
     }
   }
 
   initSlots() {
-    this.slots = [this.createNewSlot()];
+    this.slots = [this.createNewSlot([])];
   }
 
-  createNewSlot(): AssignmentSlot {
+  private getTeacherDefaultClassSection(): { classId?: string; sectionId?: string } {
+    if (!this.selectedTeacher) return {};
+
+    // 1. Prefer previously allocated School Class/Section for this teacher
+    const existingSchoolAssign = (this.assignments || []).find(a => !!a.classId);
+    if (existingSchoolAssign?.classId) {
+      let secId = existingSchoolAssign.sectionId || '';
+      if (!secId) {
+        const secs = this.getSectionsForClass(existingSchoolAssign.classId);
+        if (secs.length > 0) secId = secs[0].id;
+      }
+      return { classId: existingSchoolAssign.classId, sectionId: secId || undefined };
+    }
+
+    // 2. Fallback to teacher's Class Teacher assignment (if available in matrix)
+    const ctMatch = (this.classTeachersMatrix || []).find(m => m.classTeacherId === this.selectedTeacher!.id);
+    if (ctMatch?.classId) {
+      return { classId: ctMatch.classId, sectionId: ctMatch.sectionId || undefined };
+    }
+
+    return {};
+  }
+
+  private parseTimeMinutes(timeToken: string): number | null {
+    const m = timeToken.trim().match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+    if (!m) return null;
+    let h = parseInt(m[1], 10);
+    const min = parseInt(m[2], 10);
+    const mer = (m[3] || '').toUpperCase();
+    if (mer === 'PM' && h < 12) h += 12;
+    if (mer === 'AM' && h === 12) h = 0;
+    return h * 60 + min;
+  }
+
+  private parseTimeRangeMinutes(rangeStr?: string | null): { start: number; end: number } | null {
+    if (!rangeStr) return null;
+    const parts = rangeStr.split('-');
+    if (parts.length !== 2) return null;
+    const start = this.parseTimeMinutes(parts[0]);
+    const end = this.parseTimeMinutes(parts[1]);
+    if (start === null || end === null || end <= start) return null;
+    return { start, end };
+  }
+
+  private timeRangesOverlap(aStr: string, bStr: string): boolean {
+    if (aStr.trim().toLowerCase() === bStr.trim().toLowerCase()) return true;
+    const a = this.parseTimeRangeMinutes(aStr);
+    const b = this.parseTimeRangeMinutes(bStr);
+    if (!a || !b) return false;
+    return a.start < b.end && b.start < a.end;
+  }
+
+  getPresetBusyReason(slot: AssignmentSlot, presetValue: string): string | null {
+    const days = slot.selectedDays && slot.selectedDays.length > 0 ? slot.selectedDays : this.activeSchedulePresets.allDays;
+
+    for (const existing of (this.assignments || [])) {
+      if (!existing.daysOfWeek || !existing.timeSlot) continue;
+      const existingDays = existing.daysOfWeek.split(',').map(d => d.trim());
+      if (!days.some(d => existingDays.includes(d))) continue;
+      if (this.timeRangesOverlap(existing.timeSlot, presetValue)) {
+        return `Already assigned to ${existing.batchName || existing.className || 'another class'} (${existing.subject})`;
+      }
+    }
+
+    for (const other of (this.slots || [])) {
+      if (other === slot) continue;
+      const otherTime = this.getFormattedTimeSlot(other);
+      const otherDays = other.selectedDays || [];
+      if (days.some(d => otherDays.includes(d)) && this.timeRangesOverlap(otherTime, presetValue)) {
+        return 'Already selected in another slot above';
+      }
+    }
+
+    return null;
+  }
+
+  private pickNextAvailablePresetSlot(days: string[], pendingSlots: AssignmentSlot[]): { value: string; start: string; end: string } {
+    for (const ps of this.popularTimeSlots) {
+      let busy = false;
+
+      for (const existing of (this.assignments || [])) {
+        if (!existing.daysOfWeek || !existing.timeSlot) continue;
+        const existingDays = existing.daysOfWeek.split(',').map(d => d.trim());
+        if (days.some(d => existingDays.includes(d)) && this.timeRangesOverlap(existing.timeSlot, ps.value)) {
+          busy = true;
+          break;
+        }
+      }
+
+      if (!busy) {
+        for (const other of pendingSlots) {
+          const otherTime = this.getFormattedTimeSlot(other);
+          const otherDays = other.selectedDays || [];
+          if (days.some(d => otherDays.includes(d)) && this.timeRangesOverlap(otherTime, ps.value)) {
+            busy = true;
+            break;
+          }
+        }
+      }
+
+      if (!busy) {
+        return ps;
+      }
+    }
+    return this.popularTimeSlots[1] || this.popularTimeSlots[0];
+  }
+
+  private syncEmptyBuilderDefaults() {
+    if (!this.selectedTeacher || this.slots.length === 0) return;
+    const defaults = this.getTeacherDefaultClassSection();
+    const fallbackPreset = this.pickNextAvailablePresetSlot(
+      this.slots[0].selectedDays?.length ? this.slots[0].selectedDays : this.activeSchedulePresets.allDays,
+      []
+    );
+
+    this.slots.forEach((slot, idx) => {
+      if (slot.assignmentType === 'school' && !slot.classId && defaults.classId) {
+        slot.classId = defaults.classId;
+        slot.sectionId = defaults.sectionId;
+      }
+      if (!slot.subject && this.selectedTeacher?.specialization) {
+        const match = this.subjects.find(s => s.name.toLowerCase() === this.selectedTeacher!.specialization!.toLowerCase());
+        if (match) {
+          slot.subject = match.name;
+          slot.selectedSubjects = [match.name];
+        }
+      }
+      if (idx === 0 && slot.timeSlotMode === 'preset') {
+        const presetExists = this.popularTimeSlots.some(p => p.value === slot.presetSlot);
+        const currentBusy = this.getPresetBusyReason(slot, slot.presetSlot);
+        if (currentBusy || !presetExists) {
+          slot.presetSlot = fallbackPreset.value;
+          slot.startTime = fallbackPreset.start;
+          slot.endTime = fallbackPreset.end;
+        }
+      }
+    });
+    this.checkClashes();
+  }
+
+  createNewSlot(existingBuilderSlots?: AssignmentSlot[]): AssignmentSlot {
     let defaultSubject = '';
     if (this.selectedTeacher?.specialization) {
       const match = this.subjects.find(s => s.name.toLowerCase() === this.selectedTeacher!.specialization!.toLowerCase());
@@ -4025,26 +4398,31 @@ export class TeacherAssignmentsComponent implements OnInit {
       }
     }
 
+    const defaults = this.getTeacherDefaultClassSection();
+    const defaultDays = [...this.activeSchedulePresets.allDays];
+    const pending = existingBuilderSlots ?? this.slots;
+    const nextPreset = this.pickNextAvailablePresetSlot(defaultDays, pending);
+
     return {
       id: Math.random().toString(36).substring(2, 9),
       assignmentType: this.selectedScope === 'SCHOOL' ? 'school' : 'coaching',
       batchId: '',
-      classId: undefined,
-      sectionId: undefined,
+      classId: defaults.classId,
+      sectionId: defaults.sectionId,
       subject: defaultSubject,
       selectedSubjects: defaultSubject ? [defaultSubject] : [],
-      selectedDays: [...this.activeSchedulePresets.allDays],
+      selectedDays: defaultDays,
       timeSlotMode: 'preset',
-      presetSlot: '08:00 AM - 09:30 AM',
-      startTime: '08:00',
-      endTime: '09:30',
+      presetSlot: nextPreset.value,
+      startTime: nextPreset.start,
+      endTime: nextPreset.end,
       clashWarning: null,
       allowClashOverride: false
     };
   }
 
   addSlot() {
-    this.slots.push(this.createNewSlot());
+    this.slots.push(this.createNewSlot(this.slots));
     this.checkClashes();
   }
 
@@ -4446,12 +4824,17 @@ export class TeacherAssignmentsComponent implements OnInit {
     let totalMinutes = 0;
     for (const slot of this.slots) {
       if (!this.isSlotTargetSelected(slot) || slot.selectedDays.length === 0) continue;
-      let slotDurationMin = 90;
+      let slotDurationMin = this.isCoachingScope ? 90 : 45;
       if (slot.timeSlotMode === 'custom' && slot.startTime && slot.endTime) {
         const [sh, sm] = slot.startTime.split(':').map(Number);
         const [eh, em] = slot.endTime.split(':').map(Number);
         const diff = (eh * 60 + em) - (sh * 60 + sm);
         if (diff > 0) slotDurationMin = diff;
+      } else {
+        const parsed = this.parseTimeRangeMinutes(slot.presetSlot);
+        if (parsed && parsed.end > parsed.start) {
+          slotDurationMin = parsed.end - parsed.start;
+        }
       }
       totalMinutes += (slotDurationMin * slot.selectedDays.length);
     }
@@ -4653,7 +5036,11 @@ export class TeacherAssignmentsComponent implements OnInit {
     const defaultSlots = this.popularTimeSlots.map(ps => ps.value);
     const assignedSlots = this.assignments.map(a => a.timeSlot).filter(Boolean) as string[];
     const set = new Set([...defaultSlots, ...assignedSlots]);
-    return Array.from(set);
+    return Array.from(set).sort((a, b) => {
+      const sa = this.parseTimeRangeMinutes(a)?.start ?? 9999;
+      const sb = this.parseTimeRangeMinutes(b)?.start ?? 9999;
+      return sa - sb;
+    });
   }
 
   isToday(day: string): boolean {
