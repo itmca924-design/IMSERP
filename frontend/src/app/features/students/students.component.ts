@@ -186,6 +186,10 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                 <mat-icon style="color:#059669;">upload_file</mat-icon>
                 <span>Bulk Import Excel / CSV</span>
               </button>
+              <button mat-menu-item (click)="syncSiblingsByPhone()">
+                <mat-icon style="color:#0d9488;">family_restroom</mat-icon>
+                <span>Auto-Link Siblings by Phone</span>
+              </button>
               <button mat-menu-item (click)="exportStudentsToExcel()">
                 <mat-icon style="color:#0284c7;">download</mat-icon>
                 <span>Export Directory to Excel (.xlsx)</span>
@@ -1300,7 +1304,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                   <button type="button" class="stream-tab all-tab" [class.active]="selectedStreamFilter === 'all'" (click)="setStreamFilter('all')">
                     <mat-icon>groups</mat-icon>
                     <span>All Enrolled</span>
-                    <span class="tab-count">{{ totalCount }}</span>
+                    <span class="tab-count">{{ allEnrolledCount || totalCount }}</span>
                   </button>
                   @if (authService.hasSchoolModule()) {
                     <button type="button" class="stream-tab school-tab" [class.active]="selectedStreamFilter === 'school'" (click)="setStreamFilter('school')">
@@ -1314,6 +1318,15 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                       <span>Coaching Batches</span>
                     </button>
                   }
+                  <button type="button"
+                    class="stream-tab siblings-tab"
+                    [class.active]="selectedStreamFilter === 'siblings'"
+                    (click)="setStreamFilter('siblings')"
+                    [matTooltip]="siblingCount + ' sibling student(s) across ' + siblingFamilyCount + ' families — Click to view all siblings side by side'">
+                    <mat-icon>family_restroom</mat-icon>
+                    <span>Siblings</span>
+                    <span class="tab-count">{{ siblingCount }}</span>
+                  </button>
                   @if (authService.hasHostelModule()) {
                     <button type="button" class="stream-tab hostel-tab" [class.active]="selectedStreamFilter === 'hostel'" (click)="setStreamFilter('hostel')">
                       <mat-icon>apartment</mat-icon>
@@ -2130,6 +2143,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
       &.hostel-tab mat-icon { color: #c026d3 !important; }
       &.library-tab mat-icon { color: #0d9488 !important; }
       &.dayscholar-tab mat-icon { color: #ea580c !important; }
+      &.siblings-tab mat-icon { color: #db2777 !important; }
 
       .tab-count {
         background: #f1f5f9;
@@ -2202,6 +2216,18 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
         border-color: #ea580c !important;
         color: #9a3412 !important;
         box-shadow: 0 3px 10px rgba(234, 88, 12, 0.2) !important;
+      }
+
+      &.siblings-tab.active {
+        background: #fdf2f8 !important;
+        border-color: #db2777 !important;
+        color: #9d174d !important;
+        box-shadow: 0 3px 10px rgba(219, 39, 119, 0.2) !important;
+        .tab-count {
+          background: #db2777 !important;
+          color: #ffffff !important;
+          border-color: #db2777 !important;
+        }
       }
     }
 
@@ -4317,6 +4343,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
             gap: 10px;
             margin-top: 8px;
             mat-form-field { width: 100%; }
+            .sibling-notes-field { grid-column: 1 / -1; width: 100%; }
           }
           .pct-suffix { font-weight: 700; color: #64748b; margin-right: 8px; }
           .sibling-discount-preview {
@@ -4725,6 +4752,9 @@ export class StudentsComponent implements OnInit, OnDestroy {
   }
 
   totalCount = 0;
+  allEnrolledCount = 0;
+  siblingCount = 0;
+  siblingFamilyCount = 0;
   pageSize = 10;
   pageIndex = 0;
   searchTerm = '';
@@ -5253,6 +5283,46 @@ export class StudentsComponent implements OnInit, OnDestroy {
         this.cdr.markForCheck();
         this.confirmDialog.alert('Export Failed', err?.error?.message || 'Could not export Student Directory to Excel.', 'danger');
       }
+    });
+  }
+
+  syncSiblingsByPhone(): void {
+    this.confirmDialog.confirm(
+      'Auto-Link Siblings by Parent Mobile',
+      'This will automatically link all active students sharing the same valid 10-digit parent mobile number as siblings (with 0% fee concession by default). You can still edit any student later to set a custom family concession %.',
+      'Sync Siblings'
+    ).subscribe((confirmed) => {
+      if (!confirmed) return;
+
+      this.loading = true;
+      this.cdr.markForCheck();
+
+      this.http.post<{ siblingsLinkedCount: number; siblingFamiliesCount: number; message: string }>(
+        `${environment.apiUrl}/students/bulk-import/sync-siblings-by-phone`,
+        {}
+      ).subscribe({
+        next: (res) => {
+          this.loading = false;
+          this.cdr.markForCheck();
+          this.confirmDialog.alert(
+            'Sibling Auto-Link Complete',
+            res?.message || `Linked ${res?.siblingsLinkedCount || 0} sibling pair(s).`,
+            'success'
+          );
+          if ((res?.siblingsLinkedCount || 0) > 0) {
+            this.loadStudents();
+          }
+        },
+        error: (err) => {
+          this.loading = false;
+          this.cdr.markForCheck();
+          this.confirmDialog.alert(
+            'Sibling Sync Failed',
+            err?.error?.message || 'Could not auto-link siblings right now.',
+            'danger'
+          );
+        }
+      });
     });
   }
 
@@ -6471,6 +6541,15 @@ export class StudentsComponent implements OnInit, OnDestroy {
       next: (res) => {
         this.students = res.items || [];
         this.totalCount = res.totalCount || 0;
+        if (typeof res.siblingCount === 'number') {
+          this.siblingCount = res.siblingCount;
+        }
+        if (typeof res.siblingFamilyCount === 'number') {
+          this.siblingFamilyCount = res.siblingFamilyCount;
+        }
+        if (typeof res.unfilteredTotalCount === 'number') {
+          this.allEnrolledCount = res.unfilteredTotalCount;
+        }
         this.loading = false;
       },
       error: (err) => {

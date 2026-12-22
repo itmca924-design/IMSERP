@@ -2593,7 +2593,7 @@ public class StudentsController : ControllerBase
                 parentName = existing.ParentName,
                 motherName = existing.MotherName,
                 address = existing.Address,
-                gender = existing.Gender,
+                gender = StudentBulkImportController.IsStudentFemale(existing.Gender, existing.StudentName) ? "Female" : existing.Gender,
                 isSchoolStudent = existing.IsSchoolStudent,
                 isCoachingStudent = existing.IsCoachingStudent,
                 className = existing.ClassName,
@@ -2603,13 +2603,15 @@ public class StudentsController : ControllerBase
                 existingFamilyDiscountPercent = familyDiscount,
                 isAlreadyLinked = alreadyLinked,
                 linkedDiscountPercent = ownDiscountPercent,
-                linkedRelationship = existingLink?.Relationship,
+                linkedRelationship = (existingLink != null && (!excludeStudentId.HasValue || existingLink.StudentId == excludeStudentId.Value))
+                    ? existingLink.Relationship
+                    : null,
                 linkedNotes = existingLink?.Notes,
                 allSiblings = matches.Select(m => new
                 {
                     studentId = m.Id,
                     studentName = m.StudentName,
-                    gender = m.Gender,
+                    gender = StudentBulkImportController.IsStudentFemale(m.Gender, m.StudentName) ? "Female" : m.Gender,
                     className = m.ClassName,
                     sectionName = m.SectionName,
                     batchName = m.BatchName,
@@ -2674,6 +2676,93 @@ public class StudentsController : ControllerBase
             }
         }
 
+        // Pre-compute active/scoped sibling count & IDs across the current tenant/branch/status scope
+        static string NormSibPhone10(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            var d = new string(raw.Where(char.IsDigit).ToArray());
+            if (d.Length == 12 && d.StartsWith("91")) d = d.Substring(2);
+            return d.Length == 10 && d[0] >= '6' && d[0] <= '9' ? d : "";
+        }
+
+        var scopedStudentsForSiblings = await query
+            .Select(s => new { s.Id, s.ParentWhatsAppPhone })
+            .ToListAsync();
+        var unfilteredStatusCount = scopedStudentsForSiblings.Count;
+        var scopedIdSet = scopedStudentsForSiblings.Select(s => s.Id).ToHashSet();
+
+        var explicitSibLinks = await _dbContext.StudentSiblings
+            .AsNoTracking()
+            .Where(l => l.TenantId == _currentUser.TenantId)
+            .Select(l => new { l.StudentId, l.SiblingStudentId })
+            .ToListAsync();
+
+        var siblingStudentIdSet = new HashSet<Guid>();
+        var siblingAdj = new Dictionary<Guid, HashSet<Guid>>();
+        void AddSibEdge(Guid a, Guid b)
+        {
+            if (!siblingAdj.TryGetValue(a, out var sa)) siblingAdj[a] = sa = new HashSet<Guid>();
+            sa.Add(b);
+            if (!siblingAdj.TryGetValue(b, out var sb)) siblingAdj[b] = sb = new HashSet<Guid>();
+            sb.Add(a);
+        }
+
+        foreach (var l in explicitSibLinks)
+        {
+            if (scopedIdSet.Contains(l.StudentId) && scopedIdSet.Contains(l.SiblingStudentId))
+            {
+                siblingStudentIdSet.Add(l.StudentId);
+                siblingStudentIdSet.Add(l.SiblingStudentId);
+                AddSibEdge(l.StudentId, l.SiblingStudentId);
+            }
+            else if (scopedIdSet.Contains(l.StudentId))
+            {
+                siblingStudentIdSet.Add(l.StudentId);
+            }
+            else if (scopedIdSet.Contains(l.SiblingStudentId))
+            {
+                siblingStudentIdSet.Add(l.SiblingStudentId);
+            }
+        }
+
+        foreach (var grp in scopedStudentsForSiblings
+            .Select(x => new { x.Id, Phone = NormSibPhone10(x.ParentWhatsAppPhone) })
+            .Where(x => x.Phone.Length == 10)
+            .GroupBy(x => x.Phone)
+            .Where(g => g.Count() >= 2))
+        {
+            var members = grp.Select(x => x.Id).ToList();
+            for (int i = 0; i < members.Count; i++)
+            {
+                siblingStudentIdSet.Add(members[i]);
+                if (i > 0) AddSibEdge(members[0], members[i]);
+            }
+        }
+
+        int siblingCount = siblingStudentIdSet.Count;
+        int siblingFamilyCount = 0;
+        var visitedSib = new HashSet<Guid>();
+        foreach (var sid in siblingStudentIdSet)
+        {
+            if (!visitedSib.Add(sid)) continue;
+            siblingFamilyCount++;
+            if (siblingAdj.TryGetValue(sid, out var firstNeighbors))
+            {
+                var q = new Queue<Guid>();
+                foreach (var n in firstNeighbors) q.Enqueue(n);
+                while (q.Count > 0)
+                {
+                    var cur = q.Dequeue();
+                    if (!visitedSib.Add(cur)) continue;
+                    if (siblingAdj.TryGetValue(cur, out var nextSet))
+                    {
+                        foreach (var nx in nextSet)
+                            if (!visitedSib.Contains(nx)) q.Enqueue(nx);
+                    }
+                }
+            }
+        }
+
         query = query
             .Include(s => s.Batch)
                 .ThenInclude(b => b.Class)
@@ -2731,6 +2820,11 @@ public class StudentsController : ControllerBase
             {
                 query = query.Where(s => s.IsTransportStudent);
             }
+            else if (stream.Equals("siblings", StringComparison.OrdinalIgnoreCase))
+            {
+                var sibList = siblingStudentIdSet.ToList();
+                query = query.Where(s => sibList.Contains(s.Id));
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(searchTerm))
@@ -2747,20 +2841,28 @@ public class StudentsController : ControllerBase
                                      (s.LibraryCardNumber != null && s.LibraryCardNumber.ToLower().Contains(term)));
         }
 
-        query = (sortBy?.ToLower()) switch
+        if (!string.IsNullOrWhiteSpace(stream) && stream.Equals("siblings", StringComparison.OrdinalIgnoreCase) &&
+            (string.IsNullOrWhiteSpace(sortBy) || sortBy.Equals("createdAt", StringComparison.OrdinalIgnoreCase) || sortBy.Equals("joiningDate", StringComparison.OrdinalIgnoreCase)))
         {
-            "name" or "studentname" => sortDescending ? query.OrderByDescending(s => s.StudentName) : query.OrderBy(s => s.StudentName),
-            "parentname" or "fathername" => sortDescending ? query.OrderByDescending(s => s.ParentName) : query.OrderBy(s => s.ParentName),
-            "joiningdate" => sortDescending ? query.OrderByDescending(s => s.JoiningDate) : query.OrderBy(s => s.JoiningDate),
-            "createdat" or "addedat" => sortDescending ? query.OrderByDescending(s => s.CreatedAt) : query.OrderBy(s => s.CreatedAt),
-            "rollno" or "rollnumber" or "coachingrollnumber" => sortDescending 
-                ? query.OrderByDescending(s => s.CoachingRollNumber ?? s.RollNumber) 
-                : query.OrderBy(s => s.CoachingRollNumber ?? s.RollNumber),
-            "phone" or "mobile" or "contact" => sortDescending 
-                ? query.OrderByDescending(s => s.ParentWhatsAppPhone ?? s.EmergencyContactPhone) 
-                : query.OrderBy(s => s.ParentWhatsAppPhone ?? s.EmergencyContactPhone),
-            _ => query.OrderByDescending(s => s.CreatedAt).ThenByDescending(s => s.JoiningDate)
-        };
+            query = query.OrderBy(s => s.ParentWhatsAppPhone).ThenBy(s => s.StudentName);
+        }
+        else
+        {
+            query = (sortBy?.ToLower()) switch
+            {
+                "name" or "studentname" => sortDescending ? query.OrderByDescending(s => s.StudentName) : query.OrderBy(s => s.StudentName),
+                "parentname" or "fathername" => sortDescending ? query.OrderByDescending(s => s.ParentName) : query.OrderBy(s => s.ParentName),
+                "joiningdate" => sortDescending ? query.OrderByDescending(s => s.JoiningDate) : query.OrderBy(s => s.JoiningDate),
+                "createdat" or "addedat" => sortDescending ? query.OrderByDescending(s => s.CreatedAt) : query.OrderBy(s => s.CreatedAt),
+                "rollno" or "rollnumber" or "coachingrollnumber" => sortDescending 
+                    ? query.OrderByDescending(s => s.CoachingRollNumber ?? s.RollNumber) 
+                    : query.OrderBy(s => s.CoachingRollNumber ?? s.RollNumber),
+                "phone" or "mobile" or "contact" => sortDescending 
+                    ? query.OrderByDescending(s => s.ParentWhatsAppPhone ?? s.EmergencyContactPhone) 
+                    : query.OrderBy(s => s.ParentWhatsAppPhone ?? s.EmergencyContactPhone),
+                _ => query.OrderByDescending(s => s.CreatedAt).ThenByDescending(s => s.JoiningDate)
+            };
+        }
 
         var totalCount = await query.CountAsync();
         var items = await query
@@ -2973,7 +3075,12 @@ public class StudentsController : ControllerBase
             }
         }
 
-        return Ok(new PagedResult<StudentDto>(items, totalCount, pageNumber, pageSize));
+        return Ok(new PagedResult<StudentDto>(items, totalCount, pageNumber, pageSize)
+        {
+            SiblingCount = siblingCount,
+            SiblingFamilyCount = siblingFamilyCount,
+            UnfilteredTotalCount = unfilteredStatusCount
+        });
     }
 
     [HttpDelete("{id}")]

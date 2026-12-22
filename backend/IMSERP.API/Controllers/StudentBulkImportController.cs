@@ -571,7 +571,7 @@ public class StudentBulkImportController : ControllerBase
                     MotherName = string.IsNullOrWhiteSpace(motherName) ? null : motherName,
                     ParentWhatsAppPhone = formattedPrimaryPhone,
                     EmergencyContactPhone = formattedAltPhone,
-                    Gender = NormalizeGender(gender),
+                    Gender = NormalizeGender(gender, studentName),
                     DateOfBirth = parsedDob,
                     JoiningDate = parsedDoj ?? DateTime.UtcNow,
                     BloodGroup = string.IsNullOrWhiteSpace(bloodGroup) ? null : bloodGroup,
@@ -595,9 +595,13 @@ public class StudentBulkImportController : ControllerBase
                 finalAdmNo));
         }
 
+        int siblingsLinkedCount = 0;
+        int siblingFamiliesCount = 0;
+
         if (!dto.DryRun)
         {
             await _dbContext.SaveChangesAsync();
+            (siblingsLinkedCount, _, siblingFamiliesCount) = await AutoLinkSiblingsByPhoneAsync(tenantId);
         }
 
         return Ok(new
@@ -609,10 +613,141 @@ public class StudentBulkImportController : ControllerBase
             updatedCount,
             skippedCount,
             errorCount,
+            siblingsLinkedCount,
+            siblingFamiliesCount,
             newClassesToCreate = newClassesToCreate.OrderBy(x => x).ToList(),
             newCustomFieldsToCreate = newCustomFieldsToCreate.Distinct().ToList(),
             rowResults
         });
+    }
+
+    /// <summary>
+    /// Backfills StudentSiblings links (with 0% fee concession by default) for all active students
+    /// in the current tenant that share the same valid 10-digit parent mobile number.
+    /// </summary>
+    [HttpPost("sync-siblings-by-phone")]
+    public async Task<IActionResult> SyncSiblingsByPhone()
+    {
+        var (linkedPairs, updatedPairs, familiesCount) = await AutoLinkSiblingsByPhoneAsync(_currentUser.TenantId);
+        var totalAffected = linkedPairs + updatedPairs;
+        var msg = linkedPairs > 0 || updatedPairs > 0
+            ? $"Synced {linkedPairs} new sibling pair(s) and updated {updatedPairs} relationship(s) across {familiesCount} family mobile number(s) (0% default fee concession)."
+            : "All siblings sharing a valid parent mobile number are already linked accurately.";
+        return Ok(new
+        {
+            siblingsLinkedCount = totalAffected,
+            newLinksCount = linkedPairs,
+            updatedLinksCount = updatedPairs,
+            siblingFamiliesCount = familiesCount,
+            message = msg
+        });
+    }
+
+    private async Task<(int LinkedPairs, int UpdatedPairs, int FamiliesCount)> AutoLinkSiblingsByPhoneAsync(Guid tenantId)
+    {
+        var activeStudents = await _dbContext.Students
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(s => s.TenantId == tenantId && s.IsActive && !s.IsDeleted)
+            .OrderBy(s => s.CreatedAt)
+            .ThenBy(s => s.StudentName)
+            .Select(s => new
+            {
+                s.Id,
+                s.BranchId,
+                s.StudentName,
+                s.Gender,
+                s.ParentWhatsAppPhone
+            })
+            .ToListAsync();
+
+        var phoneGroups = activeStudents
+            .Select(s => new { Student = s, Phone10 = ExtractPrimaryPhone10(s.ParentWhatsAppPhone) })
+            .Where(x => x.Phone10.Length == 10 && Regex.IsMatch(x.Phone10, @"^[6-9]\d{9}$"))
+            .GroupBy(x => x.Phone10)
+            .Where(g => g.Count() >= 2)
+            .ToList();
+
+        if (phoneGroups.Count == 0)
+            return (0, 0, 0);
+
+        var existingLinks = await _dbContext.StudentSiblings
+            .IgnoreQueryFilters()
+            .Where(l => l.TenantId == tenantId)
+            .ToListAsync();
+
+        var existingLinkByPair = new Dictionary<string, StudentSibling>(existingLinks.Count * 2);
+        foreach (var l in existingLinks)
+        {
+            existingLinkByPair.TryAdd($"{l.StudentId}|{l.SiblingStudentId}", l);
+            existingLinkByPair.TryAdd($"{l.SiblingStudentId}|{l.StudentId}", l);
+        }
+
+        var studentById = activeStudents.ToDictionary(s => s.Id);
+        var newLinks = new List<StudentSibling>();
+        int updatedCount = 0;
+        var touchedFamilies = new HashSet<string>();
+
+        foreach (var group in phoneGroups)
+        {
+            var members = group.Select(x => x.Student).ToList();
+
+            for (int i = 0; i < members.Count; i++)
+            {
+                for (int j = i + 1; j < members.Count; j++)
+                {
+                    var primary = members[i];
+                    var partner = members[j];
+                    var pairKey = $"{primary.Id}|{partner.Id}";
+
+                    if (existingLinkByPair.TryGetValue(pairKey, out var existing))
+                    {
+                        // Refresh relationship on auto-linked 0% links if partner gender/name cue yields a better match
+                        if (existing.DiscountPercent <= 0 &&
+                            string.Equals(existing.Notes, "Auto-linked via shared parent mobile", StringComparison.OrdinalIgnoreCase) &&
+                            studentById.TryGetValue(existing.SiblingStudentId, out var linkedPartner))
+                        {
+                            var expectedRel = IsStudentFemale(linkedPartner.Gender, linkedPartner.StudentName) ? "Sister" : "Brother";
+                            if (!string.Equals(existing.Relationship, expectedRel, StringComparison.OrdinalIgnoreCase))
+                            {
+                                existing.Relationship = expectedRel;
+                                updatedCount++;
+                                touchedFamilies.Add(group.Key);
+                            }
+                        }
+                        continue;
+                    }
+
+                    var relationship = IsStudentFemale(partner.Gender, partner.StudentName) ? "Sister" : "Brother";
+
+                    var created = new StudentSibling
+                    {
+                        Id = Guid.NewGuid(),
+                        TenantId = tenantId,
+                        BranchId = partner.BranchId ?? primary.BranchId ?? _currentUser.BranchId,
+                        StudentId = primary.Id,
+                        SiblingStudentId = partner.Id,
+                        Relationship = relationship,
+                        DiscountPercent = 0m,
+                        Notes = "Auto-linked via shared parent mobile",
+                        CreatedAt = DateTime.UtcNow
+                    };
+                    newLinks.Add(created);
+                    existingLinkByPair[pairKey] = created;
+                    existingLinkByPair[$"{partner.Id}|{primary.Id}"] = created;
+                    touchedFamilies.Add(group.Key);
+                }
+            }
+        }
+
+        if (newLinks.Count > 0 || updatedCount > 0)
+        {
+            if (newLinks.Count > 0)
+                _dbContext.StudentSiblings.AddRange(newLinks);
+            await _dbContext.SaveChangesAsync();
+        }
+
+        return (newLinks.Count, updatedCount, touchedFamilies.Count);
     }
 
     // ─── Native Zero-Dependency XLSX Parser (System.IO.Compression + XDocument) ───
@@ -901,48 +1036,61 @@ public class StudentBulkImportController : ControllerBase
 
     private static BulkColumnMappingDto SuggestMapping(string header, List<(string FieldKey, string FieldLabel, string DataType)> existingCustomFields)
     {
-        var h = Regex.Replace(header.Trim().ToLowerInvariant(), @"[^a-z0-9]+", " ").Trim();
+        var splitCamel = Regex.Replace(header.Trim(), @"([a-z0-9])([A-Z])", "$1 $2");
+        var h = Regex.Replace(splitCamel.ToLowerInvariant(), @"[^a-z0-9]+", " ").Trim();
+        var c = Regex.Replace(h, @"\s+", "");
 
-        // Standard column fuzzy matching
-        if (h is "name" or "student name" or "student" or "full name" or "pupil name")
+        // Standard column fuzzy matching (supports spaced & PascalCase/camelCase headers like StudentName, RegistrationNo, ParentWhatsAppPhone)
+        if (h is "name" or "student name" or "student" or "full name" or "pupil name" ||
+            c is "studentname" or "fullname" or "pupilname")
             return new BulkColumnMappingDto(header, "Standard", "studentName");
-        if (h is "father s name" or "fathers name" or "father name" or "father" or "parent name" or "guardian name" or "guardian")
+        if (h is "father s name" or "fathers name" or "father name" or "father" or "parent name" or "guardian name" or "guardian" ||
+            c is "fathersname" or "fathername" or "parentname" or "guardianname")
             return new BulkColumnMappingDto(header, "Standard", "parentName");
-        if (h is "mother s name" or "mothers name" or "mother name" or "mother")
+        if (h is "mother s name" or "mothers name" or "mother name" or "mother" ||
+            c is "mothersname" or "mothername")
             return new BulkColumnMappingDto(header, "Standard", "motherName");
-        if (h is "class" or "class name" or "std" or "standard" or "grade")
+        if (h is "class" or "class name" or "std" or "standard" or "grade" || c is "classname")
             return new BulkColumnMappingDto(header, "Standard", "className");
-        if (h is "sec" or "section" or "section name")
+        if (h is "sec" or "section" or "section name" || c is "sectionname")
             return new BulkColumnMappingDto(header, "Standard", "sectionName");
-        if (h is "roll" or "roll no" or "roll number" or "rollno")
+        if (h is "roll" or "roll no" or "roll number" or "rollno" || c is "rollno" or "rollnumber")
             return new BulkColumnMappingDto(header, "Standard", "rollNumber");
-        if (h is "adm no" or "admission no" or "admission number" or "sr no" or "reg no" or "registration no")
+        if (h is "adm no" or "admission no" or "admission number" or "sr no" or "reg no" or "registration no" or "registration number" ||
+            c is "admno" or "admissionno" or "admissionnumber" or "srno" or "regno" or "registrationno" or "registrationnumber")
             return new BulkColumnMappingDto(header, "Standard", "admissionNumber");
-        if (h is "date of birth" or "dob" or "birth date" or "d o b")
+        if (h is "date of birth" or "dob" or "birth date" or "d o b" ||
+            c is "dateofbirth" or "dob" or "birthdate")
             return new BulkColumnMappingDto(header, "Standard", "dateOfBirth");
-        if (h is "date of admission" or "admission date" or "doa" or "joining date" or "doj" or "date of joining")
+        if (h is "date of admission" or "admission date" or "doa" or "joining date" or "doj" or "date of joining" ||
+            c is "dateofadmission" or "admissiondate" or "doa" or "joiningdate" or "doj" or "dateofjoining")
             return new BulkColumnMappingDto(header, "Standard", "joiningDate");
-        if (h is "local address" or "address" or "residential address" or "present address" or "current address")
+        if (h is "local address" or "address" or "residential address" or "present address" or "current address" ||
+            c is "localaddress" or "residentialaddress" or "presentaddress" or "currentaddress")
             return new BulkColumnMappingDto(header, "Standard", "address");
-        if (h is "blood group" or "blood" or "blood grp")
+        if (h is "blood group" or "blood" or "blood grp" || c is "bloodgroup" or "bloodgrp")
             return new BulkColumnMappingDto(header, "Standard", "bloodGroup");
-        if (h is "contact no" or "contact" or "contact number" or "mobile" or "mobile no" or "phone" or "phone no" or "whatsapp" or "father mobile" or "parent phone")
+        if (h is "contact no" or "contact" or "contact number" or "mobile" or "mobile no" or "phone" or "phone no" or "whatsapp" or "father mobile" or "parent phone" or "parent whatsapp phone" or "whatsapp phone" ||
+            c is "contactno" or "contactnumber" or "mobileno" or "phonenumber" or "phoneno" or "fathermobile" or "parentphone" or "parentwhatsappphone" or "whatsappphone" or "whatsappnumber")
             return new BulkColumnMappingDto(header, "Standard", "parentWhatsAppPhone");
-        if (h is "alternate phone" or "alt phone" or "alternate contact" or "emergency phone" or "emergency contact")
+        if (h is "alternate phone" or "alt phone" or "alternate contact" or "emergency phone" or "emergency contact" or "emergency contact phone" ||
+            c is "alternatephone" or "altphone" or "alternatecontact" or "emergencyphone" or "emergencycontact" or "emergencycontactphone")
             return new BulkColumnMappingDto(header, "Standard", "emergencyContactPhone");
         if (h is "gender" or "sex")
             return new BulkColumnMappingDto(header, "Standard", "gender");
-        if (h is "aadhaar" or "aadhar" or "aadhaar no" or "aadhar no" or "aadhaar number")
+        if (h is "aadhaar" or "aadhar" or "aadhaar no" or "aadhar no" or "aadhaar number" ||
+            c is "aadhaarno" or "aadharno" or "aadhaarnumber" or "aadharnumber")
             return new BulkColumnMappingDto(header, "Standard", "aadhaarNumber");
         if (h is "category" or "caste")
             return new BulkColumnMappingDto(header, "Standard", "category");
         if (h is "religion")
             return new BulkColumnMappingDto(header, "Standard", "religion");
-        if (h is "previous school" or "previous school name" or "last school")
+        if (h is "previous school" or "previous school name" or "last school" ||
+            c is "previousschool" or "previousschoolname" or "lastschool")
             return new BulkColumnMappingDto(header, "Standard", "previousSchoolName");
 
         // Ignore S.No / Sr.No column by default
-        if (h is "s no" or "sl no" or "serial no" or "sno" or "sr")
+        if (h is "s no" or "sl no" or "serial no" or "sno" or "sr" || c is "sno" or "slno" or "serialno")
             return new BulkColumnMappingDto(header, "Ignore", "");
 
         // Check existing tenant custom fields
@@ -1163,12 +1311,44 @@ public class StudentBulkImportController : ControllerBase
         return null;
     }
 
-    private static string NormalizeGender(string? raw)
+    private static readonly HashSet<string> FemaleNameTokens = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "kumari", "km", "devi", "kaur", "khatoon", "khatun", "begum", "bano", "parveen", "perween", "fatima", "naz", "bibi", "sultana", "jahan",
+        "ankita", "anisha", "priyanka", "ritika", "nainsi", "nancy", "ishika", "reshma", "saloni", "diksha", "sonakshi", "ruhi", "pari",
+        "areeha", "sano", "aanya", "aarti", "anjali", "archana", "ayesha", "bhavna", "chandni", "deepa", "deepika", "divya", "gauri", "geeta",
+        "hina", "jyoti", "kajal", "kavita", "khushi", "komal", "kriti", "lakshmi", "laxmi", "mahima", "mamta", "manisha", "mansi", "meena",
+        "meera", "muskan", "nandini", "neha", "nidhi", "nikita", "nisha", "pallavi", "payal", "pooja", "preeti", "priya", "puja", "radha",
+        "rani", "rashmi", "rekha", "riya", "roshni", "sana", "sandhya", "sangeeta", "sapna", "sarita", "seema", "shalu", "sheetal", "shikha",
+        "shilpa", "shivani", "shreya", "shweta", "simran", "sneha", "sonam", "soni", "sonia", "srishti", "sudha", "suman", "sunita", "swati",
+        "tanu", "tanya", "trisha", "vaishali", "vandana", "varsha", "vidya", "zoya", "afreen", "shabnam", "nazia", "farheen", "rubi", "ruby"
+    };
+
+    internal static bool IsLikelyFemaleName(string? studentName)
+    {
+        if (string.IsNullOrWhiteSpace(studentName)) return false;
+        var tokens = Regex.Split(studentName.Trim().ToLowerInvariant(), @"[^a-z]+");
+        foreach (var tok in tokens)
+        {
+            if (tok.Length >= 2 && FemaleNameTokens.Contains(tok))
+                return true;
+        }
+        return false;
+    }
+
+    internal static bool IsStudentFemale(string? gender, string? studentName)
+    {
+        var g = (gender ?? "").Trim().ToLowerInvariant();
+        if (g.StartsWith("f")) return true;
+        return IsLikelyFemaleName(studentName);
+    }
+
+    private static string NormalizeGender(string? raw, string? studentName = null)
     {
         var g = (raw ?? "").Trim().ToLowerInvariant();
         if (g.StartsWith("f")) return "Female";
+        if (g.StartsWith("m")) return "Male";
         if (g.StartsWith("o")) return "Other";
-        return "Male";
+        return IsLikelyFemaleName(studentName) ? "Female" : "Male";
     }
 
     // ─── Native Zero-Dependency .xlsx Excel Export (Standard + Dynamic Custom Fields) ───

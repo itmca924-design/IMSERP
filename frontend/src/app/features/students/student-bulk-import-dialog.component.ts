@@ -42,6 +42,8 @@ interface BulkImportExecuteResponse {
   updatedCount: number;
   skippedCount: number;
   errorCount: number;
+  siblingsLinkedCount?: number;
+  siblingFamiliesCount?: number;
   newClassesToCreate: string[];
   newCustomFieldsToCreate: string[];
   rowResults: Array<{
@@ -741,6 +743,7 @@ export class StudentBulkImportDialogComponent implements OnInit {
             <div><strong>✅ New Students Imported:</strong> ${res.newCount}</div>
             ${res.updatedCount > 0 ? `<div><strong>🔄 Existing Students Enriched:</strong> ${res.updatedCount}</div>` : ''}
             ${res.skippedCount > 0 ? `<div><strong>🛡️ Duplicates Safely Skipped:</strong> ${res.skippedCount}</div>` : ''}
+            ${(res.siblingsLinkedCount || 0) > 0 ? `<div><strong>👨‍👧‍👦 Siblings Auto-Linked (0% Default Concession):</strong> ${res.siblingsLinkedCount} pair(s) across ${res.siblingFamiliesCount || 0} family mobile(s)</div>` : ''}
             ${res.newCustomFieldsToCreate.length > 0 ? `<div><strong>✨ Custom Fields Created:</strong> ${res.newCustomFieldsToCreate.join(', ')}</div>` : ''}
             ${res.newClassesToCreate.length > 0 ? `<div><strong>🏫 Classes / Sections Created:</strong> ${res.newClassesToCreate.join(', ')}</div>` : ''}
           </div>
