@@ -124,9 +124,13 @@ export interface ClassWiseReportGroup {
           <div class="filters-grid">
             @if (authService.hasSchoolModule()) {
               <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                <mat-label>Academic Class</mat-label>
-                <mat-select formControlName="classId">
-                  <mat-option value="">All Classes</mat-option>
+                <mat-label>Academic Classes (Multi-Select)</mat-label>
+                <mat-select formControlName="classIds" multiple placeholder="All Classes">
+                  <mat-select-trigger>{{ selectedClassesTriggerLabel }}</mat-select-trigger>
+                  <div class="multi-select-actions" (click)="$event.stopPropagation()">
+                    <button type="button" class="ms-btn" (click)="selectAllClasses()">Select All ({{ classes.length }})</button>
+                    <button type="button" class="ms-btn clear" (click)="clearAllClasses()">Clear (All)</button>
+                  </div>
                   @for (c of classes; track c.id) {
                     <mat-option [value]="c.id">{{ c.name }}</mat-option>
                   }
@@ -209,6 +213,15 @@ export interface ClassWiseReportGroup {
           <!-- A4 Print Configuration Row -->
           <div class="print-options-bar">
             <mat-form-field appearance="outline" class="orient-field" subscriptSizing="dynamic">
+              <mat-label>Sort Order</mat-label>
+              <mat-select formControlName="sortBy">
+                <mat-option value="name">Alphabetical (A → Z)</mat-option>
+                <mat-option value="roll">Roll Number (1 → N)</mat-option>
+                <mat-option value="stop">Bus Stop Wise (A → Z)</mat-option>
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" class="orient-field" subscriptSizing="dynamic">
               <mat-label>A4 Paper Orientation</mat-label>
               <mat-select formControlName="orientation">
                 <mat-option value="portrait">A4 Portrait (Compact)</mat-option>
@@ -220,6 +233,9 @@ export interface ClassWiseReportGroup {
               <mat-slide-toggle formControlName="pageBreakPerClass" color="primary">
                 Separate Page per Class
               </mat-slide-toggle>
+              <mat-checkbox formControlName="uppercaseNames" color="primary">
+                CAPS Names
+              </mat-checkbox>
               <mat-checkbox formControlName="includeParentMobile" color="primary">
                 Guardian &amp; Mobile
               </mat-checkbox>
@@ -309,7 +325,7 @@ export interface ClassWiseReportGroup {
                         <td>{{ idx + 1 }}</td>
                         <td><strong>{{ st.rollNumber || '—' }}</strong></td>
                         <td>
-                          <span class="st-name">{{ st.studentName }}</span>
+                          <span class="st-name" [style.text-transform]="filterForm.value.uppercaseNames ? 'uppercase' : 'none'">{{ st.studentName }}</span>
                           @if (!st.isActive) {
                             <span class="inactive-tag">Left</span>
                           }
@@ -323,7 +339,7 @@ export interface ClassWiseReportGroup {
                         }
                         @if (filterForm.value.includeParentMobile) {
                           <td>
-                            <span>{{ st.parentName || '—' }}</span>
+                            <span [style.text-transform]="filterForm.value.uppercaseNames ? 'uppercase' : 'none'">{{ st.parentName || '—' }}</span>
                             @if (st.parentWhatsAppPhone) {
                               <small class="mob-sub"> · {{ st.parentWhatsAppPhone }}</small>
                             }
@@ -467,6 +483,37 @@ export interface ClassWiseReportGroup {
       display: flex;
       flex-direction: column;
       gap: 10px;
+    }
+
+    ::ng-deep .multi-select-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      border-bottom: 1px solid #e2e8f0;
+      background: #f8fafc;
+      position: sticky;
+      top: 0;
+      z-index: 2;
+
+      .ms-btn {
+        border: 1px solid #bfdbfe;
+        background: #eff6ff;
+        color: #1d4ed8;
+        font-size: 0.74rem;
+        font-weight: 700;
+        padding: 4px 10px;
+        border-radius: 999px;
+        cursor: pointer;
+        &:hover { background: #dbeafe; }
+        &.clear {
+          border-color: #cbd5e1;
+          background: #ffffff;
+          color: #475569;
+          &:hover { background: #f1f5f9; }
+        }
+      }
     }
 
     .filters-grid {
@@ -781,21 +828,23 @@ export class StudentDirectoryReportDialogComponent implements OnInit, OnDestroy 
     this.classes = data?.classes || [];
 
     this.filterForm = this.fb.group({
-      classId: new FormControl<string>(data?.initialClassId || ''),
+      classIds: new FormControl<string[]>(data?.initialClassId ? [data.initialClassId] : []),
       sectionId: new FormControl<string>(data?.initialSectionId || ''),
       transportFilter: new FormControl<string>('all'),
       routeId: new FormControl<string>(''),
       stream: new FormControl<string>(data?.initialStream || 'all'),
       status: new FormControl<string>(data?.initialStatus || 'active'),
       searchTerm: new FormControl<string>(data?.initialSearch || ''),
+      sortBy: new FormControl<'name' | 'roll' | 'stop'>('name'),
       orientation: new FormControl<'portrait' | 'landscape'>('portrait'),
       pageBreakPerClass: new FormControl<boolean>(false),
+      uppercaseNames: new FormControl<boolean>(true),
       includeParentMobile: new FormControl<boolean>(true),
       includeAdmNo: new FormControl<boolean>(true),
       includeSignatory: new FormControl<boolean>(false)
     });
 
-    this.syncAvailableSections(data?.initialClassId || '');
+    this.syncAvailableSections(data?.initialClassId ? [data.initialClassId] : []);
   }
 
   ngOnInit(): void {
@@ -809,9 +858,12 @@ export class StudentDirectoryReportDialogComponent implements OnInit, OnDestroy 
       });
     }
 
-    const classSub = this.filterForm.get('classId')!.valueChanges.subscribe((cid) => {
-      this.syncAvailableSections(cid || '');
-      this.filterForm.patchValue({ sectionId: '' }, { emitEvent: false });
+    const classSub = this.filterForm.get('classIds')!.valueChanges.subscribe((cids: string[] | null) => {
+      const selected = cids || [];
+      this.syncAvailableSections(selected);
+      if (selected.length !== 1) {
+        this.filterForm.patchValue({ sectionId: '' }, { emitEvent: false });
+      }
       this.loadReportData();
     });
 
@@ -826,13 +878,19 @@ export class StudentDirectoryReportDialogComponent implements OnInit, OnDestroy 
       .pipe(debounceTime(300), distinctUntilChanged())
       .subscribe(() => this.loadReportData());
 
-    const layoutControls = ['orientation', 'pageBreakPerClass', 'includeParentMobile', 'includeAdmNo', 'includeSignatory'];
+    const sortSub = this.filterForm.get('sortBy')!.valueChanges.subscribe(() => {
+      this.buildClassGroups();
+      this.cdr.markForCheck();
+    });
+
+    const layoutControls = ['orientation', 'pageBreakPerClass', 'uppercaseNames', 'includeParentMobile', 'includeAdmNo', 'includeSignatory'];
     for (const ctrlName of layoutControls) {
       this.subs.add(
         this.filterForm.get(ctrlName)!.valueChanges.subscribe(() => this.cdr.markForCheck())
       );
     }
 
+    this.subs.add(sortSub);
     this.subs.add(classSub);
     this.subs.add(searchSub);
     this.loadReportData();
@@ -853,12 +911,32 @@ export class StudentDirectoryReportDialogComponent implements OnInit, OnDestroy 
     return Math.max(1, Math.ceil(effectiveRows / rowsPerPage));
   }
 
-  private syncAvailableSections(classId: string): void {
-    if (!classId) {
+  get selectedClassesTriggerLabel(): string {
+    const ids: string[] = this.filterForm.value.classIds || [];
+    if (ids.length === 0 || ids.length === this.classes.length) {
+      return ids.length === this.classes.length && this.classes.length > 0 ? `All Classes (${this.classes.length})` : 'All Classes';
+    }
+    const names = ids
+      .map(id => this.classes.find(c => (c.id || '').toLowerCase() === (id || '').toLowerCase())?.name)
+      .filter((n): n is string => !!n);
+    if (names.length <= 2) return names.join(', ');
+    return `${names.slice(0, 2).join(', ')} (+${names.length - 2})`;
+  }
+
+  selectAllClasses(): void {
+    this.filterForm.patchValue({ classIds: this.classes.map(c => c.id) });
+  }
+
+  clearAllClasses(): void {
+    this.filterForm.patchValue({ classIds: [] });
+  }
+
+  private syncAvailableSections(classIds: string[]): void {
+    if (!classIds || classIds.length !== 1) {
       this.availableSections = [];
       return;
     }
-    const cls = this.classes.find(c => (c.id || '').toLowerCase() === classId.toLowerCase());
+    const cls = this.classes.find(c => (c.id || '').toLowerCase() === (classIds[0] || '').toLowerCase());
     this.availableSections = cls?.sections || [];
   }
 
@@ -872,8 +950,11 @@ export class StudentDirectoryReportDialogComponent implements OnInit, OnDestroy 
     const v = this.filterForm.getRawValue();
     let params = new HttpParams();
 
-    if (v.classId) params = params.set('classId', v.classId);
-    if (v.sectionId) params = params.set('sectionId', v.sectionId);
+    const selectedClassIds: string[] = v.classIds || [];
+    for (const cid of selectedClassIds) {
+      if (cid) params = params.append('classIds', cid);
+    }
+    if (v.sectionId && selectedClassIds.length === 1) params = params.set('sectionId', v.sectionId);
     if (v.stream && v.stream !== 'all') params = params.set('stream', v.stream);
     if (v.transportFilter && v.transportFilter !== 'all') params = params.set('transportFilter', v.transportFilter);
     if (v.routeId) params = params.set('routeId', v.routeId);
@@ -908,6 +989,12 @@ export class StudentDirectoryReportDialogComponent implements OnInit, OnDestroy 
     });
   }
 
+  private parseRollNum(roll?: string | null): number {
+    if (!roll) return Number.MAX_SAFE_INTEGER;
+    const digits = String(roll).replace(/\D/g, '');
+    return digits ? parseInt(digits, 10) : Number.MAX_SAFE_INTEGER;
+  }
+
   private buildClassGroups(): void {
     const map = new Map<string, ClassWiseReportGroup>();
     for (const item of this.allItems) {
@@ -930,13 +1017,43 @@ export class StudentDirectoryReportDialogComponent implements OnInit, OnDestroy 
         grp.nonTransportCount++;
       }
     }
-    this.groupedClasses = Array.from(map.values());
+
+    const sortMode = this.filterForm.value.sortBy || 'name';
+    const groups = Array.from(map.values());
+    for (const grp of groups) {
+      grp.students.sort((a, b) => {
+        if (sortMode === 'stop') {
+          if (a.isTransportAllowed !== b.isTransportAllowed) {
+            return a.isTransportAllowed ? -1 : 1;
+          }
+          const stopCmp = (a.stopName || '').trim().localeCompare((b.stopName || '').trim(), 'en', { sensitivity: 'base' });
+          if (stopCmp !== 0) return stopCmp;
+          return (a.studentName || '').trim().localeCompare((b.studentName || '').trim(), 'en', { sensitivity: 'base' });
+        }
+
+        if (sortMode === 'roll') {
+          const secCmp = (a.sectionName || '').localeCompare((b.sectionName || ''), 'en', { sensitivity: 'base' });
+          if (secCmp !== 0) return secCmp;
+          const ra = this.parseRollNum(a.rollNumber);
+          const rb = this.parseRollNum(b.rollNumber);
+          if (ra !== rb) return ra - rb;
+          return (a.studentName || '').trim().localeCompare((b.studentName || '').trim(), 'en', { sensitivity: 'base' });
+        }
+
+        // Default: Alphabetical A -> Z by Student Name
+        const nameCmp = (a.studentName || '').trim().localeCompare((b.studentName || '').trim(), 'en', { sensitivity: 'base' });
+        if (nameCmp !== 0) return nameCmp;
+        return this.parseRollNum(a.rollNumber) - this.parseRollNum(b.rollNumber);
+      });
+    }
+
+    this.groupedClasses = groups;
   }
 
   resetFilters(): void {
     this.availableSections = [];
     this.filterForm.patchValue({
-      classId: '',
+      classIds: [],
       sectionId: '',
       transportFilter: 'all',
       routeId: '',
@@ -981,11 +1098,16 @@ export class StudentDirectoryReportDialogComponent implements OnInit, OnDestroy 
     return 5 + (showAdmNo ? 1 : 0) + (showGuardian ? 2 : 0);
   }
 
-  private renderStudentRowsHtml(students: ClassWiseReportStudentItem[], showAdmNo: boolean, showGuardian: boolean): string {
+  private renderStudentRowsHtml(students: ClassWiseReportStudentItem[], showAdmNo: boolean, showGuardian: boolean, capsNames: boolean): string {
     return students.map((st, idx) => {
+      const fmtName = (txt?: string | null) => {
+        const clean = String(txt ?? '').trim();
+        if (!clean) return '—';
+        return capsNames ? clean.toUpperCase() : clean;
+      };
       const admCol = showAdmNo ? `<td class="mono">${this.esc(st.admissionNumber || '—')}</td>` : '';
       const guardianCol = showGuardian
-        ? `<td class="guard-cell">${this.esc(st.parentName || '—')}</td><td class="mono mob-cell">${this.esc(st.parentWhatsAppPhone || '—')}</td>`
+        ? `<td class="guard-cell">${this.esc(fmtName(st.parentName))}</td><td class="mono mob-cell">${this.esc(st.parentWhatsAppPhone || '—')}</td>`
         : '';
 
       let transportCell = `<span class="t-self">Self</span>`;
@@ -1008,7 +1130,7 @@ export class StudentDirectoryReportDialogComponent implements OnInit, OnDestroy 
         <tr class="student-row">
           <td class="num">${idx + 1}</td>
           <td class="num"><strong>${this.esc(st.rollNumber || '—')}</strong></td>
-          <td class="name-cell"><strong>${this.esc(st.studentName)}</strong>${inactiveTag}</td>
+          <td class="name-cell"><strong>${this.esc(fmtName(st.studentName))}</strong>${inactiveTag}</td>
           <td class="sec">${this.esc(this.formatCompactSection(st.sectionName))}</td>
           ${admCol}
           ${guardianCol}
@@ -1049,6 +1171,7 @@ export class StudentDirectoryReportDialogComponent implements OnInit, OnDestroy 
     const showGuardian = !!v.includeParentMobile;
     const showAdmNo = !!v.includeAdmNo;
     const showSignatory = !!v.includeSignatory;
+    const capsNames = !!v.uppercaseNames;
 
     const user = this.authService.currentUser();
     const instituteName = this.authService.getInstituteName() || user?.instituteName || '';
@@ -1070,9 +1193,14 @@ export class StudentDirectoryReportDialogComponent implements OnInit, OnDestroy 
 
     // Dynamic filter summary text
     const activeFilterTags: string[] = [];
-    if (v.classId) {
-      const cls = this.classes.find(c => c.id === v.classId);
-      if (cls) activeFilterTags.push(`Class: ${cls.name}`);
+    const selectedClassIds: string[] = v.classIds || [];
+    if (selectedClassIds.length > 0 && selectedClassIds.length < this.classes.length) {
+      const names = selectedClassIds
+        .map(id => this.classes.find(c => (c.id || '').toLowerCase() === (id || '').toLowerCase())?.name)
+        .filter((n): n is string => !!n);
+      if (names.length > 0) {
+        activeFilterTags.push(`Classes: ${names.join(', ')}`);
+      }
     } else {
       activeFilterTags.push('All Classes');
     }
@@ -1090,6 +1218,9 @@ export class StudentDirectoryReportDialogComponent implements OnInit, OnDestroy 
     }
     if (v.stream && v.stream !== 'all') activeFilterTags.push(`Division: ${String(v.stream).toUpperCase()}`);
     if (v.status && v.status !== 'active') activeFilterTags.push(`Status: ${String(v.status).toUpperCase()}`);
+    if (v.sortBy === 'roll') activeFilterTags.push('Order: Roll No.');
+    else if (v.sortBy === 'stop') activeFilterTags.push('Order: Bus Stop');
+    else activeFilterTags.push('Order: A–Z');
     if (v.searchTerm && String(v.searchTerm).trim()) activeFilterTags.push(`Search: "${String(v.searchTerm).trim()}"`);
 
     const logoBlock = logoUrl
@@ -1117,7 +1248,7 @@ export class StudentDirectoryReportDialogComponent implements OnInit, OnDestroy 
                     </div>
                   </td>
                 </tr>
-                ${this.renderStudentRowsHtml(grp.students, showAdmNo, showGuardian)}
+                ${this.renderStudentRowsHtml(grp.students, showAdmNo, showGuardian, capsNames)}
               </tbody>
             </table>
           </section>
@@ -1139,7 +1270,7 @@ export class StudentDirectoryReportDialogComponent implements OnInit, OnDestroy 
                   </div>
                 </td>
               </tr>
-              ${this.renderStudentRowsHtml(grp.students, showAdmNo, showGuardian)}
+              ${this.renderStudentRowsHtml(grp.students, showAdmNo, showGuardian, capsNames)}
             `).join('')}
           </tbody>
         </table>

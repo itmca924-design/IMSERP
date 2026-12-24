@@ -3134,6 +3134,7 @@ public class StudentsController : ControllerBase
     [HttpGet("class-wise-report")]
     public async Task<IActionResult> GetClassWiseDirectoryReport(
         [FromQuery] Guid? classId = null,
+        [FromQuery] List<Guid>? classIds = null,
         [FromQuery] Guid? sectionId = null,
         [FromQuery] Guid? batchId = null,
         [FromQuery] string? stream = null,
@@ -3168,9 +3169,16 @@ public class StudentsController : ControllerBase
             }
         }
 
-        if (classId.HasValue && classId.Value != Guid.Empty)
+        var selectedClassIds = (classIds ?? new List<Guid>()).Where(id => id != Guid.Empty).Distinct().ToList();
+        if (classId.HasValue && classId.Value != Guid.Empty && !selectedClassIds.Contains(classId.Value))
         {
-            query = query.Where(s => s.ClassId == classId.Value || (s.Batch != null && s.Batch.ClassId == classId.Value));
+            selectedClassIds.Add(classId.Value);
+        }
+        if (selectedClassIds.Count > 0)
+        {
+            query = query.Where(s =>
+                (s.ClassId.HasValue && selectedClassIds.Contains(s.ClassId.Value)) ||
+                (s.Batch != null && s.Batch.ClassId.HasValue && selectedClassIds.Contains(s.Batch.ClassId.Value)));
         }
 
         if (sectionId.HasValue && sectionId.Value != Guid.Empty)
