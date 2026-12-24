@@ -46,7 +46,8 @@ public class FeesController : ControllerBase
         [FromQuery] string? billingCycle = null,
         [FromQuery] int? month = null,
         [FromQuery] int? year = null,
-        [FromQuery] Guid? studentId = null)
+        [FromQuery] Guid? studentId = null,
+        [FromQuery] bool siblingsOnly = false)
     {
         if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View))
             return Forbid();
@@ -180,6 +181,106 @@ public class FeesController : ControllerBase
             }
         }
 
+        // Compute sibling students & family counts across the current base query (before siblingsOnly filter)
+        static string NormFeePhone10(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            var d = new string(raw.Where(char.IsDigit).ToArray());
+            if (d.Length == 12 && d.StartsWith("91")) d = d.Substring(2);
+            return d.Length == 10 && d[0] >= '6' && d[0] <= '9' ? d : "";
+        }
+
+        var activeStudentsForSib = await _dbContext.Students
+            .AsNoTracking()
+            .Where(s => s.TenantId == tenantId && !s.IsDeleted && s.IsActive)
+            .Select(s => new { s.Id, s.ParentWhatsAppPhone })
+            .ToListAsync();
+
+        var explicitSibEdges = await _dbContext.StudentSiblings
+            .AsNoTracking()
+            .Where(l => l.TenantId == tenantId)
+            .Select(l => new { l.StudentId, l.SiblingStudentId })
+            .ToListAsync();
+
+        var allSiblingIds = new HashSet<Guid>();
+        var feeSibAdj = new Dictionary<Guid, HashSet<Guid>>();
+        void AddFeeSibEdge(Guid a, Guid b)
+        {
+            if (a == b) return;
+            if (!feeSibAdj.TryGetValue(a, out var sa)) feeSibAdj[a] = sa = new HashSet<Guid>();
+            sa.Add(b);
+            if (!feeSibAdj.TryGetValue(b, out var sb)) feeSibAdj[b] = sb = new HashSet<Guid>();
+            sb.Add(a);
+        }
+
+        foreach (var l in explicitSibEdges)
+        {
+            allSiblingIds.Add(l.StudentId);
+            allSiblingIds.Add(l.SiblingStudentId);
+            AddFeeSibEdge(l.StudentId, l.SiblingStudentId);
+        }
+
+        foreach (var grp in activeStudentsForSib
+            .Select(s => new { s.Id, Phone = NormFeePhone10(s.ParentWhatsAppPhone) })
+            .Where(x => x.Phone.Length == 10)
+            .GroupBy(x => x.Phone)
+            .Where(g => g.Count() >= 2))
+        {
+            var members = grp.Select(x => x.Id).ToList();
+            for (int mIdx = 0; mIdx < members.Count; mIdx++)
+            {
+                allSiblingIds.Add(members[mIdx]);
+                if (mIdx > 0) AddFeeSibEdge(members[0], members[mIdx]);
+            }
+        }
+
+        var allSiblingIdList = allSiblingIds.ToList();
+        var matchingSiblingInvoicesQuery = allSiblingIdList.Count > 0
+            ? query.Where(i => allSiblingIdList.Contains(i.StudentId))
+            : query.Where(i => false);
+
+        var matchedSiblingStudentIds = await matchingSiblingInvoicesQuery
+            .Select(i => i.StudentId)
+            .Distinct()
+            .ToListAsync();
+        var siblingStudentCount = matchedSiblingStudentIds.Count;
+        var siblingInvoiceCount = siblingStudentCount > 0
+            ? await matchingSiblingInvoicesQuery.CountAsync()
+            : 0;
+
+        int siblingFamilyCount = 0;
+        var matchedSibSet = matchedSiblingStudentIds.ToHashSet();
+        var visitedFeeSib = new HashSet<Guid>();
+        foreach (var sid in matchedSiblingStudentIds)
+        {
+            if (!visitedFeeSib.Add(sid)) continue;
+            siblingFamilyCount++;
+            if (feeSibAdj.TryGetValue(sid, out var neighbors))
+            {
+                var q = new Queue<Guid>();
+                foreach (var nb in neighbors) q.Enqueue(nb);
+                while (q.Count > 0)
+                {
+                    var cur = q.Dequeue();
+                    if (!visitedFeeSib.Add(cur)) continue;
+                    if (feeSibAdj.TryGetValue(cur, out var nextSet))
+                    {
+                        foreach (var nx in nextSet)
+                            if (!visitedFeeSib.Contains(nx)) q.Enqueue(nx);
+                    }
+                }
+            }
+        }
+        // Only count families that actually appear in the matching invoices set
+        if (siblingFamilyCount == 0 && matchedSibSet.Count > 0) siblingFamilyCount = matchedSibSet.Count;
+
+        if (siblingsOnly)
+        {
+            query = allSiblingIdList.Count > 0
+                ? query.Where(i => allSiblingIdList.Contains(i.StudentId))
+                : query.Where(i => false);
+        }
+
         // Sorting: when searching, prioritize Exact Match (Rank 0) -> StartsWith (Rank 1) -> Contains (Rank 2),
         // and group each student's invoices consecutively together so another student never breaks in between.
         if (!string.IsNullOrEmpty(term))
@@ -207,6 +308,15 @@ public class FeesController : ControllerBase
                     ? rankedQuery.ThenByDescending(i => i.DueDate).ThenByDescending(i => i.CreatedAt)
                     : rankedQuery.ThenBy(i => i.DueDate).ThenBy(i => i.CreatedAt)
             };
+        }
+        else if (siblingsOnly && (string.IsNullOrWhiteSpace(sortBy) || sortBy.Equals("createdAt", StringComparison.OrdinalIgnoreCase)))
+        {
+            // Group sibling students of the same family right next to each other for fast fee collection
+            query = query
+                .OrderBy(i => i.Student != null ? i.Student.ParentWhatsAppPhone : "")
+                .ThenBy(i => i.Student != null ? i.Student.StudentName : "")
+                .ThenByDescending(i => i.DueDate)
+                .ThenByDescending(i => i.CreatedAt);
         }
         else
         {
@@ -320,7 +430,10 @@ public class FeesController : ControllerBase
             summaryAgg?.TotalBilled ?? 0m,
             summaryAgg?.TotalPaid ?? 0m,
             summaryAgg?.TotalDue ?? 0m,
-            summaryAgg?.PendingCount ?? 0
+            summaryAgg?.PendingCount ?? 0,
+            siblingInvoiceCount,
+            siblingStudentCount,
+            siblingFamilyCount
         ));
     }
 

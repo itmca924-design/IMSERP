@@ -52,6 +52,7 @@ public interface IIMSERPDbContext
     DbSet<LeaveAndAttendancePolicySettings> LeaveAndAttendancePolicies { get; }
     DbSet<StaffAppraisalPolicySettings> StaffAppraisalPolicies { get; }
     DbSet<Holiday> Holidays { get; }
+    DbSet<HolidayCategory> HolidayCategories { get; }
     DbSet<SchoolEvent> SchoolEvents { get; }
     DbSet<EventPhoto> EventPhotos { get; }
     DbSet<SchoolClass> SchoolClasses { get; }

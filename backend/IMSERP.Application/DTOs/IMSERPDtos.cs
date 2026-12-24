@@ -1760,7 +1760,10 @@ public record PagedResultDto<T>(
     decimal? SummaryTotalAmount = null,
     decimal? SummaryPaidAmount = null,
     decimal? SummaryDueAmount = null,
-    int? SummaryPendingCount = null
+    int? SummaryPendingCount = null,
+    int? SiblingInvoiceCount = null,
+    int? SiblingStudentCount = null,
+    int? SiblingFamilyCount = null
 );
 
 public record SiblingFeeSummaryDto(
@@ -3315,6 +3318,38 @@ public record UpdateHolidayDto(
     string HolidayType,
     string? Description,
     bool IsActive
+);
+
+public record BulkHolidayRowDto(
+    Guid? Id,
+    string? Title,
+    DateTime? StartDate,
+    DateTime? EndDate,
+    string? HolidayType,
+    string? Description,
+    bool IsActive = true
+);
+
+public record BulkSaveHolidaysDto(
+    List<BulkHolidayRowDto>? Items,
+    List<Guid>? DeletedIds = null
+);
+
+public record BulkDeleteHolidaysDto(
+    List<Guid> Ids
+);
+
+public record HolidayCategoryDto(
+    Guid Id,
+    string Name,
+    bool IsActive,
+    int UsageCount,
+    DateTime CreatedAt
+);
+
+public record SaveHolidayCategoryDto(
+    string Name,
+    bool IsActive = true
 );
 
 // ─── Teacher Reports & Analytics DTOs ──────────────────────────────

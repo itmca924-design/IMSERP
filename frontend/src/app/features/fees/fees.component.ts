@@ -452,7 +452,7 @@ export interface UpcomingBillingCycleInfo {
                 <mat-icon>bolt</mat-icon>
                 Quick View:
               </span>
-              <button type="button" class="qsb-pill" [class.active]="!selectedStatusFilter" (click)="applyQuickStatus('')">
+              <button type="button" class="qsb-pill" [class.active]="!selectedStatusFilter && !siblingsOnlyFilter" (click)="applyQuickStatus('')">
                 All Invoices
               </button>
               <button type="button" class="qsb-pill pending-pill" [class.active]="selectedStatusFilter === 'Unpaid'" (click)="applyQuickStatus('Unpaid')">
@@ -467,6 +467,22 @@ export interface UpcomingBillingCycleInfo {
               <button type="button" class="qsb-pill cancelled-pill" [class.active]="selectedStatusFilter === 'Cancelled'" (click)="applyQuickStatus('Cancelled')">
                 Cancelled
               </button>
+              <span class="qsb-divider"></span>
+              <button
+                type="button"
+                class="qsb-pill siblings-pill"
+                [class.active]="siblingsOnlyFilter"
+                (click)="toggleSiblingsOnly()"
+                [matTooltip]="siblingStudentCount + ' sibling student(s) across ' + siblingFamilyCount + ' families (' + siblingInvoiceCount + ' matching invoice(s)) — Click to group all family siblings together'">
+                <mat-icon class="qsb-sib-icon">family_restroom</mat-icon>
+                <span>Siblings</span>
+                <span class="qsb-sib-count">{{ siblingStudentCount }}</span>
+              </button>
+              @if (siblingsOnlyFilter) {
+                <span class="qsb-sib-meta">
+                  Grouped by Family · {{ siblingFamilyCount }} Families · {{ totalCount }} Invoices
+                </span>
+              }
             </div>
           </div>
 
@@ -2617,6 +2633,56 @@ export interface UpcomingBillingCycleInfo {
       &.overdue-pill.active { background: #dc2626; border-color: #dc2626; box-shadow: 0 2px 6px rgba(220, 38, 38, 0.28); }
       &.paid-pill.active { background: #059669; border-color: #059669; box-shadow: 0 2px 6px rgba(5, 150, 105, 0.28); }
       &.cancelled-pill.active { background: #475569; border-color: #475569; }
+      &.siblings-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        border-color: #fbcfe8;
+        color: #9d174d;
+        background: #fdf2f8;
+        padding: 0 10px;
+        .qsb-sib-icon { font-size: 16px; width: 16px; height: 16px; color: #db2777; }
+        .qsb-sib-count {
+          background: #fce7f3;
+          color: #9d174d;
+          border: 1px solid #f9a8d4;
+          border-radius: 999px;
+          padding: 0 7px;
+          font-size: 0.7rem;
+          font-weight: 800;
+          line-height: 1.5;
+        }
+        &:hover { border-color: #db2777; background: #fce7f3; color: #831843; }
+        &.active {
+          background: #db2777;
+          border-color: #db2777;
+          color: #ffffff;
+          box-shadow: 0 2px 6px rgba(219, 39, 119, 0.3);
+          .qsb-sib-icon { color: #ffffff; }
+          .qsb-sib-count {
+            background: #ffffff;
+            color: #9d174d;
+            border-color: #ffffff;
+          }
+        }
+      }
+    }
+    .qsb-divider {
+      width: 1px;
+      height: 18px;
+      background: #cbd5e1;
+      margin: 0 2px;
+      flex-shrink: 0;
+    }
+    .qsb-sib-meta {
+      font-size: 0.73rem;
+      font-weight: 700;
+      color: #9d174d;
+      background: #fdf2f8;
+      border: 1px solid #fbcfe8;
+      border-radius: 999px;
+      padding: 2px 10px;
+      white-space: nowrap;
     }
 
     .table-card {
@@ -4172,6 +4238,10 @@ export class FeesComponent implements OnInit, OnDestroy {
     return Math.min(100, Math.round((this.summaryPaidAmount / this.summaryTotalAmount) * 100));
   }
   selectedStatusFilter = '';
+  siblingsOnlyFilter = false;
+  siblingStudentCount = 0;
+  siblingFamilyCount = 0;
+  siblingInvoiceCount = 0;
   selectedBatchFilter = '';
   selectedClassFilter = '';
   selectedSectionFilter = '';
@@ -4664,12 +4734,22 @@ export class FeesComponent implements OnInit, OnDestroy {
         this.selectedBillingCycleFilter,
         this.selectedMonthFilter,
         this.selectedYearFilter,
-        this.selectedStudentIdFilter
+        this.selectedStudentIdFilter,
+        this.siblingsOnlyFilter
       )
       .subscribe({
         next: (result) => {
           this.invoices = result.items;
           this.totalCount = result.totalCount;
+          if (typeof result.siblingStudentCount === 'number') {
+            this.siblingStudentCount = result.siblingStudentCount;
+          }
+          if (typeof result.siblingFamilyCount === 'number') {
+            this.siblingFamilyCount = result.siblingFamilyCount;
+          }
+          if (typeof result.siblingInvoiceCount === 'number') {
+            this.siblingInvoiceCount = result.siblingInvoiceCount;
+          }
           if (typeof result.summaryTotalAmount === 'number') {
             this.summaryTotalAmount = result.summaryTotalAmount;
             this.summaryPaidAmount = result.summaryPaidAmount ?? 0;
@@ -4731,6 +4811,7 @@ export class FeesComponent implements OnInit, OnDestroy {
 
   get hasActiveInvoiceFilters(): boolean {
     return !!(
+      this.siblingsOnlyFilter ||
       this.selectedStudentIdFilter ||
       this.searchTerm.trim() ||
       this.selectedStatusFilter ||
@@ -4829,6 +4910,7 @@ export class FeesComponent implements OnInit, OnDestroy {
   }
 
   resetInvoiceFilters(): void {
+    this.siblingsOnlyFilter = false;
     this.selectedStudentIdFilter = '';
     this.selectedStudentNameFilter = '';
     this.router.navigate([], {
@@ -4858,9 +4940,18 @@ export class FeesComponent implements OnInit, OnDestroy {
   }
 
   applyQuickStatus(statusValue: string): void {
+    if (!statusValue) {
+      this.siblingsOnlyFilter = false;
+    }
     this.invoiceFilterForm.patchValue({ status: statusValue }, { emitEvent: false });
     this.syncFiltersFromForm();
     this.onFilterChange();
+  }
+
+  toggleSiblingsOnly(): void {
+    this.siblingsOnlyFilter = !this.siblingsOnlyFilter;
+    this.pageIndex = 0;
+    this.loadInvoices();
   }
 
   onSortChange(sortState: Sort): void {

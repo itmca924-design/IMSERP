@@ -3083,6 +3083,197 @@ public class StudentsController : ControllerBase
         });
     }
 
+    [HttpGet("class-wise-report")]
+    public async Task<IActionResult> GetClassWiseDirectoryReport(
+        [FromQuery] Guid? classId = null,
+        [FromQuery] Guid? sectionId = null,
+        [FromQuery] Guid? batchId = null,
+        [FromQuery] string? stream = null,
+        [FromQuery] string? transportFilter = null, // "all", "allowed", "notAllowed"
+        [FromQuery] Guid? routeId = null,
+        [FromQuery] string? status = "active",
+        [FromQuery] string? searchTerm = null)
+    {
+        var tenantId = _currentUser.TenantId;
+        var branchId = _currentUser.BranchId;
+
+        IQueryable<Student> query;
+        if (!string.IsNullOrWhiteSpace(status) &&
+            (status.Equals("left", StringComparison.OrdinalIgnoreCase) ||
+             status.Equals("inactive", StringComparison.OrdinalIgnoreCase) ||
+             status.Equals("all", StringComparison.OrdinalIgnoreCase)))
+        {
+            query = _dbContext.Students.IgnoreQueryFilters().AsNoTracking()
+                .Where(s => s.TenantId == tenantId && (branchId == null || s.BranchId == null || s.BranchId == branchId));
+            if (!status.Equals("all", StringComparison.OrdinalIgnoreCase))
+            {
+                query = query.Where(s => !s.IsActive || s.IsDeleted);
+            }
+        }
+        else
+        {
+            query = _dbContext.Students.AsNoTracking()
+                .Where(s => s.IsActive && !s.IsDeleted);
+        }
+
+        if (classId.HasValue && classId.Value != Guid.Empty)
+        {
+            query = query.Where(s => s.ClassId == classId.Value || (s.Batch != null && s.Batch.ClassId == classId.Value));
+        }
+
+        if (sectionId.HasValue && sectionId.Value != Guid.Empty)
+        {
+            query = query.Where(s => s.SectionId == sectionId.Value);
+        }
+
+        if (batchId.HasValue && batchId.Value != Guid.Empty)
+        {
+            query = query.Where(s => s.BatchId == batchId.Value && s.IsCoachingStudent);
+        }
+
+        if (!string.IsNullOrWhiteSpace(stream) && !stream.Equals("all", StringComparison.OrdinalIgnoreCase))
+        {
+            var st = stream.Trim().ToLowerInvariant();
+            if (st == "school") query = query.Where(s => s.IsSchoolStudent);
+            else if (st == "coaching") query = query.Where(s => s.IsCoachingStudent);
+            else if (st == "dual") query = query.Where(s => s.IsSchoolStudent && s.IsCoachingStudent);
+            else if (st == "hostel") query = query.Where(s => s.IsHostelStudent);
+            else if (st == "dayscholar") query = query.Where(s => !s.IsHostelStudent);
+            else if (st == "siblings")
+            {
+                var scoped = await query.Select(s => new { s.Id, s.ParentWhatsAppPhone }).ToListAsync();
+                var explicitLinks = await _dbContext.StudentSiblings.AsNoTracking()
+                    .Where(l => l.TenantId == tenantId)
+                    .Select(l => new { l.StudentId, l.SiblingStudentId })
+                    .ToListAsync();
+
+                var sibIds = new HashSet<Guid>();
+                foreach (var l in explicitLinks)
+                {
+                    sibIds.Add(l.StudentId);
+                    sibIds.Add(l.SiblingStudentId);
+                }
+                foreach (var grp in scoped
+                    .Select(x =>
+                    {
+                        var raw = x.ParentWhatsAppPhone ?? "";
+                        var d = new string(raw.Where(char.IsDigit).ToArray());
+                        if (d.Length == 12 && d.StartsWith("91")) d = d.Substring(2);
+                        var ok = d.Length == 10 && d[0] >= '6' && d[0] <= '9' ? d : "";
+                        return new { x.Id, Phone = ok };
+                    })
+                    .Where(x => x.Phone.Length == 10)
+                    .GroupBy(x => x.Phone)
+                    .Where(g => g.Count() >= 2))
+                {
+                    foreach (var m in grp) sibIds.Add(m.Id);
+                }
+
+                var sibList = sibIds.ToList();
+                query = sibList.Count > 0 ? query.Where(s => sibList.Contains(s.Id)) : query.Where(s => false);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(transportFilter) && !transportFilter.Equals("all", StringComparison.OrdinalIgnoreCase))
+        {
+            var tf = transportFilter.Trim().ToLowerInvariant();
+            if (tf == "allowed" || tf == "yes")
+            {
+                query = query.Where(s => s.IsTransportStudent || s.TransportAllocationId != null);
+            }
+            else if (tf == "notallowed" || tf == "no" || tf == "self")
+            {
+                query = query.Where(s => !s.IsTransportStudent && s.TransportAllocationId == null);
+            }
+        }
+
+        if (routeId.HasValue && routeId.Value != Guid.Empty)
+        {
+            query = query.Where(s => s.TransportAllocation != null && s.TransportAllocation.RouteId == routeId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(searchTerm))
+        {
+            var term = searchTerm.Trim().ToLower();
+            query = query.Where(s =>
+                s.StudentName.ToLower().Contains(term) ||
+                s.ParentName.ToLower().Contains(term) ||
+                s.ParentWhatsAppPhone.ToLower().Contains(term) ||
+                s.RollNumber.ToLower().Contains(term) ||
+                (s.SchoolRollNumber != null && s.SchoolRollNumber.ToLower().Contains(term)) ||
+                (s.AdmissionNumber != null && s.AdmissionNumber.ToLower().Contains(term)) ||
+                (s.Class != null && s.Class.Name.ToLower().Contains(term)) ||
+                (s.TransportAllocation != null && s.TransportAllocation.Route != null &&
+                    (s.TransportAllocation.Route.RouteName.ToLower().Contains(term) ||
+                     s.TransportAllocation.Route.RouteCode.ToLower().Contains(term))) ||
+                (s.TransportAllocation != null && s.TransportAllocation.Stop != null &&
+                    s.TransportAllocation.Stop.StopName.ToLower().Contains(term)));
+        }
+
+        var rawItems = await query
+            .Select(s => new
+            {
+                s.Id,
+                s.StudentName,
+                s.ParentName,
+                s.ParentWhatsAppPhone,
+                s.Gender,
+                s.AdmissionNumber,
+                RollNumber = s.SchoolRollNumber ?? s.RollNumber ?? s.CoachingRollNumber ?? "",
+                ClassId = s.ClassId ?? (s.Batch != null ? s.Batch.ClassId : null),
+                ClassName = s.Class != null
+                    ? s.Class.Name
+                    : (s.Batch != null && s.Batch.Class != null ? s.Batch.Class.Name : "Unassigned Class"),
+                ClassDisplayOrder = s.Class != null
+                    ? s.Class.DisplayOrder
+                    : (s.Batch != null && s.Batch.Class != null ? s.Batch.Class.DisplayOrder : 9999),
+                SectionName = s.Section != null ? s.Section.Name : "",
+                BatchName = s.Batch != null ? s.Batch.Name : "",
+                BranchName = s.Branch != null ? s.Branch.Name : null,
+                s.IsSchoolStudent,
+                s.IsCoachingStudent,
+                s.IsHostelStudent,
+                s.IsActive,
+                IsTransportAllowed = s.IsTransportStudent || s.TransportAllocationId != null,
+                RouteCode = s.TransportAllocation != null && s.TransportAllocation.Route != null ? s.TransportAllocation.Route.RouteCode : null,
+                RouteName = s.TransportAllocation != null && s.TransportAllocation.Route != null ? s.TransportAllocation.Route.RouteName : null,
+                StopName = s.TransportAllocation != null && s.TransportAllocation.Stop != null ? s.TransportAllocation.Stop.StopName : null,
+                VehicleNumber = s.TransportAllocation != null && s.TransportAllocation.Vehicle != null ? s.TransportAllocation.Vehicle.VehicleNumber : null,
+                PickupDropType = s.TransportAllocation != null ? s.TransportAllocation.PickupDropType : null,
+                MonthlyTransportFare = s.TransportAllocation != null && s.TransportAllocation.Stop != null ? (decimal?)s.TransportAllocation.Stop.MonthlyFare : null
+            })
+            .ToListAsync();
+
+        static int ParseRollNumeric(string? roll)
+        {
+            if (string.IsNullOrWhiteSpace(roll)) return int.MaxValue;
+            var digits = new string(roll.Where(char.IsDigit).ToArray());
+            return int.TryParse(digits, out var n) ? n : int.MaxValue;
+        }
+
+        var ordered = rawItems
+            .OrderBy(x => x.ClassDisplayOrder)
+            .ThenBy(x => x.ClassName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.SectionName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => ParseRollNumeric(x.RollNumber))
+            .ThenBy(x => x.RollNumber, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.StudentName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var transportAllowedCount = ordered.Count(x => x.IsTransportAllowed);
+        var nonTransportCount = ordered.Count - transportAllowedCount;
+        var classCount = ordered.Select(x => x.ClassName).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+
+        return Ok(new
+        {
+            totalStudents = ordered.Count,
+            transportAllowedCount,
+            nonTransportCount,
+            classCount,
+            items = ordered
+        });
+    }
+
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteStudent(Guid id)
     {

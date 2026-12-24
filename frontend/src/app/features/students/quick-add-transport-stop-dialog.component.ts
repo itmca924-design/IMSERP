@@ -76,13 +76,13 @@ export interface QuickAddStopDialogData {
             <mat-form-field appearance="outline" subscriptSizing="dynamic">
               <mat-label>Pickup Time (Optional)</mat-label>
               <mat-icon matPrefix>schedule</mat-icon>
-              <input matInput formControlName="pickupTime" placeholder="e.g. 07:30 AM" />
+              <input matInput type="time" formControlName="pickupTime" />
             </mat-form-field>
 
             <mat-form-field appearance="outline" subscriptSizing="dynamic">
               <mat-label>Drop Time (Optional)</mat-label>
               <mat-icon matPrefix>schedule</mat-icon>
-              <input matInput formControlName="dropTime" placeholder="e.g. 02:15 PM" />
+              <input matInput type="time" formControlName="dropTime" />
             </mat-form-field>
 
             <mat-form-field appearance="outline" class="full-span" subscriptSizing="dynamic">
@@ -217,6 +217,20 @@ export class QuickAddTransportStopDialogComponent {
     });
   }
 
+  private toDisplay12h(time24?: string | null): string | undefined {
+    const raw = (time24 || '').trim();
+    if (!raw) return undefined;
+    if (/(AM|PM)$/i.test(raw)) return raw.toUpperCase();
+    const match = raw.match(/^(\d{1,2}):(\d{2})/);
+    if (!match) return raw;
+    let hh = parseInt(match[1], 10);
+    const mm = match[2];
+    const period = hh >= 12 ? 'PM' : 'AM';
+    hh = hh % 12;
+    if (hh === 0) hh = 12;
+    return `${hh.toString().padStart(2, '0')}:${mm} ${period}`;
+  }
+
   save(): void {
     if (this.form.invalid || this.saving) {
       this.form.markAllAsTouched();
@@ -228,8 +242,8 @@ export class QuickAddTransportStopDialogComponent {
       stopName: String(v.stopName || '').trim(),
       monthlyFare: Number(v.monthlyFare) || 0,
       stopOrder: Number(v.stopOrder) || 1,
-      pickupTime: v.pickupTime ? String(v.pickupTime).trim() : undefined,
-      dropTime: v.dropTime ? String(v.dropTime).trim() : undefined,
+      pickupTime: this.toDisplay12h(v.pickupTime),
+      dropTime: this.toDisplay12h(v.dropTime),
       landmark: v.landmark ? String(v.landmark).trim() : undefined
     }).subscribe({
       next: (created: TransportRouteStopDto) => {

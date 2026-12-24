@@ -53,6 +53,7 @@ import { AiAdmissionAssistantService, AiParsedAdmissionData } from '../../core/s
 import { CustomFieldsService, CustomFieldDefinitionDto } from '../../core/services/custom-fields.service';
 import { ManageCustomFieldsDialogComponent } from './manage-custom-fields-dialog.component';
 import { StudentBulkImportDialogComponent } from './student-bulk-import-dialog.component';
+import { StudentDirectoryReportDialogComponent } from './student-directory-report-dialog.component';
 import { AadhaarQrScannerDialogComponent } from './aadhaar-qr-scanner-dialog.component';
 import { ParsedAadhaarData } from '../../shared/utils/aadhaar-qr-parser.util';
 import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.directive';
@@ -180,6 +181,10 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                 <span>Roll No. Sequencer</span>
               </button>
             }
+            <button mat-menu-item (click)="openClassWiseDirectoryReportDialog()">
+              <mat-icon style="color:#1d4ed8;">print</mat-icon>
+              <span>Class-Wise Print Report</span>
+            </button>
             @if (!authService.isTeacher()) {
               <mat-divider></mat-divider>
               <button mat-menu-item (click)="openBulkImportDialog()">
@@ -5323,6 +5328,24 @@ export class StudentsComponent implements OnInit, OnDestroy {
           );
         }
       });
+    });
+  }
+
+  openClassWiseDirectoryReportDialog(): void {
+    this.dialog.open(StudentDirectoryReportDialogComponent, {
+      width: '1080px',
+      maxWidth: '96vw',
+      panelClass: 'custom-dialog-container',
+      autoFocus: false,
+      data: {
+        classes: this.schoolClasses,
+        batches: this.batches,
+        initialClassId: this.selectedClassFilter || '',
+        initialSectionId: this.selectedSectionFilter || '',
+        initialStream: this.selectedStreamFilter || 'all',
+        initialStatus: this.selectedStatusFilter || 'active',
+        initialSearch: this.searchTerm || ''
+      }
     });
   }
 

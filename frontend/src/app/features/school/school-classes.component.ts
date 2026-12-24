@@ -14,6 +14,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { HttpClient } from '@angular/common/http';
 import { SchoolService, SchoolClassDto, SchoolSectionDto, UnifiedStatsDto } from '../../core/services/school.service';
+import { AuthService } from '../../core/services/auth.service';
 import { SubjectsService } from '../../core/services/subjects.service';
 import type { RoomDto } from '../../core/services/room.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
@@ -69,7 +70,11 @@ import { environment } from '../../../environments/environment';
           </div>
         </div>
         <p class="page-subtitle">
-          Configure academic classes (Nursery to 12th) and their sections. Students in these classes can seamlessly enroll in evening coaching batches.
+          @if (authService.hasCoachingModule()) {
+            Configure academic classes (Nursery to 12th) and their sections. Students in these classes can seamlessly enroll in evening coaching batches.
+          } @else {
+            Configure academic classes (Nursery to 12th), sections, classroom allocations, and class teachers.
+          }
         </p>
       </div>
     
@@ -99,13 +104,15 @@ import { environment } from '../../../environments/environment';
           </div>
         </mat-card>
     
-        <mat-card class="stat-card dual-students mat-elevation-z1">
-          <div class="stat-icon"><mat-icon>auto_awesome</mat-icon></div>
-          <div class="stat-info">
-            <span class="stat-val">{{ stats?.dualEnrolledStudents || 0 }}</span>
-            <span class="stat-lbl">Dual Enrolled (School + Coaching)</span>
-          </div>
-        </mat-card>
+        @if (authService.hasCoachingModule()) {
+          <mat-card class="stat-card dual-students mat-elevation-z1">
+            <div class="stat-icon"><mat-icon>auto_awesome</mat-icon></div>
+            <div class="stat-info">
+              <span class="stat-val">{{ stats?.dualEnrolledStudents || 0 }}</span>
+              <span class="stat-lbl">Dual Enrolled (School + Coaching)</span>
+            </div>
+          </mat-card>
+        }
       </div>
     
       <!-- Class Drawer Modal -->
@@ -149,9 +156,15 @@ import { environment } from '../../../environments/environment';
             <mat-form-field appearance="outline" class="f-flex-2">
               <mat-label>Academic Scope (उपयोग का दायरा) *</mat-label>
               <mat-select [(ngModel)]="classFormData.academicScope" required>
-                <mat-option value="Both">🌟 School + Coaching (दोनों के लिए)</mat-option>
-                <mat-option value="Coaching">🎓 Coaching Only (केवल कोचिंग - 6th to 12th)</mat-option>
-                <mat-option value="School">🏫 School Only (केवल स्कूल कक्षा)</mat-option>
+                @if (authService.hasSchoolModule() && authService.hasCoachingModule()) {
+                  <mat-option value="Both">🌟 School + Coaching (दोनों के लिए)</mat-option>
+                }
+                @if (authService.hasCoachingModule()) {
+                  <mat-option value="Coaching">🎓 Coaching Only (केवल कोचिंग - 6th to 12th)</mat-option>
+                }
+                @if (authService.hasSchoolModule()) {
+                  <mat-option value="School">🏫 School Only (केवल स्कूल कक्षा)</mat-option>
+                }
               </mat-select>
             </mat-form-field>
           </div>
@@ -269,20 +282,24 @@ import { environment } from '../../../environments/environment';
               <span>✨ All Classes</span>
               <span class="count-pill">{{ classes.length }}</span>
             </button>
-            <button type="button" class="s-toggle-btn"
-              [class.active]="selectedScopeFilter === 'School'"
-              (click)="setScopeFilter('School')" matButton="filled">
-              <mat-icon>school</mat-icon>
-              <span>School Classes</span>
-              <span class="count-pill">{{ getSchoolClassesCount() }}</span>
-            </button>
-            <button type="button" class="s-toggle-btn"
-              [class.active]="selectedScopeFilter === 'Coaching'"
-              (click)="setScopeFilter('Coaching')" matButton="filled">
-              <mat-icon>groups</mat-icon>
-              <span>Coaching Classes</span>
-              <span class="count-pill">{{ getCoachingClassesCount() }}</span>
-            </button>
+            @if (authService.hasSchoolModule()) {
+              <button type="button" class="s-toggle-btn"
+                [class.active]="selectedScopeFilter === 'School'"
+                (click)="setScopeFilter('School')" matButton="filled">
+                <mat-icon>school</mat-icon>
+                <span>School Classes</span>
+                <span class="count-pill">{{ getSchoolClassesCount() }}</span>
+              </button>
+            }
+            @if (authService.hasCoachingModule()) {
+              <button type="button" class="s-toggle-btn"
+                [class.active]="selectedScopeFilter === 'Coaching'"
+                (click)="setScopeFilter('Coaching')" matButton="filled">
+                <mat-icon>groups</mat-icon>
+                <span>Coaching Classes</span>
+                <span class="count-pill">{{ getCoachingClassesCount() }}</span>
+              </button>
+            }
           </div>
         </div>
       }
@@ -299,13 +316,13 @@ import { environment } from '../../../environments/environment';
                   <div class="class-title-info">
                     <div class="class-title-row">
                       <h3 class="class-name">{{ c.name }}</h3>
-                      @if (c.academicScope === 'Both' || !c.academicScope) {
+                      @if (authService.hasCoachingModule() && (c.academicScope === 'Both' || !c.academicScope)) {
                         <span class="scope-tag both">🌟 School + Coaching</span>
                       }
-                      @if (c.academicScope === 'Coaching') {
+                      @if (authService.hasCoachingModule() && c.academicScope === 'Coaching') {
                         <span class="scope-tag coaching">🎓 Coaching Only</span>
                       }
-                      @if (c.academicScope === 'School') {
+                      @if (c.academicScope === 'School' || (!authService.hasCoachingModule() && (c.academicScope === 'Both' || !c.academicScope))) {
                         <span class="scope-tag school">🏫 School Only</span>
                       }
                     </div>
@@ -518,7 +535,7 @@ import { environment } from '../../../environments/environment';
     /* Standard Sleek ERP KPI Stats Grid */
     .stats-grid {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
       gap: 14px;
       width: 100%;
       box-sizing: border-box;
@@ -1494,6 +1511,7 @@ export class SchoolClassesComponent implements OnInit {
   classSubjectCounts: { [classId: string]: number } = {};
 
   constructor(
+    public authService: AuthService,
     private schoolService: SchoolService,
     private subjectsService: SubjectsService,
     private confirmDialog: ConfirmDialogService,
@@ -1708,6 +1726,14 @@ export class SchoolClassesComponent implements OnInit {
     return this.classes.filter(c => c.academicScope === 'Coaching' || c.academicScope === 'Both').length;
   }
 
+  getDefaultAcademicScope(): 'Both' | 'School' | 'Coaching' {
+    const hasSchool = this.authService.hasSchoolModule();
+    const hasCoaching = this.authService.hasCoachingModule();
+    if (hasSchool && hasCoaching) return 'Both';
+    if (hasCoaching && !hasSchool) return 'Coaching';
+    return 'School';
+  }
+
   openAddClassDrawer(): void {
     this.isEditingClass = false;
     this.editingClassId = null;
@@ -1715,7 +1741,7 @@ export class SchoolClassesComponent implements OnInit {
       name: '',
       code: '',
       displayOrder: this.classes.length + 1,
-      academicScope: 'Both',
+      academicScope: this.getDefaultAcademicScope(),
       isActive: true
     };
     this.showClassDrawer = true;
@@ -1725,11 +1751,17 @@ export class SchoolClassesComponent implements OnInit {
   editClass(c: SchoolClassDto): void {
     this.isEditingClass = true;
     this.editingClassId = c.id;
+    let resolvedScope = c.academicScope || this.getDefaultAcademicScope();
+    if (!this.authService.hasCoachingModule() && (resolvedScope === 'Both' || resolvedScope === 'Coaching')) {
+      resolvedScope = 'School';
+    } else if (!this.authService.hasSchoolModule() && (resolvedScope === 'Both' || resolvedScope === 'School')) {
+      resolvedScope = 'Coaching';
+    }
     this.classFormData = {
       name: c.name,
       code: c.code || '',
       displayOrder: c.displayOrder,
-      academicScope: c.academicScope || 'Both',
+      academicScope: resolvedScope,
       isActive: c.isActive
     };
     this.showClassDrawer = true;

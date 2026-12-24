@@ -59,6 +59,7 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
     public DbSet<LeaveAndAttendancePolicySettings> LeaveAndAttendancePolicies => Set<LeaveAndAttendancePolicySettings>();
     public DbSet<StaffAppraisalPolicySettings> StaffAppraisalPolicies => Set<StaffAppraisalPolicySettings>();
     public DbSet<Holiday> Holidays => Set<Holiday>();
+    public DbSet<HolidayCategory> HolidayCategories => Set<HolidayCategory>();
     public DbSet<SchoolEvent> SchoolEvents => Set<SchoolEvent>();
     public DbSet<EventPhoto> EventPhotos => Set<EventPhoto>();
     public DbSet<SchoolClass> SchoolClasses => Set<SchoolClass>();
@@ -521,6 +522,7 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
         modelBuilder.Entity<StaffPromotionIncrement>().HasQueryFilter(x => _currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId));
         modelBuilder.Entity<TeacherLeave>().HasQueryFilter(x => _currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId));
         modelBuilder.Entity<Holiday>().HasQueryFilter(x => _currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId));
+        modelBuilder.Entity<HolidayCategory>().HasQueryFilter(x => _currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId));
         modelBuilder.Entity<SchoolEvent>().HasQueryFilter(x =>
             (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
             (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));

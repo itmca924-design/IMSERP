@@ -312,6 +312,9 @@ export interface PagedResult<T> {
   summaryPaidAmount?: number | null;
   summaryDueAmount?: number | null;
   summaryPendingCount?: number | null;
+  siblingInvoiceCount?: number | null;
+  siblingStudentCount?: number | null;
+  siblingFamilyCount?: number | null;
 }
 
 export interface FeeItemPayment {
@@ -560,7 +563,8 @@ export class FeesService {
     billingCycle: string = '',
     month: number | null = null,
     year: number | null = null,
-    studentId: string = ''
+    studentId: string = '',
+    siblingsOnly: boolean = false
   ): Observable<PagedResult<FeeInvoicePagedItem>> {
     let params = new HttpParams()
       .set('pageNumber', pageNumber.toString())
@@ -578,6 +582,7 @@ export class FeesService {
     if (month) params = params.set('month', month.toString());
     if (year) params = params.set('year', year.toString());
     if (studentId) params = params.set('studentId', studentId);
+    if (siblingsOnly) params = params.set('siblingsOnly', 'true');
 
     return this.http.get<PagedResult<FeeInvoicePagedItem>>(`${this.apiUrl}/invoices/paged`, { params });
   }

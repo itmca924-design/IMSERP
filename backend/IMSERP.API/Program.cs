@@ -510,6 +510,18 @@ using (var scope = app.Services.CreateScope())
                     );
                     CREATE UNIQUE INDEX IX_TenantAiConfigs_TenantId ON TenantAiConfigs (TenantId);
                 END
+                IF OBJECT_ID('dbo.HolidayCategories', 'U') IS NULL
+                BEGIN
+                    CREATE TABLE dbo.HolidayCategories (
+                        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
+                        TenantId UNIQUEIDENTIFIER NOT NULL,
+                        BranchId UNIQUEIDENTIFIER NULL,
+                        Name NVARCHAR(120) NOT NULL,
+                        IsActive BIT NOT NULL DEFAULT 1,
+                        CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                    );
+                    CREATE INDEX IX_HolidayCategories_Tenant_Name ON dbo.HolidayCategories (TenantId, Name);
+                END
                 IF OBJECT_ID('dbo.OnlineClassSessions', 'U') IS NULL
                 BEGIN
                     CREATE TABLE dbo.OnlineClassSessions (
