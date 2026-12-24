@@ -62,7 +62,32 @@ import ApexCharts from 'apexcharts';
       <!-- ========================================== -->
       @if (authService.isStudentOrParent()) {
         @if (studentSummary(); as st) {
-    
+
+          @if (st.isSuspended) {
+            <div class="portal-suspension-banner">
+              <div class="psb-icon-box">
+                <mat-icon>pause_circle</mat-icon>
+              </div>
+              <div class="psb-content">
+                <div class="psb-title">Enrollment Temporarily Suspended — {{ st.suspensionReason || 'Administrative Hold' }}</div>
+                <div class="psb-meta">
+                  @if (st.suspendedFromDate) {
+                    <span>Effective from <strong>{{ st.suspendedFromDate | date:'dd MMM yyyy':'Asia/Kolkata' }}</strong></span>
+                  }
+                  @if (st.suspendedUntilDate) {
+                    <span> · Until <strong>{{ st.suspendedUntilDate | date:'dd MMM yyyy':'Asia/Kolkata' }}</strong></span>
+                  }
+                  @if (st.suspensionRemarks) {
+                    <span> · Note: {{ st.suspensionRemarks }}</span>
+                  }
+                </div>
+                <div class="psb-hint">
+                  Live classes &amp; attendance marking are paused until resumed by the school office. Fee ledger remains open for dues check &amp; settlement (Balance: ₹{{ st.totalFeeDue | number:'1.0-0' }}).
+                </div>
+              </div>
+            </div>
+          }
+
           <!-- Student 6 KPI Stat Cards -->
           <div class="card-container">
             <!-- 1. Attendance -->
@@ -1888,6 +1913,55 @@ import ApexCharts from 'apexcharts';
       display: flex;
       justify-content: center;
       padding: 60px 0;
+    }
+
+    .portal-suspension-banner {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+      padding: 14px 18px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
+      border: 1.5px solid #f59e0b;
+      margin-bottom: 14px;
+      color: #78350f;
+      box-shadow: 0 3px 10px rgba(217, 119, 6, 0.14);
+
+      .psb-icon-box {
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+        background: #d97706;
+        color: #ffffff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .psb-content {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+      }
+
+      .psb-title {
+        font-size: 0.98rem;
+        font-weight: 800;
+        color: #78350f;
+      }
+
+      .psb-meta {
+        font-size: 0.82rem;
+        color: #92400e;
+      }
+
+      .psb-hint {
+        font-size: 0.78rem;
+        color: #b45309;
+        font-weight: 600;
+      }
     }
 
     /* ─── Top KPI Stat Cards (Responsive Grid across all devices) ─── */

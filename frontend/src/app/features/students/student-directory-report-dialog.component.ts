@@ -56,6 +56,10 @@ export interface ClassWiseReportStudentItem {
   isCoachingStudent: boolean;
   isHostelStudent: boolean;
   isActive: boolean;
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
+  suspendedFromDate?: string | null;
+  suspendedUntilDate?: string | null;
   isTransportAllowed: boolean;
   routeCode?: string | null;
   routeName?: string | null;
@@ -185,6 +189,7 @@ export interface ClassWiseReportGroup {
               <mat-label>Enrollment Status</mat-label>
               <mat-select formControlName="status">
                 <mat-option value="active">Active Enrolled</mat-option>
+                <mat-option value="suspended">Suspended Only</mat-option>
                 <mat-option value="left">Left / Inactive</mat-option>
                 <mat-option value="all">All Records</mat-option>
               </mat-select>
@@ -307,6 +312,9 @@ export interface ClassWiseReportGroup {
                           <span class="st-name">{{ st.studentName }}</span>
                           @if (!st.isActive) {
                             <span class="inactive-tag">Left</span>
+                          }
+                          @if (st.isActive && st.isSuspended) {
+                            <span class="suspended-tag">SUSPENDED{{ st.suspensionReason ? ' · ' + st.suspensionReason : '' }}</span>
                           }
                         </td>
                         <td>{{ st.sectionName || '—' }}</td>
@@ -657,6 +665,16 @@ export interface ClassWiseReportGroup {
       background: #fee2e2;
       color: #b91c1c;
     }
+    .suspended-tag {
+      margin-left: 6px;
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #f59e0b;
+    }
     .mob-sub { color: #64748b; font-weight: 500; }
 
     .trans-allowed-pill {
@@ -982,7 +1000,9 @@ export class StudentDirectoryReportDialogComponent implements OnInit, OnDestroy 
         transportCell = `<span class="t-allowed">YES</span>${details.length > 0 ? ` <span class="t-meta">${this.esc(details.join(' · '))}</span>` : ''}`;
       }
 
-      const inactiveTag = !st.isActive ? ` <span class="left-tag">(Left)</span>` : '';
+      const inactiveTag = !st.isActive
+        ? ` <span class="left-tag">(Left)</span>`
+        : (st.isSuspended ? ` <span class="susp-tag">[SUSPENDED${st.suspensionReason ? ': ' + this.esc(st.suspensionReason) : ''}]</span>` : '');
 
       return `
         <tr class="student-row">
@@ -1350,6 +1370,7 @@ export class StudentDirectoryReportDialogComponent implements OnInit, OnDestroy 
             td.mono { font-family: Consolas, monospace; font-size: 6.9pt; white-space: nowrap; }
             td.mob-cell { text-align: center; }
             .left-tag { color: #b91c1c; font-weight: 700; font-size: 6.6pt; }
+            .susp-tag { color: #b45309; font-weight: 800; font-size: 6.4pt; }
 
             .t-allowed {
               display: inline-block;

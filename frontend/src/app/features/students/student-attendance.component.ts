@@ -65,6 +65,10 @@ interface BatchStudentRow {
   captureSource?: string | null;
   checkInTime?: string | null;
   checkOutTime?: string | null;
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
+  suspendedFromDate?: string | null;
+  suspendedUntilDate?: string | null;
 }
 
 interface StudentAttendance {
@@ -525,7 +529,7 @@ interface CalendarDay {
           </thead>
           <tbody>
             @for (s of filteredActiveStudents; track s; let i = $index) {
-              <tr [class.row-absent]="s.status === 'Absent'" [class.row-present]="s.status === 'Present'">
+              <tr [class.row-absent]="s.status === 'Absent' && !s.isSuspended" [class.row-present]="s.status === 'Present' && !s.isSuspended" [class.row-suspended]="s.isSuspended">
                 <td class="index-cell">{{ i + 1 }}</td>
                 <td class="student-cell">
                   <div class="avatar-box" [style.background]="!s.profilePhoto ? getAvatarColor(s.studentName) : 'transparent'">
@@ -538,6 +542,11 @@ interface CalendarDay {
                   </div>
                   <div class="student-meta">
                     <span class="name">{{ s.studentName }}</span>
+                    @if (s.isSuspended) {
+                      <span class="suspended-att-pill" [matTooltip]="'Temporarily Suspended (' + (s.suspensionReason || 'Hold') + ') — Attendance marking locked until resumed'">
+                        SUSPENDED · {{ s.suspensionReason || 'Locked' }}
+                      </span>
+                    }
                     @if (s.admissionNumber && rollCallScope === 'coaching') {
                       <span class="adm-pill">ADM: {{ s.admissionNumber }}</span>
                     }
@@ -612,23 +621,30 @@ interface CalendarDay {
                 }
               </td>
               <td class="status-cell">
-                <div class="status-btn-group">
-                  <button type="button" class="status-pill p-btn" [class.selected]="s.status === 'Present'" (click)="setStudentActiveStatus(s, 'Present')" [disabled]="isBatchPastLocked" matTooltip="Mark Present" matButton="filled">
-                    <span class="label">Present</span>
-                  </button>
-                  <button type="button" class="status-pill a-btn" [class.selected]="s.status === 'Absent'" (click)="setStudentActiveStatus(s, 'Absent')" [disabled]="isBatchPastLocked" matTooltip="MarkAbsent" matButton="filled">
-                    <span class="label">Absent</span>
-                  </button>
-                  <button type="button" class="status-pill l-btn" [class.selected]="s.status === 'Late'" (click)="setStudentActiveStatus(s, 'Late')" [disabled]="isBatchPastLocked" matTooltip="Mark Late" matButton="filled">
-                    <span class="label">Late</span>
-                  </button>
-                  <button type="button" class="status-pill h-btn" [class.selected]="s.status === 'HalfDay'" (click)="setStudentActiveStatus(s, 'HalfDay')" [disabled]="isBatchPastLocked" matTooltip="Mark Half Day" matButton="filled">
-                    <span class="label">Half</span>
-                  </button>
-                </div>
+                @if (s.isSuspended) {
+                  <div class="att-locked-badge" [matTooltip]="'Temporarily Suspended (' + (s.suspensionReason || 'Hold') + ') — Resume student in Students Master to enable attendance'">
+                    <mat-icon>lock</mat-icon>
+                    <span>SUSPENDED (Locked)</span>
+                  </div>
+                } @else {
+                  <div class="status-btn-group">
+                    <button type="button" class="status-pill p-btn" [class.selected]="s.status === 'Present'" (click)="setStudentActiveStatus(s, 'Present')" [disabled]="isBatchPastLocked" matTooltip="Mark Present" matButton="filled">
+                      <span class="label">Present</span>
+                    </button>
+                    <button type="button" class="status-pill a-btn" [class.selected]="s.status === 'Absent'" (click)="setStudentActiveStatus(s, 'Absent')" [disabled]="isBatchPastLocked" matTooltip="MarkAbsent" matButton="filled">
+                      <span class="label">Absent</span>
+                    </button>
+                    <button type="button" class="status-pill l-btn" [class.selected]="s.status === 'Late'" (click)="setStudentActiveStatus(s, 'Late')" [disabled]="isBatchPastLocked" matTooltip="Mark Late" matButton="filled">
+                      <span class="label">Late</span>
+                    </button>
+                    <button type="button" class="status-pill h-btn" [class.selected]="s.status === 'HalfDay'" (click)="setStudentActiveStatus(s, 'HalfDay')" [disabled]="isBatchPastLocked" matTooltip="Mark Half Day" matButton="filled">
+                      <span class="label">Half</span>
+                    </button>
+                  </div>
+                }
               </td>
               <td class="timings-cell">
-                @if (s.status !== 'Absent') {
+                @if (s.status !== 'Absent' && !s.isSuspended) {
                   <div class="row-timings">
                     <div class="time-field" [matTooltip]="isBiometricAttendance(s) ? 'Biometric Check-In Punch' : 'Session In Time (Policy Shift Default - Editable)'">
                       <span class="t-badge" [class.bio-badge]="isBiometricAttendance(s)">In</span>
@@ -640,12 +656,12 @@ interface CalendarDay {
                     </div>
                   </div>
                 }
-                @if (s.status === 'Absent') {
+                @if (s.status === 'Absent' || s.isSuspended) {
                   <span class="absent-timings-dash">—</span>
                 }
               </td>
               <td class="remarks-cell">
-                <input type="text" [(ngModel)]="s.remarks" [disabled]="isBatchPastLocked" placeholder="Add note..." class="remarks-input" />
+                <input type="text" [(ngModel)]="s.remarks" [disabled]="isBatchPastLocked || !!s.isSuspended" placeholder="Add note..." class="remarks-input" />
               </td>
             </tr>
           }
@@ -2200,6 +2216,32 @@ interface CalendarDay {
     }
     .roll-call-table tr.row-absent { background: #fff5f5; }
     .roll-call-table tr.row-present { background: #fcfdfc; }
+    .roll-call-table tr.row-suspended { background: #fffbeb; opacity: 0.85; }
+    .suspended-att-pill {
+      display: inline-block;
+      margin-top: 2px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #f59e0b;
+      font-size: 0.68rem;
+      font-weight: 700;
+      width: fit-content;
+    }
+    .att-locked-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #f59e0b;
+      font-size: 0.74rem;
+      font-weight: 700;
+      mat-icon { font-size: 15px; width: 15px; height: 15px; }
+    }
 
     .index-cell { font-weight: 600; color: #94a3b8; }
     .student-cell { display: flex; align-items: center; gap: 12px; }
@@ -4702,6 +4744,7 @@ export class StudentAttendanceComponent implements OnInit, OnDestroy {
       return;
     }
     for (const student of this.activeStudents) {
+      if (student.isSuspended) continue;
       student.status = status;
       if (status === 'Absent') {
         student.checkInTime = null;
@@ -4713,6 +4756,10 @@ export class StudentAttendanceComponent implements OnInit, OnDestroy {
   }
 
   setStudentActiveStatus(student: BatchStudentRow, status: string): void {
+    if (student.isSuspended) {
+      this.confirmDialog.alert('Student Temporarily Suspended', `${student.studentName} is temporarily suspended (${student.suspensionReason || 'Hold'}). Resume enrollment in Students Master before marking attendance.`, 'warning');
+      return;
+    }
     if (this.isBatchPastLocked) {
       this.confirmDialog.alert('Permission Denied', 'Past date attendance cannot be marked or modified without Admin Attendance Correction permission.', 'warning');
       return;

@@ -127,6 +127,14 @@ export interface FeeInvoicePagedItem {
   familyTotalDue?: number;
   studentAdvanceBalance?: number;
   studentTotalDue?: number;
+  isStudentSuspended?: boolean;
+  suspensionReason?: string | null;
+  suspendedFromDate?: string | null;
+  suspendedUntilDate?: string | null;
+  suspensionRemarks?: string | null;
+  pauseFeesDuringSuspension?: boolean;
+  unpaidMonthCount?: number;
+  unpaidMonthsSummary?: string | null;
 }
 
 export interface LedgerInvoiceDetail {
@@ -179,6 +187,12 @@ export interface StudentInvoiceLedgerGroup {
   hasSiblings?: boolean;
   siblingsInfo?: BulkSiblingDueInfo[];
   familyTotalDue?: number;
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
+  suspendedFromDate?: string | null;
+  suspendedUntilDate?: string | null;
+  suspensionRemarks?: string | null;
+  pauseFeesDuringSuspension?: boolean;
 }
 
 export interface ClassDueSummaryItem {
@@ -280,6 +294,12 @@ export interface StudentLedger {
   sectionName?: string | null;
   siblingsInfo?: BulkSiblingDueInfo[];
   familyTotalDue?: number;
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
+  suspendedFromDate?: string | null;
+  suspendedUntilDate?: string | null;
+  suspensionRemarks?: string | null;
+  pauseFeesDuringSuspension?: boolean;
 }
 
 export interface LedgerStudentSearchItem {
@@ -315,6 +335,8 @@ export interface PagedResult<T> {
   siblingInvoiceCount?: number | null;
   siblingStudentCount?: number | null;
   siblingFamilyCount?: number | null;
+  suspendedInvoiceCount?: number | null;
+  suspendedStudentCount?: number | null;
 }
 
 export interface FeeItemPayment {
@@ -564,7 +586,8 @@ export class FeesService {
     month: number | null = null,
     year: number | null = null,
     studentId: string = '',
-    siblingsOnly: boolean = false
+    siblingsOnly: boolean = false,
+    suspendedOnly: boolean = false
   ): Observable<PagedResult<FeeInvoicePagedItem>> {
     let params = new HttpParams()
       .set('pageNumber', pageNumber.toString())
@@ -583,6 +606,7 @@ export class FeesService {
     if (year) params = params.set('year', year.toString());
     if (studentId) params = params.set('studentId', studentId);
     if (siblingsOnly) params = params.set('siblingsOnly', 'true');
+    if (suspendedOnly) params = params.set('suspendedOnly', 'true');
 
     return this.http.get<PagedResult<FeeInvoicePagedItem>>(`${this.apiUrl}/invoices/paged`, { params });
   }
@@ -1199,6 +1223,12 @@ export interface StudentFeeCard {
   isCoachingStudent?: boolean;
   totalOneTimeFee?: number;
   coachingJoiningDate?: string | null;
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
+  suspendedFromDate?: string | null;
+  suspendedUntilDate?: string | null;
+  suspensionRemarks?: string | null;
+  pauseFeesDuringSuspension?: boolean;
 }
 
 export interface BulkDueSlipInvoiceItem {

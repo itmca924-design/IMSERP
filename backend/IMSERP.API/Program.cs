@@ -982,6 +982,22 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE Students ADD DeletedBy UNIQUEIDENTIFIER NULL;
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'CoachingJoiningDate')
                         ALTER TABLE Students ADD CoachingJoiningDate DATETIME2 NULL;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'IsSuspended')
+                        ALTER TABLE Students ADD IsSuspended BIT NOT NULL DEFAULT 0;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'SuspendedFromDate')
+                        ALTER TABLE Students ADD SuspendedFromDate DATETIME2 NULL;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'SuspendedUntilDate')
+                        ALTER TABLE Students ADD SuspendedUntilDate DATETIME2 NULL;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'SuspensionReason')
+                        ALTER TABLE Students ADD SuspensionReason NVARCHAR(100) NULL;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'SuspensionRemarks')
+                        ALTER TABLE Students ADD SuspensionRemarks NVARCHAR(500) NULL;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'PauseFeesDuringSuspension')
+                        ALTER TABLE Students ADD PauseFeesDuringSuspension BIT NOT NULL DEFAULT 0;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'SuspendedByUserId')
+                        ALTER TABLE Students ADD SuspendedByUserId UNIQUEIDENTIFIER NULL;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'ResumedAt')
+                        ALTER TABLE Students ADD ResumedAt DATETIME2 NULL;
 
                     -- Tests table schema updates for School Examination support
                     IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tests') AND name = 'BatchId' AND is_nullable = 0)

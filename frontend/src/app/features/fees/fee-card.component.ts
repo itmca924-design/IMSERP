@@ -309,6 +309,26 @@ import { environment } from '../../../environments/environment';
     <!-- SINGLE STUDENT FEE CARD (Screen & Print) -->
     @if (!loading && currentCard && viewMode === 'single') {
       <div class="fee-card-wrapper">
+        @if (currentCard.isSuspended) {
+          <div class="card-suspension-alert no-print">
+            <mat-icon>pause_circle</mat-icon>
+            <div class="csa-body">
+              <strong>Account Temporarily Suspended ({{ currentCard.suspensionReason || 'Administrative Hold' }})</strong>
+              <span>
+                @if (currentCard.suspendedFromDate) {
+                  Since {{ currentCard.suspendedFromDate | date:'dd MMM yyyy':'Asia/Kolkata' }}
+                }
+                @if (currentCard.suspendedUntilDate) {
+                  · Until {{ currentCard.suspendedUntilDate | date:'dd MMM yyyy':'Asia/Kolkata' }}
+                }
+                @if (currentCard.suspensionRemarks) {
+                  · {{ currentCard.suspensionRemarks }}
+                }
+                · Unpaid Balance: ₹{{ currentCard.totalBalanceDue | number:'1.0-0' }}
+              </span>
+            </div>
+          </div>
+        }
         <div class="student-fee-passbook">
           <!-- CARD HEADER -->
           <div class="card-institute-header">
@@ -1407,6 +1427,26 @@ import { environment } from '../../../environments/environment';
       width: 100%;
       max-width: 100%;
       box-sizing: border-box;
+    }
+
+    .card-suspension-alert {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      background: #fffbeb;
+      border: 1.5px solid #f59e0b;
+      border-radius: 10px;
+      padding: 10px 14px;
+      margin-bottom: 12px;
+      color: #92400e;
+      mat-icon { color: #d97706; flex-shrink: 0; margin-top: 2px; }
+      .csa-body {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        font-size: 0.82rem;
+        strong { font-size: 0.9rem; color: #78350f; }
+      }
     }
 
     /* Institute Header */

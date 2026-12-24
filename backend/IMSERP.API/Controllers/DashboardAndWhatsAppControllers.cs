@@ -815,7 +815,12 @@ public class DashboardController : ControllerBase
             totalAccoladesCount,
             recentAccolades,
             todayRoutine,
-            recentNotices
+            recentNotices,
+            student.IsSuspended,
+            student.SuspensionReason,
+            student.SuspendedFromDate.HasValue ? DateTime.SpecifyKind(student.SuspendedFromDate.Value, DateTimeKind.Utc) : (DateTime?)null,
+            student.SuspendedUntilDate.HasValue ? DateTime.SpecifyKind(student.SuspendedUntilDate.Value, DateTimeKind.Utc) : (DateTime?)null,
+            student.SuspensionRemarks
         ));
     }
 

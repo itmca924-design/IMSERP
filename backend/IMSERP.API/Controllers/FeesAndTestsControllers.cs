@@ -47,7 +47,8 @@ public class FeesController : ControllerBase
         [FromQuery] int? month = null,
         [FromQuery] int? year = null,
         [FromQuery] Guid? studentId = null,
-        [FromQuery] bool siblingsOnly = false)
+        [FromQuery] bool siblingsOnly = false,
+        [FromQuery] bool suspendedOnly = false)
     {
         if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View))
             return Forbid();
@@ -274,6 +275,18 @@ public class FeesController : ControllerBase
         // Only count families that actually appear in the matching invoices set
         if (siblingFamilyCount == 0 && matchedSibSet.Count > 0) siblingFamilyCount = matchedSibSet.Count;
 
+        var suspendedInvoiceCount = await query
+            .CountAsync(i => i.Student != null && i.Student.IsSuspended && !i.Student.IsDeleted && i.Student.IsActive);
+
+        var suspendedStudentCount = await _dbContext.Students
+            .AsNoTracking()
+            .CountAsync(s => s.TenantId == tenantId && s.IsActive && !s.IsDeleted && s.IsSuspended);
+
+        if (suspendedOnly)
+        {
+            query = query.Where(i => i.Student != null && i.Student.IsSuspended && !i.Student.IsDeleted && i.Student.IsActive);
+        }
+
         if (siblingsOnly)
         {
             query = allSiblingIdList.Count > 0
@@ -395,7 +408,19 @@ public class FeesController : ControllerBase
                         p.StudentId == i.StudentId &&
                         p.FromClassId == i.ClassId &&
                         p.ToClassId == i.Student.ClassId &&
-                        p.ResultStatus == "Promoted")
+                        p.ResultStatus == "Promoted"),
+                0m,
+                false,
+                null,
+                0m,
+                0m,
+                0m,
+                i.Student != null && i.Student.IsSuspended,
+                i.Student != null ? i.Student.SuspensionReason : null,
+                i.Student != null && i.Student.SuspendedFromDate.HasValue ? DateTime.SpecifyKind(i.Student.SuspendedFromDate.Value, DateTimeKind.Utc) : (DateTime?)null,
+                i.Student != null && i.Student.SuspendedUntilDate.HasValue ? DateTime.SpecifyKind(i.Student.SuspendedUntilDate.Value, DateTimeKind.Utc) : (DateTime?)null,
+                i.Student != null ? i.Student.SuspensionRemarks : null,
+                i.Student != null && i.Student.PauseFeesDuringSuspension
             ))
             .ToListAsync();
 
@@ -404,21 +429,51 @@ public class FeesController : ControllerBase
             var pageStudentIds = items.Select(x => x.StudentId).Distinct().ToList();
             var siblingMap = await BuildStudentSiblingFamilyMapAsync(tenantId, pageStudentIds);
 
+            var unpaidInvoicesForPage = await _dbContext.FeeInvoices
+                .AsNoTracking()
+                .Where(inv => inv.TenantId == tenantId &&
+                              pageStudentIds.Contains(inv.StudentId) &&
+                              inv.Status != InvoiceStatus.Cancelled &&
+                              inv.Status != InvoiceStatus.Paid &&
+                              inv.TotalAmount > inv.PaidAmount)
+                .OrderBy(inv => inv.DueDate)
+                .Select(inv => new { inv.StudentId, inv.DueDate })
+                .ToListAsync();
+
+            var unpaidSummaryByStudent = unpaidInvoicesForPage
+                .GroupBy(x => x.StudentId)
+                .ToDictionary(g => g.Key, g =>
+                {
+                    var distinctMonths = g
+                        .Select(x => new DateTime(x.DueDate.Year, x.DueDate.Month, 1))
+                        .Distinct()
+                        .OrderBy(d => d)
+                        .ToList();
+                    var labels = distinctMonths.Select(d => d.ToString("MMM yyyy")).ToList();
+                    var summaryText = labels.Count <= 3
+                        ? (distinctMonths.Select(d => d.Year).Distinct().Count() == 1 && labels.Count > 1
+                            ? $"{string.Join(", ", distinctMonths.Select(d => d.ToString("MMM")))} {distinctMonths[0].Year}"
+                            : string.Join(", ", labels))
+                        : $"{labels.First()} – {labels.Last()}";
+                    return (Count: distinctMonths.Count, Summary: summaryText);
+                });
+
             for (int idx = 0; idx < items.Count; idx++)
             {
                 var it = items[idx];
-                if (siblingMap.TryGetValue(it.StudentId, out var enrich))
+                siblingMap.TryGetValue(it.StudentId, out var enrich);
+                var hasUnpaid = unpaidSummaryByStudent.TryGetValue(it.StudentId, out var unpaidInfo);
+                items[idx] = it with
                 {
-                    items[idx] = it with
-                    {
-                        SiblingDiscountPercent = enrich.OwnDiscountPercent,
-                        HasSiblings = enrich.SiblingsInfo.Count > 0,
-                        SiblingsInfo = enrich.SiblingsInfo,
-                        FamilyTotalDue = enrich.FamilyTotalDue,
-                        StudentAdvanceBalance = enrich.StudentAdvanceBalance,
-                        StudentTotalDue = enrich.StudentTotalDue
-                    };
-                }
+                    SiblingDiscountPercent = enrich?.OwnDiscountPercent ?? it.SiblingDiscountPercent,
+                    HasSiblings = enrich != null ? enrich.SiblingsInfo.Count > 0 : it.HasSiblings,
+                    SiblingsInfo = enrich?.SiblingsInfo ?? it.SiblingsInfo,
+                    FamilyTotalDue = enrich?.FamilyTotalDue ?? it.FamilyTotalDue,
+                    StudentAdvanceBalance = enrich?.StudentAdvanceBalance ?? it.StudentAdvanceBalance,
+                    StudentTotalDue = enrich?.StudentTotalDue ?? it.StudentTotalDue,
+                    UnpaidMonthCount = hasUnpaid ? unpaidInfo.Count : 0,
+                    UnpaidMonthsSummary = hasUnpaid ? unpaidInfo.Summary : null
+                };
             }
         }
 
@@ -433,7 +488,9 @@ public class FeesController : ControllerBase
             summaryAgg?.PendingCount ?? 0,
             siblingInvoiceCount,
             siblingStudentCount,
-            siblingFamilyCount
+            siblingFamilyCount,
+            suspendedInvoiceCount,
+            suspendedStudentCount
         ));
     }
 
@@ -649,7 +706,13 @@ public class FeesController : ControllerBase
             student.Class?.Name,
             student.Section?.Name,
             siblingsList,
-            familyTotalDue
+            familyTotalDue,
+            student.IsSuspended,
+            student.SuspensionReason,
+            student.SuspendedFromDate.HasValue ? DateTime.SpecifyKind(student.SuspendedFromDate.Value, DateTimeKind.Utc) : (DateTime?)null,
+            student.SuspendedUntilDate.HasValue ? DateTime.SpecifyKind(student.SuspendedUntilDate.Value, DateTimeKind.Utc) : (DateTime?)null,
+            student.SuspensionRemarks,
+            student.PauseFeesDuringSuspension
         ));
     }
 
@@ -1850,7 +1913,13 @@ public class FeesController : ControllerBase
             student.IsSchoolStudent,
             student.IsCoachingStudent,
             totalOneTimeFee,
-            student.CoachingJoiningDate
+            student.CoachingJoiningDate,
+            student.IsSuspended,
+            student.SuspensionReason,
+            student.SuspendedFromDate.HasValue ? DateTime.SpecifyKind(student.SuspendedFromDate.Value, DateTimeKind.Utc) : (DateTime?)null,
+            student.SuspendedUntilDate.HasValue ? DateTime.SpecifyKind(student.SuspendedUntilDate.Value, DateTimeKind.Utc) : (DateTime?)null,
+            student.SuspensionRemarks,
+            student.PauseFeesDuringSuspension
         );
     }
 
@@ -5213,7 +5282,7 @@ public class FeesController : ControllerBase
             .Include(s => s.Batch)
             .Include(s => s.Class)
             .Include(s => s.Section)
-            .Where(s => s.IsActive)
+            .Where(s => s.IsActive && !(s.IsSuspended && s.PauseFeesDuringSuspension))
             .AsQueryable();
 
         if (dto.StudentId.HasValue && dto.StudentId != Guid.Empty)

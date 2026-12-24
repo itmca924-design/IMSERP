@@ -1261,6 +1261,8 @@ public class StudentsController : ControllerBase
 
         var student = await _dbContext.Students.Include(s => s.Batch).FirstOrDefaultAsync(s => s.Id == id);
         if (student == null) return NotFound(new { message = "Student not found." });
+        if (student.IsSuspended)
+            return BadRequest(new { message = $"Student '{student.StudentName}' is temporarily suspended ({student.SuspensionReason ?? "Suspended"}). Attendance marking is disabled until resumed." });
         if (!TryParseAttendanceStatus(dto.Status, out var status))
             return BadRequest(new { message = "Invalid attendance status." });
 
@@ -1358,6 +1360,8 @@ public class StudentsController : ControllerBase
 
         var student = await _dbContext.Students.Include(s => s.Batch).FirstOrDefaultAsync(s => s.Id == id);
         if (student == null) return NotFound(new { message = "Student not found." });
+        if (student.IsSuspended)
+            return BadRequest(new { message = $"Student '{student.StudentName}' is temporarily suspended ({student.SuspensionReason ?? "Suspended"}). Attendance marking is disabled until resumed." });
         if (!TryParseAttendanceStatus(dto.Status, out var status))
             return BadRequest(new { message = "Invalid attendance status." });
 
@@ -1626,7 +1630,11 @@ public class StudentsController : ControllerBase
                 s.CoachingRollNumber,
                 s.AdmissionNumber,
                 s.ProfilePhoto,
-                s.ParentWhatsAppPhone
+                s.ParentWhatsAppPhone,
+                s.IsSuspended,
+                s.SuspensionReason,
+                s.SuspendedFromDate,
+                s.SuspendedUntilDate
             })
             .ToListAsync();
 
@@ -1673,7 +1681,11 @@ public class StudentsController : ControllerBase
                 s.CoachingRollNumber,
                 s.AdmissionNumber,
                 pendingReg != null,
-                pendingReg?.Reason
+                pendingReg?.Reason,
+                s.IsSuspended,
+                s.SuspensionReason,
+                s.SuspendedFromDate.HasValue ? DateTime.SpecifyKind(s.SuspendedFromDate.Value, DateTimeKind.Utc) : (DateTime?)null,
+                s.SuspendedUntilDate.HasValue ? DateTime.SpecifyKind(s.SuspendedUntilDate.Value, DateTimeKind.Utc) : (DateTime?)null
             );
         }).ToList();
 
@@ -1729,6 +1741,7 @@ public class StudentsController : ControllerBase
         foreach (var item in dto.Items)
         {
             if (!students.TryGetValue(item.StudentId, out var student)) continue;
+            if (student.IsSuspended) continue; // block attendance updates for suspended students
             if (student.JoiningDate != default && date < student.JoiningDate.Date) continue; // skip prior to admission
             if (string.IsNullOrWhiteSpace(item.Status) || string.Equals(item.Status, "Unmarked", StringComparison.OrdinalIgnoreCase)) continue;
             if (!TryParseAttendanceStatus(item.Status, out var status)) continue;
@@ -1925,7 +1938,11 @@ public class StudentsController : ControllerBase
                 ClassName = s.Class != null ? s.Class.Name : null,
                 SectionName = s.Section != null ? s.Section.Name : null,
                 s.ProfilePhoto,
-                s.ParentWhatsAppPhone
+                s.ParentWhatsAppPhone,
+                s.IsSuspended,
+                s.SuspensionReason,
+                s.SuspendedFromDate,
+                s.SuspendedUntilDate
             })
             .ToListAsync();
 
@@ -1961,7 +1978,11 @@ public class StudentsController : ControllerBase
                 capturedUtc,
                 att?.CaptureSource,
                 att?.CheckInTime,
-                att?.CheckOutTime
+                att?.CheckOutTime,
+                s.IsSuspended,
+                s.SuspensionReason,
+                s.SuspendedFromDate.HasValue ? DateTime.SpecifyKind(s.SuspendedFromDate.Value, DateTimeKind.Utc) : (DateTime?)null,
+                s.SuspendedUntilDate.HasValue ? DateTime.SpecifyKind(s.SuspendedUntilDate.Value, DateTimeKind.Utc) : (DateTime?)null
             );
         }).ToList();
 
@@ -2016,6 +2037,7 @@ public class StudentsController : ControllerBase
         foreach (var item in dto.Items)
         {
             if (!students.TryGetValue(item.StudentId, out var student)) continue;
+            if (student.IsSuspended) continue; // block attendance updates for suspended students
             if (student.JoiningDate != default && date < student.JoiningDate.Date) continue; // skip prior to admission
             if (!TryParseAttendanceStatus(item.Status, out var status)) continue;
 
@@ -2670,11 +2692,19 @@ public class StudentsController : ControllerBase
         else
         {
             query = _dbContext.Students.AsNoTracking();
-            if (!string.IsNullOrWhiteSpace(status) && status.Equals("active", StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(status) && status.Equals("suspended", StringComparison.OrdinalIgnoreCase))
+            {
+                query = query.Where(s => s.IsActive && !s.IsDeleted && s.IsSuspended);
+            }
+            else if (!string.IsNullOrWhiteSpace(status) && status.Equals("active", StringComparison.OrdinalIgnoreCase))
             {
                 query = query.Where(s => s.IsActive && !s.IsDeleted);
             }
         }
+
+        var suspendedCount = await _dbContext.Students
+            .AsNoTracking()
+            .CountAsync(s => s.IsActive && !s.IsDeleted && s.IsSuspended);
 
         // Pre-compute active/scoped sibling count & IDs across the current tenant/branch/status scope
         static string NormSibPhone10(string? raw)
@@ -2833,12 +2863,18 @@ public class StudentsController : ControllerBase
             query = query.Where(s => s.RollNumber.ToLower().Contains(term) ||
                                      s.StudentName.ToLower().Contains(term) ||
                                      s.ParentName.ToLower().Contains(term) ||
+                                     (s.MotherName != null && s.MotherName.ToLower().Contains(term)) ||
                                      s.ParentWhatsAppPhone.ToLower().Contains(term) ||
+                                     (s.EmergencyContactPhone != null && s.EmergencyContactPhone.ToLower().Contains(term)) ||
                                      (s.AdmissionNumber != null && s.AdmissionNumber.ToLower().Contains(term)) ||
                                      (s.SchoolRollNumber != null && s.SchoolRollNumber.ToLower().Contains(term)) ||
                                      (s.CoachingRollNumber != null && s.CoachingRollNumber.ToLower().Contains(term)) ||
                                      (s.TCNumber != null && s.TCNumber.ToLower().Contains(term)) ||
-                                     (s.LibraryCardNumber != null && s.LibraryCardNumber.ToLower().Contains(term)));
+                                     (s.LibraryCardNumber != null && s.LibraryCardNumber.ToLower().Contains(term)) ||
+                                     (s.SuspensionReason != null && s.SuspensionReason.ToLower().Contains(term)) ||
+                                     (s.Class != null && s.Class.Name.ToLower().Contains(term)) ||
+                                     (s.Section != null && s.Section.Name.ToLower().Contains(term)) ||
+                                     (s.Batch != null && s.Batch.Name.ToLower().Contains(term)));
         }
 
         if (!string.IsNullOrWhiteSpace(stream) && stream.Equals("siblings", StringComparison.OrdinalIgnoreCase) &&
@@ -2917,7 +2953,11 @@ public class StudentsController : ControllerBase
                 s.TransportAllocation != null && s.TransportAllocation.Route != null ? s.TransportAllocation.Route.RouteName : null,
                 s.TransportAllocation != null && s.TransportAllocation.Stop != null ? s.TransportAllocation.Stop.StopName : null,
                 s.TransportAllocation != null && s.TransportAllocation.Vehicle != null ? s.TransportAllocation.Vehicle.VehicleNumber : null,
-                s.TransportAllocation != null && s.TransportAllocation.Stop != null ? s.TransportAllocation.Stop.MonthlyFare : 0,
+                s.TransportAllocation != null
+                    ? (s.TransportAllocation.MonthlyFare > 0 || s.TransportAllocation.IsFreeAllocation
+                        ? s.TransportAllocation.MonthlyFare
+                        : (s.TransportAllocation.Stop != null ? s.TransportAllocation.Stop.MonthlyFare : 0))
+                    : 0,
                 s.Section != null ? s.Section.ClassTeacherId : null,
                 s.Section != null && s.Section.ClassTeacher != null ? s.Section.ClassTeacher.FullName : null,
                 s.Section != null && s.Section.ClassTeacher != null ? s.Section.ClassTeacher.PhoneNumber : null,
@@ -2951,7 +2991,14 @@ public class StudentsController : ControllerBase
                 s.Block,
                 s.CityOrVillage,
                 s.PinCode,
-                s.HouseStreet
+                s.HouseStreet,
+                null,
+                s.IsSuspended,
+                s.SuspendedFromDate.HasValue ? DateTime.SpecifyKind(s.SuspendedFromDate.Value, DateTimeKind.Utc) : (DateTime?)null,
+                s.SuspendedUntilDate.HasValue ? DateTime.SpecifyKind(s.SuspendedUntilDate.Value, DateTimeKind.Utc) : (DateTime?)null,
+                s.SuspensionReason,
+                s.SuspensionRemarks,
+                s.PauseFeesDuringSuspension
             )).ToListAsync();
 
         if (items.Count > 0)
@@ -3079,7 +3126,8 @@ public class StudentsController : ControllerBase
         {
             SiblingCount = siblingCount,
             SiblingFamilyCount = siblingFamilyCount,
-            UnfilteredTotalCount = unfilteredStatusCount
+            UnfilteredTotalCount = unfilteredStatusCount,
+            SuspendedCount = suspendedCount
         });
     }
 
@@ -3114,6 +3162,10 @@ public class StudentsController : ControllerBase
         {
             query = _dbContext.Students.AsNoTracking()
                 .Where(s => s.IsActive && !s.IsDeleted);
+            if (!string.IsNullOrWhiteSpace(status) && status.Equals("suspended", StringComparison.OrdinalIgnoreCase))
+            {
+                query = query.Where(s => s.IsSuspended);
+            }
         }
 
         if (classId.HasValue && classId.Value != Guid.Empty)
@@ -3234,13 +3286,21 @@ public class StudentsController : ControllerBase
                 s.IsCoachingStudent,
                 s.IsHostelStudent,
                 s.IsActive,
+                s.IsSuspended,
+                s.SuspensionReason,
+                SuspendedFromDate = s.SuspendedFromDate.HasValue ? DateTime.SpecifyKind(s.SuspendedFromDate.Value, DateTimeKind.Utc) : (DateTime?)null,
+                SuspendedUntilDate = s.SuspendedUntilDate.HasValue ? DateTime.SpecifyKind(s.SuspendedUntilDate.Value, DateTimeKind.Utc) : (DateTime?)null,
                 IsTransportAllowed = s.IsTransportStudent || s.TransportAllocationId != null,
                 RouteCode = s.TransportAllocation != null && s.TransportAllocation.Route != null ? s.TransportAllocation.Route.RouteCode : null,
                 RouteName = s.TransportAllocation != null && s.TransportAllocation.Route != null ? s.TransportAllocation.Route.RouteName : null,
                 StopName = s.TransportAllocation != null && s.TransportAllocation.Stop != null ? s.TransportAllocation.Stop.StopName : null,
                 VehicleNumber = s.TransportAllocation != null && s.TransportAllocation.Vehicle != null ? s.TransportAllocation.Vehicle.VehicleNumber : null,
                 PickupDropType = s.TransportAllocation != null ? s.TransportAllocation.PickupDropType : null,
-                MonthlyTransportFare = s.TransportAllocation != null && s.TransportAllocation.Stop != null ? (decimal?)s.TransportAllocation.Stop.MonthlyFare : null
+                MonthlyTransportFare = s.TransportAllocation != null
+                    ? (decimal?)(s.TransportAllocation.MonthlyFare > 0 || s.TransportAllocation.IsFreeAllocation
+                        ? s.TransportAllocation.MonthlyFare
+                        : (s.TransportAllocation.Stop != null ? s.TransportAllocation.Stop.MonthlyFare : 0m))
+                    : null
             })
             .ToListAsync();
 
@@ -4363,6 +4423,420 @@ public class StudentsController : ControllerBase
 
         await _dbContext.SaveChangesAsync();
         return Ok(new { message = $"Student '{student.StudentName}' successfully re-admitted and restored to active enrollment." });
+    }
+
+    [HttpPost("{id}/suspend")]
+    public async Task<IActionResult> SuspendStudent(Guid id, [FromBody] SuspendStudentDto dto)
+    {
+        var student = await _dbContext.Students
+            .FirstOrDefaultAsync(s => s.Id == id && !s.IsDeleted);
+        if (student == null) return NotFound(new { message = "Student not found" });
+
+        if (!student.IsActive)
+        {
+            return BadRequest(new { message = "Cannot suspend a student who is already marked Left / TC Issued. Please Re-Admit first if needed." });
+        }
+
+        if (string.IsNullOrWhiteSpace(dto.SuspensionReason))
+        {
+            return BadRequest(new { message = "Please select a suspension reason." });
+        }
+
+        var fromDate = dto.SuspendedFromDate != default ? dto.SuspendedFromDate : DateTime.UtcNow;
+        if (dto.SuspendedUntilDate.HasValue && dto.SuspendedUntilDate.Value.Date < fromDate.Date)
+        {
+            return BadRequest(new { message = "Suspension end date cannot be earlier than start date." });
+        }
+
+        student.IsSuspended = true;
+        student.SuspendedFromDate = DateTime.SpecifyKind(fromDate, DateTimeKind.Utc);
+        student.SuspendedUntilDate = dto.SuspendedUntilDate.HasValue
+            ? DateTime.SpecifyKind(dto.SuspendedUntilDate.Value, DateTimeKind.Utc)
+            : null;
+        student.SuspensionReason = dto.SuspensionReason.Trim();
+        student.SuspensionRemarks = string.IsNullOrWhiteSpace(dto.SuspensionRemarks) ? null : dto.SuspensionRemarks.Trim();
+        student.PauseFeesDuringSuspension = dto.PauseFeesDuringSuspension;
+        student.SuspendedByUserId = _currentUser.UserId;
+        student.ResumedAt = null;
+
+        await _dbContext.SaveChangesAsync();
+        return Ok(new
+        {
+            message = $"Student '{student.StudentName}' marked temporarily Suspended ({student.SuspensionReason}).",
+            isSuspended = student.IsSuspended,
+            suspensionReason = student.SuspensionReason,
+            suspendedFromDate = student.SuspendedFromDate,
+            suspendedUntilDate = student.SuspendedUntilDate
+        });
+    }
+
+    [HttpPost("{id}/resume")]
+    public async Task<IActionResult> ResumeStudent(Guid id, [FromBody] ResumeStudentDto? dto = null)
+    {
+        var student = await _dbContext.Students
+            .FirstOrDefaultAsync(s => s.Id == id && !s.IsDeleted);
+        if (student == null) return NotFound(new { message = "Student not found" });
+
+        if (!student.IsActive)
+        {
+            return BadRequest(new { message = "This student is marked Left / TC Issued. Use Re-Admit Student instead." });
+        }
+
+        student.IsSuspended = false;
+        student.ResumedAt = DateTime.UtcNow;
+        student.PauseFeesDuringSuspension = false;
+        if (!string.IsNullOrWhiteSpace(dto?.Remarks))
+        {
+            student.SuspensionRemarks = string.IsNullOrWhiteSpace(student.SuspensionRemarks)
+                ? $"Resumed: {dto.Remarks.Trim()}"
+                : $"{student.SuspensionRemarks} | Resumed: {dto.Remarks.Trim()}";
+        }
+
+        await _dbContext.SaveChangesAsync();
+        return Ok(new
+        {
+            message = $"Student '{student.StudentName}' suspension lifted and restored to Active status.",
+            isSuspended = false,
+            resumedAt = student.ResumedAt
+        });
+    }
+
+    // =========================================================================
+    // BULK CLASS-WISE TRANSPORT MAPPING (ROSTER + CUSTOM FARE)
+    // =========================================================================
+
+    [HttpGet("bulk-transport-roster")]
+    public async Task<IActionResult> GetBulkTransportRoster(
+        [FromQuery] Guid? classId = null,
+        [FromQuery] Guid? sectionId = null,
+        [FromQuery] string? mappingFilter = "all",
+        [FromQuery] string? searchTerm = null)
+    {
+        var query = _dbContext.Students
+            .AsNoTracking()
+            .Where(s => s.IsActive && !s.IsDeleted);
+
+        if (classId.HasValue && classId.Value != Guid.Empty)
+        {
+            query = query.Where(s => s.ClassId == classId.Value || (s.Batch != null && s.Batch.ClassId == classId.Value));
+        }
+
+        if (sectionId.HasValue && sectionId.Value != Guid.Empty)
+        {
+            query = query.Where(s => s.SectionId == sectionId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(searchTerm))
+        {
+            var term = searchTerm.Trim().ToLower();
+            query = query.Where(s =>
+                s.StudentName.ToLower().Contains(term) ||
+                s.ParentName.ToLower().Contains(term) ||
+                s.ParentWhatsAppPhone.ToLower().Contains(term) ||
+                s.RollNumber.ToLower().Contains(term) ||
+                (s.SchoolRollNumber != null && s.SchoolRollNumber.ToLower().Contains(term)) ||
+                (s.AdmissionNumber != null && s.AdmissionNumber.ToLower().Contains(term)) ||
+                (s.TransportAllocation != null && s.TransportAllocation.Stop != null &&
+                    s.TransportAllocation.Stop.StopName.ToLower().Contains(term)));
+        }
+
+        var rawList = await query
+            .Select(s => new
+            {
+                s.Id,
+                RollNumber = s.SchoolRollNumber ?? s.RollNumber ?? s.CoachingRollNumber ?? "",
+                s.AdmissionNumber,
+                s.StudentName,
+                s.ParentName,
+                s.ParentWhatsAppPhone,
+                ClassId = s.ClassId ?? (s.Batch != null ? s.Batch.ClassId : null),
+                ClassName = s.Class != null ? s.Class.Name : (s.Batch != null && s.Batch.Class != null ? s.Batch.Class.Name : ""),
+                ClassDisplayOrder = s.Class != null ? s.Class.DisplayOrder : (s.Batch != null && s.Batch.Class != null ? s.Batch.Class.DisplayOrder : 9999),
+                s.SectionId,
+                SectionName = s.Section != null ? s.Section.Name : "",
+                IsMapped = s.IsTransportStudent || s.TransportAllocationId != null,
+                s.TransportAllocationId,
+                RouteId = s.TransportAllocation != null ? (Guid?)s.TransportAllocation.RouteId : null,
+                RouteCode = s.TransportAllocation != null && s.TransportAllocation.Route != null ? s.TransportAllocation.Route.RouteCode : null,
+                RouteName = s.TransportAllocation != null && s.TransportAllocation.Route != null ? s.TransportAllocation.Route.RouteName : null,
+                StopId = s.TransportAllocation != null ? (Guid?)s.TransportAllocation.RouteStopId : null,
+                StopName = s.TransportAllocation != null && s.TransportAllocation.Stop != null ? s.TransportAllocation.Stop.StopName : null,
+                PickupDropType = s.TransportAllocation != null && !string.IsNullOrWhiteSpace(s.TransportAllocation.PickupDropType)
+                    ? s.TransportAllocation.PickupDropType
+                    : "Both",
+                AllocMonthlyFare = s.TransportAllocation != null ? (decimal?)s.TransportAllocation.MonthlyFare : null,
+                IsFreeAllocation = s.TransportAllocation != null && s.TransportAllocation.IsFreeAllocation,
+                StopDefaultFare = s.TransportAllocation != null && s.TransportAllocation.Stop != null ? s.TransportAllocation.Stop.MonthlyFare : 0m
+            })
+            .ToListAsync();
+
+        static int ParseRoll(string? roll)
+        {
+            if (string.IsNullOrWhiteSpace(roll)) return int.MaxValue;
+            var d = new string(roll.Where(char.IsDigit).ToArray());
+            return int.TryParse(d, out var n) ? n : int.MaxValue;
+        }
+
+        var mappedCount = rawList.Count(x => x.IsMapped);
+        var unmappedCount = rawList.Count - mappedCount;
+
+        var ordered = rawList
+            .OrderBy(x => x.ClassDisplayOrder)
+            .ThenBy(x => x.SectionName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => ParseRoll(x.RollNumber))
+            .ThenBy(x => x.StudentName, StringComparer.OrdinalIgnoreCase)
+            .AsEnumerable();
+
+        if (!string.IsNullOrWhiteSpace(mappingFilter) && mappingFilter.Equals("mapped", StringComparison.OrdinalIgnoreCase))
+        {
+            ordered = ordered.Where(x => x.IsMapped);
+        }
+        else if (!string.IsNullOrWhiteSpace(mappingFilter) && mappingFilter.Equals("unmapped", StringComparison.OrdinalIgnoreCase))
+        {
+            ordered = ordered.Where(x => !x.IsMapped);
+        }
+
+        var items = ordered.Select(x => new BulkTransportRosterItemDto(
+            x.Id,
+            x.RollNumber,
+            x.AdmissionNumber,
+            x.StudentName,
+            x.ParentName,
+            x.ParentWhatsAppPhone,
+            x.ClassId,
+            x.ClassName,
+            x.SectionId,
+            x.SectionName,
+            x.IsMapped,
+            x.TransportAllocationId,
+            x.RouteId,
+            x.RouteCode,
+            x.RouteName,
+            x.StopId,
+            x.StopName,
+            x.PickupDropType,
+            x.AllocMonthlyFare.HasValue && (x.AllocMonthlyFare.Value > 0 || x.IsFreeAllocation)
+                ? x.AllocMonthlyFare.Value
+                : x.StopDefaultFare,
+            x.StopDefaultFare
+        )).ToList();
+
+        // Resolve Siblings across active students in tenant (explicit links OR matching 10-digit parent phone)
+        static string NormSibPhone10(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            var d = new string(raw.Where(char.IsDigit).ToArray());
+            if (d.Length == 12 && d.StartsWith("91")) d = d.Substring(2);
+            return d.Length == 10 && d[0] >= '6' && d[0] <= '9' ? d : "";
+        }
+
+        var allTenantStudents = await _dbContext.Students
+            .AsNoTracking()
+            .Where(s => s.TenantId == _currentUser.TenantId && s.IsActive && !s.IsDeleted)
+            .Select(s => new
+            {
+                s.Id,
+                s.StudentName,
+                ClassName = s.Class != null ? s.Class.Name : (s.Batch != null && s.Batch.Class != null ? s.Batch.Class.Name : null),
+                SectionName = s.Section != null ? s.Section.Name : null,
+                RollNumber = s.SchoolRollNumber ?? s.RollNumber ?? s.CoachingRollNumber,
+                s.ParentWhatsAppPhone,
+                IsTransportMapped = s.IsTransportStudent || s.TransportAllocationId != null,
+                RouteId = s.TransportAllocation != null ? (Guid?)s.TransportAllocation.RouteId : null,
+                StopId = s.TransportAllocation != null ? (Guid?)s.TransportAllocation.RouteStopId : null,
+                StopName = s.TransportAllocation != null && s.TransportAllocation.Stop != null ? s.TransportAllocation.Stop.StopName : null,
+                PickupDropType = s.TransportAllocation != null && !string.IsNullOrWhiteSpace(s.TransportAllocation.PickupDropType)
+                    ? s.TransportAllocation.PickupDropType
+                    : "Both",
+                AllocFare = s.TransportAllocation != null ? (decimal?)s.TransportAllocation.MonthlyFare : null,
+                IsFreeAlloc = s.TransportAllocation != null && s.TransportAllocation.IsFreeAllocation,
+                StopFare = s.TransportAllocation != null && s.TransportAllocation.Stop != null ? s.TransportAllocation.Stop.MonthlyFare : 0m
+            })
+            .ToListAsync();
+
+        var allById = allTenantStudents.ToDictionary(s => s.Id);
+        var byPhone10 = allTenantStudents
+            .Select(s => new { St = s, Phone = NormSibPhone10(s.ParentWhatsAppPhone) })
+            .Where(x => x.Phone.Length == 10)
+            .GroupBy(x => x.Phone)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.St).ToList());
+
+        var explicitLinks = await _dbContext.StudentSiblings
+            .AsNoTracking()
+            .Where(l => l.TenantId == _currentUser.TenantId)
+            .Select(l => new { l.StudentId, l.SiblingStudentId })
+            .ToListAsync();
+
+        int siblingCount = 0;
+        for (int i = 0; i < items.Count; i++)
+        {
+            var cur = items[i];
+            var relIds = new HashSet<Guid>();
+            foreach (var link in explicitLinks)
+            {
+                if (link.StudentId == cur.StudentId && link.SiblingStudentId != cur.StudentId)
+                    relIds.Add(link.SiblingStudentId);
+                else if (link.SiblingStudentId == cur.StudentId && link.StudentId != cur.StudentId)
+                    relIds.Add(link.StudentId);
+            }
+            var p10 = NormSibPhone10(cur.ParentWhatsAppPhone);
+            if (p10.Length == 10 && byPhone10.TryGetValue(p10, out var samePhone))
+            {
+                foreach (var sp in samePhone)
+                {
+                    if (sp.Id != cur.StudentId) relIds.Add(sp.Id);
+                }
+            }
+
+            if (relIds.Count > 0)
+            {
+                var sibList = relIds
+                    .Where(rid => allById.ContainsKey(rid))
+                    .Select(rid => allById[rid])
+                    .OrderBy(s => s.StudentName, StringComparer.OrdinalIgnoreCase)
+                    .Select(s => new BulkTransportSiblingDto(
+                        s.Id,
+                        s.StudentName,
+                        s.ClassName,
+                        s.SectionName,
+                        s.RollNumber,
+                        s.IsTransportMapped,
+                        s.RouteId,
+                        s.StopId,
+                        s.StopName,
+                        s.PickupDropType,
+                        s.AllocFare.HasValue && (s.AllocFare.Value > 0 || s.IsFreeAlloc)
+                            ? s.AllocFare.Value
+                            : s.StopFare
+                    ))
+                    .ToList();
+
+                if (sibList.Count > 0)
+                {
+                    siblingCount++;
+                    items[i] = cur with { Siblings = sibList };
+                }
+            }
+        }
+
+        return Ok(new
+        {
+            totalCount = rawList.Count,
+            mappedCount,
+            unmappedCount,
+            siblingCount,
+            items
+        });
+    }
+
+    [HttpPost("bulk-transport-mapping")]
+    public async Task<IActionResult> BulkSaveTransportMappings([FromBody] BulkTransportSaveRequestDto dto)
+    {
+        if (dto?.Items == null || dto.Items.Count == 0)
+        {
+            return BadRequest(new { message = "No students selected to update." });
+        }
+
+        var studentIds = dto.Items.Select(i => i.StudentId).Distinct().ToList();
+        var students = await _dbContext.Students
+            .Where(s => s.TenantId == _currentUser.TenantId && studentIds.Contains(s.Id) && !s.IsDeleted)
+            .ToDictionaryAsync(s => s.Id);
+
+        var activeAllocs = await _dbContext.TransportAllocations
+            .Where(a => a.TenantId == _currentUser.TenantId && a.StudentId.HasValue && studentIds.Contains(a.StudentId.Value) && a.Status == "Active")
+            .ToListAsync();
+        var allocByStudent = activeAllocs
+            .GroupBy(a => a.StudentId!.Value)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.CreatedAt).First());
+
+        var routeIds = dto.Items.Where(i => i.EnableTransport && i.RouteId.HasValue).Select(i => i.RouteId!.Value).Distinct().ToList();
+        var stopIds = dto.Items.Where(i => i.EnableTransport && i.StopId.HasValue).Select(i => i.StopId!.Value).Distinct().ToList();
+
+        var routesMap = routeIds.Count > 0
+            ? await _dbContext.TransportRoutes.Where(r => r.TenantId == _currentUser.TenantId && routeIds.Contains(r.Id)).ToDictionaryAsync(r => r.Id)
+            : new Dictionary<Guid, TransportRoute>();
+        var stopsMap = stopIds.Count > 0
+            ? await _dbContext.TransportRouteStops.Where(st => st.TenantId == _currentUser.TenantId && stopIds.Contains(st.Id)).ToDictionaryAsync(st => st.Id)
+            : new Dictionary<Guid, TransportRouteStop>();
+
+        int mappedUpdated = 0;
+        int unmappedCount = 0;
+
+        foreach (var item in dto.Items)
+        {
+            if (!students.TryGetValue(item.StudentId, out var student)) continue;
+
+            if (!item.EnableTransport)
+            {
+                if (allocByStudent.TryGetValue(student.Id, out var existingAlloc))
+                {
+                    existingAlloc.Status = "Discontinued";
+                    existingAlloc.EffectiveTo = DateTime.UtcNow;
+                }
+                student.IsTransportStudent = false;
+                student.TransportAllocationId = null;
+                unmappedCount++;
+                continue;
+            }
+
+            if (!item.RouteId.HasValue || !item.StopId.HasValue ||
+                !routesMap.TryGetValue(item.RouteId.Value, out var route) ||
+                !stopsMap.TryGetValue(item.StopId.Value, out var stop))
+            {
+                continue;
+            }
+
+            var pickupDrop = !string.IsNullOrWhiteSpace(item.PickupDropType) ? item.PickupDropType.Trim() : "Both";
+            var finalFare = item.MonthlyFare >= 0 ? item.MonthlyFare : stop.MonthlyFare;
+            var isFree = finalFare == 0m;
+
+            if (allocByStudent.TryGetValue(student.Id, out var activeAlloc))
+            {
+                activeAlloc.RouteId = route.Id;
+                activeAlloc.RouteStopId = stop.Id;
+                activeAlloc.VehicleId = route.VehicleId;
+                activeAlloc.PickupDropType = pickupDrop;
+                activeAlloc.MonthlyFare = finalFare;
+                activeAlloc.IsFreeAllocation = isFree;
+                student.TransportAllocationId = activeAlloc.Id;
+            }
+            else
+            {
+                var allocation = new TransportAllocation
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = _currentUser.TenantId,
+                    BranchId = student.BranchId ?? _currentUser.BranchId,
+                    MemberType = "Student",
+                    StudentId = student.Id,
+                    RouteId = route.Id,
+                    RouteStopId = stop.Id,
+                    VehicleId = route.VehicleId,
+                    PickupDropType = pickupDrop,
+                    MonthlyFare = finalFare,
+                    IsFreeAllocation = isFree,
+                    EffectiveFrom = student.JoiningDate != default ? student.JoiningDate : DateTime.UtcNow,
+                    Status = "Active",
+                    Remarks = "Mapped via Bulk Class-Wise Transport Mapper",
+                    CreatedAt = DateTime.UtcNow
+                };
+                _dbContext.TransportAllocations.Add(allocation);
+                student.TransportAllocationId = allocation.Id;
+                allocByStudent[student.Id] = allocation;
+            }
+
+            student.IsTransportStudent = true;
+            mappedUpdated++;
+        }
+
+        await _dbContext.SaveChangesAsync();
+
+        return Ok(new
+        {
+            message = $"Transport updated: {mappedUpdated} student(s) mapped" + (unmappedCount > 0 ? $", {unmappedCount} unmapped." : "."),
+            mappedUpdated,
+            unmappedCount
+        });
     }
 
     // =========================================================================

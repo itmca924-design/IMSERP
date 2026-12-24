@@ -502,6 +502,13 @@ public class OnlineClassesController : ControllerBase
             var linkedStudents = await ResolveCurrentStudentsAsync();
             student = linkedStudents.FirstOrDefault(st => StudentMatchesSession(st, session))
                 ?? linkedStudents.FirstOrDefault();
+            if (student != null && student.IsSuspended)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    message = $"Enrollment temporarily suspended ({student.SuspensionReason ?? "Account Suspended"}). Live classes are locked until school resumes enrollment."
+                });
+            }
         }
         var nowUtc = DateTime.UtcNow;
 

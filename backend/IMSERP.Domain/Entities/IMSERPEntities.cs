@@ -423,6 +423,15 @@ public class Student
     public DateTime? LeavingDate { get; set; }
     public string? LeavingReason { get; set; }  // TC | Transfer | Rustication | Expelled | Other
     public string? TCNumber { get; set; }
+    // Temporary Enrollment Suspension (Student remains enrolled; attendance/portal restricted)
+    public bool IsSuspended { get; set; } = false;
+    public DateTime? SuspendedFromDate { get; set; }
+    public DateTime? SuspendedUntilDate { get; set; }
+    public string? SuspensionReason { get; set; } // Fee Hold | Discipline | Long Absence | Parent Request | Other
+    public string? SuspensionRemarks { get; set; }
+    public bool PauseFeesDuringSuspension { get; set; } = false;
+    public Guid? SuspendedByUserId { get; set; }
+    public DateTime? ResumedAt { get; set; }
     public string? BiometricUserId { get; set; }
     public Guid? UserId { get; set; }
     public Guid? ParentUserId { get; set; }

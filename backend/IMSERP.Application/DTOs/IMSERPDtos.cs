@@ -695,7 +695,76 @@ public record StudentDto(
     string? CityOrVillage = null,
     string? PinCode = null,
     string? HouseStreet = null,
-    List<StudentDirectorySiblingDto>? Siblings = null
+    List<StudentDirectorySiblingDto>? Siblings = null,
+    bool IsSuspended = false,
+    DateTime? SuspendedFromDate = null,
+    DateTime? SuspendedUntilDate = null,
+    string? SuspensionReason = null,
+    string? SuspensionRemarks = null,
+    bool PauseFeesDuringSuspension = false
+);
+
+public record SuspendStudentDto(
+    DateTime SuspendedFromDate,
+    DateTime? SuspendedUntilDate,
+    string SuspensionReason,
+    string? SuspensionRemarks = null,
+    bool PauseFeesDuringSuspension = false
+);
+
+public record ResumeStudentDto(
+    string? Remarks = null
+);
+
+public record BulkTransportSiblingDto(
+    Guid StudentId,
+    string StudentName,
+    string? ClassName,
+    string? SectionName,
+    string? RollNumber,
+    bool IsTransportMapped,
+    Guid? RouteId,
+    Guid? StopId,
+    string? StopName,
+    string? PickupDropType,
+    decimal MonthlyFare
+);
+
+public record BulkTransportRosterItemDto(
+    Guid StudentId,
+    string RollNumber,
+    string? AdmissionNumber,
+    string StudentName,
+    string ParentName,
+    string ParentWhatsAppPhone,
+    Guid? ClassId,
+    string? ClassName,
+    Guid? SectionId,
+    string? SectionName,
+    bool IsTransportStudent,
+    Guid? TransportAllocationId,
+    Guid? RouteId,
+    string? RouteCode,
+    string? RouteName,
+    Guid? StopId,
+    string? StopName,
+    string PickupDropType,
+    decimal MonthlyFare,
+    decimal StopDefaultFare,
+    List<BulkTransportSiblingDto>? Siblings = null
+);
+
+public record BulkTransportSaveItemDto(
+    Guid StudentId,
+    bool EnableTransport,
+    Guid? RouteId,
+    Guid? StopId,
+    string? PickupDropType,
+    decimal MonthlyFare
+);
+
+public record BulkTransportSaveRequestDto(
+    List<BulkTransportSaveItemDto> Items
 );
 
 public record StudentDirectorySiblingDto(
@@ -937,7 +1006,11 @@ public record BatchAttendanceStudentRowDto(
     string? CoachingRollNumber = null,
     string? AdmissionNumber = null,
     bool HasPendingRegularization = false,
-    string? PendingRegularizationReason = null
+    string? PendingRegularizationReason = null,
+    bool IsSuspended = false,
+    string? SuspensionReason = null,
+    DateTime? SuspendedFromDate = null,
+    DateTime? SuspendedUntilDate = null
 );
 
 public record BulkSchoolAttendanceDto(
@@ -1006,7 +1079,11 @@ public record SchoolAttendanceStudentRowDto(
     DateTime? CapturedAt = null,
     string? CaptureSource = null,
     string? CheckInTime = null,
-    string? CheckOutTime = null
+    string? CheckOutTime = null,
+    bool IsSuspended = false,
+    string? SuspensionReason = null,
+    DateTime? SuspendedFromDate = null,
+    DateTime? SuspendedUntilDate = null
 );
 
 public record AttendanceReportRowDto(
@@ -1763,7 +1840,9 @@ public record PagedResultDto<T>(
     int? SummaryPendingCount = null,
     int? SiblingInvoiceCount = null,
     int? SiblingStudentCount = null,
-    int? SiblingFamilyCount = null
+    int? SiblingFamilyCount = null,
+    int? SuspendedInvoiceCount = null,
+    int? SuspendedStudentCount = null
 );
 
 public record SiblingFeeSummaryDto(
@@ -1810,7 +1889,15 @@ public record FeeInvoicePagedItemDto(
     List<SiblingFeeSummaryDto>? SiblingsInfo = null,
     decimal FamilyTotalDue = 0m,
     decimal StudentAdvanceBalance = 0m,
-    decimal StudentTotalDue = 0m
+    decimal StudentTotalDue = 0m,
+    bool IsStudentSuspended = false,
+    string? SuspensionReason = null,
+    DateTime? SuspendedFromDate = null,
+    DateTime? SuspendedUntilDate = null,
+    string? SuspensionRemarks = null,
+    bool PauseFeesDuringSuspension = false,
+    int UnpaidMonthCount = 0,
+    string? UnpaidMonthsSummary = null
 );
 
 public record LedgerInvoiceDetailDto(
@@ -1940,7 +2027,13 @@ public record StudentLedgerDto(
     string? ClassName = null,
     string? SectionName = null,
     List<SiblingFeeSummaryDto>? SiblingsInfo = null,
-    decimal FamilyTotalDue = 0
+    decimal FamilyTotalDue = 0,
+    bool IsSuspended = false,
+    string? SuspensionReason = null,
+    DateTime? SuspendedFromDate = null,
+    DateTime? SuspendedUntilDate = null,
+    string? SuspensionRemarks = null,
+    bool PauseFeesDuringSuspension = false
 );
 
 public record LedgerStudentSearchItemDto(
@@ -2044,7 +2137,13 @@ public record StudentFeeCardDto(
     bool IsSchoolStudent = true,
     bool IsCoachingStudent = false,
     decimal TotalOneTimeFee = 0,
-    DateTime? CoachingJoiningDate = null
+    DateTime? CoachingJoiningDate = null,
+    bool IsSuspended = false,
+    string? SuspensionReason = null,
+    DateTime? SuspendedFromDate = null,
+    DateTime? SuspendedUntilDate = null,
+    string? SuspensionRemarks = null,
+    bool PauseFeesDuringSuspension = false
 );
 
 public record FeeItemPaymentDto(
@@ -6759,7 +6858,12 @@ public record StudentDashboardSummaryDto(
     List<string> RecentAccolades,
     // Routine & Notices
     List<StudentTodayRoutineDto> TodayRoutine,
-    List<DashboardNoticeItemDto> RecentNotices
+    List<DashboardNoticeItemDto> RecentNotices,
+    bool IsSuspended = false,
+    string? SuspensionReason = null,
+    DateTime? SuspendedFromDate = null,
+    DateTime? SuspendedUntilDate = null,
+    string? SuspensionRemarks = null
 );
 
 public record TeacherTodayLectureDto(string PeriodName, string ClassOrBatch, string Subject, string? RoomNumber, string TimeSlot);

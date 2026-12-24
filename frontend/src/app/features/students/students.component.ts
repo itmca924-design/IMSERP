@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, ViewChild, HostListener, ChangeDetectionStrategy, ChangeDetectorRef, Inject, Optional } from '@angular/core';
+import { Component, OnInit, OnDestroy, ViewChild, ElementRef, HostListener, ChangeDetectionStrategy, ChangeDetectorRef, Inject, Optional } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Subscription } from 'rxjs';
 import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
@@ -31,6 +31,7 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
 import { LibraryService, LibraryMembershipPlanDto } from '../../core/services/library.service';
 import { TransportService, TransportRouteDto, TransportRouteStopDto } from '../../core/services/transport.service';
 import { StudentLeavingDialogComponent } from './student-leaving-dialog.component';
+import { StudentSuspendDialogComponent } from './student-suspend-dialog.component';
 import { StudentReadmissionDialogComponent } from './student-readmission-dialog.component';
 import { ManageLibraryPlansDialogComponent } from '../library/manage-library-plans-dialog.component';
 import { FeeCollectionDialogComponent } from '../fees/fee-collection-dialog.component';
@@ -44,6 +45,7 @@ import { StudentPortalLoginDialogComponent } from './student-portal-login-dialog
 import { StudentTransitGpsDialogComponent } from './student-transit-gps-dialog.component';
 import { QuickAddTransportStopDialogComponent } from './quick-add-transport-stop-dialog.component';
 import { QuickAddTransportRouteDialogComponent } from './quick-add-transport-route-dialog.component';
+import { BulkTransportMappingDialogComponent } from './bulk-transport-mapping-dialog.component';
 import { AuthService } from '../../core/services/auth.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { UppercaseAutocorrectDirective } from '../../shared/directives/uppercase-autocorrect.directive';
@@ -185,6 +187,12 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
               <mat-icon style="color:#1d4ed8;">print</mat-icon>
               <span>Class-Wise Print Report</span>
             </button>
+            @if (authService.hasTransportModule() && !authService.isTeacher()) {
+              <button mat-menu-item (click)="openBulkTransportMappingDialog()">
+                <mat-icon style="color:#ea580c;">directions_bus</mat-icon>
+                <span>Bulk Class-Wise Transport Map</span>
+              </button>
+            }
             @if (!authService.isTeacher()) {
               <mat-divider></mat-divider>
               <button mat-menu-item (click)="openBulkImportDialog()">
@@ -207,6 +215,12 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
           </mat-menu>
 
           @if (!authService.isTeacher() && !showForm) {
+            @if (authService.hasTransportModule()) {
+              <button type="button" color="primary" class="action-btn" (click)="openBulkTransportMappingDialog()" matButton="filled" matTooltip="Assign Bus Route, Stop & Custom Monthly Fare to a full Class in one screen">
+                <mat-icon>directions_bus</mat-icon>
+                <span>Bulk Transport Map</span>
+              </button>
+            }
             <button type="button" (click)="openBulkImportDialog()" matButton="filled" style="background: linear-gradient(135deg, #059669 0%, #10b981 100%); color: #fff; font-weight: 600; border-radius: 8px; display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; height: 38px;" matTooltip="Bulk Import Students from Excel (.xlsx / .csv) with Auto Custom Fields &amp; Duplicate Check">
               <mat-icon style="font-size: 19px; width: 19px; height: 19px;">upload_file</mat-icon>
               <span>Bulk Import Excel</span>
@@ -760,7 +774,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                 </mat-form-field>
                 <mat-form-field appearance="outline">
                   <mat-label>Pickup / Drop Type</mat-label>
-                  <mat-select formControlName="transportPickupDropType">
+                  <mat-select formControlName="transportPickupDropType" (selectionChange)="onTransportPickupDropTypeChange()">
                     <mat-option value="Both">Both Pickup &amp; Drop</mat-option>
                     <mat-option value="PickupOnly">Pickup Only</mat-option>
                     <mat-option value="DropOnly">Drop Only</mat-option>
@@ -1290,7 +1304,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                         </ul>
                       </div>
                     }
-                    <div class="form-actions full-span">
+                    <div #studentFormActionsFooter class="form-actions full-span">
                       <button type="button" (click)="toggleForm()" [disabled]="saving" matButton="filled" class="app-button-cancel">Cancel</button>
                       <button color="primary" type="submit" [disabled]="saving || phoneCheckLoading" matButton="filled" [class.app-button-update]="isEditMode" [class.app-button-save]="!(isEditMode)">
                         <span>{{ isEditMode ? 'Update Student Record' : 'Confirm Admission' }}</span>
@@ -1306,46 +1320,55 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
               <div class="directory-container">
                 <!-- Stream Switcher Tabs -->
                 <div class="stream-switcher-bar">
-                  <button type="button" class="stream-tab all-tab" [class.active]="selectedStreamFilter === 'all'" (click)="setStreamFilter('all')">
+                  <button type="button" class="stream-tab all-tab" [class.active]="selectedStreamFilter === 'all' && selectedStatusFilter !== 'suspended'" (click)="setStreamFilter('all')">
                     <mat-icon>groups</mat-icon>
                     <span>All Enrolled</span>
                     <span class="tab-count">{{ allEnrolledCount || totalCount }}</span>
                   </button>
                   @if (authService.hasSchoolModule()) {
-                    <button type="button" class="stream-tab school-tab" [class.active]="selectedStreamFilter === 'school'" (click)="setStreamFilter('school')">
+                    <button type="button" class="stream-tab school-tab" [class.active]="selectedStreamFilter === 'school' && selectedStatusFilter !== 'suspended'" (click)="setStreamFilter('school')">
                       <mat-icon>menu_book</mat-icon>
                       <span>School Students</span>
                     </button>
                   }
                   @if (authService.hasCoachingModule()) {
-                    <button type="button" class="stream-tab coaching-tab" [class.active]="selectedStreamFilter === 'coaching'" (click)="setStreamFilter('coaching')">
+                    <button type="button" class="stream-tab coaching-tab" [class.active]="selectedStreamFilter === 'coaching' && selectedStatusFilter !== 'suspended'" (click)="setStreamFilter('coaching')">
                       <mat-icon>school</mat-icon>
                       <span>Coaching Batches</span>
                     </button>
                   }
                   <button type="button"
                     class="stream-tab siblings-tab"
-                    [class.active]="selectedStreamFilter === 'siblings'"
+                    [class.active]="selectedStreamFilter === 'siblings' && selectedStatusFilter !== 'suspended'"
                     (click)="setStreamFilter('siblings')"
                     [matTooltip]="siblingCount + ' sibling student(s) across ' + siblingFamilyCount + ' families — Click to view all siblings side by side'">
                     <mat-icon>family_restroom</mat-icon>
                     <span>Siblings</span>
                     <span class="tab-count">{{ siblingCount }}</span>
                   </button>
+                  <button type="button"
+                    class="stream-tab suspended-tab"
+                    [class.active]="selectedStatusFilter === 'suspended'"
+                    (click)="toggleSuspendedFilter()"
+                    matTooltip="View temporarily suspended students with reason & pending fee summary">
+                    <mat-icon>pause_circle</mat-icon>
+                    <span>Suspended</span>
+                    <span class="tab-count">{{ suspendedCount }}</span>
+                  </button>
                   @if (authService.hasHostelModule()) {
-                    <button type="button" class="stream-tab hostel-tab" [class.active]="selectedStreamFilter === 'hostel'" (click)="setStreamFilter('hostel')">
+                    <button type="button" class="stream-tab hostel-tab" [class.active]="selectedStreamFilter === 'hostel' && selectedStatusFilter !== 'suspended'" (click)="setStreamFilter('hostel')">
                       <mat-icon>apartment</mat-icon>
                       <span>Hostel Residents</span>
                     </button>
                   }
                   @if (authService.hasLibraryModule()) {
-                    <button type="button" class="stream-tab library-tab" [class.active]="selectedStreamFilter === 'library'" (click)="setStreamFilter('library')">
+                    <button type="button" class="stream-tab library-tab" [class.active]="selectedStreamFilter === 'library' && selectedStatusFilter !== 'suspended'" (click)="setStreamFilter('library')">
                       <mat-icon>local_library</mat-icon>
                       <span>Library Members</span>
                     </button>
                   }
                   @if (authService.hasHostelModule()) {
-                    <button type="button" class="stream-tab dayscholar-tab" [class.active]="selectedStreamFilter === 'dayscholar'" (click)="setStreamFilter('dayscholar')">
+                    <button type="button" class="stream-tab dayscholar-tab" [class.active]="selectedStreamFilter === 'dayscholar' && selectedStatusFilter !== 'suspended'" (click)="setStreamFilter('dayscholar')">
                       <mat-icon>directions_walk</mat-icon>
                       <span>Day Scholars</span>
                     </button>
@@ -1419,6 +1442,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                         <mat-select [(ngModel)]="selectedStatusFilter" (selectionChange)="onFilterChange()" panelClass="batch-filter-panel">
                           <mat-option value="all">All Records</mat-option>
                           <mat-option value="active">Active Enrolled</mat-option>
+                          <mat-option value="suspended">Suspended (Temporarily Held)</mat-option>
                           <mat-option value="left">Left / TC Issued</mat-option>
                         </mat-select>
                       </mat-form-field>
@@ -1511,6 +1535,14 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                                   <span class="tc-badge-pill" matTooltip="Left School - TC: {{ s.tcNumber || 'Issued' }}">
                                     <mat-icon class="tc-icon-mini">assignment_turned_in</mat-icon>
                                     <span>{{ s.tcNumber || 'Left' }}</span>
+                                  </span>
+                                }
+                                @if (s.isActive !== false && s.isSuspended) {
+                                  <span class="suspended-badge-pill"
+                                    (click)="openSuspendDialog(s); $event.stopPropagation()"
+                                    [matTooltip]="'Temporarily Suspended (' + (s.suspensionReason || 'Hold') + ')' + (s.suspendedFromDate ? ' since ' + (s.suspendedFromDate | date:'dd MMM yyyy':'Asia/Kolkata') : '') + (s.suspensionRemarks ? ' · ' + s.suspensionRemarks : '')">
+                                    <mat-icon class="tc-icon-mini">pause_circle</mat-icon>
+                                    <span>SUSPENDED · {{ s.suspensionReason || 'Hold' }}</span>
                                   </span>
                                 }
                               </div>
@@ -1778,6 +1810,29 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                                   </a>
                                 }
                                 <mat-divider></mat-divider>
+                                <!-- Active Student: Temporary Suspend / Manage / Resume -->
+                                @if (s.isActive !== false && !s.isSuspended) {
+                                  <button
+                                    mat-menu-item
+                                    (click)="openSuspendDialog(s)">
+                                    <mat-icon style="color: #d97706;">pause_circle</mat-icon>
+                                    <span>Suspend Student (Temporary)</span>
+                                  </button>
+                                }
+                                @if (s.isActive !== false && s.isSuspended) {
+                                  <button
+                                    mat-menu-item
+                                    (click)="resumeSuspendedStudent(s)">
+                                    <mat-icon style="color: #16a34a;">play_circle</mat-icon>
+                                    <span>Resume / Un-suspend Student</span>
+                                  </button>
+                                  <button
+                                    mat-menu-item
+                                    (click)="openSuspendDialog(s)">
+                                    <mat-icon style="color: #d97706;">edit_calendar</mat-icon>
+                                    <span>Manage Suspension Details</span>
+                                  </button>
+                                }
                                 <!-- Active Student: Mark Left / Issue TC Button -->
                                 @if (s.isActive !== false) {
                                   <button
@@ -2149,6 +2204,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
       &.library-tab mat-icon { color: #0d9488 !important; }
       &.dayscholar-tab mat-icon { color: #ea580c !important; }
       &.siblings-tab mat-icon { color: #db2777 !important; }
+      &.suspended-tab mat-icon { color: #d97706 !important; }
 
       .tab-count {
         background: #f1f5f9;
@@ -2232,6 +2288,18 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
           background: #db2777 !important;
           color: #ffffff !important;
           border-color: #db2777 !important;
+        }
+      }
+
+      &.suspended-tab.active {
+        background: #fffbeb !important;
+        border-color: #d97706 !important;
+        color: #92400e !important;
+        box-shadow: 0 3px 10px rgba(217, 119, 6, 0.2) !important;
+        .tab-count {
+          background: #d97706 !important;
+          color: #ffffff !important;
+          border-color: #d97706 !important;
         }
       }
     }
@@ -4254,6 +4322,33 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
       }
     }
 
+    .suspended-badge-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 10px;
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #f59e0b;
+      cursor: pointer;
+
+      &:hover { background: #fde68a; }
+
+      .tc-icon-mini {
+        font-size: 12px;
+        width: 12px;
+        height: 12px;
+        line-height: 12px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        overflow: visible;
+      }
+    }
+
     .status-select {
       max-width: 160px;
     }
@@ -4760,6 +4855,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
   allEnrolledCount = 0;
   siblingCount = 0;
   siblingFamilyCount = 0;
+  suspendedCount = 0;
   pageSize = 10;
   pageIndex = 0;
   searchTerm = '';
@@ -4892,6 +4988,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
   @ViewChild('personalAdmissionPanel') personalAdmissionPanel?: MatExpansionPanel;
   @ViewChild('complianceAdmissionPanel') complianceAdmissionPanel?: MatExpansionPanel;
   @ViewChild('historyAdmissionPanel') historyAdmissionPanel?: MatExpansionPanel;
+  @ViewChild('studentFormActionsFooter') studentFormActionsFooter?: ElementRef<HTMLElement>;
 
   /**
    * Auto cursor focus on mouse enter for all editable textboxes and textareas
@@ -5345,6 +5442,27 @@ export class StudentsComponent implements OnInit, OnDestroy {
         initialStream: this.selectedStreamFilter || 'all',
         initialStatus: this.selectedStatusFilter || 'active',
         initialSearch: this.searchTerm || ''
+      }
+    });
+  }
+
+  openBulkTransportMappingDialog(): void {
+    const dialogRef = this.dialog.open(BulkTransportMappingDialogComponent, {
+      width: '1380px',
+      maxWidth: '98vw',
+      maxHeight: '94vh',
+      panelClass: 'custom-dialog-container',
+      autoFocus: false,
+      data: {
+        classes: this.schoolClasses,
+        initialClassId: this.selectedClassFilter || '',
+        initialSectionId: this.selectedSectionFilter || ''
+      }
+    });
+
+    dialogRef.afterClosed().subscribe((hasChanges) => {
+      if (hasChanges) {
+        this.loadStudents();
       }
     });
   }
@@ -5895,14 +6013,40 @@ export class StudentsComponent implements OnInit, OnDestroy {
     }
   }
 
+  private scrollToFormActions(): void {
+    setTimeout(() => {
+      this.studentFormActionsFooter?.nativeElement?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }, 150);
+  }
+
   onTransportStopChange(stopId: string): void {
-    const stop = this.transportStops.find(s => s.id === stopId);
+    const stop = this.transportStops.find(s => (s.id || '').toLowerCase() === (stopId || '').toLowerCase());
     if (stop) {
-      this.selectedTransportFare = stop.monthlyFare;
-      this.studentForm.patchValue({ monthlyTransportFare: stop.monthlyFare });
+      const fare = Number(stop.monthlyFare ?? 0);
+      this.selectedTransportFare = fare;
+      this.studentForm.patchValue({ monthlyTransportFare: fare });
+      this.cdr.markForCheck();
+      this.scrollToFormActions();
     } else {
       this.selectedTransportFare = null;
+      this.studentForm.patchValue({ monthlyTransportFare: 0 });
+      this.cdr.markForCheck();
     }
+  }
+
+  onTransportPickupDropTypeChange(): void {
+    const currentFare = Number(this.studentForm.value.monthlyTransportFare || 0);
+    const stopId = this.studentForm.value.transportRouteStopId;
+    if (currentFare <= 0 && stopId) {
+      const stop = this.transportStops.find(s => (s.id || '').toLowerCase() === (stopId || '').toLowerCase());
+      if (stop) {
+        const fare = Number(stop.monthlyFare ?? 0);
+        this.selectedTransportFare = fare;
+        this.studentForm.patchValue({ monthlyTransportFare: fare });
+        this.cdr.markForCheck();
+      }
+    }
+    this.scrollToFormActions();
   }
 
   openQuickAddStopDialog(): void {
@@ -5934,6 +6078,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
         monthlyTransportFare: createdStop.monthlyFare
       });
       this.cdr.markForCheck();
+      this.scrollToFormActions();
     });
   }
 
@@ -6429,6 +6574,16 @@ export class StudentsComponent implements OnInit, OnDestroy {
 
   setStreamFilter(stream: string): void {
     this.selectedStreamFilter = stream;
+    if (this.selectedStatusFilter === 'suspended') {
+      this.selectedStatusFilter = 'active';
+    }
+    this.pageIndex = 0;
+    this.loadStudents();
+  }
+
+  toggleSuspendedFilter(): void {
+    this.selectedStatusFilter = this.selectedStatusFilter === 'suspended' ? 'active' : 'suspended';
+    this.selectedStreamFilter = 'all';
     this.pageIndex = 0;
     this.loadStudents();
   }
@@ -6452,12 +6607,22 @@ export class StudentsComponent implements OnInit, OnDestroy {
     this.loadStudents();
   }
 
+  private searchDebounceTimer: any;
+
   onSearch(): void {
+    if (this.searchDebounceTimer) {
+      clearTimeout(this.searchDebounceTimer);
+      this.searchDebounceTimer = null;
+    }
     this.pageIndex = 0;
     this.loadStudents();
   }
 
   clearSearch(): void {
+    if (this.searchDebounceTimer) {
+      clearTimeout(this.searchDebounceTimer);
+      this.searchDebounceTimer = null;
+    }
     if (this.searchTerm) {
       this.searchTerm = '';
       this.pageIndex = 0;
@@ -6485,10 +6650,18 @@ export class StudentsComponent implements OnInit, OnDestroy {
   }
 
   onSearchInput(): void {
+    if (this.searchDebounceTimer) {
+      clearTimeout(this.searchDebounceTimer);
+    }
     if (!this.searchTerm || !this.searchTerm.trim()) {
       this.pageIndex = 0;
       this.loadStudents();
+      return;
     }
+    this.searchDebounceTimer = setTimeout(() => {
+      this.pageIndex = 0;
+      this.loadStudents();
+    }, 300);
   }
 
   onPageChange(event: PageEvent): void {
@@ -6573,6 +6746,9 @@ export class StudentsComponent implements OnInit, OnDestroy {
         if (typeof res.unfilteredTotalCount === 'number') {
           this.allEnrolledCount = res.unfilteredTotalCount;
         }
+        if (typeof res.suspendedCount === 'number') {
+          this.suspendedCount = res.suspendedCount;
+        }
         this.loading = false;
       },
       error: (err) => {
@@ -6618,6 +6794,45 @@ export class StudentsComponent implements OnInit, OnDestroy {
     if (!this.saving) {
       this.admissionDialogRef?.close(false);
     }
+  }
+
+  // ── Student Temporary Suspension & Resume Workflow ─────────
+
+  openSuspendDialog(student: any): void {
+    const dialogRef = this.dialog.open(StudentSuspendDialogComponent, {
+      width: '720px',
+      maxWidth: '95vw',
+      disableClose: false,
+      data: { student }
+    });
+
+    dialogRef.afterClosed().subscribe((res) => {
+      if (res?.updated) {
+        this.loadStudents();
+      }
+    });
+  }
+
+  resumeSuspendedStudent(student: any): void {
+    this.confirmDialog.confirm(
+      'Resume Suspended Student?',
+      `Lift temporary suspension for "${student.studentName}" and restore Active status (Attendance, Live Classes & Portal access)?`,
+      'primary'
+    ).subscribe((confirmed) => {
+      if (!confirmed) return;
+      this.loading = true;
+      this.coachingService.resumeStudent(student.id, { remarks: 'Resumed from Students Master' }).subscribe({
+        next: (res) => {
+          this.loading = false;
+          this.confirmDialog.alert('Student Resumed', res?.message || 'Student restored to Active enrollment.', 'success');
+          this.loadStudents();
+        },
+        error: (err) => {
+          this.loading = false;
+          this.confirmDialog.alert('Resume Failed', err?.error?.message || 'Unable to resume student.', 'danger');
+        }
+      });
+    });
   }
 
   // ── Student Leaving / TC Workflow ─────────────────────────

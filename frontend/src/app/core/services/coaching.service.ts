@@ -124,6 +124,20 @@ export class CoachingService {
     });
   }
 
+  suspendStudent(id: string, payload: {
+    suspendedFromDate: string;
+    suspendedUntilDate?: string | null;
+    suspensionReason: string;
+    suspensionRemarks?: string;
+    pauseFeesDuringSuspension?: boolean;
+  }): Observable<any> {
+    return this.http.post<any>(`${this.BASE_URL}/students/${id}/suspend`, payload);
+  }
+
+  resumeStudent(id: string, payload?: { remarks?: string }): Observable<any> {
+    return this.http.post<any>(`${this.BASE_URL}/students/${id}/resume`, payload || {});
+  }
+
   getNextRollNumber(batchId: string): Observable<{ rollNumber: string }> {
     return this.http.get<{ rollNumber: string }>(`${this.BASE_URL}/students/next-roll-number`, {
       params: { batchId }
@@ -1074,6 +1088,11 @@ export interface StudentDashboardSummary {
   recentAccolades: string[];
   todayRoutine: StudentTodayRoutine[];
   recentNotices: DashboardNoticeItem[];
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
+  suspendedFromDate?: string | null;
+  suspendedUntilDate?: string | null;
+  suspensionRemarks?: string | null;
 }
 
 export interface TeacherTodayLecture {

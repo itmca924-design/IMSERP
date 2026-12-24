@@ -20,6 +20,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatDividerModule } from '@angular/material/divider';
 import { FeesService, FeeInvoicePagedItem, FeePaymentReceipt, PendingInvoicingStudent, OnlineUpiTransactionItem, GenerateInvoicesResult } from '../../core/services/fees.service';
+import { CoachingService } from '../../core/services/coaching.service';
 import { BatchesService, BatchDto } from '../../core/services/batches.service';
 import { SchoolService, SchoolClassDto, SchoolSectionDto } from '../../core/services/school.service';
 import { AuthService } from '../../core/services/auth.service';
@@ -452,7 +453,7 @@ export interface UpcomingBillingCycleInfo {
                 <mat-icon>bolt</mat-icon>
                 Quick View:
               </span>
-              <button type="button" class="qsb-pill" [class.active]="!selectedStatusFilter && !siblingsOnlyFilter" (click)="applyQuickStatus('')">
+              <button type="button" class="qsb-pill" [class.active]="!selectedStatusFilter && !siblingsOnlyFilter && !suspendedOnlyFilter" (click)="applyQuickStatus('')">
                 All Invoices
               </button>
               <button type="button" class="qsb-pill pending-pill" [class.active]="selectedStatusFilter === 'Unpaid'" (click)="applyQuickStatus('Unpaid')">
@@ -478,9 +479,24 @@ export interface UpcomingBillingCycleInfo {
                 <span>Siblings</span>
                 <span class="qsb-sib-count">{{ siblingStudentCount }}</span>
               </button>
+              <button
+                type="button"
+                class="qsb-pill suspended-pill"
+                [class.active]="suspendedOnlyFilter"
+                (click)="toggleSuspendedOnly()"
+                [matTooltip]="suspendedStudentCount + ' suspended student(s) (' + suspendedInvoiceCount + ' invoice(s)) — Click to see suspended students & exact pending months'">
+                <mat-icon class="qsb-susp-icon">pause_circle</mat-icon>
+                <span>Suspended</span>
+                <span class="qsb-susp-count">{{ suspendedStudentCount }}</span>
+              </button>
               @if (siblingsOnlyFilter) {
                 <span class="qsb-sib-meta">
                   Grouped by Family · {{ siblingFamilyCount }} Families · {{ totalCount }} Invoices
+                </span>
+              }
+              @if (suspendedOnlyFilter) {
+                <span class="qsb-susp-meta">
+                  Suspended List · {{ suspendedStudentCount }} Student(s) · {{ totalCount }} Invoices
                 </span>
               }
             </div>
@@ -690,6 +706,26 @@ export interface UpcomingBillingCycleInfo {
                     @if (inv.studentAdvanceBalance && inv.studentAdvanceBalance > 0) {
                       <div class="inv-adv-credit-pill" (click)="openStudentLedger(inv.studentId); $event.stopPropagation()" matTooltip="Student Advance Credit (auto-adjusts in upcoming invoices via FIFO)">
                         💰 Advance Credit: <strong>₹{{ inv.studentAdvanceBalance | number:'1.0-0' }}</strong>
+                      </div>
+                    }
+                    @if (inv.isStudentSuspended) {
+                      <div class="inv-suspended-pill"
+                        [matTooltip]="'Temporarily Suspended (' + (inv.suspensionReason || 'Hold') + ')' + (inv.suspendedFromDate ? ' since ' + (inv.suspendedFromDate | date:'dd MMM yyyy':'Asia/Kolkata') : '') + (inv.suspensionRemarks ? ' · ' + inv.suspensionRemarks : '')">
+                        ⏸️ SUSPENDED · {{ inv.suspensionReason || 'Hold' }}
+                        @if (inv.suspendedFromDate) {
+                          <span class="susp-date">({{ inv.suspendedFromDate | date:'dd MMM':'Asia/Kolkata' }})</span>
+                        }
+                      </div>
+                    }
+                    @if (inv.unpaidMonthCount && inv.unpaidMonthCount > 0 && (inv.isStudentSuspended || inv.unpaidMonthCount > 1)) {
+                      <div class="inv-unpaid-months-pill" (click)="openStudentLedger(inv.studentId); $event.stopPropagation()" matTooltip="Click to open complete month-wise passbook ledger">
+                        <div class="um-head">
+                          <span class="um-count-tag">📅 {{ inv.unpaidMonthCount }} {{ inv.unpaidMonthCount === 1 ? 'Month' : 'Months' }} Due</span>
+                          <span class="um-arrow">Ledger ›</span>
+                        </div>
+                        @if (inv.unpaidMonthsSummary) {
+                          <div class="um-range">{{ formatUnpaidMonthsRange(inv.unpaidMonthsSummary) }}</div>
+                        }
                       </div>
                     }
                   </div>
@@ -987,6 +1023,15 @@ export interface UpcomingBillingCycleInfo {
                         <mat-icon class="menu-icon-rose">menu_book</mat-icon>
                         <span>Student Ledger & Passbook</span>
                       </button>
+                      <!-- Resume Suspended Student -->
+                      @if (inv.isStudentSuspended) {
+                        <button
+                          mat-menu-item
+                          (click)="resumeSuspendedStudentFromFees(inv)">
+                          <mat-icon class="menu-icon-green">play_circle</mat-icon>
+                          <span>{{ (inv.studentTotalDue || inv.dueAmount || 0) <= 0 ? 'Dues Cleared — Resume Student' : 'Resume / Un-suspend Student' }}</span>
+                        </button>
+                      }
                       <!-- Edit / Add Fee Heads -->
                       @if (inv.status === 'Pending' && inv.paidAmount === 0) {
                         <button
@@ -2666,6 +2711,39 @@ export interface UpcomingBillingCycleInfo {
           }
         }
       }
+      &.suspended-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        border-color: #fcd34d;
+        color: #92400e;
+        background: #fffbeb;
+        padding: 0 10px;
+        .qsb-susp-icon { font-size: 16px; width: 16px; height: 16px; color: #d97706; }
+        .qsb-susp-count {
+          background: #fef3c7;
+          color: #92400e;
+          border: 1px solid #f59e0b;
+          border-radius: 999px;
+          padding: 0 7px;
+          font-size: 0.7rem;
+          font-weight: 800;
+          line-height: 1.5;
+        }
+        &:hover { border-color: #d97706; background: #fef3c7; color: #78350f; }
+        &.active {
+          background: #d97706;
+          border-color: #d97706;
+          color: #ffffff;
+          box-shadow: 0 2px 6px rgba(217, 119, 6, 0.3);
+          .qsb-susp-icon { color: #ffffff; }
+          .qsb-susp-count {
+            background: #ffffff;
+            color: #92400e;
+            border-color: #ffffff;
+          }
+        }
+      }
     }
     .qsb-divider {
       width: 1px;
@@ -2680,6 +2758,16 @@ export interface UpcomingBillingCycleInfo {
       color: #9d174d;
       background: #fdf2f8;
       border: 1px solid #fbcfe8;
+      border-radius: 999px;
+      padding: 2px 10px;
+      white-space: nowrap;
+    }
+    .qsb-susp-meta {
+      font-size: 0.73rem;
+      font-weight: 700;
+      color: #92400e;
+      background: #fffbeb;
+      border: 1px solid #fcd34d;
       border-radius: 999px;
       padding: 2px 10px;
       white-space: nowrap;
@@ -3036,6 +3124,71 @@ export interface UpcomingBillingCycleInfo {
         &:hover {
           background: #d1fae5;
           border-color: #6ee7b7;
+        }
+      }
+      .inv-suspended-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        margin-top: 4px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #fef3c7;
+        color: #92400e;
+        border: 1px solid #f59e0b;
+        font-size: 0.71rem;
+        font-weight: 700;
+        width: fit-content;
+        .susp-date { font-weight: 600; color: #b45309; }
+      }
+      .inv-unpaid-months-pill {
+        display: inline-flex;
+        flex-direction: column;
+        gap: 2px;
+        margin-top: 5px;
+        padding: 4px 9px;
+        border-radius: 7px;
+        background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%);
+        color: #9a3412;
+        border: 1px solid #fed7aa;
+        border-left: 3px solid #ea580c;
+        cursor: pointer;
+        width: fit-content;
+        max-width: 100%;
+        box-shadow: 0 1px 2px rgba(234, 88, 12, 0.08);
+        transition: all 0.15s ease;
+
+        .um-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          white-space: nowrap;
+        }
+
+        .um-count-tag {
+          font-size: 0.7rem;
+          font-weight: 800;
+          color: #c2410c;
+        }
+
+        .um-arrow {
+          font-size: 0.66rem;
+          font-weight: 700;
+          color: #ea580c;
+        }
+
+        .um-range {
+          font-size: 0.69rem;
+          font-weight: 600;
+          color: #7c2d12;
+          white-space: nowrap;
+        }
+
+        &:hover {
+          background: #ffedd5;
+          border-color: #fb923c;
+          transform: translateY(-1px);
         }
       }
       .st-roll-text { color: #64748b; font-size: 0.78rem; }
@@ -4242,6 +4395,9 @@ export class FeesComponent implements OnInit, OnDestroy {
   siblingStudentCount = 0;
   siblingFamilyCount = 0;
   siblingInvoiceCount = 0;
+  suspendedOnlyFilter = false;
+  suspendedStudentCount = 0;
+  suspendedInvoiceCount = 0;
   selectedBatchFilter = '';
   selectedClassFilter = '';
   selectedSectionFilter = '';
@@ -4444,6 +4600,7 @@ export class FeesComponent implements OnInit, OnDestroy {
 
   constructor(
     private feesService: FeesService,
+    private coachingService: CoachingService,
     private batchesService: BatchesService,
     private schoolService: SchoolService,
     private confirmDialog: ConfirmDialogService,
@@ -4735,7 +4892,8 @@ export class FeesComponent implements OnInit, OnDestroy {
         this.selectedMonthFilter,
         this.selectedYearFilter,
         this.selectedStudentIdFilter,
-        this.siblingsOnlyFilter
+        this.siblingsOnlyFilter,
+        this.suspendedOnlyFilter
       )
       .subscribe({
         next: (result) => {
@@ -4749,6 +4907,12 @@ export class FeesComponent implements OnInit, OnDestroy {
           }
           if (typeof result.siblingInvoiceCount === 'number') {
             this.siblingInvoiceCount = result.siblingInvoiceCount;
+          }
+          if (typeof result.suspendedStudentCount === 'number') {
+            this.suspendedStudentCount = result.suspendedStudentCount;
+          }
+          if (typeof result.suspendedInvoiceCount === 'number') {
+            this.suspendedInvoiceCount = result.suspendedInvoiceCount;
           }
           if (typeof result.summaryTotalAmount === 'number') {
             this.summaryTotalAmount = result.summaryTotalAmount;
@@ -4812,6 +4976,7 @@ export class FeesComponent implements OnInit, OnDestroy {
   get hasActiveInvoiceFilters(): boolean {
     return !!(
       this.siblingsOnlyFilter ||
+      this.suspendedOnlyFilter ||
       this.selectedStudentIdFilter ||
       this.searchTerm.trim() ||
       this.selectedStatusFilter ||
@@ -4911,6 +5076,7 @@ export class FeesComponent implements OnInit, OnDestroy {
 
   resetInvoiceFilters(): void {
     this.siblingsOnlyFilter = false;
+    this.suspendedOnlyFilter = false;
     this.selectedStudentIdFilter = '';
     this.selectedStudentNameFilter = '';
     this.router.navigate([], {
@@ -4942,6 +5108,7 @@ export class FeesComponent implements OnInit, OnDestroy {
   applyQuickStatus(statusValue: string): void {
     if (!statusValue) {
       this.siblingsOnlyFilter = false;
+      this.suspendedOnlyFilter = false;
     }
     this.invoiceFilterForm.patchValue({ status: statusValue }, { emitEvent: false });
     this.syncFiltersFromForm();
@@ -4952,6 +5119,38 @@ export class FeesComponent implements OnInit, OnDestroy {
     this.siblingsOnlyFilter = !this.siblingsOnlyFilter;
     this.pageIndex = 0;
     this.loadInvoices();
+  }
+
+  toggleSuspendedOnly(): void {
+    this.suspendedOnlyFilter = !this.suspendedOnlyFilter;
+    this.pageIndex = 0;
+    this.loadInvoices();
+  }
+
+  formatUnpaidMonthsRange(raw?: string | null): string {
+    return (raw || '').replace(/\s*\(\d+\s*mos?\)/i, '').trim();
+  }
+
+  resumeSuspendedStudentFromFees(inv: FeeInvoicePagedItem): void {
+    this.confirmDialog.confirm(
+      'Resume Suspended Student?',
+      `Lift temporary suspension for "${inv.studentName}" and restore Active enrollment (Attendance & Portal access)?`,
+      'primary'
+    ).subscribe((confirmed) => {
+      if (!confirmed) return;
+      this.loading = true;
+      this.coachingService.resumeStudent(inv.studentId, { remarks: 'Resumed from Fee Collection Ledger' }).subscribe({
+        next: (res) => {
+          this.loading = false;
+          this.confirmDialog.alert('Student Resumed', res?.message || 'Student restored to Active status.', 'success');
+          this.loadInvoices();
+        },
+        error: (err) => {
+          this.loading = false;
+          this.confirmDialog.alert('Resume Failed', err?.error?.message || 'Unable to resume student.', 'danger');
+        }
+      });
+    });
   }
 
   onSortChange(sortState: Sort): void {
