@@ -38,6 +38,7 @@ import { CancelInvoiceDialogComponent } from './cancel-invoice-dialog.component'
 import { FeeMasterDialogComponent } from './fee-master-dialog.component';
 import { FeePolicyDialogComponent } from './fee-policy-dialog.component';
 import { EditInvoiceDialogComponent } from './edit-invoice-dialog.component';
+import { StudentDiscountDialogComponent } from './student-discount-dialog.component';
 import { FeeInvoiceBreakdownDialogComponent, BreakdownDialogResult } from './fee-invoice-breakdown-dialog.component';
 import { BulkFeePrintDialogComponent } from './bulk-fee-print-dialog.component';
 import { AdvancedFeeFilterDialogComponent, AdvancedFeeFilterResult } from './advanced-fee-filter-dialog.component';
@@ -1041,6 +1042,15 @@ export interface UpcomingBillingCycleInfo {
                           <span>Edit / Add Fee Heads</span>
                         </button>
                       }
+                      <!-- Apply Student Discount / Concession -->
+                      @if (inv.status !== 'Cancelled' && inv.dueAmount > 0 && !isKitOrInventoryInvoice(inv)) {
+                        <button
+                          mat-menu-item
+                          (click)="openStudentDiscountDialog(inv)">
+                          <mat-icon class="menu-icon-green">redeem</mat-icon>
+                          <span>Apply Discount / Concession</span>
+                        </button>
+                      }
                       <!-- Cancel Invoice -->
                       @if (inv.status === 'Pending' || inv.status === 'Partial') {
                         <mat-divider></mat-divider>
@@ -1844,6 +1854,14 @@ export interface UpcomingBillingCycleInfo {
           border-color: #99f6e4;
           .chip-title-part { color: #115e59; font-weight: 600; }
           .chip-amt-part { color: #0f766e; font-weight: 800; }
+        }
+
+        &.concession-head-chip {
+          background: #ecfdf5;
+          color: #047857;
+          border-color: #86efac;
+          .chip-title-part { color: #065f46; font-weight: 600; }
+          .chip-amt-part { color: #047857; font-weight: 800; }
         }
 
         &.default-head-chip {
@@ -4751,6 +4769,7 @@ export class FeesComponent implements OnInit, OnDestroy {
     if (n.includes('coaching')) return 'coaching-head-chip';
     if (n.includes('hostel') || n.includes('mess')) return 'hostel-head-chip';
     if (n.includes('exam') || n.includes('test')) return 'exam-head-chip';
+    if (n.includes('concession') || n.includes('discount') || n.includes('relief')) return 'concession-head-chip';
     if (n.includes('annual') || n.includes('development') || n.includes('admission') || n.includes('registration')) return 'annual-head-chip';
     return 'default-head-chip';
   }
@@ -5966,6 +5985,25 @@ export class FeesComponent implements OnInit, OnDestroy {
 
     dialogRef.afterClosed().subscribe((refreshed) => {
       if (refreshed) {
+        this.loadInvoices();
+        this.loadPendingStudents();
+      }
+    });
+  }
+
+  openStudentDiscountDialog(inv: FeeInvoicePagedItem): void {
+    const dialogRef = this.dialog.open(StudentDiscountDialogComponent, {
+      width: '960px',
+      maxWidth: '96vw',
+      data: {
+        studentId: inv.studentId,
+        studentName: inv.studentName,
+        invoiceId: inv.id
+      }
+    });
+
+    dialogRef.afterClosed().subscribe((res) => {
+      if (res?.updated) {
         this.loadInvoices();
         this.loadPendingStudents();
       }

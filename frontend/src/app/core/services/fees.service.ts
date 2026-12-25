@@ -1083,6 +1083,14 @@ export class FeesService {
   revertMonthExemption(id: string): Observable<{ message: string }> {
     return this.http.post<{ message: string }>(`${environment.apiUrl}/fees/concessions/month-exemptions/${id}/revert`, {});
   }
+
+  getStudentDiscountContext(studentId: string): Observable<StudentDiscountContext> {
+    return this.http.get<StudentDiscountContext>(`${environment.apiUrl}/fees/concessions/student/${studentId}/discount-context`);
+  }
+
+  applyStudentDiscount(dto: ApplyStudentDiscountRequest): Observable<ApplyStudentDiscountResult> {
+    return this.http.post<ApplyStudentDiscountResult>(`${environment.apiUrl}/fees/concessions/apply-student-discount`, dto);
+  }
 }
 
 export interface StudentFeeConcession {
@@ -1106,6 +1114,8 @@ export interface StudentFeeConcession {
   approvedBy?: string | null;
   remarks?: string | null;
   createdAt: string;
+  retroactiveInvoicesUpdated?: number;
+  retroactiveTotalDiscount?: number;
 }
 
 export interface CreateFeeConcessionDto {
@@ -1119,6 +1129,78 @@ export interface CreateFeeConcessionDto {
   applicableTo?: string | null;
   approvedBy?: string | null;
   remarks?: string | null;
+  applyToExistingPendingInvoices?: boolean;
+  targetInvoiceIds?: string[] | null;
+}
+
+export interface StudentDiscountHeadOption {
+  feeHeadId?: string | null;
+  headName: string;
+  code: string;
+  currentAmount: number;
+}
+
+export interface StudentDiscountInvoiceOption {
+  invoiceId: string;
+  invoiceNumber: string;
+  title: string;
+  invoiceCategory: string;
+  dueDate: string;
+  totalAmount: number;
+  paidAmount: number;
+  dueAmount: number;
+  concessionAmount: number;
+  concessionReason?: string | null;
+  monthsCovered: number;
+  items: Array<{
+    id: string;
+    invoiceId: string;
+    feeHeadId?: string | null;
+    headName: string;
+    amount: number;
+    paidAmount: number;
+    description?: string | null;
+    targetMonthKey?: string | null;
+  }>;
+}
+
+export interface StudentDiscountContext {
+  studentId: string;
+  studentName: string;
+  rollNumber: string;
+  admissionNumber?: string | null;
+  className?: string | null;
+  sectionName?: string | null;
+  batchName?: string | null;
+  branchId?: string | null;
+  branchName?: string | null;
+  pendingInvoices: StudentDiscountInvoiceOption[];
+  activeConcessions: StudentFeeConcession[];
+  availableFeeHeads: StudentDiscountHeadOption[];
+}
+
+export interface ApplyStudentDiscountRequest {
+  studentId: string;
+  feeHeadId?: string | null;
+  targetHeadName?: string | null;
+  concessionType: string;
+  title: string;
+  discountMode: 'FixedAmount' | 'Percentage';
+  discountValue: number;
+  applicationScope: 'PendingAndFuture' | 'SelectedPendingInvoices' | 'FutureOnly';
+  invoiceIds?: string[] | null;
+  applicableFrom?: string | null;
+  applicableTo?: string | null;
+  approvedBy?: string | null;
+  remarks?: string | null;
+}
+
+export interface ApplyStudentDiscountResult {
+  concessionId?: string | null;
+  invoicesUpdatedCount: number;
+  totalDiscountApplied: number;
+  message: string;
+  messageHi?: string | null;
 }
 
 export interface UpdateFeeConcessionStatusDto {

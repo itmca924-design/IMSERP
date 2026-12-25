@@ -7432,7 +7432,9 @@ public record StudentFeeConcessionDto(
     string Status,
     string? ApprovedBy,
     string? Remarks,
-    DateTime CreatedAt
+    DateTime CreatedAt,
+    int RetroactiveInvoicesUpdated = 0,
+    decimal RetroactiveTotalDiscount = 0m
 );
 
 public record CreateFeeConcessionDto(
@@ -7445,7 +7447,70 @@ public record CreateFeeConcessionDto(
     DateTime? ApplicableFrom = null,
     DateTime? ApplicableTo = null,
     string? ApprovedBy = null,
+    string? Remarks = null,
+    bool ApplyToExistingPendingInvoices = false,
+    List<Guid>? TargetInvoiceIds = null
+);
+
+public record StudentDiscountHeadOptionDto(
+    Guid? FeeHeadId,
+    string HeadName,
+    string Code,
+    decimal CurrentAmount
+);
+
+public record StudentDiscountInvoiceOptionDto(
+    Guid InvoiceId,
+    string InvoiceNumber,
+    string Title,
+    string InvoiceCategory,
+    DateTime DueDate,
+    decimal TotalAmount,
+    decimal PaidAmount,
+    decimal DueAmount,
+    decimal ConcessionAmount,
+    string? ConcessionReason,
+    int MonthsCovered,
+    List<FeeInvoiceItemDto> Items
+);
+
+public record StudentDiscountContextDto(
+    Guid StudentId,
+    string StudentName,
+    string RollNumber,
+    string? AdmissionNumber,
+    string? ClassName,
+    string? SectionName,
+    string? BatchName,
+    Guid? BranchId,
+    string? BranchName,
+    List<StudentDiscountInvoiceOptionDto> PendingInvoices,
+    List<StudentFeeConcessionDto> ActiveConcessions,
+    List<StudentDiscountHeadOptionDto> AvailableFeeHeads
+);
+
+public record ApplyStudentDiscountRequestDto(
+    Guid StudentId,
+    Guid? FeeHeadId,
+    string? TargetHeadName,
+    string ConcessionType,
+    string Title,
+    string DiscountMode,
+    decimal DiscountValue,
+    string ApplicationScope, // "PendingAndFuture" | "SelectedPendingInvoices" | "FutureOnly"
+    List<Guid>? InvoiceIds = null,
+    DateTime? ApplicableFrom = null,
+    DateTime? ApplicableTo = null,
+    string? ApprovedBy = null,
     string? Remarks = null
+);
+
+public record ApplyStudentDiscountResultDto(
+    Guid? ConcessionId,
+    int InvoicesUpdatedCount,
+    decimal TotalDiscountApplied,
+    string Message,
+    string? MessageHi = null
 );
 
 public record FeeMonthExemptionDto(

@@ -341,7 +341,7 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
 
           <form [formGroup]="exemptionForm" (ngSubmit)="submitMonthExemption()" class="exemption-form-grid">
             <mat-form-field appearance="outline" subscriptSizing="dynamic">
-              <mat-label>Exemption Month*</mat-label>
+              <mat-label>Exemption Month</mat-label>
               <mat-select formControlName="month">
                 @for (m of monthsList; track m.value) {
                   <mat-option [value]="m.value">{{ m.name }}</mat-option>
@@ -350,7 +350,7 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
             </mat-form-field>
 
             <mat-form-field appearance="outline" subscriptSizing="dynamic">
-              <mat-label>Exemption Year*</mat-label>
+              <mat-label>Exemption Year</mat-label>
               <mat-select formControlName="year">
                 @for (y of exemptionYears; track y) {
                   <mat-option [value]="y">{{ y }}</mat-option>
@@ -371,7 +371,7 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
 
             @if (authService.hasSchoolModule() && exemptionForm.value.scopeMode !== 'coaching') {
               <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                <mat-label>Target School Classes (Blank = All Classes)</mat-label>
+                <mat-label>Target Classes (Blank = All)</mat-label>
                 <mat-select formControlName="classIds" multiple>
                   @for (cls of schoolClasses; track cls.id) {
                     <mat-option [value]="cls.id">{{ cls.name }}</mat-option>
@@ -394,7 +394,7 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
             }
 
             <mat-form-field appearance="outline" subscriptSizing="dynamic">
-              <mat-label>Waiver Coverage Mode*</mat-label>
+              <mat-label>Waiver Coverage Mode</mat-label>
               <mat-select formControlName="waiverScope">
                 <mat-option value="FullMonth">100% Complete Month Waiver (Skip &amp; Exempt All Fee Heads)</mat-option>
                 <mat-option value="PartialPercent">Partial Percentage Relief (e.g. 50% Concession on Month)</mat-option>
@@ -403,15 +403,15 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
             </mat-form-field>
 
             @if (exemptionForm.value.waiverScope !== 'FullMonth') {
-              <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                <mat-label>Waiver Percentage (%)*</mat-label>
+              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full-span">
+                <mat-label>Waiver Percentage (%)</mat-label>
                 <input matInput type="number" min="1" max="100" formControlName="discountPercent" placeholder="e.g. 50 or 100" />
               </mat-form-field>
             }
 
             @if (exemptionForm.value.waiverScope === 'SpecificHeads') {
-              <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                <mat-label>Select Fee Heads to Waive*</mat-label>
+              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full-span">
+                <mat-label>Select Fee Heads to Waive</mat-label>
                 <mat-select formControlName="feeHeadIds" multiple>
                   @for (fh of feeHeadsList; track fh.id) {
                     <mat-option [value]="fh.id">{{ fh.name }}</mat-option>
@@ -421,7 +421,7 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
             }
 
             @if (exemptionForm.value.waiverScope === 'FullMonth') {
-              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full-span">
                 <mat-label>Existing Unpaid Monthly Bills Action</mat-label>
                 <mat-select formControlName="invoiceAction">
                   <mat-option value="CancelUnpaid">Void / Remove Unpaid Invoices for This Month (Recommended)</mat-option>
@@ -430,8 +430,8 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
               </mat-form-field>
             }
 
-            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="reason-span">
-              <mat-label>Official Emergency / Exemption Reason*</mat-label>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full-span reason-span">
+              <mat-label>Official Emergency / Exemption Reason</mat-label>
               <input matInput formControlName="reason" placeholder="e.g. Flood Emergency Fee Exemption / Disaster Relief" />
               @if (exemptionForm.get('reason')?.hasError('required') && exemptionForm.get('reason')?.touched) {
                 <mat-error>Reason is required for audit &amp; parent Fee Card display</mat-error>
@@ -681,6 +681,14 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
                   <mat-label>Internal Notes &amp; Verification Details</mat-label>
                   <textarea matInput formControlName="remarks" rows="2" placeholder="e.g. Verified 92% in 10th CBSE; approved by management committee"></textarea>
                 </mat-form-field>
+                <div class="retro-apply-box" style="margin-top: 4px; padding: 10px 12px; border-radius: 8px; background: #eff6ff; border: 1px solid #bfdbfe;">
+                  <mat-checkbox formControlName="applyToExistingPendingInvoices" color="primary">
+                    <strong>Also apply retroactively on existing Pending / Unpaid Invoices</strong>
+                    <span style="display: block; font-size: 0.77rem; color: #475569; margin-top: 2px;">
+                      Updates already-generated unpaid bills from Valid From month onwards (does NOT touch Fee Heads Master).
+                    </span>
+                  </mat-checkbox>
+                </div>
               </div>
               <div class="modal-footer">
                 <button type="button" (click)="closeAddModal()" [disabled]="saving" matButton="filled" class="app-button-cancel">Cancel</button>
@@ -1360,10 +1368,17 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
       gap: 12px;
       align-items: start;
+      width: 100%;
+
+      > mat-form-field {
+        width: 100%;
+        min-width: 0;
+      }
     }
 
-    .reason-span, .adv-check-row, .exemption-preview-box, .exemption-submit-row {
+    .full-span, .reason-span, .adv-check-row, .exemption-preview-box, .exemption-submit-row {
       grid-column: 1 / -1;
+      width: 100%;
     }
 
     .adv-check-sub { font-size: 0.78rem; color: #64748b; }
@@ -1487,7 +1502,8 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
       applicableFrom: [new Date().toISOString().substring(0, 10), Validators.required],
       applicableTo: [null],
       approvedBy: ['Administration'],
-      remarks: ['']
+      remarks: [''],
+      applyToExistingPendingInvoices: [true]
     });
   }
 
@@ -1857,17 +1873,21 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
       applicableFrom: val.applicableFrom ? new Date(val.applicableFrom).toISOString() : null,
       applicableTo: val.applicableTo ? new Date(val.applicableTo).toISOString() : null,
       approvedBy: val.approvedBy?.trim() || null,
-      remarks: val.remarks?.trim() || null
+      remarks: val.remarks?.trim() || null,
+      applyToExistingPendingInvoices: !!val.applyToExistingPendingInvoices
     };
 
     this.feesService.createConcession(dto).subscribe({
-      next: () => {
+      next: (created) => {
         this.saving = false;
         this.closeAddModal();
         this.loadData();
+        const retroNote = (created?.retroactiveInvoicesUpdated && created.retroactiveInvoicesUpdated > 0)
+          ? ` Also updated ${created.retroactiveInvoicesUpdated} existing pending invoice(s) (-₹${Number(created.retroactiveTotalDiscount || 0).toLocaleString('en-IN')}).`
+          : '';
         this.confirmDialog.alert(
           'Concession Granted',
-          `Fee concession granted successfully for ${this.selectedStudent.studentName}. Automated invoice billing will now apply this discount!`,
+          `Fee concession granted successfully for ${this.selectedStudent.studentName}.${retroNote} Automated invoice billing will also apply this discount going forward!`,
           'success'
         );
       },

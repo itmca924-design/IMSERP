@@ -6327,7 +6327,10 @@ public class FeesController : ControllerBase
                     }
                     else
                     {
-                        discount = Math.Min(conc.DiscountValue, totalAmount);
+                        var maxBase = conc.FeeHeadId.HasValue
+                            ? invoiceItems.Where(it => it.FeeHeadId == conc.FeeHeadId.Value && it.Amount > 0).Sum(it => it.Amount)
+                            : totalAmount;
+                        discount = Math.Min(conc.DiscountValue * studentCycleMonths, Math.Max(0m, maxBase));
                     }
 
                     if (discount > 0)
@@ -7408,7 +7411,7 @@ public class FeesController : ControllerBase
                     {
                         decimal disc = conc.DiscountMode == "Percentage"
                             ? Math.Round((conc.FeeHeadId.HasValue ? invoiceItems.Where(it => it.FeeHeadId == conc.FeeHeadId.Value).Sum(it => it.Amount) : GetAcadBase()) * (conc.DiscountValue / 100m), 2)
-                            : Math.Min(conc.DiscountValue * spanCycleMonths, totalAmount);
+                            : Math.Min(conc.DiscountValue * spanCycleMonths, Math.Max(0m, conc.FeeHeadId.HasValue ? invoiceItems.Where(it => it.FeeHeadId == conc.FeeHeadId.Value && it.Amount > 0).Sum(it => it.Amount) : totalAmount));
                         if (disc > 0)
                         {
                             if (string.Equals(conc.ConcessionType, "SiblingDiscount", StringComparison.OrdinalIgnoreCase)) sibApplied = true;

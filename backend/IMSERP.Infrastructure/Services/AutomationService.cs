@@ -1680,7 +1680,10 @@ public class AutomationService : IAutomationService
                     }
                     else
                     {
-                        discount = Math.Min(conc.DiscountValue, totalAmount);
+                        var maxBase = conc.FeeHeadId.HasValue
+                            ? invoiceItems.Where(it => it.FeeHeadId == conc.FeeHeadId.Value && it.Amount > 0).Sum(it => it.Amount)
+                            : totalAmount;
+                        discount = Math.Min(conc.DiscountValue, Math.Max(0m, maxBase));
                     }
 
                     if (discount > 0)
