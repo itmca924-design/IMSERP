@@ -2,6 +2,8 @@ using System.Text.Json.Serialization;
 
 namespace IMSERP.Application.DTOs;
 
+public record AdmissionYearCountDto(int Year, int Count);
+
 public class PagedResult<T>
 {
     public IEnumerable<T> Items { get; set; } = new List<T>();
@@ -20,6 +22,9 @@ public class PagedResult<T>
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? SuspendedCount { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IEnumerable<AdmissionYearCountDto>? AdmissionYearCounts { get; set; }
 
     public int TotalPages => (int)Math.Ceiling((double)TotalCount / PageSize);
     public bool HasPreviousPage => PageNumber > 1;

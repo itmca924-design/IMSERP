@@ -170,7 +170,7 @@ public class FinanceController : ControllerBase
             libraryFinesIncome = await libFinesQuery.SumAsync(c => (decimal?)c.FineAmount) ?? 0m;
         }
 
-        // 4.1 Query Inventory Outward Kit & Store Sales (Paid)
+        // 4.1 Query Inventory Outward Kit & Store Sales (Paid) minus Cash/Bank Sale Return Refunds
         var kitSalesPeriodQuery = _dbContext.InventoryOutwards
             .AsNoTracking()
             .Where(o => o.TenantId == tenantId && o.PaymentStatus == "Paid" && o.IssueDate >= start && o.IssueDate <= end);
@@ -179,7 +179,17 @@ public class FinanceController : ControllerBase
             kitSalesPeriodQuery = kitSalesPeriodQuery.Where(o => o.BranchId == branchId.Value);
         }
         var kitSalesPeriodList = await kitSalesPeriodQuery.ToListAsync();
-        decimal kitSalesIncome = kitSalesPeriodList.Sum(o => o.TotalAmount);
+
+        var saleReturnsPeriodQuery = _dbContext.InventorySaleReturns
+            .AsNoTracking()
+            .Where(r => r.TenantId == tenantId && r.RefundStatus == "RefundedCash" && r.ReturnDate >= start && r.ReturnDate <= end);
+        if (branchId.HasValue && branchId.Value != Guid.Empty)
+        {
+            saleReturnsPeriodQuery = saleReturnsPeriodQuery.Where(r => r.BranchId == branchId.Value);
+        }
+        var saleReturnsPeriodList = await saleReturnsPeriodQuery.ToListAsync();
+
+        decimal kitSalesIncome = Math.Max(0m, kitSalesPeriodList.Sum(o => o.TotalAmount) - saleReturnsPeriodList.Sum(r => r.TotalAmount));
 
         decimal totalRealizedCollections = realizedFeeCollections + libraryFinesIncome + kitSalesIncome;
         // Total Direct Earned Income (Accrual basis: Total Billed Fees + Library fines collected + Kit sales)
@@ -340,16 +350,29 @@ public class FinanceController : ControllerBase
 
         var vouchers = await vouchersQuery.ToListAsync();
 
-        // 7.1 Query Inventory Supplies Procurement Expenses (Vendor Payments)
-        var vPayPeriodQuery = _dbContext.InventoryVendorPayments
+        // 7.1 Query Inventory Supplies Procurement Expenses (Net Vendor Payments minus Refunds + Direct Paid Market Purchases)
+        var vPayAllPeriodQuery = _dbContext.InventoryVendorPayments
             .AsNoTracking()
-            .Where(p => p.TenantId == tenantId && p.PaymentDate >= start && p.PaymentDate <= end && p.PaymentType != "Refund");
+            .Where(p => p.TenantId == tenantId && p.PaymentDate >= start && p.PaymentDate <= end);
         if (branchId.HasValue && branchId.Value != Guid.Empty)
         {
-            vPayPeriodQuery = vPayPeriodQuery.Where(p => p.BranchId == branchId.Value);
+            vPayAllPeriodQuery = vPayAllPeriodQuery.Where(p => p.BranchId == branchId.Value);
         }
-        var vPayPeriodList = await vPayPeriodQuery.ToListAsync();
-        decimal totalInventoryProcurement = vPayPeriodList.Sum(p => p.Amount);
+        var vPayAllPeriodList = await vPayAllPeriodQuery.ToListAsync();
+        var vPayPeriodList = vPayAllPeriodList.Where(p => !string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase)).ToList();
+        var vPayRefundPeriodList = vPayAllPeriodList.Where(p => string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase)).ToList();
+
+        var directInvPeriodQuery = _dbContext.InventoryInwards
+            .AsNoTracking()
+            .Where(w => w.TenantId == tenantId && !w.VendorId.HasValue && w.PaymentStatus == "Paid" && w.InwardDate >= start && w.InwardDate <= end);
+        if (branchId.HasValue && branchId.Value != Guid.Empty)
+        {
+            directInvPeriodQuery = directInvPeriodQuery.Where(w => w.BranchId == branchId.Value);
+        }
+        var directInvPeriodList = await directInvPeriodQuery.ToListAsync();
+
+        decimal totalInventoryProcurement = Math.Max(0m,
+            vPayPeriodList.Sum(p => p.Amount) - vPayRefundPeriodList.Sum(p => p.Amount) + directInvPeriodList.Sum(w => w.NetAmount));
 
         decimal totalOperatingExpense = vouchers.Sum(v => v.Amount) + totalInventoryProcurement;
         decimal totalExpense = totalPayrollExpense + totalOperatingExpense;
@@ -414,9 +437,12 @@ public class FinanceController : ControllerBase
 
             decimal monthKitSales = kitSalesPeriodList
                 .Where(o => o.IssueDate.Year == yr && o.IssueDate.Month == mo)
-                .Sum(o => o.TotalAmount);
+                .Sum(o => o.TotalAmount)
+                - saleReturnsPeriodList
+                .Where(r => r.ReturnDate.Year == yr && r.ReturnDate.Month == mo)
+                .Sum(r => r.TotalAmount);
 
-            decimal monthIncome = Math.Max(monthRealized, monthBilled) + monthKitSales;
+            decimal monthIncome = Math.Max(monthRealized, monthBilled) + Math.Max(0m, monthKitSales);
 
             decimal monthPayroll = salaryPayments
                 .Where(s => s.PaymentDate.Year == yr && s.PaymentDate.Month == mo)
@@ -426,9 +452,16 @@ public class FinanceController : ControllerBase
                 .Where(v => v.ExpenseDate.Year == yr && v.ExpenseDate.Month == mo)
                 .Sum(v => v.Amount);
 
-            decimal monthInventory = vPayPeriodList
-                .Where(p => p.PaymentDate.Year == yr && p.PaymentDate.Month == mo)
-                .Sum(p => p.Amount);
+            decimal monthInventory = Math.Max(0m,
+                vPayPeriodList
+                    .Where(p => p.PaymentDate.Year == yr && p.PaymentDate.Month == mo)
+                    .Sum(p => p.Amount)
+                - vPayRefundPeriodList
+                    .Where(p => p.PaymentDate.Year == yr && p.PaymentDate.Month == mo)
+                    .Sum(p => p.Amount)
+                + directInvPeriodList
+                    .Where(w => w.InwardDate.Year == yr && w.InwardDate.Month == mo)
+                    .Sum(w => w.NetAmount));
 
             decimal monthExpense = monthPayroll + monthOpex + monthInventory;
             decimal monthSurplus = monthIncome - monthExpense;
@@ -606,8 +639,17 @@ public class FinanceController : ControllerBase
             .Where(p => p.TenantId == tenantId && p.PaymentDate <= cutoff);
         if (branchId.HasValue && branchId.Value != Guid.Empty) vPayBase = vPayBase.Where(p => p.BranchId == branchId.Value);
         var vPayCutoff = await vPayBase.ToListAsync();
-        decimal cashVendorPaid = vPayCutoff.Where(p => !string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase) && string.Equals(p.PaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(p => p.Amount);
-        decimal bankVendorPaid = vPayCutoff.Where(p => !string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase) && !string.Equals(p.PaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(p => p.Amount);
+
+        var directInvBase = _dbContext.InventoryInwards
+            .AsNoTracking()
+            .Where(w => w.TenantId == tenantId && !w.VendorId.HasValue && w.PaymentStatus == "Paid" && w.InwardDate <= cutoff);
+        if (branchId.HasValue && branchId.Value != Guid.Empty) directInvBase = directInvBase.Where(w => w.BranchId == branchId.Value);
+        var directInvCutoff = await directInvBase.ToListAsync();
+        decimal cashDirectInvPaid = directInvCutoff.Where(w => string.Equals(w.PaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(w => w.NetAmount);
+        decimal bankDirectInvPaid = directInvCutoff.Where(w => !string.Equals(w.PaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(w => w.NetAmount);
+
+        decimal cashVendorPaid = vPayCutoff.Where(p => !string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase) && string.Equals(p.PaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(p => p.Amount) + cashDirectInvPaid;
+        decimal bankVendorPaid = vPayCutoff.Where(p => !string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase) && !string.Equals(p.PaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(p => p.Amount) + bankDirectInvPaid;
         decimal cashVendorRefunds = vPayCutoff.Where(p => string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase) && string.Equals(p.PaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(p => p.Amount);
         decimal bankVendorRefunds = vPayCutoff.Where(p => string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase) && !string.Equals(p.PaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(p => p.Amount);
 
@@ -615,7 +657,9 @@ public class FinanceController : ControllerBase
             .AsNoTracking()
             .Where(r => r.TenantId == tenantId && r.RefundStatus == "RefundedCash" && r.ReturnDate <= cutoff);
         if (branchId.HasValue && branchId.Value != Guid.Empty) saleReturnsBase = saleReturnsBase.Where(r => r.BranchId == branchId.Value);
-        decimal cashKitReturnsRefunded = await saleReturnsBase.SumAsync(r => (decimal?)r.TotalAmount) ?? 0m;
+        var saleReturnsCutoff = await saleReturnsBase.ToListAsync();
+        decimal cashKitReturnsRefunded = saleReturnsCutoff.Where(r => string.IsNullOrWhiteSpace(r.RefundPaymentMode) || string.Equals(r.RefundPaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(r => r.TotalAmount);
+        decimal bankKitReturnsRefunded = saleReturnsCutoff.Where(r => !string.IsNullOrWhiteSpace(r.RefundPaymentMode) && !string.Equals(r.RefundPaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(r => r.TotalAmount);
 
         var cashLedger = await _dbContext.AccountLedgers.FirstOrDefaultAsync(l => l.TenantId == tenantId && l.AccountCode == "CASH-MAIN");
         decimal cashOpening = cashLedger?.OpeningBalance ?? 0m;
@@ -624,7 +668,7 @@ public class FinanceController : ControllerBase
 
         var bankLedger = await _dbContext.AccountLedgers.FirstOrDefaultAsync(l => l.TenantId == tenantId && l.AccountCode == "BANK-MAIN");
         decimal bankOpening = bankLedger?.OpeningBalance ?? 0m;
-        decimal bankAccountsBalance = Math.Max(0m, bankOpening + bankFeeCollected + bankKitSales + bankVendorRefunds - bankSalariesPaid - bankExpensesPaid - bankVendorPaid);
+        decimal bankAccountsBalance = Math.Max(0m, bankOpening + bankFeeCollected + bankKitSales + bankVendorRefunds - bankSalariesPaid - bankExpensesPaid - bankVendorPaid - bankKitReturnsRefunded);
 
         // 7. Accounts Receivable (Historically Accurate Student Fee Dues as of Cutoff)
         var feeInvoicesBase = _dbContext.FeeInvoices
@@ -753,25 +797,29 @@ public class FinanceController : ControllerBase
             ));
         }
 
-        // Add Outstanding Vendor Dues (Sundry Creditors) for Inward Purchases
-        var vPaymentsBase = _dbContext.InventoryVendorPayments
-            .AsNoTracking()
-            .Where(p => p.TenantId == tenantId && p.PaymentDate <= cutoff && p.PaymentType != "Refund");
-        if (branchId.HasValue && branchId.Value != Guid.Empty)
-        {
-            vPaymentsBase = vPaymentsBase.Where(p => p.BranchId == branchId.Value);
-        }
-        decimal vPaymentsCutoff = await vPaymentsBase.SumAsync(p => (decimal?)p.Amount) ?? 0m;
+        // Add Outstanding Vendor Dues (Sundry Creditors) for Inward Purchases (vendor-linked inwards minus net payments & purchase returns)
+        decimal vPaymentsPaidCutoff = vPayCutoff.Where(p => !string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase)).Sum(p => p.Amount);
+        decimal vPaymentsRefundCutoff = vPayCutoff.Where(p => string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase)).Sum(p => p.Amount);
 
         var inwardsBase = _dbContext.InventoryInwards
             .AsNoTracking()
-            .Where(w => w.TenantId == tenantId && w.InwardDate <= cutoff);
+            .Where(w => w.TenantId == tenantId && w.VendorId.HasValue && w.InwardDate <= cutoff);
         if (branchId.HasValue && branchId.Value != Guid.Empty)
         {
             inwardsBase = inwardsBase.Where(w => w.BranchId == branchId.Value);
         }
         decimal inwardsCutoff = await inwardsBase.SumAsync(w => (decimal?)w.NetAmount) ?? 0m;
-        decimal vendorPayables = Math.Max(0m, inwardsCutoff - vPaymentsCutoff);
+
+        var pReturnsBase = _dbContext.InventoryPurchaseReturns
+            .AsNoTracking()
+            .Where(r => r.TenantId == tenantId && r.ReturnDate <= cutoff);
+        if (branchId.HasValue && branchId.Value != Guid.Empty)
+        {
+            pReturnsBase = pReturnsBase.Where(r => r.BranchId == branchId.Value);
+        }
+        decimal pReturnsCutoff = await pReturnsBase.SumAsync(r => (decimal?)r.TotalAmount) ?? 0m;
+
+        decimal vendorPayables = Math.Max(0m, inwardsCutoff - (vPaymentsPaidCutoff - vPaymentsRefundCutoff) - pReturnsCutoff);
 
         if (vendorPayables > 0)
         {
@@ -1552,10 +1600,12 @@ public class FinanceController : ControllerBase
         decimal feeIncomeThisMonth = await feeQueryMonth.SumAsync(p => (decimal?)p.AmountPaid) ?? 0m;
 
         var kitMonthQuery = _dbContext.InventoryOutwards.Where(o => o.TenantId == tenantId && o.PaymentStatus == "Paid" && o.IssueDate >= startOfMonth && (!branchId.HasValue || o.BranchId == branchId.Value));
-        decimal kitIncomeThisMonth = await kitMonthQuery.SumAsync(o => (decimal?)o.TotalAmount) ?? 0m;
+        decimal kitGrossMonth = await kitMonthQuery.SumAsync(o => (decimal?)o.TotalAmount) ?? 0m;
+        decimal kitRefundsMonth = await _dbContext.InventorySaleReturns.Where(r => r.TenantId == tenantId && r.RefundStatus == "RefundedCash" && r.ReturnDate >= startOfMonth && (!branchId.HasValue || r.BranchId == branchId.Value)).SumAsync(r => (decimal?)r.TotalAmount) ?? 0m;
+        decimal kitIncomeThisMonth = Math.Max(0m, kitGrossMonth - kitRefundsMonth);
         decimal incomeThisMonth = feeIncomeThisMonth + kitIncomeThisMonth;
 
-        // This Month Expenses (Salaries + Operating Vouchers + Store Vendor Purchases)
+        // This Month Expenses (Salaries + Operating Vouchers + Net Store Vendor Purchases)
         var salaryQueryMonth = _dbContext.TeacherSalaryPayments.Include(s => s.Teacher).Where(s => s.TenantId == tenantId && s.PaymentDate >= startOfMonth);
         if (branchId.HasValue && branchId.Value != Guid.Empty) salaryQueryMonth = salaryQueryMonth.Where(s => s.Teacher != null && s.Teacher.BranchId == branchId.Value);
         decimal salaryThisMonth = await salaryQueryMonth.SumAsync(s => (decimal?)s.NetPaid) ?? 0m;
@@ -1566,8 +1616,11 @@ public class FinanceController : ControllerBase
 
         var vPayMonthQuery = _dbContext.InventoryVendorPayments.Where(p => p.TenantId == tenantId && p.PaymentDate >= startOfMonth && p.PaymentType != "Refund" && (!branchId.HasValue || p.BranchId == branchId.Value));
         decimal vPayThisMonth = await vPayMonthQuery.SumAsync(p => (decimal?)p.Amount) ?? 0m;
+        decimal vPayRefundThisMonth = await _dbContext.InventoryVendorPayments.Where(p => p.TenantId == tenantId && p.PaymentDate >= startOfMonth && p.PaymentType == "Refund" && (!branchId.HasValue || p.BranchId == branchId.Value)).SumAsync(p => (decimal?)p.Amount) ?? 0m;
+        var directInvMonthQuery = _dbContext.InventoryInwards.Where(w => w.TenantId == tenantId && !w.VendorId.HasValue && w.PaymentStatus == "Paid" && w.InwardDate >= startOfMonth && (!branchId.HasValue || w.BranchId == branchId.Value));
+        decimal directInvThisMonth = await directInvMonthQuery.SumAsync(w => (decimal?)w.NetAmount) ?? 0m;
 
-        decimal expenseThisMonth = salaryThisMonth + opexThisMonth + vPayThisMonth;
+        decimal expenseThisMonth = salaryThisMonth + opexThisMonth + Math.Max(0m, vPayThisMonth - vPayRefundThisMonth + directInvThisMonth);
         decimal netSurplusThisMonth = incomeThisMonth - expenseThisMonth;
 
         // Total Outstanding Dues
@@ -1588,12 +1641,18 @@ public class FinanceController : ControllerBase
         decimal bankKitSales = allKitSales.Where(o => !string.Equals(o.PaymentMode, "Cash", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(o.PaymentMode)).Sum(o => o.TotalAmount);
 
         var allVPay = await _dbContext.InventoryVendorPayments.Where(p => p.TenantId == tenantId && (!branchId.HasValue || p.BranchId == branchId.Value)).ToListAsync();
-        decimal cashVendorPaid = allVPay.Where(p => !string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase) && string.Equals(p.PaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(p => p.Amount);
-        decimal bankVendorPaid = allVPay.Where(p => !string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase) && !string.Equals(p.PaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(p => p.Amount);
+        var allDirectInvPaid = await _dbContext.InventoryInwards.Where(w => w.TenantId == tenantId && !w.VendorId.HasValue && w.PaymentStatus == "Paid" && (!branchId.HasValue || w.BranchId == branchId.Value)).ToListAsync();
+        decimal cashDirectPaid = allDirectInvPaid.Where(w => string.Equals(w.PaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(w => w.NetAmount);
+        decimal bankDirectPaid = allDirectInvPaid.Where(w => !string.Equals(w.PaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(w => w.NetAmount);
+
+        decimal cashVendorPaid = allVPay.Where(p => !string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase) && string.Equals(p.PaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(p => p.Amount) + cashDirectPaid;
+        decimal bankVendorPaid = allVPay.Where(p => !string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase) && !string.Equals(p.PaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(p => p.Amount) + bankDirectPaid;
         decimal cashVendorRefunds = allVPay.Where(p => string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase) && string.Equals(p.PaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(p => p.Amount);
         decimal bankVendorRefunds = allVPay.Where(p => string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase) && !string.Equals(p.PaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(p => p.Amount);
 
-        var allKitRefunds = await _dbContext.InventorySaleReturns.Where(r => r.TenantId == tenantId && r.RefundStatus == "RefundedCash" && (!branchId.HasValue || r.BranchId == branchId.Value)).SumAsync(r => (decimal?)r.TotalAmount) ?? 0m;
+        var allKitReturnsList = await _dbContext.InventorySaleReturns.Where(r => r.TenantId == tenantId && r.RefundStatus == "RefundedCash" && (!branchId.HasValue || r.BranchId == branchId.Value)).ToListAsync();
+        decimal allKitRefunds = allKitReturnsList.Where(r => string.IsNullOrWhiteSpace(r.RefundPaymentMode) || string.Equals(r.RefundPaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(r => r.TotalAmount);
+        decimal bankKitRefunds = allKitReturnsList.Where(r => !string.IsNullOrWhiteSpace(r.RefundPaymentMode) && !string.Equals(r.RefundPaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(r => r.TotalAmount);
 
         var cashLedger = await _dbContext.AccountLedgers.FirstOrDefaultAsync(l => l.TenantId == tenantId && l.AccountCode == "CASH-MAIN");
         decimal cashBalance = Math.Max(0m, (cashLedger?.OpeningBalance ?? 0m) + cashCollected + cashLibFines + cashKitSales + cashVendorRefunds - cashSalaries - cashAdvances - cashExpenses - cashRefunds - cashVendorPaid - allKitRefunds);
@@ -1603,19 +1662,22 @@ public class FinanceController : ControllerBase
         var bankSalaries = await _dbContext.TeacherSalaryPayments.Include(s => s.Teacher).Where(s => s.TenantId == tenantId && s.PaymentMode != SalaryPaymentMode.Cash && (!branchId.HasValue || (s.Teacher != null && s.Teacher.BranchId == branchId.Value))).SumAsync(s => (decimal?)s.NetPaid) ?? 0m;
         var bankExpenses = await _dbContext.ExpenseVouchers.Where(v => v.TenantId == tenantId && v.PaymentMode != ExpensePaymentMode.Cash && (!branchId.HasValue || v.BranchId == branchId.Value)).SumAsync(v => (decimal?)v.Amount) ?? 0m;
         var bankLedger = await _dbContext.AccountLedgers.FirstOrDefaultAsync(l => l.TenantId == tenantId && l.AccountCode == "BANK-MAIN");
-        decimal bankBalance = Math.Max(0m, (bankLedger?.OpeningBalance ?? 0m) + bankCollected + bankKitSales + bankVendorRefunds - bankSalaries - bankExpenses - bankRefunds - bankVendorPaid);
+        decimal bankBalance = Math.Max(0m, (bankLedger?.OpeningBalance ?? 0m) + bankCollected + bankKitSales + bankVendorRefunds - bankSalaries - bankExpenses - bankRefunds - bankVendorPaid - bankKitRefunds);
 
-        // Current FY Revenue & Expenses (including Inventory)
+        // Current FY Revenue & Expenses (including Inventory net of returns/refunds)
         var fyFeeQuery = _dbContext.FeePayments.Where(p => p.TenantId == tenantId && !p.IsReversed && !p.IsAdvanceAdjustment && p.PaymentDate >= startOfFy && (!branchId.HasValue || p.BranchId == branchId.Value));
         decimal fyFeeIncome = await fyFeeQuery.SumAsync(p => (decimal?)p.AmountPaid) ?? 0m;
         var fyKitQuery = _dbContext.InventoryOutwards.Where(o => o.TenantId == tenantId && o.PaymentStatus == "Paid" && o.IssueDate >= startOfFy && (!branchId.HasValue || o.BranchId == branchId.Value));
-        decimal fyKitIncome = await fyKitQuery.SumAsync(o => (decimal?)o.TotalAmount) ?? 0m;
-        decimal fyIncome = fyFeeIncome + fyKitIncome;
+        decimal fyKitGross = await fyKitQuery.SumAsync(o => (decimal?)o.TotalAmount) ?? 0m;
+        decimal fyKitRefunds = await _dbContext.InventorySaleReturns.Where(r => r.TenantId == tenantId && r.RefundStatus == "RefundedCash" && r.ReturnDate >= startOfFy && (!branchId.HasValue || r.BranchId == branchId.Value)).SumAsync(r => (decimal?)r.TotalAmount) ?? 0m;
+        decimal fyIncome = fyFeeIncome + Math.Max(0m, fyKitGross - fyKitRefunds);
 
         var fySalaries = await _dbContext.TeacherSalaryPayments.Include(s => s.Teacher).Where(s => s.TenantId == tenantId && s.PaymentDate >= startOfFy && (!branchId.HasValue || (s.Teacher != null && s.Teacher.BranchId == branchId.Value))).SumAsync(s => (decimal?)s.NetPaid) ?? 0m;
         var fyExpenses = await _dbContext.ExpenseVouchers.Where(v => v.TenantId == tenantId && v.ExpenseDate >= startOfFy && (!branchId.HasValue || v.BranchId == branchId.Value)).SumAsync(v => (decimal?)v.Amount) ?? 0m;
         var fyVPay = await _dbContext.InventoryVendorPayments.Where(p => p.TenantId == tenantId && p.PaymentDate >= startOfFy && p.PaymentType != "Refund" && (!branchId.HasValue || p.BranchId == branchId.Value)).SumAsync(p => (decimal?)p.Amount) ?? 0m;
-        decimal fyTotalExpense = fySalaries + fyExpenses + fyVPay;
+        var fyVPayRefund = await _dbContext.InventoryVendorPayments.Where(p => p.TenantId == tenantId && p.PaymentDate >= startOfFy && p.PaymentType == "Refund" && (!branchId.HasValue || p.BranchId == branchId.Value)).SumAsync(p => (decimal?)p.Amount) ?? 0m;
+        var fyDirectInv = await _dbContext.InventoryInwards.Where(w => w.TenantId == tenantId && !w.VendorId.HasValue && w.PaymentStatus == "Paid" && w.InwardDate >= startOfFy && (!branchId.HasValue || w.BranchId == branchId.Value)).SumAsync(w => (decimal?)w.NetAmount) ?? 0m;
+        decimal fyTotalExpense = fySalaries + fyExpenses + Math.Max(0m, fyVPay - fyVPayRefund + fyDirectInv);
         decimal fySurplus = fyIncome - fyTotalExpense;
 
         return Ok(new FinanceDashboardKpiDto(
@@ -1648,10 +1710,22 @@ public class FinanceController : ControllerBase
         [FromQuery] string? sortBy = "timestamp",
         [FromQuery] bool sortDescending = false,
         [FromQuery] int pageNumber = 1,
-        [FromQuery] int pageSize = 25)
+        [FromQuery] int pageSize = 25,
+        [FromQuery] string? category = null)
     {
         var tenantId = _currentUser.TenantId;
+        var tenantFlags = await _dbContext.Tenants
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(t => t.Id == tenantId)
+            .Select(t => new { t.HasSchoolModule, t.HasCoachingModule })
+            .FirstOrDefaultAsync();
+        bool hasSchoolSub = tenantFlags?.HasSchoolModule ?? true;
+        bool hasCoachingSub = tenantFlags?.HasCoachingModule ?? false;
+
         string scope = string.IsNullOrWhiteSpace(academicScope) ? "All" : academicScope.Trim();
+        if (hasSchoolSub && !hasCoachingSub) scope = "School";
+        else if (!hasSchoolSub && hasCoachingSub) scope = "Coaching";
 
         // 1. Determine Date Range in IST (Asia/Kolkata +05:30)
         TimeZoneInfo istTz;
@@ -1685,69 +1759,79 @@ public class FinanceController : ControllerBase
         string branchName = "All Campuses Consolidated";
         if (branchId.HasValue && branchId.Value != Guid.Empty)
         {
-            var b = await _dbContext.Branches.FirstOrDefaultAsync(x => x.Id == branchId.Value);
-            if (b != null) branchName = b.Name;
+            var bName = await _dbContext.Branches.AsNoTracking()
+                .Where(x => x.Id == branchId.Value)
+                .Select(x => x.Name)
+                .FirstOrDefaultAsync();
+            if (!string.IsNullOrEmpty(bName)) branchName = bName;
         }
 
-        // 2. Opening Balance Calculation (Cash & Bank before startUtc)
-        var cashLedger = await _dbContext.AccountLedgers.FirstOrDefaultAsync(l => l.TenantId == tenantId && l.AccountCode == "CASH-MAIN");
-        var bankLedger = await _dbContext.AccountLedgers.FirstOrDefaultAsync(l => l.TenantId == tenantId && l.AccountCode == "BANK-MAIN");
-        decimal cashOpening = cashLedger?.OpeningBalance ?? 0m;
-        decimal bankOpening = bankLedger?.OpeningBalance ?? 0m;
+        // 2. Opening Balance Calculation (Cash & Bank before startUtc — single AccountLedgers fetch + SQL aggregations)
+        var mainLedgers = await _dbContext.AccountLedgers.AsNoTracking()
+            .Where(l => l.TenantId == tenantId && (l.AccountCode == "CASH-MAIN" || l.AccountCode == "BANK-MAIN"))
+            .Select(l => new { l.AccountCode, l.OpeningBalance })
+            .ToListAsync();
+        decimal cashOpening = mainLedgers.FirstOrDefault(l => l.AccountCode == "CASH-MAIN")?.OpeningBalance ?? 0m;
+        decimal bankOpening = mainLedgers.FirstOrDefault(l => l.AccountCode == "BANK-MAIN")?.OpeningBalance ?? 0m;
 
         // Inflows prior to startUtc
-        var priorFees = _dbContext.FeePayments.Where(p => p.TenantId == tenantId && !p.IsReversed && !p.IsAdvanceAdjustment && p.PaymentDate < startUtc);
+        var priorFees = _dbContext.FeePayments.AsNoTracking().Where(p => p.TenantId == tenantId && !p.IsReversed && !p.IsAdvanceAdjustment && p.PaymentDate < startUtc);
         if (branchId.HasValue && branchId.Value != Guid.Empty) priorFees = priorFees.Where(p => p.BranchId == branchId.Value);
         decimal priorFeeCollected = await priorFees.SumAsync(p => (decimal?)p.AmountPaid) ?? 0m;
 
-        var priorFines = _dbContext.LibraryCirculations.Where(c => c.TenantId == tenantId && c.FineStatus == "Paid" && (c.FinePaidAt ?? c.ReturnDate ?? c.IssueDate) < startUtc);
+        var priorFines = _dbContext.LibraryCirculations.AsNoTracking().Where(c => c.TenantId == tenantId && c.FineStatus == "Paid" && (c.FinePaidAt ?? c.ReturnDate ?? c.IssueDate) < startUtc);
         if (branchId.HasValue && branchId.Value != Guid.Empty) priorFines = priorFines.Where(c => c.BranchId == branchId.Value);
         decimal priorLibFines = await priorFines.SumAsync(c => (decimal?)c.FineAmount) ?? 0m;
 
-        // Outflows prior to startUtc
-        var priorSalaries = _dbContext.TeacherSalaryPayments.Include(s => s.Teacher).Where(s => s.TenantId == tenantId && s.PaymentDate < startUtc);
+        // Outflows prior to startUtc (no heavy .Include() joins needed)
+        var priorSalaries = _dbContext.TeacherSalaryPayments.AsNoTracking().Where(s => s.TenantId == tenantId && s.PaymentDate < startUtc);
         if (branchId.HasValue && branchId.Value != Guid.Empty) priorSalaries = priorSalaries.Where(s => s.Teacher != null && s.Teacher.BranchId == branchId.Value);
         decimal priorSalariesPaid = await priorSalaries.SumAsync(s => (decimal?)s.NetPaid) ?? 0m;
 
-        var priorAdvances = _dbContext.TeacherSalaryAdvances.Include(a => a.Teacher).Where(a => a.TenantId == tenantId && (a.Status == AdvanceStatus.Approved || a.Status == AdvanceStatus.Adjusted) && (a.ApprovedDate ?? a.RequestDate) < startUtc);
+        var priorAdvances = _dbContext.TeacherSalaryAdvances.AsNoTracking().Where(a => a.TenantId == tenantId && (a.Status == AdvanceStatus.Approved || a.Status == AdvanceStatus.Adjusted) && (a.ApprovedDate ?? a.RequestDate) < startUtc);
         if (branchId.HasValue && branchId.Value != Guid.Empty) priorAdvances = priorAdvances.Where(a => a.Teacher != null && a.Teacher.BranchId == branchId.Value);
         decimal priorAdvancesDisbursed = await priorAdvances.SumAsync(a => (decimal?)a.Amount) ?? 0m;
 
-        var priorVouchers = _dbContext.ExpenseVouchers.Where(v => v.TenantId == tenantId && v.ExpenseDate < startUtc);
+        var priorVouchers = _dbContext.ExpenseVouchers.AsNoTracking().Where(v => v.TenantId == tenantId && v.ExpenseDate < startUtc);
         if (branchId.HasValue && branchId.Value != Guid.Empty) priorVouchers = priorVouchers.Where(v => v.BranchId == branchId.Value);
         decimal priorExpensesPaid = await priorVouchers.SumAsync(v => (decimal?)v.Amount) ?? 0m;
 
-        var priorRefunds = _dbContext.FeePayments.Where(p => p.TenantId == tenantId && p.IsReversed && p.ReversalType == "RefundToParent" && (p.ReversedAt ?? p.PaymentDate) < startUtc);
+        var priorRefunds = _dbContext.FeePayments.AsNoTracking().Where(p => p.TenantId == tenantId && p.IsReversed && p.ReversalType == "RefundToParent" && (p.ReversedAt ?? p.PaymentDate) < startUtc);
         if (branchId.HasValue && branchId.Value != Guid.Empty) priorRefunds = priorRefunds.Where(p => p.BranchId == branchId.Value);
         decimal priorRefundsPaid = await priorRefunds.SumAsync(p => (decimal?)p.AmountPaid) ?? 0m;
 
-        var priorKitSalesQuery = _dbContext.InventoryOutwards.Where(o => o.TenantId == tenantId && o.PaymentStatus == "Paid" && o.IssueDate < startUtc);
+        var priorKitSalesQuery = _dbContext.InventoryOutwards.AsNoTracking().Where(o => o.TenantId == tenantId && o.PaymentStatus == "Paid" && o.IssueDate < startUtc);
         if (branchId.HasValue && branchId.Value != Guid.Empty) priorKitSalesQuery = priorKitSalesQuery.Where(o => o.BranchId == branchId.Value);
         decimal priorKitSales = await priorKitSalesQuery.SumAsync(o => (decimal?)o.TotalAmount) ?? 0m;
 
-        var priorVPayQuery = _dbContext.InventoryVendorPayments.Where(p => p.TenantId == tenantId && p.PaymentDate < startUtc);
+        var priorVPayQuery = _dbContext.InventoryVendorPayments.AsNoTracking().Where(p => p.TenantId == tenantId && p.PaymentDate < startUtc);
         if (branchId.HasValue && branchId.Value != Guid.Empty) priorVPayQuery = priorVPayQuery.Where(p => p.BranchId == branchId.Value);
-        var priorVPayList = await priorVPayQuery.ToListAsync();
-        decimal priorVendorPaid = priorVPayList.Where(p => !string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase)).Sum(p => p.Amount);
-        decimal priorVendorRefunds = priorVPayList.Where(p => string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase)).Sum(p => p.Amount);
+        // Aggregate in SQL instead of loading all historical vendor payments into RAM
+        var priorVPaySums = await priorVPayQuery
+            .GroupBy(p => p.PaymentType == "Refund")
+            .Select(g => new { IsRefund = g.Key, Total = g.Sum(x => x.Amount) })
+            .ToListAsync();
+        decimal priorVendorPaid = priorVPaySums.Where(x => !x.IsRefund).Sum(x => x.Total);
+        decimal priorVendorRefunds = priorVPaySums.Where(x => x.IsRefund).Sum(x => x.Total);
 
-        var priorSaleReturnsQuery = _dbContext.InventorySaleReturns.Where(r => r.TenantId == tenantId && r.RefundStatus == "RefundedCash" && r.ReturnDate < startUtc);
+        var priorDirectInvQuery = _dbContext.InventoryInwards.AsNoTracking().Where(w => w.TenantId == tenantId && !w.VendorId.HasValue && w.PaymentStatus == "Paid" && w.InwardDate < startUtc);
+        if (branchId.HasValue && branchId.Value != Guid.Empty) priorDirectInvQuery = priorDirectInvQuery.Where(w => w.BranchId == branchId.Value);
+        decimal priorDirectInvPaid = await priorDirectInvQuery.SumAsync(w => (decimal?)w.NetAmount) ?? 0m;
+        priorVendorPaid += priorDirectInvPaid;
+
+        var priorSaleReturnsQuery = _dbContext.InventorySaleReturns.AsNoTracking().Where(r => r.TenantId == tenantId && r.RefundStatus == "RefundedCash" && r.ReturnDate < startUtc);
         if (branchId.HasValue && branchId.Value != Guid.Empty) priorSaleReturnsQuery = priorSaleReturnsQuery.Where(r => r.BranchId == branchId.Value);
         decimal priorSaleReturnsPaid = await priorSaleReturnsQuery.SumAsync(r => (decimal?)r.TotalAmount) ?? 0m;
 
         decimal openingBalance = Math.Max(0m, cashOpening + bankOpening + priorFeeCollected + priorLibFines + priorKitSales + priorVendorRefunds - priorSalariesPaid - priorAdvancesDisbursed - priorExpensesPaid - priorRefundsPaid - priorVendorPaid - priorSaleReturnsPaid);
 
-        // 3. Transactions Query within [startUtc, endUtc]
+        // 3. Transactions Query within [startUtc, endUtc] (Skinny SQL projections — zero bloated entity graphs)
         var transactions = new List<DayBookTransactionDto>();
 
-        // (A) Fee Payments (Receipts) - IgnoreQueryFilters to display student names even for soft-deleted students
+        // (A) Fee Payments (Receipts) - IgnoreQueryFilters so soft-deleted student names still display cleanly
         var feeQuery = _dbContext.FeePayments
             .IgnoreQueryFilters()
             .AsNoTracking()
-            .Include(p => p.Invoice)
-                .ThenInclude(i => i!.Student)
-            .Include(p => p.Invoice)
-                .ThenInclude(i => i!.Class)
             .Where(p => p.TenantId == tenantId && !p.IsReversed && !p.IsAdvanceAdjustment && p.PaymentDate >= startUtc && p.PaymentDate <= endUtc);
 
         if (branchId.HasValue && branchId.Value != Guid.Empty)
@@ -1755,25 +1839,57 @@ public class FinanceController : ControllerBase
             feeQuery = feeQuery.Where(p => p.BranchId == branchId.Value);
         }
 
-        var feeList = await feeQuery.ToListAsync();
+        var feeList = await feeQuery
+            .Select(p => new
+            {
+                p.Id,
+                p.PaymentDate,
+                p.ReceiptNumber,
+                p.Mode,
+                p.TransactionRef,
+                p.AmountPaid,
+                p.AdvanceDepositAmount,
+                p.Remarks,
+                InvNumber = p.Invoice != null ? p.Invoice.InvoiceNumber : null,
+                InvTitle = p.Invoice != null ? p.Invoice.Title : null,
+                InvDueDate = p.Invoice != null ? (DateTime?)p.Invoice.DueDate : null,
+                InvCategory = p.Invoice != null ? p.Invoice.InvoiceCategory : null,
+                InvClassName = p.Invoice != null ? p.Invoice.ClassName : null,
+                ClassName = (p.Invoice != null && p.Invoice.Class != null) ? p.Invoice.Class.Name : null,
+                StuName = (p.Invoice != null && p.Invoice.Student != null) ? p.Invoice.Student.StudentName : null,
+                StuRoll = (p.Invoice != null && p.Invoice.Student != null) ? p.Invoice.Student.RollNumber : null,
+                StuAdm = (p.Invoice != null && p.Invoice.Student != null) ? p.Invoice.Student.AdmissionNumber : null,
+                StuParent = (p.Invoice != null && p.Invoice.Student != null) ? p.Invoice.Student.ParentName : null,
+                StuIsSchool = p.Invoice != null && p.Invoice.Student != null && p.Invoice.Student.IsSchoolStudent,
+                StuIsCoaching = p.Invoice != null && p.Invoice.Student != null && p.Invoice.Student.IsCoachingStudent,
+                StuClassId = (p.Invoice != null && p.Invoice.Student != null) ? p.Invoice.Student.ClassId : null,
+                StuBatchId = (p.Invoice != null && p.Invoice.Student != null) ? p.Invoice.Student.BatchId : null
+            })
+            .ToListAsync();
+
+        var scopedFees = new List<(
+            Guid Id, DateTime PaymentDate, string? ReceiptNumber, PaymentMode Mode, string? TransactionRef,
+            decimal AmountPaid, decimal AdvanceDepositAmount, string? Remarks,
+            string? InvNumber, string? InvTitle, DateTime? InvDueDate, string? InvClassName, string? ClassName,
+            string? StuName, string? StuRoll, string? StuAdm, string? StuParent,
+            string Division, string ModeStr)>();
+
         foreach (var p in feeList)
         {
-            var inv = p.Invoice;
-            var stu = inv?.Student;
-
             string division = "General";
-            if (!string.IsNullOrWhiteSpace(inv?.InvoiceCategory))
+            if (!string.IsNullOrWhiteSpace(p.InvCategory))
             {
-                division = inv.InvoiceCategory;
+                division = p.InvCategory;
             }
-            else if (stu != null)
+            else if (p.StuName != null)
             {
-                if (stu.IsSchoolStudent && stu.IsCoachingStudent) division = "Integrated";
-                else if (stu.IsSchoolStudent || stu.ClassId != null) division = "School";
-                else if (stu.IsCoachingStudent || stu.BatchId != null) division = "Coaching";
+                if (hasSchoolSub && hasCoachingSub && p.StuIsSchool && p.StuIsCoaching) division = "Integrated";
+                else if (p.StuIsSchool || p.StuClassId != null) division = "School";
+                else if (hasCoachingSub && (p.StuIsCoaching || p.StuBatchId != null)) division = "Coaching";
             }
+            if (!hasCoachingSub && division.Equals("Coaching", StringComparison.OrdinalIgnoreCase)) division = "School";
+            if (!hasCoachingSub && division.Equals("Integrated", StringComparison.OrdinalIgnoreCase)) division = "School";
 
-            // Scope filter
             if (scope.Equals("School", StringComparison.OrdinalIgnoreCase) && division.Equals("Coaching", StringComparison.OrdinalIgnoreCase))
                 continue;
             if (scope.Equals("Coaching", StringComparison.OrdinalIgnoreCase) && division.Equals("School", StringComparison.OrdinalIgnoreCase))
@@ -1788,34 +1904,71 @@ public class FinanceController : ControllerBase
                 _ => "UPI / Online"
             };
 
-            string studentInfo = stu != null ? $"{stu.StudentName} (Roll: {stu.RollNumber ?? stu.AdmissionNumber ?? "N/A"})" : "Student";
-            string classOrBatch = inv?.ClassName != null ? $"Class: {inv.ClassName}" : (inv?.Class != null ? $"Class: {inv.Class.Name}" : "Academic");
-            string advSuffix = p.AdvanceDepositAmount > 0 ? $" (Includes ₹{p.AdvanceDepositAmount:N2} Advance Paid)" : "";
-            string particulars = $"{studentInfo} • {classOrBatch} Fee Settlement{advSuffix}";
+            scopedFees.Add((p.Id, p.PaymentDate, p.ReceiptNumber, p.Mode, p.TransactionRef, p.AmountPaid, p.AdvanceDepositAmount, p.Remarks,
+                p.InvNumber, p.InvTitle, p.InvDueDate, p.InvClassName, p.ClassName, p.StuName, p.StuRoll, p.StuAdm, p.StuParent, division, modeStr));
+        }
+
+        // Group fee rows sharing the same ReceiptNumber so multi-month settlements display cleanly with expandable month breakdown
+        var feeGroups = scopedFees.GroupBy(x =>
+            !string.IsNullOrWhiteSpace(x.ReceiptNumber)
+                ? $"REC:{x.ReceiptNumber.Trim()}|{x.ModeStr}"
+                : $"ID:{x.Id}");
+
+        foreach (var grp in feeGroups)
+        {
+            var firstItem = grp.OrderBy(x => x.PaymentDate).First();
+            string division = firstItem.Division;
+            string modeStr = firstItem.ModeStr;
+
+            decimal totalPaid = grp.Sum(x => x.AmountPaid);
+            decimal totalAdvance = grp.Sum(x => x.AdvanceDepositAmount);
+
+            string studentInfo = firstItem.StuName != null ? $"{firstItem.StuName} (Roll: {firstItem.StuRoll ?? firstItem.StuAdm ?? "N/A"})" : "Student";
+            string classOrBatch = firstItem.InvClassName != null ? $"Class: {firstItem.InvClassName}" : (firstItem.ClassName != null ? $"Class: {firstItem.ClassName}" : "Academic");
+
+            var lineItems = grp.Select(x =>
+            {
+                string periodLabel = !string.IsNullOrWhiteSpace(x.InvTitle)
+                    ? x.InvTitle
+                    : (x.InvDueDate.HasValue ? x.InvDueDate.Value.ToString("MMM yyyy") : "Fee Invoice");
+                return new DayBookLineItemDto(
+                    Label: x.InvNumber ?? "Fee Settlement",
+                    SubLabel: periodLabel,
+                    Quantity: 1m,
+                    Unit: "Inv",
+                    UnitPrice: x.AmountPaid,
+                    Amount: x.AmountPaid,
+                    Tag: x.AdvanceDepositAmount > 0 ? $"+₹{x.AdvanceDepositAmount:N0} Adv" : null
+                );
+            }).ToList();
+
+            string advSuffix = totalAdvance > 0 ? $" (Includes ₹{totalAdvance:N2} Advance Paid)" : "";
+            string invSummarySuffix = grp.Count() > 1 ? $" ({grp.Count()} Monthly Invoices)" : "";
+            string particulars = $"{studentInfo} • {classOrBatch} Fee Settlement{invSummarySuffix}{advSuffix}";
 
             transactions.Add(new DayBookTransactionDto
             {
-                Id = p.Id.ToString(),
-                Timestamp = p.PaymentDate,
-                VoucherNumber = !string.IsNullOrWhiteSpace(p.ReceiptNumber) ? p.ReceiptNumber : $"REC-{p.PaymentDate:yyyyMMdd}-{p.Id.ToString()[..6].ToUpper()}",
+                Id = firstItem.Id.ToString(),
+                Timestamp = firstItem.PaymentDate,
+                VoucherNumber = !string.IsNullOrWhiteSpace(firstItem.ReceiptNumber) ? firstItem.ReceiptNumber : $"REC-{firstItem.PaymentDate:yyyyMMdd}-{firstItem.Id.ToString()[..6].ToUpper()}",
                 VoucherType = "Receipt",
+                Category = "Fees",
                 AccountHead = "Student Tuition & Academic Fees",
                 Particulars = particulars,
                 Division = division,
                 PaymentMode = modeStr,
-                ReferenceNumber = p.TransactionRef,
+                ReferenceNumber = firstItem.TransactionRef,
                 DebitAmount = 0m,
-                CreditAmount = p.AmountPaid,
-                PayeeOrPayerName = stu?.StudentName ?? stu?.ParentName,
-                Remarks = p.Remarks
+                CreditAmount = totalPaid,
+                PayeeOrPayerName = firstItem.StuName ?? firstItem.StuParent,
+                Remarks = firstItem.Remarks,
+                LineItems = lineItems.Count > 0 ? lineItems : null
             });
         }
 
         // (A.1) Fee Refunds to Parents (Outflows / Debit)
         var refundQuery = _dbContext.FeePayments
             .AsNoTracking()
-            .Include(p => p.Invoice).ThenInclude(i => i!.Student)
-            .Include(p => p.Invoice).ThenInclude(i => i!.Class)
             .Where(p => p.TenantId == tenantId && p.IsReversed && p.ReversalType == "RefundToParent" && (p.ReversedAt ?? p.PaymentDate) >= startUtc && (p.ReversedAt ?? p.PaymentDate) <= endUtc);
 
         if (branchId.HasValue && branchId.Value != Guid.Empty)
@@ -1823,13 +1976,32 @@ public class FinanceController : ControllerBase
             refundQuery = refundQuery.Where(p => p.BranchId == branchId.Value);
         }
 
-        var refundList = await refundQuery.ToListAsync();
+        var refundList = await refundQuery
+            .Select(p => new
+            {
+                p.Id,
+                p.ReversedAt,
+                p.PaymentDate,
+                p.ReceiptNumber,
+                p.RefundRecipient,
+                p.RefundMode,
+                p.Mode,
+                p.ReversalReason,
+                p.RefundReference,
+                p.TransactionRef,
+                p.AmountPaid,
+                p.ReversedBy,
+                StuName = (p.Invoice != null && p.Invoice.Student != null) ? p.Invoice.Student.StudentName : null,
+                StuRoll = (p.Invoice != null && p.Invoice.Student != null) ? p.Invoice.Student.RollNumber : null,
+                StuAdm = (p.Invoice != null && p.Invoice.Student != null) ? p.Invoice.Student.AdmissionNumber : null,
+                StuParent = (p.Invoice != null && p.Invoice.Student != null) ? p.Invoice.Student.ParentName : null
+            })
+            .ToListAsync();
+
         foreach (var p in refundList)
         {
-            var inv = p.Invoice;
-            var stu = inv?.Student;
-            string studentInfo = stu != null ? $"{stu.StudentName} (Roll: {stu.RollNumber ?? stu.AdmissionNumber ?? "N/A"})" : "Student";
-            string refundTo = !string.IsNullOrWhiteSpace(p.RefundRecipient) ? p.RefundRecipient : (stu?.ParentName ?? studentInfo);
+            string studentInfo = p.StuName != null ? $"{p.StuName} (Roll: {p.StuRoll ?? p.StuAdm ?? "N/A"})" : "Student";
+            string refundTo = !string.IsNullOrWhiteSpace(p.RefundRecipient) ? p.RefundRecipient : (p.StuParent ?? studentInfo);
             string modeStr = !string.IsNullOrWhiteSpace(p.RefundMode) ? p.RefundMode : (p.Mode == PaymentMode.Cash ? "Cash" : "Bank Transfer");
 
             transactions.Add(new DayBookTransactionDto
@@ -1838,6 +2010,7 @@ public class FinanceController : ControllerBase
                 Timestamp = p.ReversedAt ?? p.PaymentDate,
                 VoucherNumber = $"REF-{p.ReceiptNumber}",
                 VoucherType = "Payment",
+                Category = "Refunds",
                 AccountHead = "Student Fee Refund (शुल्क वापसी)",
                 Particulars = $"Fee Refund of {p.ReceiptNumber} to {refundTo} • {p.ReversalReason ?? "Payment reversed by admin"}",
                 Division = "General",
@@ -1853,9 +2026,6 @@ public class FinanceController : ControllerBase
         // (B) Library Overdue Fines (Receipts)
         var fineQuery = _dbContext.LibraryCirculations
             .AsNoTracking()
-            .Include(c => c.Student)
-            .Include(c => c.BookCopy)
-                .ThenInclude(bc => bc!.Book)
             .Where(c => c.TenantId == tenantId && c.FineStatus == "Paid" && c.FineAmount > 0 &&
                    (c.FinePaidAt ?? c.ReturnDate ?? c.IssueDate) >= startUtc &&
                    (c.FinePaidAt ?? c.ReturnDate ?? c.IssueDate) <= endUtc);
@@ -1865,12 +2035,26 @@ public class FinanceController : ControllerBase
             fineQuery = fineQuery.Where(c => c.BranchId == branchId.Value);
         }
 
-        var fineList = await fineQuery.ToListAsync();
+        var fineList = await fineQuery
+            .Select(c => new
+            {
+                c.Id,
+                c.FinePaidAt,
+                c.ReturnDate,
+                c.IssueDate,
+                c.FinePaymentReceiptNumber,
+                c.FineAmount,
+                c.Remarks,
+                BookTitle = (c.BookCopy != null && c.BookCopy.Book != null) ? c.BookCopy.Book.Title : null,
+                StudentName = c.Student != null ? c.Student.StudentName : null
+            })
+            .ToListAsync();
+
         foreach (var f in fineList)
         {
             DateTime fineDate = f.FinePaidAt ?? f.ReturnDate ?? f.IssueDate;
-            string bookTitle = f.BookCopy?.Book?.Title ?? "Library Book";
-            string studentName = f.Student?.StudentName ?? "Student";
+            string bookTitle = f.BookTitle ?? "Library Book";
+            string studentName = f.StudentName ?? "Student";
 
             transactions.Add(new DayBookTransactionDto
             {
@@ -1878,6 +2062,7 @@ public class FinanceController : ControllerBase
                 Timestamp = fineDate,
                 VoucherNumber = !string.IsNullOrWhiteSpace(f.FinePaymentReceiptNumber) ? f.FinePaymentReceiptNumber : $"LIB-FINE-{f.Id.ToString()[..8].ToUpper()}",
                 VoucherType = "Receipt",
+                Category = "Library",
                 AccountHead = "Library Fines & Clearance",
                 Particulars = $"{studentName} • Late Return Fine for '{bookTitle}'",
                 Division = "General",
@@ -1892,8 +2077,6 @@ public class FinanceController : ControllerBase
         // (C) Operating Expense Vouchers (Payments)
         var expenseQuery = _dbContext.ExpenseVouchers
             .AsNoTracking()
-            .Include(v => v.Category)
-            .Include(v => v.CreatedByUser)
             .Where(v => v.TenantId == tenantId && v.ExpenseDate >= startUtc && v.ExpenseDate <= endUtc);
 
         if (branchId.HasValue && branchId.Value != Guid.Empty)
@@ -1901,7 +2084,23 @@ public class FinanceController : ControllerBase
             expenseQuery = expenseQuery.Where(v => v.BranchId == branchId.Value);
         }
 
-        var expenseList = await expenseQuery.ToListAsync();
+        var expenseList = await expenseQuery
+            .Select(v => new
+            {
+                v.Id,
+                v.ExpenseDate,
+                v.VoucherNo,
+                v.PaymentMode,
+                v.VendorName,
+                v.Title,
+                CategoryName = v.Category != null ? v.Category.Name : null,
+                v.Description,
+                v.BillInvoiceNo,
+                v.Amount,
+                CreatedByName = v.CreatedByUser != null ? v.CreatedByUser.FullName : null
+            })
+            .ToListAsync();
+
         foreach (var v in expenseList)
         {
             string modeStr = v.PaymentMode switch
@@ -1914,7 +2113,7 @@ public class FinanceController : ControllerBase
             };
 
             string payee = !string.IsNullOrWhiteSpace(v.VendorName) ? v.VendorName : (!string.IsNullOrWhiteSpace(v.Title) ? v.Title : "Vendor / Supplier");
-            string catName = v.Category?.Name ?? "Operational Expense";
+            string catName = v.CategoryName ?? "Operational Expense";
             string desc = !string.IsNullOrWhiteSpace(v.Description) ? $" - {v.Description}" : "";
 
             transactions.Add(new DayBookTransactionDto
@@ -1923,6 +2122,7 @@ public class FinanceController : ControllerBase
                 Timestamp = v.ExpenseDate,
                 VoucherNumber = !string.IsNullOrWhiteSpace(v.VoucherNo) ? v.VoucherNo : $"EXP-{v.ExpenseDate:yyyyMMdd}-{v.Id.ToString()[..6].ToUpper()}",
                 VoucherType = "Payment",
+                Category = "Expenses",
                 AccountHead = catName,
                 Particulars = $"{v.Title} • Payee: {payee}{desc}",
                 Division = "General",
@@ -1932,14 +2132,17 @@ public class FinanceController : ControllerBase
                 CreditAmount = 0m,
                 PayeeOrPayerName = payee,
                 Remarks = v.Description,
-                CreatedBy = v.CreatedByUser?.FullName
+                CreatedBy = v.CreatedByName,
+                LineItems = new List<DayBookLineItemDto>
+                {
+                    new(v.Title, $"Category: {catName} • Payee: {payee}", 1m, "Voucher", v.Amount, v.Amount, v.BillInvoiceNo)
+                }
             });
         }
 
         // (D) Faculty & Staff Salary Payments (Payments)
         var salaryQuery = _dbContext.TeacherSalaryPayments
             .AsNoTracking()
-            .Include(s => s.Teacher)
             .Where(s => s.TenantId == tenantId && s.PaymentDate >= startUtc && s.PaymentDate <= endUtc);
 
         if (branchId.HasValue && branchId.Value != Guid.Empty)
@@ -1947,7 +2150,23 @@ public class FinanceController : ControllerBase
             salaryQuery = salaryQuery.Where(s => s.Teacher != null && s.Teacher.BranchId == branchId.Value);
         }
 
-        var salaryList = await salaryQuery.ToListAsync();
+        var salaryList = await salaryQuery
+            .Select(s => new
+            {
+                s.Id,
+                s.PaymentDate,
+                s.PaymentMode,
+                TeacherName = s.Teacher != null ? s.Teacher.FullName : null,
+                TeacherDesig = s.Teacher != null ? s.Teacher.Designation : null,
+                s.PaymentYear,
+                s.PaymentMonth,
+                s.ReceiptNumber,
+                s.TransactionRef,
+                s.NetPaid,
+                s.Remarks
+            })
+            .ToListAsync();
+
         foreach (var s in salaryList)
         {
             string modeStr = s.PaymentMode switch
@@ -1959,7 +2178,7 @@ public class FinanceController : ControllerBase
                 _ => "Bank Transfer"
             };
 
-            string teacherName = s.Teacher != null ? $"{s.Teacher.FullName} ({s.Teacher.Designation ?? "Staff"})" : "Faculty Member";
+            string teacherName = s.TeacherName != null ? $"{s.TeacherName} ({s.TeacherDesig ?? "Staff"})" : "Faculty Member";
             string monthYear = new DateTime(s.PaymentYear, s.PaymentMonth, 1).ToString("MMM yyyy");
             string vNo = !string.IsNullOrWhiteSpace(s.ReceiptNumber) ? s.ReceiptNumber : $"SAL-{s.PaymentYear}{s.PaymentMonth:D2}-{s.Id.ToString()[..6].ToUpper()}";
 
@@ -1969,6 +2188,7 @@ public class FinanceController : ControllerBase
                 Timestamp = s.PaymentDate,
                 VoucherNumber = vNo,
                 VoucherType = "Payment",
+                Category = "Payroll",
                 AccountHead = "Faculty & Staff Payroll",
                 Particulars = $"{teacherName} • Salary Disbursal for {monthYear}",
                 Division = "General",
@@ -1976,7 +2196,7 @@ public class FinanceController : ControllerBase
                 ReferenceNumber = s.TransactionRef,
                 DebitAmount = s.NetPaid,
                 CreditAmount = 0m,
-                PayeeOrPayerName = s.Teacher?.FullName,
+                PayeeOrPayerName = s.TeacherName,
                 Remarks = s.Remarks
             });
         }
@@ -1984,7 +2204,6 @@ public class FinanceController : ControllerBase
         // (E) Teacher Salary Advances Disbursed (Payments)
         var advQuery = _dbContext.TeacherSalaryAdvances
             .AsNoTracking()
-            .Include(a => a.Teacher)
             .Where(a => a.TenantId == tenantId &&
                    (a.Status == AdvanceStatus.Approved || a.Status == AdvanceStatus.Adjusted) &&
                    (a.ApprovedDate ?? a.RequestDate) >= startUtc &&
@@ -1995,11 +2214,22 @@ public class FinanceController : ControllerBase
             advQuery = advQuery.Where(a => a.Teacher != null && a.Teacher.BranchId == branchId.Value);
         }
 
-        var advList = await advQuery.ToListAsync();
+        var advList = await advQuery
+            .Select(a => new
+            {
+                a.Id,
+                a.ApprovedDate,
+                a.RequestDate,
+                TeacherName = a.Teacher != null ? a.Teacher.FullName : null,
+                a.Reason,
+                a.Amount
+            })
+            .ToListAsync();
+
         foreach (var a in advList)
         {
             DateTime advDate = a.ApprovedDate ?? a.RequestDate;
-            string teacherName = a.Teacher?.FullName ?? "Staff Member";
+            string teacherName = a.TeacherName ?? "Staff Member";
             string reason = !string.IsNullOrWhiteSpace(a.Reason) ? a.Reason : "Personal/Urgent";
 
             transactions.Add(new DayBookTransactionDto
@@ -2008,6 +2238,7 @@ public class FinanceController : ControllerBase
                 Timestamp = advDate,
                 VoucherNumber = $"ADV-{advDate:yyyyMMdd}-{a.Id.ToString()[..6].ToUpper()}",
                 VoucherType = "Payment",
+                Category = "Payroll",
                 AccountHead = "Staff Salary Advance",
                 Particulars = $"{teacherName} • Salary Advance Disbursed ({reason})",
                 Division = "General",
@@ -2019,10 +2250,57 @@ public class FinanceController : ControllerBase
             });
         }
 
-        // (E.1) Inventory Supplier Payments & Vendor Refunds
+        // (E.1) Inventory Stock Inwards (GRN / Supplier Purchases) + Supplier Payments & Direct Purchases
+        var inwardDayQuery = _dbContext.InventoryInwards
+            .AsNoTracking()
+            .Where(w => w.TenantId == tenantId && w.InwardDate >= startUtc && w.InwardDate <= endUtc);
+
+        if (branchId.HasValue && branchId.Value != Guid.Empty)
+        {
+            inwardDayQuery = inwardDayQuery.Where(w => w.BranchId == branchId.Value);
+        }
+
+        var inwardDayList = await inwardDayQuery
+            .Select(w => new
+            {
+                w.Id,
+                w.VendorId,
+                VendorName = w.Vendor != null ? w.Vendor.VendorName : null,
+                w.InwardDate,
+                w.InwardNumber,
+                w.InvoiceBillNumber,
+                w.NetAmount,
+                w.PaymentStatus,
+                w.PaymentMode,
+                w.Remarks,
+                Items = w.Items.Select(it => new
+                {
+                    ItemName = it.Item != null ? it.Item.ItemName : "Inventory Item",
+                    ItemCode = it.Item != null ? it.Item.ItemCode : null,
+                    Unit = it.Item != null ? it.Item.UnitOfMeasurement : "pcs",
+                    it.Quantity,
+                    it.UnitPrice,
+                    it.TotalAmount,
+                    it.BatchOrSerialNo
+                }).ToList()
+            })
+            .ToListAsync();
+
+        var matchedInwardIds = new HashSet<Guid>();
+
+        List<DayBookLineItemDto> BuildInwardLineItems(int idx) =>
+            inwardDayList[idx].Items.Select(it => new DayBookLineItemDto(
+                Label: it.ItemName,
+                SubLabel: it.ItemCode,
+                Quantity: it.Quantity,
+                Unit: it.Unit,
+                UnitPrice: it.UnitPrice,
+                Amount: it.TotalAmount,
+                Tag: it.BatchOrSerialNo
+            )).ToList();
+
         var vPayQuery = _dbContext.InventoryVendorPayments
             .AsNoTracking()
-            .Include(p => p.Vendor)
             .Where(p => p.TenantId == tenantId && p.PaymentDate >= startUtc && p.PaymentDate <= endUtc);
 
         if (branchId.HasValue && branchId.Value != Guid.Empty)
@@ -2030,11 +2308,53 @@ public class FinanceController : ControllerBase
             vPayQuery = vPayQuery.Where(p => p.BranchId == branchId.Value);
         }
 
-        var vPayList = await vPayQuery.ToListAsync();
+        var vPayList = await vPayQuery
+            .Select(p => new
+            {
+                p.Id,
+                p.VendorId,
+                VendorName = p.Vendor != null ? p.Vendor.VendorName : null,
+                p.PaymentDate,
+                p.VoucherNumber,
+                p.PaymentType,
+                p.PaymentMode,
+                p.ReferenceNumber,
+                p.Amount,
+                p.Remarks
+            })
+            .ToListAsync();
+
         foreach (var p in vPayList)
         {
             var isRefund = string.Equals(p.PaymentType, "Refund", StringComparison.OrdinalIgnoreCase);
-            var vendorName = p.Vendor?.VendorName ?? "Inventory Supplier";
+            var vendorName = p.VendorName ?? "Inventory Supplier";
+
+            // Link matching Stock Inward bill so cash payment displays full ordered items breakdown cleanly
+            int linkedIdx = -1;
+            if (!isRefund && !string.IsNullOrWhiteSpace(p.ReferenceNumber))
+            {
+                for (int idx = 0; idx < inwardDayList.Count; idx++)
+                {
+                    var w = inwardDayList[idx];
+                    if (!matchedInwardIds.Contains(w.Id) &&
+                        w.VendorId == p.VendorId &&
+                        (string.Equals(w.InvoiceBillNumber, p.ReferenceNumber, StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(w.InwardNumber, p.ReferenceNumber, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        linkedIdx = idx;
+                        matchedInwardIds.Add(w.Id);
+                        break;
+                    }
+                }
+            }
+
+            var linked = linkedIdx >= 0 ? inwardDayList[linkedIdx] : null;
+            List<DayBookLineItemDto>? invLines = linkedIdx >= 0 ? BuildInwardLineItems(linkedIdx) : null;
+            decimal? units = linked != null ? linked.Items.Sum(x => x.Quantity) : null;
+            int? itemCnt = linked != null ? linked.Items.Count : null;
+            string itemSuffix = linked != null
+                ? $" • {itemCnt} Items ({units:0.##} Units) [Bill: {linked.InvoiceBillNumber ?? linked.InwardNumber}]"
+                : (string.IsNullOrWhiteSpace(p.ReferenceNumber) ? "" : $" [Ref: {p.ReferenceNumber}]");
 
             transactions.Add(new DayBookTransactionDto
             {
@@ -2042,25 +2362,93 @@ public class FinanceController : ControllerBase
                 Timestamp = p.PaymentDate,
                 VoucherNumber = p.VoucherNumber,
                 VoucherType = isRefund ? "Receipt" : "Payment",
-                AccountHead = isRefund ? "Vendor Refund (सप्लायर रिफंड)" : "Inventory Supplier Payment",
+                Category = "Inventory",
+                AccountHead = isRefund ? "Vendor Refund (सप्लायर रिफंड)" : (linked != null ? "Inventory Purchase & Payment (Paid)" : "Inventory Supplier Payment"),
                 Particulars = isRefund
-                    ? $"{vendorName} • Refund Received ({p.PaymentMode}) {(string.IsNullOrWhiteSpace(p.ReferenceNumber) ? "" : $"[Ref: {p.ReferenceNumber}]")}".Trim()
-                    : $"{vendorName} • Supplier Payment ({p.PaymentMode}) {(string.IsNullOrWhiteSpace(p.ReferenceNumber) ? "" : $"[Ref: {p.ReferenceNumber}]")}".Trim(),
+                    ? $"{vendorName} • Refund Received ({p.PaymentMode}){itemSuffix}".Trim()
+                    : $"{vendorName} • Supplier Payment ({p.PaymentMode}){itemSuffix}".Trim(),
                 Division = "General",
                 PaymentMode = p.PaymentMode,
                 ReferenceNumber = p.ReferenceNumber,
                 DebitAmount = isRefund ? 0m : p.Amount,
                 CreditAmount = isRefund ? p.Amount : 0m,
                 PayeeOrPayerName = vendorName,
-                Remarks = p.Remarks
+                Remarks = p.Remarks ?? linked?.Remarks,
+                TotalUnits = units,
+                ItemCount = itemCnt,
+                LineItems = invLines
             });
+        }
+
+        // Remaining Stock Inwards (Direct Market Purchases Paid OR Credit / Pending GRN Bills)
+        for (int idx = 0; idx < inwardDayList.Count; idx++)
+        {
+            var w = inwardDayList[idx];
+            if (matchedInwardIds.Contains(w.Id)) continue;
+
+            bool isDirectCashPaid = !w.VendorId.HasValue && string.Equals(w.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase);
+            var lines = BuildInwardLineItems(idx);
+            decimal units = w.Items.Sum(x => x.Quantity);
+            int itemCnt = w.Items.Count;
+            string vendorName = w.VendorName ?? "Direct Market Supplier";
+            string billRef = !string.IsNullOrWhiteSpace(w.InvoiceBillNumber) ? w.InvoiceBillNumber : w.InwardNumber;
+
+            if (isDirectCashPaid)
+            {
+                transactions.Add(new DayBookTransactionDto
+                {
+                    Id = w.Id.ToString(),
+                    Timestamp = w.InwardDate,
+                    VoucherNumber = billRef,
+                    VoucherType = "Payment",
+                    Category = "Inventory",
+                    AccountHead = "Direct Store Purchase (Paid)",
+                    Particulars = $"{vendorName} • {itemCnt} Items ({units:0.##} Units) [GRN: {w.InwardNumber}]",
+                    Division = "General",
+                    PaymentMode = string.IsNullOrWhiteSpace(w.PaymentMode) ? "Cash" : w.PaymentMode,
+                    ReferenceNumber = w.InwardNumber,
+                    DebitAmount = w.NetAmount,
+                    CreditAmount = 0m,
+                    PayeeOrPayerName = vendorName,
+                    Remarks = w.Remarks,
+                    TotalUnits = units,
+                    ItemCount = itemCnt,
+                    LineItems = lines
+                });
+            }
+            else
+            {
+                string statusTag = string.Equals(w.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase)
+                    ? "Bill Settled Separately"
+                    : "Credit / Payable";
+                transactions.Add(new DayBookTransactionDto
+                {
+                    Id = w.Id.ToString(),
+                    Timestamp = w.InwardDate,
+                    VoucherNumber = billRef,
+                    VoucherType = "Purchase",
+                    Category = "Inventory",
+                    AccountHead = $"Stock Inward / GRN ({statusTag})",
+                    Particulars = $"{vendorName} • {itemCnt} Items ({units:0.##} Units) • Bill ₹{w.NetAmount:N2} [{statusTag}]",
+                    Division = "General",
+                    PaymentMode = statusTag,
+                    ReferenceNumber = w.InwardNumber,
+                    DebitAmount = 0m,
+                    CreditAmount = 0m,
+                    PayeeOrPayerName = vendorName,
+                    Remarks = w.Remarks,
+                    IsNonCash = true,
+                    MemoAmount = w.NetAmount,
+                    TotalUnits = units,
+                    ItemCount = itemCnt,
+                    LineItems = lines
+                });
+            }
         }
 
         // (E.2) Inventory Kit & Retail Sales Receipts (Paid)
         var kitDayQuery = _dbContext.InventoryOutwards
             .AsNoTracking()
-            .Include(o => o.Items)
-                .ThenInclude(it => it.Item)
             .Where(o => o.TenantId == tenantId && o.PaymentStatus == "Paid" && o.IssueDate >= startUtc && o.IssueDate <= endUtc);
 
         if (branchId.HasValue && branchId.Value != Guid.Empty)
@@ -2068,12 +2456,42 @@ public class FinanceController : ControllerBase
             kitDayQuery = kitDayQuery.Where(o => o.BranchId == branchId.Value);
         }
 
-        var kitDayList = await kitDayQuery.ToListAsync();
+        var kitDayList = await kitDayQuery
+            .Select(o => new
+            {
+                o.Id,
+                o.IssuedToName,
+                o.PaymentMode,
+                o.IssueDate,
+                o.IssueNumber,
+                o.IssueType,
+                o.TotalAmount,
+                o.Remarks,
+                Items = o.Items.Select(it => new
+                {
+                    ItemName = it.Item != null ? it.Item.ItemName : "Kit Item",
+                    ItemCode = it.Item != null ? it.Item.ItemCode : null,
+                    Unit = it.Item != null ? it.Item.UnitOfMeasurement : "pcs",
+                    it.Quantity,
+                    it.UnitPrice,
+                    it.TotalAmount
+                }).ToList()
+            })
+            .ToListAsync();
+
         foreach (var o in kitDayList)
         {
             var customerName = !string.IsNullOrWhiteSpace(o.IssuedToName) ? o.IssuedToName : "Student/Customer";
             var modeStr = !string.IsNullOrWhiteSpace(o.PaymentMode) ? o.PaymentMode : "Cash";
-            var itemsDesc = o.Items.Count > 0 ? string.Join(", ", o.Items.Select(i => i.Item?.ItemName ?? "Kit Item")) : "Admission Kit / Uniform / Books";
+            var itemsDesc = o.Items.Count > 0 ? string.Join(", ", o.Items.Select(i => $"{i.ItemName} x{i.Quantity:0.##}")) : "Admission Kit / Uniform / Books";
+            var kitLines = o.Items.Select(it => new DayBookLineItemDto(
+                Label: it.ItemName,
+                SubLabel: it.ItemCode,
+                Quantity: it.Quantity,
+                Unit: it.Unit,
+                UnitPrice: it.UnitPrice,
+                Amount: it.TotalAmount
+            )).ToList();
 
             transactions.Add(new DayBookTransactionDto
             {
@@ -2081,6 +2499,7 @@ public class FinanceController : ControllerBase
                 Timestamp = o.IssueDate,
                 VoucherNumber = !string.IsNullOrWhiteSpace(o.IssueNumber) ? o.IssueNumber : $"KIT-{o.IssueDate:yyyyMMdd}-{o.Id.ToString()[..6].ToUpper()}",
                 VoucherType = "Receipt",
+                Category = "StoreSales",
                 AccountHead = "Student Kit & Book Sales (स्टोर बिक्री)",
                 Particulars = $"{customerName} • {itemsDesc} ({o.IssueType})",
                 Division = "General",
@@ -2088,7 +2507,10 @@ public class FinanceController : ControllerBase
                 DebitAmount = 0m,
                 CreditAmount = o.TotalAmount,
                 PayeeOrPayerName = customerName,
-                Remarks = o.Remarks
+                Remarks = o.Remarks,
+                TotalUnits = o.Items.Sum(x => x.Quantity),
+                ItemCount = o.Items.Count,
+                LineItems = kitLines.Count > 0 ? kitLines : null
             });
         }
 
@@ -2102,7 +2524,18 @@ public class FinanceController : ControllerBase
             saleReturnQuery = saleReturnQuery.Where(r => r.BranchId == branchId.Value);
         }
 
-        var saleReturnList = await saleReturnQuery.ToListAsync();
+        var saleReturnList = await saleReturnQuery
+            .Select(r => new
+            {
+                r.Id,
+                r.ReturnedByName,
+                r.RefundPaymentMode,
+                r.ReturnDate,
+                r.ReturnNumber,
+                r.TotalAmount,
+                r.Remarks
+            })
+            .ToListAsync();
         foreach (var r in saleReturnList)
         {
             var retName = !string.IsNullOrWhiteSpace(r.ReturnedByName) ? r.ReturnedByName : "Student/Customer";
@@ -2114,6 +2547,7 @@ public class FinanceController : ControllerBase
                 Timestamp = r.ReturnDate,
                 VoucherNumber = !string.IsNullOrWhiteSpace(r.ReturnNumber) ? r.ReturnNumber : $"SR-{r.ReturnDate:yyyyMMdd}-{r.Id.ToString()[..6].ToUpper()}",
                 VoucherType = "Payment",
+                Category = "Refunds",
                 AccountHead = "Kit / Sale Return Refund (किट रिफंड)",
                 Particulars = $"{retName} • Kit Return Refund Disbursed ({modeStr})",
                 Division = "General",
@@ -2125,7 +2559,7 @@ public class FinanceController : ControllerBase
             });
         }
 
-        // 4. Calculate Running Balance & Aggregates chronologically across all transactions for this day/scope
+        // 4. Calculate Running Balance & Aggregates chronologically across all cash/bank transactions
         transactions = transactions.OrderBy(t => t.Timestamp).ToList();
 
         decimal running = openingBalance;
@@ -2140,6 +2574,12 @@ public class FinanceController : ControllerBase
 
         foreach (var t in transactions)
         {
+            if (t.IsNonCash)
+            {
+                t.RunningBalance = running;
+                continue;
+            }
+
             if (t.VoucherType == "Receipt")
             {
                 totalInflow += t.CreditAmount;
@@ -2163,8 +2603,66 @@ public class FinanceController : ControllerBase
         decimal netDailyChange = totalInflow - totalOutflow;
         decimal closingBalance = running;
 
-        // 5. Server-Side Filtering (Voucher Type & Payment Mode)
+        // 4.1 Build Executive Category Summary ("Ek Nazar Mein" Breakdown across period)
+        DateTime ToIstDate(DateTime ts)
+        {
+            var utcTs = ts.Kind == DateTimeKind.Utc ? ts : DateTime.SpecifyKind(ts, DateTimeKind.Utc);
+            return TimeZoneInfo.ConvertTimeFromUtc(utcTs, istTz).Date;
+        }
+
+        var feeTx = transactions.Where(t => !t.IsNonCash && t.Category == "Fees").ToList();
+        var expTx = transactions.Where(t => !t.IsNonCash && t.Category == "Expenses").ToList();
+        var payTx = transactions.Where(t => !t.IsNonCash && t.Category == "Payroll").ToList();
+        var storeTx = transactions.Where(t => !t.IsNonCash && t.Category == "StoreSales").ToList();
+        var invPaidTx = transactions.Where(t => !t.IsNonCash && t.Category == "Inventory" && t.VoucherType == "Payment").ToList();
+        var otherRecTx = transactions.Where(t => !t.IsNonCash && t.VoucherType == "Receipt" && t.Category != "Fees" && t.Category != "StoreSales").ToList();
+        var otherOutTx = transactions.Where(t => !t.IsNonCash && t.VoucherType == "Payment" && t.Category != "Expenses" && t.Category != "Payroll" && t.Category != "Inventory").ToList();
+
+        decimal invBillTotal = inwardDayList.Sum(w => w.NetAmount);
+        decimal invTotalUnits = inwardDayList.SelectMany(w => w.Items).Sum(it => it.Quantity);
+        decimal invPaidAmt = invPaidTx.Sum(t => t.DebitAmount);
+        decimal invCreditAmt = inwardDayList
+            .Where(w => !string.Equals(w.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase))
+            .Sum(w => w.NetAmount);
+
+        var categorySummary = new DayBookCategorySummaryDto(
+            FeeCollectionTotal: feeTx.Sum(t => t.CreditAmount),
+            FeeReceiptCount: feeTx.Count,
+            FeeCashTotal: feeTx.Where(t => t.PaymentMode == "Cash").Sum(t => t.CreditAmount),
+            FeeBankTotal: feeTx.Where(t => t.PaymentMode != "Cash").Sum(t => t.CreditAmount),
+            ExpenseTotal: expTx.Sum(t => t.DebitAmount),
+            ExpenseCount: expTx.Count,
+            ExpenseCashTotal: expTx.Where(t => t.PaymentMode == "Cash").Sum(t => t.DebitAmount),
+            ExpenseBankTotal: expTx.Where(t => t.PaymentMode != "Cash").Sum(t => t.DebitAmount),
+            InventoryPurchaseTotal: invBillTotal,
+            InventoryBillCount: inwardDayList.Count,
+            InventoryTotalUnits: invTotalUnits,
+            InventoryPaidToday: invPaidAmt,
+            InventoryCreditToday: invCreditAmt,
+            PayrollTotal: payTx.Sum(t => t.DebitAmount),
+            PayrollCount: payTx.Count,
+            StoreSalesTotal: storeTx.Sum(t => t.CreditAmount),
+            StoreSalesCount: storeTx.Count,
+            OtherReceiptsTotal: otherRecTx.Sum(t => t.CreditAmount),
+            OtherOutflowsTotal: otherOutTx.Sum(t => t.DebitAmount)
+        );
+
+        // 5. Server-Side Filtering (Category, Voucher Type & Payment Mode)
+        string catFilter = string.IsNullOrWhiteSpace(category) ? "All" : category.Trim();
         var filteredList = transactions.AsEnumerable();
+
+        if (!catFilter.Equals("All", StringComparison.OrdinalIgnoreCase))
+        {
+            filteredList = catFilter.ToLowerInvariant() switch
+            {
+                "fees" => filteredList.Where(t => t.Category == "Fees"),
+                "expenses" => filteredList.Where(t => t.Category == "Expenses"),
+                "inventory" => filteredList.Where(t => t.Category == "Inventory"),
+                "payroll" => filteredList.Where(t => t.Category == "Payroll"),
+                "storesales" => filteredList.Where(t => t.Category == "StoreSales" || t.Category == "Library"),
+                _ => filteredList.Where(t => t.Category.Equals(catFilter, StringComparison.OrdinalIgnoreCase))
+            };
+        }
 
         if (!string.IsNullOrWhiteSpace(voucherType) && !voucherType.Equals("All", StringComparison.OrdinalIgnoreCase))
         {
@@ -2193,7 +2691,8 @@ public class FinanceController : ControllerBase
                 (t.AccountHead != null && t.AccountHead.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
                 (t.PayeeOrPayerName != null && t.PayeeOrPayerName.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
                 (t.ReferenceNumber != null && t.ReferenceNumber.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
-                (t.Remarks != null && t.Remarks.Contains(term, StringComparison.OrdinalIgnoreCase))
+                (t.Remarks != null && t.Remarks.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
+                (t.LineItems != null && t.LineItems.Any(li => li.Label.Contains(term, StringComparison.OrdinalIgnoreCase)))
             );
         }
 
@@ -2226,44 +2725,106 @@ public class FinanceController : ControllerBase
             .Take(safePageSize)
             .ToList();
 
-        // 9. Daily Summaries (Per-Day Receipt Count & Amount Breakdown in IST)
-        var dailySummaries = matchingTransactions
-            .GroupBy(t =>
+        // 9. Daily Summaries (Per-Day Receipt Count, Category Matrix & Inventory Items in IST)
+        var inwardsByIstDay = inwardDayList
+            .GroupBy(w => ToIstDate(w.InwardDate))
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var txByIstDay = transactions
+            .GroupBy(t => ToIstDate(t.Timestamp))
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var allDayKeys = txByIstDay.Keys
+            .Union(inwardsByIstDay.Keys)
+            .OrderByDescending(d => d)
+            .ToList();
+
+        var dailySummaries = allDayKeys
+            .Select(dayKey =>
             {
-                var utcTs = t.Timestamp.Kind == DateTimeKind.Utc
-                    ? t.Timestamp
-                    : DateTime.SpecifyKind(t.Timestamp, DateTimeKind.Utc);
-                return TimeZoneInfo.ConvertTimeFromUtc(utcTs, istTz).Date;
-            })
-            .OrderByDescending(g => g.Key)
-            .Select(g =>
-            {
-                int rCount = g.Count(x => x.VoucherType == "Receipt");
-                int pCount = g.Count(x => x.VoucherType == "Payment");
-                decimal cIn = g.Where(x => x.VoucherType == "Receipt" && x.PaymentMode == "Cash").Sum(x => x.CreditAmount);
-                decimal bIn = g.Where(x => x.VoucherType == "Receipt" && x.PaymentMode != "Cash").Sum(x => x.CreditAmount);
+                var dayTx = txByIstDay.GetValueOrDefault(dayKey) ?? new List<DayBookTransactionDto>();
+                var cashTx = dayTx.Where(x => !x.IsNonCash).ToList();
+                var hasDayInwards = inwardsByIstDay.TryGetValue(dayKey, out var dayInwards);
+                var safeDayInwards = hasDayInwards && dayInwards != null ? dayInwards : new();
+
+                int rCount = cashTx.Count(x => x.VoucherType == "Receipt");
+                int pCount = cashTx.Count(x => x.VoucherType == "Payment");
+                decimal cIn = cashTx.Where(x => x.VoucherType == "Receipt" && x.PaymentMode == "Cash").Sum(x => x.CreditAmount);
+                decimal bIn = cashTx.Where(x => x.VoucherType == "Receipt" && x.PaymentMode != "Cash").Sum(x => x.CreditAmount);
                 decimal tIn = cIn + bIn;
-                decimal cOut = g.Where(x => x.VoucherType == "Payment" && x.PaymentMode == "Cash").Sum(x => x.DebitAmount);
-                decimal bOut = g.Where(x => x.VoucherType == "Payment" && x.PaymentMode != "Cash").Sum(x => x.DebitAmount);
+                decimal cOut = cashTx.Where(x => x.VoucherType == "Payment" && x.PaymentMode == "Cash").Sum(x => x.DebitAmount);
+                decimal bOut = cashTx.Where(x => x.VoucherType == "Payment" && x.PaymentMode != "Cash").Sum(x => x.DebitAmount);
                 decimal tOut = cOut + bOut;
+
+                var dayFees = cashTx.Where(x => x.Category == "Fees").ToList();
+                var dayExp = cashTx.Where(x => x.Category == "Expenses").ToList();
+                var dayPay = cashTx.Where(x => x.Category == "Payroll").ToList();
+                var dayInvPaid = cashTx.Where(x => x.Category == "Inventory" && x.VoucherType == "Payment").ToList();
+
+                decimal feeIn = dayFees.Sum(x => x.CreditAmount);
+                decimal otherIn = tIn - feeIn;
+                decimal expOut = dayExp.Sum(x => x.DebitAmount);
+                decimal payOut = dayPay.Sum(x => x.DebitAmount);
+                decimal invPaid = dayInvPaid.Sum(x => x.DebitAmount);
+
+                decimal invBillAmt = safeDayInwards.Sum(w => w.NetAmount);
+                decimal invUnits = safeDayInwards.SelectMany(w => w.Items).Sum(it => it.Quantity);
+
+                var dayInvItems = safeDayInwards
+                    .SelectMany(w => w.Items.Select(it => new
+                    {
+                        ItemName = it.ItemName,
+                        Unit = it.Unit,
+                        Vendor = w.VendorName ?? "Direct Market",
+                        it.Quantity,
+                        it.UnitPrice,
+                        it.TotalAmount,
+                        Status = w.PaymentStatus
+                    }))
+                    .GroupBy(x => new { x.ItemName, x.Unit, x.Vendor, x.Status })
+                    .Select(g => new DayBookLineItemDto(
+                        Label: g.Key.ItemName,
+                        SubLabel: $"{g.Key.Vendor} • {g.Key.Status}",
+                        Quantity: g.Sum(x => x.Quantity),
+                        Unit: g.Key.Unit,
+                        UnitPrice: g.Average(x => x.UnitPrice),
+                        Amount: g.Sum(x => x.TotalAmount),
+                        Tag: g.Key.Status
+                    ))
+                    .OrderByDescending(x => x.Amount)
+                    .ToList();
+
                 return new DayBookDailySummaryDto(
-                    g.Key,
-                    rCount,
-                    pCount,
-                    cIn,
-                    bIn,
-                    tIn,
-                    cOut,
-                    bOut,
-                    tOut,
-                    cIn - cOut,
-                    tIn - tOut
+                    Date: dayKey,
+                    ReceiptCount: rCount,
+                    PaymentCount: pCount,
+                    CashInflow: cIn,
+                    BankInflow: bIn,
+                    TotalInflow: tIn,
+                    CashOutflow: cOut,
+                    BankOutflow: bOut,
+                    TotalOutflow: tOut,
+                    NetCash: cIn - cOut,
+                    NetTotal: tIn - tOut,
+                    FeeInflow: feeIn,
+                    FeeCount: dayFees.Count,
+                    OtherInflow: otherIn,
+                    ExpenseOutflow: expOut,
+                    ExpenseCount: dayExp.Count,
+                    InventoryPurchaseTotal: invBillAmt,
+                    InventoryBillCount: safeDayInwards.Count,
+                    InventoryTotalUnits: invUnits,
+                    InventoryPaidOutflow: invPaid,
+                    PayrollOutflow: payOut,
+                    PayrollCount: dayPay.Count,
+                    InventoryItemsSummary: dayInvItems.Count > 0 ? dayInvItems : null
                 );
             })
             .ToList();
 
-        // 10. Operator / Cashier-Wise Voucher Milaan Summary
+        // 10. Operator / Cashier-Wise Voucher Milaan Summary (exclude non-cash GRN memos from cash drawer handover)
         var operatorSummaries = matchingTransactions
+            .Where(t => !t.IsNonCash)
             .GroupBy(t => string.IsNullOrWhiteSpace(t.CreatedBy) ? "System / Online" : t.CreatedBy.Trim())
             .OrderByDescending(g => g.Where(x => x.VoucherType == "Receipt").Sum(x => x.CreditAmount))
             .Select(g =>
@@ -2306,7 +2867,7 @@ public class FinanceController : ControllerBase
             bankInflow,
             cashOutflow,
             bankOutflow,
-            transactions.Count,
+            transactions.Count(t => !t.IsNonCash),
             receiptCount,
             paymentCount,
             pagedTransactions,
@@ -2316,7 +2877,11 @@ public class FinanceController : ControllerBase
             totalFilteredCount,
             totalPages,
             dailySummaries,
-            operatorSummaries
+            operatorSummaries,
+            categorySummary,
+            catFilter,
+            hasCoachingSub,
+            hasSchoolSub
         );
 
         return Ok(report);

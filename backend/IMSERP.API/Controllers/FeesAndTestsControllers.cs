@@ -5314,6 +5314,18 @@ public class FeesController : ControllerBase
             studentsQuery = studentsQuery.Where(s => s.BranchId == dto.BranchId.Value || (s.Batch != null && s.Batch.BranchId == dto.BranchId.Value));
         }
 
+        if (!dto.StudentId.HasValue && !string.IsNullOrWhiteSpace(dto.DivisionScope))
+        {
+            if (string.Equals(dto.DivisionScope, "school", StringComparison.OrdinalIgnoreCase))
+            {
+                studentsQuery = studentsQuery.Where(s => s.IsSchoolStudent);
+            }
+            else if (string.Equals(dto.DivisionScope, "coaching", StringComparison.OrdinalIgnoreCase))
+            {
+                studentsQuery = studentsQuery.Where(s => s.IsCoachingStudent);
+            }
+        }
+
         var students = await studentsQuery.ToListAsync();
         if (students.Count == 0)
         {
@@ -5602,6 +5614,13 @@ public class FeesController : ControllerBase
             .GroupBy(s => s.StudentId)
             .ToDictionary(g => g.Key, g => g.ToList());
 
+        var tenantForExemption = await _dbContext.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == _currentUser.TenantId);
+        bool manualHasCoaching = tenantForExemption?.HasCoachingModule ?? true;
+        var activeMonthExemptions = await _dbContext.FeeMonthExemptions
+            .AsNoTracking()
+            .Where(r => r.TenantId == _currentUser.TenantId && r.IsActive)
+            .ToListAsync();
+
         // ── Inventory Kit Auto-Safeguard (Zero Manual Memory Needed) ──
         // Pre-load all students who have already received an Admission Kit from store/inventory
         var studentsWithKitOutward = await _dbContext.InventoryOutwards
@@ -5810,6 +5829,19 @@ public class FeesController : ControllerBase
             {
                 skipReasonsEn.Add($"{s.StudentName} (Roll: {s.RollNumber ?? "N/A"}): Active invoice for {defaultPeriodLabel} already exists.");
                 skipReasonsHi.Add($"{s.StudentName} (Roll: {s.RollNumber ?? "N/A"}): {defaultPeriodLabel} का इनवॉइस पहले से बना हुआ है।");
+                skippedCount++;
+                continue;
+            }
+
+            // Safeguard 3: Emergency / Month Fee Exemption Lock Shield
+            var matchingExemptionsForStart = activeMonthExemptions
+                .Where(r => r.Year == studentStartYear && r.Month == studentStartMonth && r.MatchesStudent(s, manualHasCoaching))
+                .ToList();
+            if (studentCycleMonths == 1 && matchingExemptionsForStart.Any(r => r.IsFullMonthExempt()))
+            {
+                var exRule = matchingExemptionsForStart.First(r => r.IsFullMonthExempt());
+                skipReasonsEn.Add($"{s.StudentName} (Roll: {s.RollNumber ?? "N/A"}): {studentPeriodLabel} is exempted ({exRule.Reason}).");
+                skipReasonsHi.Add($"{s.StudentName} (Roll: {s.RollNumber ?? "N/A"}): {studentPeriodLabel} माफ किया गया है ({exRule.Reason})।");
                 skippedCount++;
                 continue;
             }
@@ -6345,6 +6377,38 @@ public class FeesController : ControllerBase
                 }
             }
 
+            // 3. Month Exemption / Emergency Relief Waiver (partial or multi-month span exempt months)
+            if (activeMonthExemptions.Count > 0)
+            {
+                for (int mi = 0; mi < studentCycleMonths; mi++)
+                {
+                    var mDate = studentPeriodStart.AddMonths(mi);
+                    var monthRules = activeMonthExemptions
+                        .Where(r => r.Year == mDate.Year && r.Month == mDate.Month && r.MatchesStudent(s, manualHasCoaching))
+                        .ToList();
+                    foreach (var exRule in monthRules)
+                    {
+                        decimal exDisc = exRule.ComputeExemptionConcessionForItems(invoiceItems, studentCycleMonths, 1);
+                        decimal maxRem = Math.Max(0m, totalAmount - totalConcessionAmount);
+                        exDisc = Math.Min(exDisc, maxRem);
+                        if (exDisc > 0)
+                        {
+                            totalConcessionAmount += exDisc;
+                            var lbl = $"Month Relief ({mDate:MMM yyyy} • {exRule.DiscountPercent:0.##}%): {exRule.Reason}";
+                            concessionReasons.Add(lbl);
+                            invoiceItems.Add(new FeeInvoiceItem
+                            {
+                                TenantId = _currentUser.TenantId,
+                                FeeHeadId = null,
+                                HeadName = $"🛡️ Relief: {exRule.Reason} ({mDate:MMM yyyy})",
+                                Amount = -exDisc,
+                                PaidAmount = 0
+                            });
+                        }
+                    }
+                }
+            }
+
             var netTotalAmount = Math.Max(0, totalAmount - totalConcessionAmount);
 
             var invoice = new FeeInvoice
@@ -6515,6 +6579,990 @@ public class FeesController : ControllerBase
             msg,
             msgHi
         ));
+    }
+
+    private static TimeZoneInfo ResolveIstTimeZone()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"); }
+        catch
+        {
+            try { return TimeZoneInfo.FindSystemTimeZoneById("India Standard Time"); }
+            catch { return TimeZoneInfo.Utc; }
+        }
+    }
+
+    private static DateTime GetEffectiveStudentDoj(Student s, bool hasSchoolModule, bool hasCoachingModule, string scopeMode)
+    {
+        var schoolDate = s.JoiningDate;
+        var coachDate = s.CoachingJoiningDate ?? s.JoiningDate;
+
+        if (!hasCoachingModule || string.Equals(scopeMode, "school", StringComparison.OrdinalIgnoreCase))
+            return schoolDate;
+        if (!hasSchoolModule || string.Equals(scopeMode, "coaching", StringComparison.OrdinalIgnoreCase))
+            return coachDate;
+
+        if (s.IsSchoolStudent && s.IsCoachingStudent)
+        {
+            if (schoolDate > DateTime.MinValue && coachDate > DateTime.MinValue)
+                return schoolDate <= coachDate ? schoolDate : coachDate;
+            return schoolDate > DateTime.MinValue ? schoolDate : coachDate;
+        }
+        return s.IsCoachingStudent ? coachDate : schoolDate;
+    }
+
+    private static DateTime ComputeBillingStartMonth(DateTime effectiveDoj, int cutoffDay, string rolloverPolicy)
+    {
+        if (effectiveDoj <= DateTime.MinValue) return DateTime.MinValue;
+        var monthStart = new DateTime(effectiveDoj.Year, effectiveDoj.Month, 1);
+        return (effectiveDoj.Day > cutoffDay && string.Equals(rolloverPolicy, "NextMonthFull", StringComparison.OrdinalIgnoreCase))
+            ? monthStart.AddMonths(1)
+            : monthStart;
+    }
+
+    private sealed record CatchUpSpan(int StartYear, int StartMonth, int EndYear, int EndMonth, int MonthCount);
+
+    private static List<CatchUpSpan> BuildCatchUpSpans(List<(int Year, int Month)> unbilledMonths, string catchUpMode)
+    {
+        var spans = new List<CatchUpSpan>();
+        if (unbilledMonths.Count == 0) return spans;
+
+        if (!string.Equals(catchUpMode, "YearlyConsolidated", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var m in unbilledMonths)
+                spans.Add(new CatchUpSpan(m.Year, m.Month, m.Year, m.Month, 1));
+            return spans;
+        }
+
+        // Group by calendar year, and split into contiguous consecutive-month spans so
+        // any pre-billed intermediate month is never overlapped or double-charged.
+        foreach (var yearGroup in unbilledMonths.GroupBy(x => x.Year).OrderBy(g => g.Key))
+        {
+            var orderedMonths = yearGroup.Select(x => x.Month).Distinct().OrderBy(m => m).ToList();
+            int runStart = orderedMonths[0];
+            int prev = orderedMonths[0];
+
+            for (int i = 1; i < orderedMonths.Count; i++)
+            {
+                int cur = orderedMonths[i];
+                if (cur == prev + 1)
+                {
+                    prev = cur;
+                }
+                else
+                {
+                    spans.Add(new CatchUpSpan(yearGroup.Key, runStart, yearGroup.Key, prev, prev - runStart + 1));
+                    runStart = cur;
+                    prev = cur;
+                }
+            }
+            spans.Add(new CatchUpSpan(yearGroup.Key, runStart, yearGroup.Key, prev, prev - runStart + 1));
+        }
+        return spans;
+    }
+
+    private sealed record CatchUpScopeContext(
+        bool HasSchoolModule,
+        bool HasCoachingModule,
+        string NormalizedScope,
+        List<Student> ScopeStudents,
+        int SuspendedExcludedCount,
+        List<Guid> SelectedClassIds,
+        int CutoffDay,
+        string RolloverPolicy,
+        int FyStartMonth,
+        int DueCutoffDay,
+        List<ClassFeeStructure> FeeStructures,
+        List<string> MissingMatrixClassNames,
+        HashSet<Guid> UnconfiguredClassIds
+    );
+
+    private async Task<CatchUpScopeContext> LoadCatchUpScopeContextAsync(CatchUpInvoicesRequestDto dto)
+    {
+        var tenantId = _currentUser.TenantId;
+        var tenant = await _dbContext.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId);
+        bool hasSchoolModule = tenant?.HasSchoolModule ?? true;
+        bool hasCoachingModule = tenant?.HasCoachingModule ?? true;
+
+        string normalizedScope = (dto.ScopeMode ?? "all").Trim().ToLowerInvariant();
+        if (!hasCoachingModule && normalizedScope == "coaching") normalizedScope = "school";
+        if (!hasSchoolModule && normalizedScope == "school") normalizedScope = "coaching";
+
+        var selectedClassIds = (dto.ClassIds ?? new List<Guid>())
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToList();
+        if (selectedClassIds.Count == 0 && dto.ClassId.HasValue && dto.ClassId.Value != Guid.Empty)
+            selectedClassIds.Add(dto.ClassId.Value);
+
+        var baseQuery = _dbContext.Students
+            .Include(s => s.Batch)
+            .Include(s => s.Class)
+            .Include(s => s.Section)
+            .Where(s => s.TenantId == tenantId && !s.IsDeleted && s.IsActive)
+            .AsQueryable();
+
+        if (normalizedScope == "school" || (!hasCoachingModule && hasSchoolModule))
+        {
+            baseQuery = baseQuery.Where(s => s.IsSchoolStudent);
+            if (selectedClassIds.Count > 0)
+                baseQuery = baseQuery.Where(s => s.ClassId.HasValue && selectedClassIds.Contains(s.ClassId.Value));
+        }
+        else if (normalizedScope == "coaching" && hasCoachingModule)
+        {
+            baseQuery = baseQuery.Where(s => s.IsCoachingStudent);
+            if (dto.BatchId.HasValue && dto.BatchId.Value != Guid.Empty)
+                baseQuery = baseQuery.Where(s => s.BatchId == dto.BatchId.Value);
+            else if (selectedClassIds.Count > 0)
+                baseQuery = baseQuery.Where(s => s.ClassId.HasValue && selectedClassIds.Contains(s.ClassId.Value));
+        }
+        else
+        {
+            if (selectedClassIds.Count > 0)
+                baseQuery = baseQuery.Where(s => s.ClassId.HasValue && selectedClassIds.Contains(s.ClassId.Value));
+            if (dto.BatchId.HasValue && dto.BatchId.Value != Guid.Empty)
+                baseQuery = baseQuery.Where(s => s.BatchId == dto.BatchId.Value);
+        }
+
+        if (dto.BranchId.HasValue && dto.BranchId != Guid.Empty)
+        {
+            baseQuery = baseQuery.Where(s => s.BranchId == dto.BranchId.Value || (s.Batch != null && s.Batch.BranchId == dto.BranchId.Value));
+        }
+
+        var allMatching = await baseQuery.ToListAsync();
+        int suspendedExcludedCount = allMatching.Count(s => s.IsSuspended && s.PauseFeesDuringSuspension);
+        var scopeStudents = allMatching.Where(s => !(s.IsSuspended && s.PauseFeesDuringSuspension)).ToList();
+
+        var autoSettings = await _dbContext.AutomationSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.TenantId == tenantId);
+        int cutoffDay = autoSettings?.AdmissionCutoffDay > 0 ? Math.Clamp(autoSettings.AdmissionCutoffDay, 1, 28) : 20;
+        string rolloverPolicy = !string.IsNullOrWhiteSpace(autoSettings?.AdmissionRolloverPolicy) ? autoSettings.AdmissionRolloverPolicy : "NextMonthFull";
+        int fyStartMonth = autoSettings?.FinancialYearStartMonth > 0 ? Math.Clamp(autoSettings.FinancialYearStartMonth, 1, 12) : 4;
+        int dueCutoffDay = autoSettings?.LateFineDueCutoffDay > 0 ? Math.Clamp(autoSettings.LateFineDueCutoffDay, 1, 28) : 10;
+
+        var classIds = scopeStudents.Where(s => s.IsSchoolStudent && s.ClassId.HasValue).Select(s => s.ClassId!.Value).Distinct().ToList();
+        foreach (var cid in selectedClassIds)
+        {
+            if (!classIds.Contains(cid)) classIds.Add(cid);
+        }
+        var batchIds = hasCoachingModule
+            ? scopeStudents.Where(s => s.IsCoachingStudent && s.BatchId.HasValue).Select(s => s.BatchId!.Value).Distinct().ToList()
+            : new List<Guid>();
+
+        var feeStructures = await _dbContext.ClassFeeStructures
+            .AsNoTracking()
+            .Include(cfs => cfs.FeeHead)
+            .Where(cfs => cfs.TenantId == tenantId && cfs.IsActive &&
+                ((cfs.ClassId.HasValue && classIds.Contains(cfs.ClassId.Value)) ||
+                 (cfs.BatchId.HasValue && batchIds.Contains(cfs.BatchId.Value))))
+            .ToListAsync();
+
+        var checkClassIds = selectedClassIds.Count > 0 ? selectedClassIds : classIds;
+        var unconfiguredClassIds = checkClassIds
+            .Where(cid => !feeStructures.Any(cfs => cfs.ClassId == cid && cfs.IsActive && cfs.Amount > 0))
+            .ToHashSet();
+
+        var missingMatrixNames = new List<string>();
+        if (unconfiguredClassIds.Count > 0)
+        {
+            missingMatrixNames = await _dbContext.SchoolClasses
+                .AsNoTracking()
+                .Where(c => unconfiguredClassIds.Contains(c.Id))
+                .OrderBy(c => c.Name)
+                .Select(c => c.Name)
+                .ToListAsync();
+        }
+
+        return new CatchUpScopeContext(
+            hasSchoolModule,
+            hasCoachingModule,
+            normalizedScope,
+            scopeStudents,
+            suspendedExcludedCount,
+            selectedClassIds,
+            cutoffDay,
+            rolloverPolicy,
+            fyStartMonth,
+            dueCutoffDay,
+            feeStructures,
+            missingMatrixNames,
+            unconfiguredClassIds
+        );
+    }
+
+    [HttpPost("catchup-from-doj/preview")]
+    public async Task<ActionResult<CatchUpInvoicesPreviewDto>> PreviewCatchUpInvoices([FromBody] CatchUpInvoicesRequestDto dto)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View))
+            return Forbid();
+
+        if (dto.ToYear < 2015 || dto.ToYear > 2050 || dto.ToMonth < 1 || dto.ToMonth > 12)
+            return BadRequest(new { message = "Invalid target month or year." });
+
+        var ctx = await LoadCatchUpScopeContextAsync(dto);
+        var istToday = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, ResolveIstTimeZone());
+        var targetEndMonth = new DateTime(dto.ToYear, dto.ToMonth, 1);
+
+        var studentDojMap = new Dictionary<Guid, DateTime>();
+        var validYears = new List<int>();
+        foreach (var s in ctx.ScopeStudents)
+        {
+            var doj = GetEffectiveStudentDoj(s, ctx.HasSchoolModule, ctx.HasCoachingModule, ctx.NormalizedScope);
+            studentDojMap[s.Id] = doj;
+            if (doj > DateTime.MinValue && doj.Year >= 2015 && doj.Year <= 2050)
+                validYears.Add(doj.Year);
+        }
+
+        int minAdmYear = validYears.Count > 0 ? validYears.Min() : istToday.Year;
+        int maxAdmYear = validYears.Count > 0 ? validYears.Max() : istToday.Year;
+        int rangeMinYear = Math.Min(minAdmYear, istToday.Year - 1);
+        int rangeMaxYear = Math.Max(maxAdmYear, istToday.Year + 1);
+        var availableYears = Enumerable.Range(rangeMinYear, rangeMaxYear - rangeMinYear + 1).ToList();
+        if (!availableYears.Contains(dto.ToYear))
+            availableYears = availableYears.Append(dto.ToYear).Distinct().OrderBy(y => y).ToList();
+
+        var scopeStudentIds = ctx.ScopeStudents.Select(s => s.Id).ToList();
+        var windowMinDoj = ctx.ScopeStudents
+            .Select(s => studentDojMap[s.Id])
+            .Where(d => d > DateTime.MinValue)
+            .DefaultIfEmpty(targetEndMonth)
+            .Min();
+        var invoiceWindowStart = new DateTime(Math.Max(2015, windowMinDoj.Year - 1), 1, 1);
+        var invoiceWindowEnd = targetEndMonth.AddMonths(2);
+
+        var existingInvoices = scopeStudentIds.Count == 0
+            ? new List<(Guid StudentId, Guid? ClassId, string InvoiceNumber, string Title, DateTime DueDate)>()
+            : (await _dbContext.FeeInvoices
+                .AsNoTracking()
+                .Where(i => i.TenantId == _currentUser.TenantId &&
+                            scopeStudentIds.Contains(i.StudentId) &&
+                            i.Status != InvoiceStatus.Cancelled &&
+                            i.InvoiceCategory != "Inventory" &&
+                            ((i.DueDate >= invoiceWindowStart && i.DueDate <= invoiceWindowEnd) ||
+                             (i.CreatedAt >= invoiceWindowStart && i.CreatedAt <= invoiceWindowEnd)))
+                .Select(i => new { i.StudentId, i.ClassId, i.InvoiceNumber, i.Title, i.DueDate })
+                .ToListAsync())
+                .Select(x => (x.StudentId, x.ClassId, x.InvoiceNumber, x.Title, x.DueDate))
+                .ToList();
+
+        var existingByStudent = existingInvoices
+            .GroupBy(x => x.StudentId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var activeMonthExemptions = await _dbContext.FeeMonthExemptions
+            .AsNoTracking()
+            .Where(r => r.TenantId == _currentUser.TenantId && r.IsActive && r.Year <= dto.ToYear)
+            .ToListAsync();
+
+        int totalCoveredMonths = 0;
+        int filteredEligibleStudents = 0;
+        int filteredEstimatedInvoices = 0;
+        var yearGroups = new Dictionary<int, (int StudentCount, DateTime EarliestDoj, int EstInvoices)>();
+
+        foreach (var s in ctx.ScopeStudents)
+        {
+            var doj = studentDojMap[s.Id];
+            if (doj <= DateTime.MinValue) continue;
+
+            bool hasSchoolMatrix = s.IsSchoolStudent && s.ClassId.HasValue && !ctx.UnconfiguredClassIds.Contains(s.ClassId.Value);
+            bool hasCoachingPricing = ctx.HasCoachingModule && s.IsCoachingStudent &&
+                ((s.Batch?.StandardMonthlyFee ?? 0) > 0 || ctx.FeeStructures.Any(cfs => cfs.BatchId == s.BatchId && cfs.Amount > 0));
+            if (!hasSchoolMatrix && !hasCoachingPricing)
+                continue;
+
+            var billStart = ComputeBillingStartMonth(doj, ctx.CutoffDay, ctx.RolloverPolicy);
+            var unbilledMonths = new List<(int Year, int Month)>();
+            int studentCovered = 0;
+
+            if (billStart != DateTime.MinValue && billStart <= targetEndMonth)
+            {
+                var studentExisting = existingByStudent.GetValueOrDefault(s.Id);
+                for (var cur = billStart; cur <= targetEndMonth; cur = cur.AddMonths(1))
+                {
+                    bool covered = studentExisting != null && studentExisting.Any(e =>
+                        (e.ClassId == null || s.ClassId == null || e.ClassId == s.ClassId) &&
+                        FeeInvoice.CheckCoversPeriod(e.InvoiceNumber, e.Title, e.DueDate, cur.Year, cur.Month));
+                    bool isFullExempt = activeMonthExemptions.Any(r =>
+                        r.Year == cur.Year && r.Month == cur.Month && r.IsFullMonthExempt() && r.MatchesStudent(s, ctx.HasCoachingModule));
+                    if (covered || isFullExempt)
+                        studentCovered++;
+                    else
+                        unbilledMonths.Add((cur.Year, cur.Month));
+                }
+            }
+
+            var spans = BuildCatchUpSpans(unbilledMonths, dto.CatchUpMode);
+            int admYear = doj.Year;
+
+            if (yearGroups.TryGetValue(admYear, out var curAgg))
+            {
+                yearGroups[admYear] = (
+                    curAgg.StudentCount + 1,
+                    doj < curAgg.EarliestDoj ? doj : curAgg.EarliestDoj,
+                    curAgg.EstInvoices + spans.Count
+                );
+            }
+            else
+            {
+                yearGroups[admYear] = (1, doj, spans.Count);
+            }
+
+            if (!dto.AdmissionYear.HasValue || dto.AdmissionYear.Value == admYear)
+            {
+                filteredEligibleStudents++;
+                filteredEstimatedInvoices += spans.Count;
+                totalCoveredMonths += studentCovered;
+            }
+        }
+
+        var breakdown = yearGroups
+            .OrderBy(kv => kv.Key)
+            .Select(kv => new CatchUpYearBreakdownDto(kv.Key, kv.Value.StudentCount, kv.Value.EarliestDoj, kv.Value.EstInvoices))
+            .ToList();
+
+        return Ok(new CatchUpInvoicesPreviewDto(
+            filteredEligibleStudents,
+            ctx.SuspendedExcludedCount,
+            filteredEstimatedInvoices,
+            totalCoveredMonths,
+            minAdmYear,
+            maxAdmYear,
+            availableYears,
+            breakdown,
+            ctx.MissingMatrixClassNames
+        ));
+    }
+
+    [HttpPost("catchup-from-doj")]
+    public async Task<ActionResult<CatchUpInvoicesResultDto>> ExecuteCatchUpInvoices([FromBody] CatchUpInvoicesRequestDto dto)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Create))
+            return Forbid();
+
+        if (dto.ToYear < 2015 || dto.ToYear > 2050 || dto.ToMonth < 1 || dto.ToMonth > 12)
+            return BadRequest(new { message = "Invalid target month or year." });
+
+        var ctx = await LoadCatchUpScopeContextAsync(dto);
+
+        if (ctx.SelectedClassIds.Count > 0 && ctx.MissingMatrixClassNames.Count > 0)
+        {
+            var namesLabel = string.Join(", ", ctx.MissingMatrixClassNames);
+            return BadRequest(new { message = $"Cannot generate invoices: Fee structure has not been configured in Fee Matrix for '{namesLabel}'. Please configure and save the Fee Structure Matrix first." });
+        }
+
+        if (dto.BatchId.HasValue && dto.BatchId.Value != Guid.Empty && ctx.HasCoachingModule)
+        {
+            var targetBatch = await _dbContext.Batches.AsNoTracking().FirstOrDefaultAsync(b => b.Id == dto.BatchId.Value);
+            bool hasBatchMatrixStructure = ctx.FeeStructures.Any(cfs => cfs.BatchId == dto.BatchId.Value && cfs.IsActive && cfs.Amount > 0);
+            bool hasBatchStandardFee = (targetBatch?.StandardMonthlyFee ?? 0) > 0;
+            if (!hasBatchMatrixStructure && !hasBatchStandardFee)
+            {
+                return BadRequest(new { message = $"Cannot generate invoices: Fee structure has not been configured for Coaching Batch '{targetBatch?.Name ?? "Selected Batch"}'." });
+            }
+        }
+
+        var targetStudents = ctx.ScopeStudents
+            .Select(s => new { Student = s, Doj = GetEffectiveStudentDoj(s, ctx.HasSchoolModule, ctx.HasCoachingModule, ctx.NormalizedScope) })
+            .Where(x => x.Doj > DateTime.MinValue && (!dto.AdmissionYear.HasValue || x.Doj.Year == dto.AdmissionYear.Value))
+            .ToList();
+
+        if (targetStudents.Count == 0)
+        {
+            return Ok(new CatchUpInvoicesResultDto(0, 0, 0,
+                "No eligible active students found for the selected class/year filter.",
+                "चयनित कक्षा/प्रवेश वर्ष में कोई पात्र छात्र नहीं मिला।"));
+        }
+
+        var studentIds = targetStudents.Select(x => x.Student.Id).ToList();
+        var targetEndMonth = new DateTime(dto.ToYear, dto.ToMonth, 1);
+        var minDoj = targetStudents.Min(x => x.Doj);
+        var invoiceWindowStart = new DateTime(Math.Max(2015, minDoj.Year - 1), 1, 1);
+        var invoiceWindowEnd = targetEndMonth.AddMonths(2);
+
+        var candidateExistingInvoices = await _dbContext.FeeInvoices
+            .AsNoTracking()
+            .Where(i => i.TenantId == _currentUser.TenantId &&
+                        studentIds.Contains(i.StudentId) &&
+                        i.Status != InvoiceStatus.Cancelled &&
+                        i.InvoiceCategory != "Inventory" &&
+                        ((i.DueDate >= invoiceWindowStart && i.DueDate <= invoiceWindowEnd) ||
+                         (i.CreatedAt >= invoiceWindowStart && i.CreatedAt <= invoiceWindowEnd)))
+            .Select(i => new { i.StudentId, i.ClassId, i.InvoiceNumber, i.Title, i.DueDate })
+            .ToListAsync();
+        var existingByStudent = candidateExistingInvoices.GroupBy(x => x.StudentId).ToDictionary(g => g.Key, g => g.ToList());
+
+        var sessionSourceItems = await _dbContext.FeeInvoiceItems
+            .AsNoTracking()
+            .Where(it => studentIds.Contains(it.Invoice!.StudentId) &&
+                         it.Invoice!.Status != InvoiceStatus.Cancelled &&
+                         it.Invoice.InvoiceCategory != "Inventory" &&
+                         it.FeeHeadId.HasValue)
+            .Select(it => new { it.Invoice!.StudentId, it.FeeHeadId!.Value, it.Invoice.DueDate })
+            .ToListAsync();
+
+        var billedHeadsByStudentSession = new Dictionary<(Guid StudentId, int SessionStartYear), HashSet<Guid>>();
+        foreach (var item in sessionSourceItems)
+        {
+            int sy = item.DueDate.Month >= ctx.FyStartMonth ? item.DueDate.Year : item.DueDate.Year - 1;
+            var key = (item.StudentId, sy);
+            if (!billedHeadsByStudentSession.TryGetValue(key, out var set))
+            {
+                set = new HashSet<Guid>();
+                billedHeadsByStudentSession[key] = set;
+            }
+            set.Add(item.Value);
+        }
+
+        var lifetimeOneTimeBilled = await _dbContext.FeeInvoiceItems
+            .AsNoTracking()
+            .Where(it => studentIds.Contains(it.Invoice!.StudentId) &&
+                         it.Invoice!.Status != InvoiceStatus.Cancelled &&
+                         it.Invoice.InvoiceCategory != "Inventory" &&
+                         it.FeeHeadId.HasValue &&
+                         (it.FeeHead!.Frequency == "OneTime" || it.FeeHead.Category == "OneTime"))
+            .Select(it => new
+            {
+                it.Invoice!.StudentId,
+                it.FeeHeadId!.Value,
+                IsCoaching = (it.Description != null && it.Description.StartsWith("Coaching:")) ||
+                             (it.FeeHead != null && it.FeeHead.ApplicableTo == "Coaching")
+            })
+            .ToListAsync();
+
+        var lifetimeSchoolOneTimeSet = lifetimeOneTimeBilled.Where(x => !x.IsCoaching)
+            .GroupBy(x => x.StudentId).ToDictionary(g => g.Key, g => g.Select(x => x.Value).ToHashSet());
+        var lifetimeCoachingOneTimeSet = lifetimeOneTimeBilled.Where(x => x.IsCoaching)
+            .GroupBy(x => x.StudentId).ToDictionary(g => g.Key, g => g.Select(x => x.Value).ToHashSet());
+
+        async Task<HashSet<Guid>> LoadPriorStreamStudentsAsync(bool coaching) =>
+            (await _dbContext.FeeInvoiceItems
+                .AsNoTracking()
+                .Where(it => studentIds.Contains(it.Invoice!.StudentId) &&
+                             it.Invoice!.Status != InvoiceStatus.Cancelled &&
+                             it.Invoice.InvoiceCategory != "Inventory" &&
+                             (coaching
+                                 ? ((it.Description != null && it.Description.StartsWith("Coaching:")) || (it.FeeHead != null && it.FeeHead.ApplicableTo == "Coaching"))
+                                 : ((it.FeeHead != null && (it.FeeHead.ApplicableTo == "School" || it.FeeHead.ApplicableTo == "Both")) || (it.Description != null && !it.Description.StartsWith("Coaching:")))))
+                .Select(it => it.Invoice!.StudentId)
+                .Distinct()
+                .ToListAsync()).ToHashSet();
+
+        var priorSchoolSet = await LoadPriorStreamStudentsAsync(false);
+        var priorCoachingSet = ctx.HasCoachingModule ? await LoadPriorStreamStudentsAsync(true) : new HashSet<Guid>();
+
+        var activeAllocations = await _dbContext.HostelAllocations
+            .AsNoTracking()
+            .Include(a => a.Bed).ThenInclude(b => b!.Room)
+            .Where(a => a.TenantId == _currentUser.TenantId && a.Status == "Active" && a.MemberType == "Student" && a.StudentId.HasValue && studentIds.Contains(a.StudentId!.Value))
+            .ToListAsync();
+        var allocationByStudent = activeAllocations.Where(a => a.StudentId.HasValue)
+            .GroupBy(a => a.StudentId!.Value).ToDictionary(g => g.Key, g => g.First());
+
+        var standardHeads = await _dbContext.FeeHeads
+            .AsNoTracking()
+            .Where(h => h.TenantId == _currentUser.TenantId && h.IsActive &&
+                (h.Code == "HOSTEL" || h.Code == "MESS" || h.Code == "COACH" || h.Code == "TUI" || h.Code == "LIB" || h.Code == "TRANS"))
+            .ToListAsync();
+        var hostelFeeHeadId = standardHeads.FirstOrDefault(h => h.Code == "HOSTEL")?.Id;
+        var messFeeHeadId = standardHeads.FirstOrDefault(h => h.Code == "MESS")?.Id;
+        var coachFeeHead = standardHeads.FirstOrDefault(h => h.Code == "COACH");
+        var tuiFeeHead = standardHeads.FirstOrDefault(h => h.Code == "TUI");
+        var libFeeHeadId = standardHeads.FirstOrDefault(h => h.Code == "LIB")?.Id;
+        var transFeeHeadId = standardHeads.FirstOrDefault(h => h.Code == "TRANS")?.Id;
+
+        var activeTransportAllocations = await _dbContext.TransportAllocations
+            .AsNoTracking()
+            .Include(a => a.Stop)
+            .Where(a => a.TenantId == _currentUser.TenantId && a.Status == "Active" && a.MemberType == "Student" && a.StudentId.HasValue && studentIds.Contains(a.StudentId!.Value))
+            .OrderByDescending(a => a.CreatedAt)
+            .ToListAsync();
+        var transportByAllocId = activeTransportAllocations.ToDictionary(a => a.Id, a => a);
+        var transportByStudent = activeTransportAllocations.Where(a => a.StudentId.HasValue)
+            .GroupBy(a => a.StudentId!.Value).ToDictionary(g => g.Key, g => g.First());
+
+        var activeConcessions = await _dbContext.StudentFeeConcessions
+            .AsNoTracking()
+            .Include(c => c.FeeHead)
+            .Where(c => c.TenantId == _currentUser.TenantId && c.Status == "Active" && studentIds.Contains(c.StudentId))
+            .ToListAsync();
+        var concessionsByStudent = activeConcessions.GroupBy(c => c.StudentId).ToDictionary(g => g.Key, g => g.ToList());
+
+        var siblingLinksByStudent = (await _dbContext.StudentSiblings
+            .AsNoTracking()
+            .Where(s => s.TenantId == _currentUser.TenantId && s.DiscountPercent > 0 && studentIds.Contains(s.StudentId))
+            .ToListAsync())
+            .GroupBy(s => s.StudentId).ToDictionary(g => g.Key, g => g.ToList());
+
+        var pendingKitsByStudent = (await _dbContext.InventoryOutwards
+            .Include(o => o.Items).ThenInclude(oi => oi.Item)
+            .Where(o => o.TenantId == _currentUser.TenantId && o.StudentId.HasValue && studentIds.Contains(o.StudentId.Value) && o.PaymentStatus == "AddedToFeeBill")
+            .ToListAsync())
+            .GroupBy(o => o.StudentId!.Value).ToDictionary(g => g.Key, g => g.ToList());
+
+        var studentsWithAdvanceIds = targetStudents.Where(x => x.Student.AdvanceBalance > 0).Select(x => x.Student.Id).ToList();
+        var latestAdvReceiptByStudent = new Dictionary<Guid, (string ReceiptNo, PaymentMode Mode)>();
+        if (studentsWithAdvanceIds.Count > 0)
+        {
+            var advPayments = await _dbContext.FeePayments
+                .AsNoTracking()
+                .Include(p => p.Invoice)
+                .Where(p => !p.IsReversed && p.AdvanceDepositAmount > 0 && p.Invoice != null && studentsWithAdvanceIds.Contains(p.Invoice.StudentId))
+                .OrderByDescending(p => p.PaymentDate)
+                .ToListAsync();
+            foreach (var ap in advPayments)
+            {
+                if (ap.Invoice != null && !latestAdvReceiptByStudent.ContainsKey(ap.Invoice.StudentId))
+                    latestAdvReceiptByStudent[ap.Invoice.StudentId] = (ap.ReceiptNumber, ap.Mode);
+            }
+        }
+
+        var newInvoices = new List<FeeInvoice>();
+        var newAdvancePayments = new List<FeePayment>();
+        int skippedStudents = 0;
+        int studentsGenerated = 0;
+        var random = new Random();
+        bool isConsolidated = string.Equals(dto.CatchUpMode, "YearlyConsolidated", StringComparison.OrdinalIgnoreCase);
+
+        var activeCatchUpExemptions = await _dbContext.FeeMonthExemptions
+            .AsNoTracking()
+            .Where(r => r.TenantId == _currentUser.TenantId && r.IsActive && r.Year <= dto.ToYear)
+            .ToListAsync();
+
+        foreach (var entry in targetStudents)
+        {
+            var s = entry.Student;
+            var doj = entry.Doj;
+            var billStart = ComputeBillingStartMonth(doj, ctx.CutoffDay, ctx.RolloverPolicy);
+            if (billStart == DateTime.MinValue || billStart > targetEndMonth)
+            {
+                skippedStudents++;
+                continue;
+            }
+
+            var studentExisting = existingByStudent.GetValueOrDefault(s.Id);
+            var unbilledMonths = new List<(int Year, int Month)>();
+            for (var cur = billStart; cur <= targetEndMonth; cur = cur.AddMonths(1))
+            {
+                bool covered = studentExisting != null && studentExisting.Any(e =>
+                    (e.ClassId == null || s.ClassId == null || e.ClassId == s.ClassId) &&
+                    FeeInvoice.CheckCoversPeriod(e.InvoiceNumber, e.Title, e.DueDate, cur.Year, cur.Month));
+                bool isFullExempt = activeCatchUpExemptions.Any(r =>
+                    r.Year == cur.Year && r.Month == cur.Month && r.IsFullMonthExempt() && r.MatchesStudent(s, ctx.HasCoachingModule));
+                if (!covered && !isFullExempt)
+                    unbilledMonths.Add((cur.Year, cur.Month));
+            }
+
+            if (unbilledMonths.Count == 0)
+            {
+                skippedStudents++;
+                continue;
+            }
+
+            var spans = BuildCatchUpSpans(unbilledMonths, dto.CatchUpMode);
+            var schoolOneTime = lifetimeSchoolOneTimeSet.GetValueOrDefault(s.Id) ?? new HashSet<Guid>();
+            var coachOneTime = lifetimeCoachingOneTimeSet.GetValueOrDefault(s.Id) ?? new HashSet<Guid>();
+            bool hasPriorSchool = priorSchoolSet.Contains(s.Id);
+            bool hasPriorCoach = priorCoachingSet.Contains(s.Id);
+            bool studentBilledAny = false;
+
+            var effectiveSchoolDate = s.JoiningDate;
+            var effectiveCoachDate = s.CoachingJoiningDate ?? s.JoiningDate;
+
+            foreach (var span in spans)
+            {
+                var spanStart = new DateTime(span.StartYear, span.StartMonth, 1);
+                var spanEnd = new DateTime(span.EndYear, span.EndMonth, 1).AddMonths(1).AddDays(-1);
+                int spanCycleMonths = span.MonthCount;
+
+                var schoolStructures = (s.IsSchoolStudent && s.ClassId.HasValue && effectiveSchoolDate.Date <= spanEnd.Date)
+                    ? ctx.FeeStructures.Where(cfs => cfs.ClassId == s.ClassId.Value &&
+                        (cfs.FeeHead == null || cfs.FeeHead.ApplicableTo == "School" || cfs.FeeHead.ApplicableTo == "Both")).ToList()
+                    : new List<ClassFeeStructure>();
+
+                var coachingStructures = (ctx.HasCoachingModule && s.IsCoachingStudent && effectiveCoachDate.Date <= spanEnd.Date && !string.Equals(ctx.NormalizedScope, "school", StringComparison.OrdinalIgnoreCase))
+                    ? ctx.FeeStructures.Where(cfs =>
+                        (s.BatchId.HasValue && cfs.BatchId == s.BatchId.Value) ||
+                        (!s.IsSchoolStudent && s.ClassId.HasValue && cfs.ClassId == s.ClassId.Value && cfs.FeeHead != null && (cfs.FeeHead.ApplicableTo == "Coaching" || cfs.FeeHead.ApplicableTo == "Both")))
+                        .Where(cfs => cfs.FeeHead == null || cfs.FeeHead.ApplicableTo == "Coaching" || cfs.FeeHead.ApplicableTo == "Both")
+                        .GroupBy(cfs => cfs.FeeHeadId).Select(g => g.OrderByDescending(cfs => cfs.BatchId.HasValue ? 1 : 0).First()).ToList()
+                    : new List<ClassFeeStructure>();
+
+                int spanSessionYear = span.StartMonth >= ctx.FyStartMonth ? span.StartYear : span.StartYear - 1;
+                if (!billedHeadsByStudentSession.TryGetValue((s.Id, spanSessionYear), out var sessionBilledHeads))
+                {
+                    sessionBilledHeads = new HashSet<Guid>();
+                    billedHeadsByStudentSession[(s.Id, spanSessionYear)] = sessionBilledHeads;
+                }
+
+                bool isFirstSchool = !hasPriorSchool;
+                bool isFirstCoach = !hasPriorCoach;
+
+                List<ClassFeeStructure> PickHeadsForSpan(List<ClassFeeStructure> structures, bool isFirst, HashSet<Guid> billedOneTimeIds)
+                {
+                    var picked = new List<ClassFeeStructure>();
+                    foreach (var cfs in structures)
+                    {
+                        bool isOneTime = cfs.FeeHead != null && (cfs.FeeHead.Frequency == "OneTime" || cfs.FeeHead.Category == "OneTime");
+                        bool isAnnual = cfs.FeeHead != null && cfs.FeeHead.Frequency == "Annual";
+                        bool isMonthly = cfs.FeeHead != null && cfs.FeeHead.Frequency == "Monthly";
+                        bool isTermOrAdHoc = cfs.FeeHead != null && (cfs.FeeHead.Frequency == "TermWise" || cfs.FeeHead.Frequency == "AdHoc");
+
+                        if (isOneTime)
+                        {
+                            if (billedOneTimeIds.Contains(cfs.FeeHeadId)) continue;
+                            if (cfs.ApplicableMonth == null && !isFirst) continue;
+                        }
+                        if (isAnnual && sessionBilledHeads.Contains(cfs.FeeHeadId)) continue;
+
+                        bool monthMatchesSpan = cfs.ApplicableMonth.HasValue && cfs.ApplicableMonth.Value >= span.StartMonth && cfs.ApplicableMonth.Value <= span.EndMonth;
+                        if (isMonthly || monthMatchesSpan)
+                        {
+                            picked.Add(cfs);
+                        }
+                        else if ((isOneTime || isAnnual) && cfs.ApplicableMonth == null && isFirst && !sessionBilledHeads.Contains(cfs.FeeHeadId) && !billedOneTimeIds.Contains(cfs.FeeHeadId))
+                        {
+                            picked.Add(cfs);
+                        }
+                        else if (isTermOrAdHoc && cfs.ApplicableMonth == null && (isFirst || !sessionBilledHeads.Contains(cfs.FeeHeadId)))
+                        {
+                            picked.Add(cfs);
+                        }
+                    }
+                    return picked.GroupBy(h => h.FeeHeadId).Select(g => g.First()).ToList();
+                }
+
+                var applicableSchoolHeads = PickHeadsForSpan(schoolStructures, isFirstSchool, schoolOneTime);
+                var applicableCoachHeads = PickHeadsForSpan(coachingStructures, isFirstCoach, coachOneTime);
+
+                if (applicableSchoolHeads.Count == 0 && applicableCoachHeads.Count == 0 && !(s.IsCoachingStudent && (s.Batch?.StandardMonthlyFee ?? 0) > 0))
+                    continue;
+
+                var invoiceItems = new List<FeeInvoiceItem>();
+                decimal totalAmount = 0m;
+                var sharedIds = applicableSchoolHeads.Select(h => h.FeeHeadId).Intersect(applicableCoachHeads.Select(h => h.FeeHeadId)).ToHashSet();
+
+                foreach (var head in applicableSchoolHeads)
+                {
+                    if (head.FeeHead != null && (head.FeeHead.Code == "HOSTEL" || head.FeeHead.Code == "MESS" || head.FeeHead.Code == "TRANS")) continue;
+                    if (head.FeeHead != null && head.FeeHead.Code == "LIB" && !s.IsLibraryMember) continue;
+                    if (head.Amount <= 0) continue;
+
+                    bool isRecurring = head.FeeHead == null || head.FeeHead.Frequency == "Monthly" || head.FeeHead.Frequency == "Quarterly";
+                    decimal amt = isRecurring ? (head.Amount * spanCycleMonths) : head.Amount;
+                    totalAmount += amt;
+                    invoiceItems.Add(new FeeInvoiceItem
+                    {
+                        TenantId = _currentUser.TenantId,
+                        FeeHeadId = head.FeeHeadId,
+                        HeadName = head.FeeHead?.Name ?? "Fee Head",
+                        Amount = amt,
+                        PaidAmount = 0,
+                        Description = $"School:{head.FeeHeadId}"
+                    });
+
+                    sessionBilledHeads.Add(head.FeeHeadId);
+                    if (head.FeeHead != null && (head.FeeHead.Frequency == "OneTime" || head.FeeHead.Category == "OneTime"))
+                        schoolOneTime.Add(head.FeeHeadId);
+                    hasPriorSchool = true;
+                }
+
+                foreach (var head in applicableCoachHeads)
+                {
+                    if (head.Amount <= 0) continue;
+                    bool isRecurring = head.FeeHead == null || head.FeeHead.Frequency == "Monthly" || head.FeeHead.Frequency == "Quarterly";
+                    decimal amt = isRecurring ? (head.Amount * spanCycleMonths) : head.Amount;
+                    totalAmount += amt;
+                    string hName = sharedIds.Contains(head.FeeHeadId) ? $"{head.FeeHead?.Name ?? "Fee Head"} ({s.Batch?.Name ?? "Coaching"})" : (head.FeeHead?.Name ?? "Fee Head");
+                    invoiceItems.Add(new FeeInvoiceItem
+                    {
+                        TenantId = _currentUser.TenantId,
+                        FeeHeadId = head.FeeHeadId,
+                        HeadName = hName,
+                        Amount = amt,
+                        PaidAmount = 0,
+                        Description = $"Coaching:{head.FeeHeadId}"
+                    });
+
+                    sessionBilledHeads.Add(head.FeeHeadId);
+                    if (head.FeeHead != null && (head.FeeHead.Frequency == "OneTime" || head.FeeHead.Category == "OneTime"))
+                        coachOneTime.Add(head.FeeHeadId);
+                    hasPriorCoach = true;
+                }
+
+                if (ctx.HasCoachingModule && s.BatchId.HasValue && s.IsCoachingStudent && !string.Equals(ctx.NormalizedScope, "school", StringComparison.OrdinalIgnoreCase) && (s.Batch?.StandardMonthlyFee ?? 0) > 0 && effectiveCoachDate.Date <= spanEnd.Date)
+                {
+                    bool hasCoachLine = invoiceItems.Any(i => (i.Description != null && i.Description.StartsWith("Coaching:")) || (coachFeeHead != null && i.FeeHeadId == coachFeeHead.Id));
+                    if (!hasCoachLine)
+                    {
+                        decimal cAmt = (s.Batch?.StandardMonthlyFee ?? 0m) * spanCycleMonths;
+                        if (cAmt > 0)
+                        {
+                            totalAmount += cAmt;
+                            invoiceItems.Add(new FeeInvoiceItem
+                            {
+                                TenantId = _currentUser.TenantId,
+                                FeeHeadId = coachFeeHead?.Id,
+                                HeadName = coachFeeHead?.Name ?? $"{s.Batch?.Name ?? "Coaching"} Tuition Fee",
+                                Amount = cAmt,
+                                PaidAmount = 0,
+                                Description = $"Coaching:{coachFeeHead?.Id}"
+                            });
+                            hasPriorCoach = true;
+                        }
+                    }
+                }
+
+                // Hostel & Mess
+                if (allocationByStudent.TryGetValue(s.Id, out var alloc))
+                {
+                    var bedLabel = alloc.Bed?.BedCode ?? "Bed";
+                    var roomLabel = alloc.Bed?.Room?.RoomNumber ?? "Room";
+                    if (alloc.MonthlyRent > 0)
+                    {
+                        decimal rentAmt = alloc.MonthlyRent * spanCycleMonths;
+                        totalAmount += rentAmt;
+                        invoiceItems.Add(new FeeInvoiceItem { TenantId = _currentUser.TenantId, FeeHeadId = hostelFeeHeadId, HeadName = $"Hostel / Accommodation Fee (Rm {roomLabel} - Bed {bedLabel})", Amount = rentAmt, PaidAmount = 0 });
+                    }
+                    if (alloc.IsMessIncluded && alloc.MonthlyMessFee > 0)
+                    {
+                        decimal messAmt = alloc.MonthlyMessFee * spanCycleMonths;
+                        totalAmount += messAmt;
+                        invoiceItems.Add(new FeeInvoiceItem { TenantId = _currentUser.TenantId, FeeHeadId = messFeeHeadId, HeadName = $"Mess & Dining Fee ({alloc.MessPlan})", Amount = messAmt, PaidAmount = 0 });
+                    }
+                }
+
+                // Library
+                if (s.IsLibraryMember && s.MonthlyLibraryFee > 0)
+                {
+                    decimal libAmt = s.MonthlyLibraryFee * spanCycleMonths;
+                    totalAmount += libAmt;
+                    invoiceItems.Add(new FeeInvoiceItem { TenantId = _currentUser.TenantId, FeeHeadId = libFeeHeadId, HeadName = $"Library & Reading Room ({s.LibraryMembershipType ?? "Membership"})", Amount = libAmt, PaidAmount = 0 });
+                }
+
+                // Transport
+                TransportAllocation? trAlloc = null;
+                if (s.IsTransportStudent)
+                {
+                    if (s.TransportAllocationId.HasValue) transportByAllocId.TryGetValue(s.TransportAllocationId.Value, out trAlloc);
+                    if (trAlloc == null) transportByStudent.TryGetValue(s.Id, out trAlloc);
+                }
+                decimal monthlyTrFare = trAlloc != null && !trAlloc.IsFreeAllocation
+                    ? ((trAlloc.Stop != null && trAlloc.Stop.MonthlyFare > 0) ? trAlloc.Stop.MonthlyFare : trAlloc.MonthlyFare)
+                    : 0m;
+                if (trAlloc != null && !trAlloc.IsFreeAllocation && monthlyTrFare > 0)
+                {
+                    decimal trAmt = monthlyTrFare * spanCycleMonths;
+                    totalAmount += trAmt;
+                    invoiceItems.Add(new FeeInvoiceItem { TenantId = _currentUser.TenantId, FeeHeadId = transFeeHeadId, HeadName = $"Transport Fee ({trAlloc.Stop?.StopName ?? "Bus"})", Amount = trAmt, PaidAmount = 0 });
+                }
+
+                // Pending Admission Kit (attach on student's first generated invoice only)
+                if (!studentBilledAny && pendingKitsByStudent.TryGetValue(s.Id, out var kits))
+                {
+                    foreach (var outward in kits)
+                    {
+                        foreach (var oi in outward.Items)
+                        {
+                            if (oi.TotalAmount > 0)
+                            {
+                                totalAmount += oi.TotalAmount;
+                                invoiceItems.Add(new FeeInvoiceItem
+                                {
+                                    TenantId = _currentUser.TenantId,
+                                    HeadName = $"Kit: {oi.Item?.ItemName ?? "Admission Kit Item"}",
+                                    Amount = oi.TotalAmount,
+                                    PaidAmount = 0,
+                                    Description = "InventoryKit"
+                                });
+                            }
+                        }
+                        outward.PaymentStatus = "BilledInFeeInvoice";
+                        outward.Remarks = string.IsNullOrEmpty(outward.Remarks) ? "Billed in Student Fee Invoice" : $"{outward.Remarks} | Billed in Student Fee Invoice";
+                    }
+                }
+
+                if (invoiceItems.Count == 0 || totalAmount <= 0)
+                    continue;
+
+                // Concessions & Sibling Discount
+                decimal totalConc = 0m;
+                var concReasons = new List<string>();
+                bool sibApplied = false;
+                var exclIds = new HashSet<Guid>(new[] { hostelFeeHeadId, messFeeHeadId, transFeeHeadId, libFeeHeadId }.Where(x => x.HasValue).Select(x => x!.Value));
+                var acadIds = schoolStructures.Concat(coachingStructures)
+                    .Where(cfs => cfs.FeeHead == null || cfs.FeeHead.Frequency == "Monthly" || cfs.FeeHead.Frequency == "Quarterly")
+                    .Select(cfs => cfs.FeeHeadId).Where(id => !exclIds.Contains(id)).ToHashSet();
+                if (coachFeeHead != null) acadIds.Add(coachFeeHead.Id);
+                if (tuiFeeHead != null) acadIds.Add(tuiFeeHead.Id);
+
+                decimal GetAcadBase()
+                {
+                    var ac = invoiceItems.Where(it => it.Amount > 0 && it.FeeHeadId.HasValue && acadIds.Contains(it.FeeHeadId.Value)).ToList();
+                    if (ac.Any()) return ac.Sum(it => it.Amount);
+                    return invoiceItems.Where(it => it.Amount > 0 && !it.FeeHeadId.HasValue && it.Description != "InventoryKit").Sum(it => it.Amount);
+                }
+
+                if (concessionsByStudent.TryGetValue(s.Id, out var stuConcs))
+                {
+                    foreach (var conc in stuConcs.Where(c => c.ApplicableFrom <= spanEnd && (c.ApplicableTo == null || c.ApplicableTo >= spanStart)))
+                    {
+                        decimal disc = conc.DiscountMode == "Percentage"
+                            ? Math.Round((conc.FeeHeadId.HasValue ? invoiceItems.Where(it => it.FeeHeadId == conc.FeeHeadId.Value).Sum(it => it.Amount) : GetAcadBase()) * (conc.DiscountValue / 100m), 2)
+                            : Math.Min(conc.DiscountValue * spanCycleMonths, totalAmount);
+                        if (disc > 0)
+                        {
+                            if (string.Equals(conc.ConcessionType, "SiblingDiscount", StringComparison.OrdinalIgnoreCase)) sibApplied = true;
+                            totalConc += disc;
+                            var lbl = $"{conc.Title} ({(conc.DiscountMode == "Percentage" ? $"{conc.DiscountValue}%" : $"₹{conc.DiscountValue}")})";
+                            concReasons.Add(lbl);
+                            invoiceItems.Add(new FeeInvoiceItem { TenantId = _currentUser.TenantId, FeeHeadId = conc.FeeHeadId, HeadName = $"🎁 Concession: {lbl}", Amount = -disc, PaidAmount = 0 });
+                        }
+                    }
+                }
+
+                if (!sibApplied && siblingLinksByStudent.TryGetValue(s.Id, out var sibs))
+                {
+                    var best = sibs.OrderByDescending(x => x.DiscountPercent).FirstOrDefault();
+                    if (best != null && best.DiscountPercent > 0)
+                    {
+                        var sibDisc = Math.Round(GetAcadBase() * (best.DiscountPercent / 100m), 2);
+                        if (sibDisc > 0)
+                        {
+                            totalConc += sibDisc;
+                            concReasons.Add($"Sibling Discount ({best.DiscountPercent}% - {best.Relationship})");
+                            invoiceItems.Add(new FeeInvoiceItem { TenantId = _currentUser.TenantId, HeadName = $"🎁 Sibling Concession: {best.DiscountPercent}% Off", Amount = -sibDisc, PaidAmount = 0 });
+                        }
+                    }
+                }
+
+                if (activeCatchUpExemptions.Count > 0)
+                {
+                    for (int mi = 0; mi < spanCycleMonths; mi++)
+                    {
+                        var mDate = spanStart.AddMonths(mi);
+                        var monthRules = activeCatchUpExemptions
+                            .Where(r => r.Year == mDate.Year && r.Month == mDate.Month && r.MatchesStudent(s, ctx.HasCoachingModule))
+                            .ToList();
+                        foreach (var exRule in monthRules)
+                        {
+                            decimal exDisc = exRule.ComputeExemptionConcessionForItems(invoiceItems, spanCycleMonths, 1);
+                            decimal maxRem = Math.Max(0m, totalAmount - totalConc);
+                            exDisc = Math.Min(exDisc, maxRem);
+                            if (exDisc > 0)
+                            {
+                                totalConc += exDisc;
+                                concReasons.Add($"Month Relief ({mDate:MMM yyyy} • {exRule.DiscountPercent:0.##}%): {exRule.Reason}");
+                                invoiceItems.Add(new FeeInvoiceItem { TenantId = _currentUser.TenantId, HeadName = $"🛡️ Relief: {exRule.Reason} ({mDate:MMM yyyy})", Amount = -exDisc, PaidAmount = 0 });
+                            }
+                        }
+                    }
+                }
+
+                var netTotal = Math.Max(0, totalAmount - totalConc);
+                string periodTitle = spanCycleMonths == 1
+                    ? $"{spanStart.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture)} Fee (Monthly)"
+                    : $"{spanStart.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture)} – {spanEnd.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture)} Fee ({spanCycleMonths} Months Consolidated)";
+                string cycleSuffix = spanCycleMonths == 12 ? "Y" : (spanCycleMonths == 6 ? "H" : (spanCycleMonths == 3 ? "Q" : ""));
+
+                DateTime invDueDate = isConsolidated
+                    ? ((span.EndYear == dto.ToYear && span.EndMonth == dto.ToMonth && dto.DueDate.HasValue)
+                        ? dto.DueDate.Value
+                        : new DateTime(span.EndYear, span.EndMonth, Math.Min(ctx.DueCutoffDay, DateTime.DaysInMonth(span.EndYear, span.EndMonth))))
+                    : ((span.StartYear == dto.ToYear && span.StartMonth == dto.ToMonth && dto.DueDate.HasValue)
+                        ? dto.DueDate.Value
+                        : new DateTime(span.StartYear, span.StartMonth, Math.Min(ctx.DueCutoffDay, DateTime.DaysInMonth(span.StartYear, span.StartMonth))));
+
+                var invoice = new FeeInvoice
+                {
+                    TenantId = _currentUser.TenantId,
+                    BranchId = s.BranchId ?? s.Batch?.BranchId ?? _currentUser.BranchId,
+                    StudentId = s.Id,
+                    ClassId = s.ClassId,
+                    ClassName = s.Class?.Name,
+                    SectionId = s.SectionId,
+                    SectionName = s.Section?.Name,
+                    InvoiceNumber = $"INV-{span.StartYear}{span.StartMonth:D2}{cycleSuffix}-{random.Next(100, 999)}",
+                    Title = periodTitle,
+                    InvoiceCategory = (s.IsSchoolStudent && s.IsCoachingStudent) ? "Integrated"
+                        : (s.IsSchoolStudent ? "School" : (s.IsCoachingStudent || s.BatchId.HasValue ? "Coaching" : "General")),
+                    TotalAmount = netTotal,
+                    ConcessionAmount = totalConc,
+                    ConcessionReason = concReasons.Any() ? string.Join("; ", concReasons) : null,
+                    CreatedByName = _currentUser.Username ?? "System",
+                    PaidAmount = 0,
+                    DueDate = invDueDate,
+                    Status = InvoiceStatus.Pending,
+                    CreatedAt = DateTime.UtcNow,
+                    Items = invoiceItems
+                };
+
+                if (s.AdvanceBalance > 0 && netTotal > 0)
+                {
+                    decimal advApply = Math.Min(s.AdvanceBalance, netTotal);
+                    s.AdvanceBalance -= advApply;
+                    string srcRec = latestAdvReceiptByStudent.TryGetValue(s.Id, out var advInfo) ? advInfo.ReceiptNo : "ADVANCE-WALLET";
+                    PaymentMode srcMod = latestAdvReceiptByStudent.TryGetValue(s.Id, out var advModeInfo) ? advModeInfo.Mode : PaymentMode.Cash;
+
+                    invoice.PaidAmount = advApply;
+                    invoice.AdvanceAdjustedAmount = advApply;
+                    invoice.AdvanceAdjustedFromReceipt = srcRec;
+                    invoice.Status = invoice.PaidAmount >= invoice.TotalAmount ? InvoiceStatus.Paid : InvoiceStatus.Partial;
+
+                    decimal rem = advApply;
+                    foreach (var it in invoiceItems.Where(x => x.Amount > 0))
+                    {
+                        if (rem <= 0) break;
+                        decimal due = it.Amount - it.PaidAmount;
+                        if (due <= 0) continue;
+                        decimal allocAmt = Math.Min(rem, due);
+                        it.PaidAmount += allocAmt;
+                        rem -= allocAmt;
+                    }
+
+                    newAdvancePayments.Add(new FeePayment
+                    {
+                        TenantId = _currentUser.TenantId,
+                        BranchId = invoice.BranchId,
+                        InvoiceId = invoice.Id,
+                        ReceiptNumber = $"ADV-{DateTime.UtcNow:yyyyMMddHHmmss}-{random.Next(100, 999)}",
+                        AmountPaid = advApply,
+                        AdvanceDepositAmount = 0m,
+                        IsAdvanceAdjustment = true,
+                        Mode = srcMod,
+                        TransactionRef = srcRec,
+                        Remarks = $"Advance Paid (FIFO Auto-Adjusted from Receipt #{srcRec})",
+                        PaymentDate = DateTime.UtcNow
+                    });
+                }
+
+                newInvoices.Add(invoice);
+                studentBilledAny = true;
+            }
+
+            if (studentBilledAny) studentsGenerated++;
+            else skippedStudents++;
+        }
+
+        if (newInvoices.Count > 0)
+        {
+            _dbContext.FeeInvoices.AddRange(newInvoices);
+            if (newAdvancePayments.Count > 0)
+                _dbContext.FeePayments.AddRange(newAdvancePayments);
+            await _dbContext.SaveChangesAsync();
+        }
+
+        string targetLabel = targetEndMonth.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        string modeLabelEn = isConsolidated ? "year-wise consolidated" : "monthly";
+        string modeLabelHi = isConsolidated ? "ईयर-वाइज कंसोलिडेटेड" : "मंथली";
+
+        string msgEn = newInvoices.Count > 0
+            ? $"Successfully generated {newInvoices.Count} {modeLabelEn} invoice(s) for {studentsGenerated} student(s) (auto-started from each student's DOJ up to {targetLabel}; {skippedStudents} already up-to-date/outside cutoff)."
+            : $"0 new invoices needed — all {skippedStudents} student(s) are already billed up to {targetLabel} or join after cutoff.";
+        string msgHi = newInvoices.Count > 0
+            ? $"{studentsGenerated} छात्रों के लिए उनकी एडमिशन तिथि (DOJ) से {targetLabel} तक के {newInvoices.Count} {modeLabelHi} इनवॉइस सफलतापूर्वक बनाए गए ({skippedStudents} पहले से अपडेटेड/कट-ऑफ के बाहर थे)।"
+            : $"कोई नया इनवॉइस जरूरी नहीं — सभी {skippedStudents} छात्रों की बिलिंग {targetLabel} तक पहले से पूर्ण है या कट-ऑफ के बाद है।";
+
+        return Ok(new CatchUpInvoicesResultDto(newInvoices.Count, skippedStudents, studentsGenerated, msgEn, msgHi));
     }
 
     [HttpPost("cancel-invoice/{invoiceId}")]

@@ -196,6 +196,28 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
     </div>
 
     <div class="type-filter-group">
+      <span class="strip-label">Category:</span>
+      <button class="filter-pill" [class.active]="categoryFilter === 'All'" (click)="setCategoryFilter('All')" matButton="filled">All Heads</button>
+      <button class="filter-pill green-pill" [class.active]="categoryFilter === 'Fees'" (click)="setCategoryFilter('Fees')" matButton="filled">
+        <mat-icon class="pill-icon">school</mat-icon> Fees
+      </button>
+      <button class="filter-pill red-pill" [class.active]="categoryFilter === 'Expenses'" (click)="setCategoryFilter('Expenses')" matButton="filled">
+        <mat-icon class="pill-icon">receipt_long</mat-icon> Expenses
+      </button>
+      <button class="filter-pill amber-pill" [class.active]="categoryFilter === 'Inventory'" (click)="setCategoryFilter('Inventory')" matButton="filled">
+        <mat-icon class="pill-icon">inventory_2</mat-icon> Inventory
+      </button>
+      <button class="filter-pill indigo-pill" [class.active]="categoryFilter === 'Payroll'" (click)="setCategoryFilter('Payroll')" matButton="filled">
+        <mat-icon class="pill-icon">groups</mat-icon> Payroll
+      </button>
+      @if ((report?.categorySummary?.storeSalesTotal || 0) > 0 || categoryFilter === 'StoreSales') {
+        <button class="filter-pill" [class.active]="categoryFilter === 'StoreSales'" (click)="setCategoryFilter('StoreSales')" matButton="filled">
+          <mat-icon class="pill-icon">shopping_bag</mat-icon> Store Sales
+        </button>
+      }
+    </div>
+
+    <div class="type-filter-group">
       <span class="strip-label">Voucher:</span>
       <button class="filter-pill" [class.active]="voucherTypeFilter === 'All'" (click)="setVoucherFilter('All')" matButton="filled">All ({{ report?.totalTransactions || 0 }})</button>
       <button class="filter-pill green-pill" [class.active]="voucherTypeFilter === 'Receipt'" (click)="setVoucherFilter('Receipt')" matButton="filled">
@@ -282,7 +304,95 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
       </div>
     </div>
 
-    <!-- View Mode Tabs: Register | Day-Wise Receipt Summary | Voucher & Cash Milaan -->
+    <!-- Ek Nazar Mein: Owner Executive Category Pulse Strip -->
+    @if (report.categorySummary; as cs) {
+      <div class="category-pulse-grid no-print">
+        <div
+          class="pulse-card pulse-fees"
+          [class.pulse-active]="categoryFilter === 'Fees'"
+          (click)="toggleCategoryCard('Fees')"
+          matTooltip="Click to filter Fee Collection receipts">
+          <div class="pulse-head">
+            <span class="pulse-label"><mat-icon>school</mat-icon> Fee Collection (फीस वसूली)</span>
+            <span class="pulse-badge green">{{ cs.feeReceiptCount }} Receipts</span>
+          </div>
+          <div class="pulse-amount text-green">+₹{{ cs.feeCollectionTotal | number:'1.2-2' }}</div>
+          <div class="pulse-meta">
+            <span>Cash: ₹{{ cs.feeCashTotal | number:'1.0-0' }}</span>
+            <span>UPI/Bank: ₹{{ cs.feeBankTotal | number:'1.0-0' }}</span>
+          </div>
+        </div>
+
+        <div
+          class="pulse-card pulse-expenses"
+          [class.pulse-active]="categoryFilter === 'Expenses'"
+          (click)="toggleCategoryCard('Expenses')"
+          matTooltip="Click to filter School Operating Expenses">
+          <div class="pulse-head">
+            <span class="pulse-label"><mat-icon>receipt_long</mat-icon> School Expenses (खर्च वाउचर)</span>
+            <span class="pulse-badge rose">{{ cs.expenseCount }} Vouchers</span>
+          </div>
+          <div class="pulse-amount text-rose">-₹{{ cs.expenseTotal | number:'1.2-2' }}</div>
+          <div class="pulse-meta">
+            <span>Cash: ₹{{ cs.expenseCashTotal | number:'1.0-0' }}</span>
+            <span>UPI/Bank: ₹{{ cs.expenseBankTotal | number:'1.0-0' }}</span>
+          </div>
+        </div>
+
+        <div
+          class="pulse-card pulse-inventory"
+          [class.pulse-active]="categoryFilter === 'Inventory'"
+          (click)="toggleCategoryCard('Inventory')"
+          matTooltip="Click to inspect Inventory Inwards, Items Ordered & Supplier Payments">
+          <div class="pulse-head">
+            <span class="pulse-label"><mat-icon>inventory_2</mat-icon> Inventory &amp; Supplier</span>
+            <span class="pulse-badge amber">{{ cs.inventoryBillCount }} Bills • {{ cs.inventoryTotalUnits | number:'1.0-2' }} Units</span>
+          </div>
+          <div class="pulse-amount text-amber">₹{{ cs.inventoryPurchaseTotal | number:'1.2-2' }}</div>
+          <div class="pulse-meta">
+            <span>Paid Out: ₹{{ cs.inventoryPaidToday | number:'1.0-0' }}</span>
+            <span>Credit Due: ₹{{ cs.inventoryCreditToday | number:'1.0-0' }}</span>
+          </div>
+        </div>
+
+        <div
+          class="pulse-card pulse-payroll"
+          [class.pulse-active]="categoryFilter === 'Payroll'"
+          (click)="toggleCategoryCard('Payroll')"
+          matTooltip="Click to filter Staff Salary & Advance Payments">
+          <div class="pulse-head">
+            <span class="pulse-label"><mat-icon>groups</mat-icon> Payroll &amp; Advances</span>
+            <span class="pulse-badge indigo">{{ cs.payrollCount }} Entries</span>
+          </div>
+          <div class="pulse-amount text-indigo">-₹{{ cs.payrollTotal | number:'1.2-2' }}</div>
+          <div class="pulse-meta">
+            <span>Salaries &amp; Staff Advances Disbursed</span>
+          </div>
+        </div>
+
+        @if (cs.storeSalesTotal > 0 || cs.otherReceiptsTotal > 0) {
+          <div
+            class="pulse-card pulse-store"
+            [class.pulse-active]="categoryFilter === 'StoreSales'"
+            (click)="toggleCategoryCard('StoreSales')"
+            matTooltip="Click to filter Store Kit Sales & Library Receipts">
+            <div class="pulse-head">
+              <span class="pulse-label"><mat-icon>shopping_bag</mat-icon> Store Sales &amp; Misc</span>
+              <span class="pulse-badge teal">{{ cs.storeSalesCount }} Sales</span>
+            </div>
+            <div class="pulse-amount text-teal">+₹{{ (cs.storeSalesTotal + cs.otherReceiptsTotal) | number:'1.2-2' }}</div>
+            <div class="pulse-meta">
+              <span>Kits/Books: ₹{{ cs.storeSalesTotal | number:'1.0-0' }}</span>
+              @if (cs.otherReceiptsTotal > 0) {
+                <span>Other: ₹{{ cs.otherReceiptsTotal | number:'1.0-0' }}</span>
+              }
+            </div>
+          </div>
+        }
+      </div>
+    }
+
+    <!-- View Mode Tabs: Register | Day-Wise Category Matrix | Voucher & Cash Milaan -->
     <div class="view-tabs-bar no-print">
       <button type="button" class="view-tab-btn" [class.active]="activeTab === 'register'" (click)="activeTab = 'register'">
         <mat-icon>view_list</mat-icon>
@@ -290,7 +400,7 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
       </button>
       <button type="button" class="view-tab-btn" [class.active]="activeTab === 'daily'" (click)="activeTab = 'daily'">
         <mat-icon>calendar_view_day</mat-icon>
-        <span>Day-Wise Receipt Summary ({{ report.dailySummaries?.length || 0 }})</span>
+        <span>Day-Wise Category Matrix ({{ report.dailySummaries?.length || 0 }})</span>
       </button>
       <button type="button" class="view-tab-btn" [class.active]="activeTab === 'milaan'" (click)="activeTab = 'milaan'">
         <mat-icon>fact_check</mat-icon>
@@ -330,7 +440,8 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
               <thead>
                 <tr>
                   <th class="col-index">#</th>
-                  <th class="col-time" mat-sort-header="timestamp">Time (IST)</th>
+                  <th class="col-expand"></th>
+                  <th class="col-time" mat-sort-header="timestamp">Date &amp; Time (IST)</th>
                   <th class="col-voucher" mat-sort-header="voucherNumber">Voucher No</th>
                   <th class="col-type text-center" mat-sort-header="voucherType">Type</th>
                   <th class="col-account" mat-sort-header="accountHead">Account Head</th>
@@ -343,9 +454,9 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
               </thead>
               <tbody>
                 <!-- Day Opening Row (shown on page 1 when no search is active) -->
-                @if (pageIndex === 0 && !searchTerm.trim() && voucherTypeFilter === 'All') {
+                @if (pageIndex === 0 && !searchTerm.trim() && voucherTypeFilter === 'All' && categoryFilter === 'All') {
                   <tr class="day-opening-row">
-                    <td colspan="9">
+                    <td colspan="10">
                       <div class="opening-label-wrap">
                         <mat-icon class="op-icon">history</mat-icon>
                         <strong>DAY OPENING BALANCE (प्रारंभिक शेष)</strong>
@@ -358,28 +469,53 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
                   </tr>
                 }
                 <!-- Dynamic Transactions -->
-                @for (t of filteredTransactions; track t; let i = $index) {
-                  <tr class="tx-row" [class.receipt-row]="t.voucherType === 'Receipt'" [class.payment-row]="t.voucherType === 'Payment'">
+                @for (t of filteredTransactions; track t.id + t.voucherNumber; let i = $index) {
+                  <tr class="tx-row"
+                      [class.receipt-row]="t.voucherType === 'Receipt'"
+                      [class.payment-row]="t.voucherType === 'Payment'"
+                      [class.purchase-row]="t.voucherType === 'Purchase' || t.isNonCash"
+                      [class.clickable-row]="(t.lineItems?.length || 0) > 0"
+                      (click)="t.lineItems?.length ? toggleTxExpand(t.id) : null">
                     <td class="col-index text-muted">{{ (pageIndex * pageSize) + i + 1 }}</td>
+                    <td class="col-expand text-center">
+                      @if ((t.lineItems?.length || 0) > 0) {
+                        <button type="button" mat-icon-button class="expand-mini-btn" (click)="$event.stopPropagation(); toggleTxExpand(t.id)" matTooltip="Expand / Collapse items breakdown">
+                          <mat-icon>{{ isTxExpanded(t.id) ? 'expand_less' : 'chevron_right' }}</mat-icon>
+                        </button>
+                      }
+                    </td>
                     <td class="col-time">
-                      <span class="time-text" [appIstDatetime]="t.timestamp" format="timeSec"></span>
+                      <div class="dt-cell-stack">
+                        <span class="date-text" [appIstDatetime]="t.timestamp" format="date"></span>
+                        <span class="time-text" [appIstDatetime]="t.timestamp" format="timeSec"></span>
+                      </div>
                     </td>
                     <td class="col-voucher">
-                      <span class="voucher-tag" (click)="copyVoucher(t.voucherNumber)" matTooltip="Click to copy voucher number">
+                      <span class="voucher-tag" (click)="$event.stopPropagation(); copyVoucher(t.voucherNumber)" matTooltip="Click to copy voucher number">
                         <span class="v-num">{{ t.voucherNumber }}</span>
                         <mat-icon class="copy-icon">content_copy</mat-icon>
                       </span>
                     </td>
                     <td class="col-type text-center">
-                      <span class="badge-pill" [class.badge-receipt]="t.voucherType === 'Receipt'" [class.badge-payment]="t.voucherType === 'Payment'">
-                        {{ t.voucherType }}
+                      <span class="badge-pill"
+                            [class.badge-receipt]="t.voucherType === 'Receipt'"
+                            [class.badge-payment]="t.voucherType === 'Payment'"
+                            [class.badge-purchase]="t.voucherType === 'Purchase' || t.isNonCash">
+                        {{ t.voucherType === 'Purchase' ? 'GRN / Bill' : t.voucherType }}
                       </span>
                     </td>
                     <td class="col-account">
                       <div class="head-title">{{ t.accountHead }}</div>
-                      <span class="scope-tag" [class.school-tag]="t.division === 'School'" [class.coaching-tag]="t.division === 'Coaching'" [class.integrated-tag]="t.division === 'Integrated'">
-                        {{ t.division }}
-                      </span>
+                      <div class="head-tags-row">
+                        @if (authService.hasSchoolModule() && authService.hasCoachingModule()) {
+                          <span class="scope-tag" [class.school-tag]="t.division === 'School'" [class.coaching-tag]="t.division === 'Coaching'" [class.integrated-tag]="t.division === 'Integrated'">
+                            {{ t.division }}
+                          </span>
+                        }
+                        @if (t.totalUnits) {
+                          <span class="unit-pill">{{ t.itemCount }} Items • {{ t.totalUnits | number:'1.0-2' }} Units</span>
+                        }
+                      </div>
                     </td>
                     <td class="col-particulars">
                       <div class="particulars-text">{{ t.particulars }}</div>
@@ -397,10 +533,14 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
                       }
                     </td>
                     <td class="col-debit text-right">
-                      @if (t.debitAmount > 0) {
+                      @if (t.isNonCash && (t.memoAmount || 0) > 0) {
+                        <span class="memo-bill-val" matTooltip="Credit / Non-cash bill — Cash balance unaffected">
+                          Bill: ₹{{ t.memoAmount | number:'1.2-2' }}
+                        </span>
+                        <div class="ref-sub">Non-Cash GRN</div>
+                      } @else if (t.debitAmount > 0) {
                         <span class="debit-val">₹{{ t.debitAmount | number:'1.2-2' }}</span>
-                      }
-                      @if (t.debitAmount === 0) {
+                      } @else {
                         <span class="text-muted">-</span>
                       }
                     </td>
@@ -416,11 +556,64 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
                       <strong class="balance-val">₹{{ t.runningBalance | number:'1.2-2' }}</strong>
                     </td>
                   </tr>
+                  <!-- Expandable Item / Monthly Breakdown Drawer -->
+                  @if (isTxExpanded(t.id) && (t.lineItems?.length || 0) > 0) {
+                    <tr class="expanded-detail-row">
+                      <td colspan="11">
+                        <div class="detail-drawer">
+                          <div class="detail-drawer-head">
+                            <mat-icon>list_alt</mat-icon>
+                            <strong>Itemized Breakdown — {{ t.voucherNumber }} ({{ t.accountHead }})</strong>
+                            @if (t.totalUnits) {
+                              <span class="count-badge">{{ t.itemCount }} Distinct Items • {{ t.totalUnits | number:'1.0-2' }} Total Qty</span>
+                            }
+                          </div>
+                          <table class="mini-detail-table">
+                            <thead>
+                              <tr>
+                                <th>#</th>
+                                <th>Item / Head</th>
+                                <th>Code / Period / Details</th>
+                                <th class="text-right">Qty</th>
+                                <th class="text-right">Rate (₹)</th>
+                                <th class="text-right">Amount (₹)</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              @for (li of t.lineItems || []; track li; let idx = $index) {
+                                <tr>
+                                  <td>{{ idx + 1 }}</td>
+                                  <td>
+                                    <strong>{{ li.label }}</strong>
+                                    @if (li.tag) {
+                                      <span class="mini-tag">{{ li.tag }}</span>
+                                    }
+                                  </td>
+                                  <td class="text-muted">{{ li.subLabel || '-' }}</td>
+                                  <td class="text-right">
+                                    @if (li.quantity != null) {
+                                      {{ li.quantity | number:'1.0-2' }} {{ li.unit || '' }}
+                                    } @else { - }
+                                  </td>
+                                  <td class="text-right">
+                                    @if (li.unitPrice != null) {
+                                      ₹{{ li.unitPrice | number:'1.2-2' }}
+                                    } @else { - }
+                                  </td>
+                                  <td class="text-right"><strong>₹{{ li.amount | number:'1.2-2' }}</strong></td>
+                                </tr>
+                              }
+                            </tbody>
+                          </table>
+                        </div>
+                      </td>
+                    </tr>
+                  }
                 }
                 <!-- Day Summary Total Row (shown on last page or single page) -->
                 @if (isLastPage()) {
                   <tr class="day-closing-row">
-                    <td colspan="7" class="text-right">
+                    <td colspan="8" class="text-right">
                       <strong>DAILY TOTALS &amp; CLOSING BALANCE (दैनिक सारांश):</strong>
                     </td>
                     <td class="text-right total-debit">
@@ -470,16 +663,16 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
     </div>
   }
 
-  <!-- TAB 2: Day-Wise Receipt Summary (Per-Day Receipt Count & Amount) -->
+  <!-- TAB 2: Day-Wise Category Matrix (Per-Day Fees, Expenses & Inventory Ordered + Paid) -->
   @if (report && activeTab === 'daily') {
     <div class="content-card no-print">
       <div class="card-header-row">
         <div class="card-title-wrap">
           <mat-icon class="title-icon">calendar_view_day</mat-icon>
-          <span class="card-title">Day-Wise Receipt &amp; Voucher Summary (तारीख-वार रसीद और राशि)</span>
+          <span class="card-title">Day-Wise Category Matrix (तारीख-वार फीस, खर्च व इन्वेंटरी हिसाब)</span>
           <span class="count-badge">{{ report.dailySummaries?.length || 0 }} Days</span>
         </div>
-        <span class="summary-hint">Click any date row to view its detailed vouchers</span>
+        <span class="summary-hint">Click any date row to expand ordered inventory items or jump to register</span>
       </div>
 
       @if ((report.dailySummaries?.length || 0) > 0) {
@@ -487,43 +680,141 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
           <table class="daybook-table daily-summary-table">
             <thead>
               <tr>
+                <th style="width: 34px;"></th>
                 <th>Date (IST)</th>
-                <th class="text-center">Receipts Cut</th>
-                <th class="text-center">Payment Vouchers</th>
-                <th class="text-right">Cash Inflow (₹)</th>
-                <th class="text-right">Bank / UPI Inflow (₹)</th>
-                <th class="text-right">Total Receipts (₹)</th>
-                <th class="text-right">Total Payments (₹)</th>
+                <th class="text-right">Fee Collection (₹)</th>
+                <th class="text-right">Store / Other In (₹)</th>
+                <th class="text-right">Expenses (₹)</th>
+                <th class="text-center">Inventory Ordered (Bills &amp; Qty)</th>
+                <th class="text-right">Supplier Paid (₹)</th>
+                <th class="text-right">Payroll (₹)</th>
                 <th class="text-right">Net Cash (₹)</th>
                 <th class="text-right">Net Total (₹)</th>
+                <th class="text-center">Action</th>
               </tr>
             </thead>
             <tbody>
               @for (d of report.dailySummaries || []; track d.date) {
-                <tr class="tx-row clickable-row" (click)="jumpToDay(d.date)" matTooltip="Click to inspect this day's register">
-                  <td><strong>{{ d.date | date:'dd MMM yyyy (EEE)' }}</strong></td>
-                  <td class="text-center"><span class="badge-pill badge-receipt">{{ d.receiptCount }}</span></td>
-                  <td class="text-center"><span class="badge-pill badge-payment">{{ d.paymentCount }}</span></td>
-                  <td class="text-right">₹{{ d.cashInflow | number:'1.2-2' }}</td>
-                  <td class="text-right">₹{{ d.bankInflow | number:'1.2-2' }}</td>
-                  <td class="text-right text-green"><strong>+₹{{ d.totalInflow | number:'1.2-2' }}</strong></td>
-                  <td class="text-right text-rose">-₹{{ d.totalOutflow | number:'1.2-2' }}</td>
+                <tr class="tx-row clickable-row" (click)="toggleDayExpand(d.date)">
+                  <td class="text-center">
+                    <button type="button" mat-icon-button class="expand-mini-btn" (click)="$event.stopPropagation(); toggleDayExpand(d.date)">
+                      <mat-icon>{{ isDayExpanded(d.date) ? 'expand_less' : 'chevron_right' }}</mat-icon>
+                    </button>
+                  </td>
+                  <td>
+                    <strong>{{ d.date | date:'dd MMM yyyy (EEE)' }}</strong>
+                    <div class="ref-sub">{{ d.receiptCount }} Receipts • {{ d.paymentCount }} Payments</div>
+                  </td>
+                  <td class="text-right text-green">
+                    <strong>+₹{{ (d.feeInflow || 0) | number:'1.2-2' }}</strong>
+                    @if ((d.feeCount || 0) > 0) {
+                      <div class="ref-sub">{{ d.feeCount }} Rec</div>
+                    }
+                  </td>
+                  <td class="text-right">
+                    ₹{{ (d.otherInflow || 0) | number:'1.2-2' }}
+                  </td>
+                  <td class="text-right text-rose">
+                    <strong>-₹{{ (d.expenseOutflow || 0) | number:'1.2-2' }}</strong>
+                    @if ((d.expenseCount || 0) > 0) {
+                      <div class="ref-sub">{{ d.expenseCount }} Vouchers</div>
+                    }
+                  </td>
+                  <td class="text-center">
+                    @if ((d.inventoryBillCount || 0) > 0) {
+                      <span class="badge-pill badge-purchase">
+                        {{ d.inventoryBillCount }} Bills • {{ (d.inventoryTotalUnits || 0) | number:'1.0-2' }} Units
+                      </span>
+                      <div class="ref-sub">Bill Total: ₹{{ (d.inventoryPurchaseTotal || 0) | number:'1.2-2' }}</div>
+                    } @else {
+                      <span class="text-muted">-</span>
+                    }
+                  </td>
+                  <td class="text-right text-rose">
+                    @if ((d.inventoryPaidOutflow || 0) > 0) {
+                      -₹{{ d.inventoryPaidOutflow | number:'1.2-2' }}
+                    } @else {
+                      <span class="text-muted">-</span>
+                    }
+                  </td>
+                  <td class="text-right text-rose">
+                    @if ((d.payrollOutflow || 0) > 0) {
+                      -₹{{ d.payrollOutflow | number:'1.2-2' }}
+                    } @else {
+                      <span class="text-muted">-</span>
+                    }
+                  </td>
                   <td class="text-right"><strong>₹{{ d.netCash | number:'1.2-2' }}</strong></td>
                   <td class="text-right text-blue"><strong>₹{{ d.netTotal | number:'1.2-2' }}</strong></td>
+                  <td class="text-center">
+                    <button type="button" color="primary" matButton="filled" class="mini-open-btn" (click)="$event.stopPropagation(); jumpToDay(d.date)">
+                      <mat-icon>open_in_new</mat-icon> View
+                    </button>
+                  </td>
                 </tr>
+                @if (isDayExpanded(d.date)) {
+                  <tr class="expanded-detail-row">
+                    <td colspan="11">
+                      <div class="detail-drawer">
+                        <div class="day-drawer-top">
+                          <span><strong>Cash In:</strong> ₹{{ d.cashInflow | number:'1.2-2' }}</span>
+                          <span><strong>UPI/Bank In:</strong> ₹{{ d.bankInflow | number:'1.2-2' }}</span>
+                          <span><strong>Cash Out:</strong> ₹{{ d.cashOutflow | number:'1.2-2' }}</span>
+                          <span><strong>UPI/Bank Out:</strong> ₹{{ d.bankOutflow | number:'1.2-2' }}</span>
+                        </div>
+                        @if ((d.inventoryItemsSummary?.length || 0) > 0) {
+                          <div class="detail-drawer-head" style="margin-top: 8px;">
+                            <mat-icon>inventory_2</mat-icon>
+                            <strong>Items Ordered from Suppliers on {{ d.date | date:'dd MMM yyyy' }}</strong>
+                            <span class="count-badge">{{ d.inventoryItemsSummary?.length }} Items • {{ d.inventoryTotalUnits | number:'1.0-2' }} Total Qty</span>
+                          </div>
+                          <table class="mini-detail-table">
+                            <thead>
+                              <tr>
+                                <th>#</th>
+                                <th>Item Name</th>
+                                <th>Supplier &amp; Status</th>
+                                <th class="text-right">Quantity</th>
+                                <th class="text-right">Avg Rate (₹)</th>
+                                <th class="text-right">Amount (₹)</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              @for (it of d.inventoryItemsSummary || []; track it; let idx = $index) {
+                                <tr>
+                                  <td>{{ idx + 1 }}</td>
+                                  <td><strong>{{ it.label }}</strong></td>
+                                  <td>{{ it.subLabel }}</td>
+                                  <td class="text-right">{{ it.quantity | number:'1.0-2' }} {{ it.unit }}</td>
+                                  <td class="text-right">₹{{ it.unitPrice | number:'1.2-2' }}</td>
+                                  <td class="text-right"><strong>₹{{ it.amount | number:'1.2-2' }}</strong></td>
+                                </tr>
+                              }
+                            </tbody>
+                          </table>
+                        } @else {
+                          <div class="remarks-sub" style="margin-top: 6px;">No supplier inventory items ordered on this date.</div>
+                        }
+                      </div>
+                    </td>
+                  </tr>
+                }
               }
             </tbody>
             <tfoot>
               <tr class="summary-grand-row">
-                <td><strong>PERIOD TOTAL</strong></td>
-                <td class="text-center"><strong>{{ report.receiptCount }}</strong></td>
-                <td class="text-center"><strong>{{ report.paymentCount }}</strong></td>
-                <td class="text-right"><strong>₹{{ report.cashInflow | number:'1.2-2' }}</strong></td>
-                <td class="text-right"><strong>₹{{ report.bankInflow | number:'1.2-2' }}</strong></td>
-                <td class="text-right text-green"><strong>+₹{{ report.totalInflow | number:'1.2-2' }}</strong></td>
-                <td class="text-right text-rose"><strong>-₹{{ report.totalOutflow | number:'1.2-2' }}</strong></td>
+                <td colspan="2"><strong>PERIOD TOTAL</strong></td>
+                <td class="text-right text-green"><strong>+₹{{ (report.categorySummary?.feeCollectionTotal ?? report.totalInflow) | number:'1.2-2' }}</strong></td>
+                <td class="text-right"><strong>+₹{{ ((report.categorySummary?.storeSalesTotal || 0) + (report.categorySummary?.otherReceiptsTotal || 0)) | number:'1.2-2' }}</strong></td>
+                <td class="text-right text-rose"><strong>-₹{{ (report.categorySummary?.expenseTotal || 0) | number:'1.2-2' }}</strong></td>
+                <td class="text-center">
+                  <strong>{{ report.categorySummary?.inventoryBillCount || 0 }} Bills • {{ (report.categorySummary?.inventoryTotalUnits || 0) | number:'1.0-2' }} Units (₹{{ (report.categorySummary?.inventoryPurchaseTotal || 0) | number:'1.2-2' }})</strong>
+                </td>
+                <td class="text-right text-rose"><strong>-₹{{ (report.categorySummary?.inventoryPaidToday || 0) | number:'1.2-2' }}</strong></td>
+                <td class="text-right text-rose"><strong>-₹{{ (report.categorySummary?.payrollTotal || 0) | number:'1.2-2' }}</strong></td>
                 <td class="text-right"><strong>₹{{ (report.cashInflow - report.cashOutflow) | number:'1.2-2' }}</strong></td>
                 <td class="text-right text-blue"><strong>₹{{ report.netDailyChange | number:'1.2-2' }}</strong></td>
+                <td></td>
               </tr>
             </tfoot>
           </table>
@@ -538,108 +829,278 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
     </div>
   }
 
-  <!-- TAB 3: Voucher & Cash Milaan (Operator Handover + Physical Cash Denomination Counter) -->
+  <!-- TAB 3: Voucher, Cash & Online/UPI Milaan (Operator Handover + Physical Cash + Bank/UPI Reconciliation) -->
   @if (report && activeTab === 'milaan') {
     <div class="milaan-grid no-print">
-      <!-- Operator / Cashier-Wise Voucher Milaan -->
-      <div class="content-card">
-        <div class="card-header-row">
-          <div class="card-title-wrap">
-            <mat-icon class="title-icon">badge</mat-icon>
-            <span class="card-title">Staff / Operator Voucher Milaan</span>
-            <span class="count-badge">{{ report.operatorSummaries?.length || 0 }} Counters</span>
+      <!-- Left Stack: Operator Milaan + Online/UPI Reference Audit -->
+      <div class="milaan-stack">
+        <!-- Operator / Cashier-Wise Voucher Milaan -->
+        <div class="content-card">
+          <div class="card-header-row">
+            <div class="card-title-wrap">
+              <mat-icon class="title-icon">badge</mat-icon>
+              <span class="card-title">Staff / Operator Voucher Milaan</span>
+              <span class="count-badge">{{ report.operatorSummaries?.length || 0 }} Counters</span>
+            </div>
           </div>
-        </div>
-        @if ((report.operatorSummaries?.length || 0) > 0) {
-          <div class="table-responsive">
-            <table class="daybook-table">
-              <thead>
-                <tr>
-                  <th>Operator / Counter</th>
-                  <th class="text-center">Receipts</th>
-                  <th class="text-center">Payments</th>
-                  <th class="text-right">Cash In (₹)</th>
-                  <th class="text-right">Bank/UPI (₹)</th>
-                  <th class="text-right">Cash Out (₹)</th>
-                  <th class="text-right">Net Cash Handover (₹)</th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (op of report.operatorSummaries || []; track op.operatorName) {
-                  <tr class="tx-row">
-                    <td><strong>{{ op.operatorName }}</strong></td>
-                    <td class="text-center"><span class="badge-pill badge-receipt">{{ op.receiptCount }}</span></td>
-                    <td class="text-center"><span class="badge-pill badge-payment">{{ op.paymentCount }}</span></td>
-                    <td class="text-right">₹{{ op.cashInflow | number:'1.2-2' }}</td>
-                    <td class="text-right">₹{{ op.bankInflow | number:'1.2-2' }}</td>
-                    <td class="text-right text-rose">-₹{{ op.cashOutflow | number:'1.2-2' }}</td>
-                    <td class="text-right text-blue"><strong>₹{{ op.netCashHandover | number:'1.2-2' }}</strong></td>
+          @if ((report.operatorSummaries?.length || 0) > 0) {
+            <div class="table-responsive">
+              <table class="daybook-table">
+                <thead>
+                  <tr>
+                    <th>Operator / Counter</th>
+                    <th class="text-center">Rec</th>
+                    <th class="text-center">Pay</th>
+                    <th class="text-right">Cash In (₹)</th>
+                    <th class="text-right">Cash Out (₹)</th>
+                    <th class="text-right">Net Cash Handover (₹)</th>
+                    <th class="text-right">Bank/UPI In (₹)</th>
+                    <th class="text-right">Bank/UPI Out (₹)</th>
+                    <th class="text-right">Net Bank (₹)</th>
                   </tr>
-                }
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  @for (op of report.operatorSummaries || []; track op.operatorName) {
+                    <tr class="tx-row">
+                      <td><strong>{{ op.operatorName }}</strong></td>
+                      <td class="text-center"><span class="badge-pill badge-receipt">{{ op.receiptCount }}</span></td>
+                      <td class="text-center"><span class="badge-pill badge-payment">{{ op.paymentCount }}</span></td>
+                      <td class="text-right text-green">₹{{ op.cashInflow | number:'1.2-2' }}</td>
+                      <td class="text-right text-rose">-₹{{ op.cashOutflow | number:'1.2-2' }}</td>
+                      <td class="text-right text-blue"><strong>₹{{ op.netCashHandover | number:'1.2-2' }}</strong></td>
+                      <td class="text-right text-green">₹{{ op.bankInflow | number:'1.2-2' }}</td>
+                      <td class="text-right text-rose">-₹{{ op.bankOutflow | number:'1.2-2' }}</td>
+                      <td class="text-right text-indigo"><strong>₹{{ (op.bankInflow - op.bankOutflow) | number:'1.2-2' }}</strong></td>
+                    </tr>
+                  }
+                </tbody>
+                <tfoot>
+                  <tr class="summary-grand-row">
+                    <td><strong>TOTAL</strong></td>
+                    <td class="text-center"><strong>{{ report.receiptCount }}</strong></td>
+                    <td class="text-center"><strong>{{ report.paymentCount }}</strong></td>
+                    <td class="text-right text-green"><strong>₹{{ report.cashInflow | number:'1.2-2' }}</strong></td>
+                    <td class="text-right text-rose"><strong>-₹{{ report.cashOutflow | number:'1.2-2' }}</strong></td>
+                    <td class="text-right text-blue"><strong>₹{{ systemNetCash | number:'1.2-2' }}</strong></td>
+                    <td class="text-right text-green"><strong>₹{{ report.bankInflow | number:'1.2-2' }}</strong></td>
+                    <td class="text-right text-rose"><strong>-₹{{ report.bankOutflow | number:'1.2-2' }}</strong></td>
+                    <td class="text-right text-indigo"><strong>₹{{ systemNetBank | number:'1.2-2' }}</strong></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          } @else {
+            <div class="empty-state">
+              <div class="empty-icon-circle"><mat-icon>person_search</mat-icon></div>
+              <h3>No Operator Activity</h3>
+              <p>No receipts or payment vouchers recorded in this period.</p>
+            </div>
+          }
+        </div>
+
+        <!-- Online / UPI / Bank Reference Audit List (UTR / Bank Passbook Matching) -->
+        <div class="content-card">
+          <div class="card-header-row">
+            <div class="card-title-wrap">
+              <mat-icon class="title-icon">qr_code_2</mat-icon>
+              <span class="card-title">Online / UPI / Bank Reference Audit (बैंक स्टेटमेंट मिलान)</span>
+              <span class="count-badge">{{ onlineTransactions.length }} Entries</span>
+            </div>
+            <span class="summary-hint">Match Ref/UTR against Bank / Paytm / GPay statement</span>
           </div>
-        } @else {
-          <div class="empty-state">
-            <div class="empty-icon-circle"><mat-icon>person_search</mat-icon></div>
-            <h3>No Operator Activity</h3>
-            <p>No receipts or payment vouchers recorded in this period.</p>
-          </div>
-        }
+          @if (onlineTransactions.length > 0) {
+            <div class="table-responsive">
+              <table class="daybook-table">
+                <thead>
+                  <tr>
+                    <th>Date &amp; Time</th>
+                    <th>Voucher No</th>
+                    <th>Particulars &amp; Operator</th>
+                    <th>Mode &amp; Ref/UTR</th>
+                    <th class="text-right">Bank Credit (+₹)</th>
+                    <th class="text-right">Bank Debit (-₹)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (ot of onlineTransactions; track ot.id + ot.voucherNumber) {
+                    <tr class="tx-row">
+                      <td class="col-time">
+                        <div class="dt-cell-stack">
+                          <span class="date-text" [appIstDatetime]="ot.timestamp" format="date"></span>
+                          <span class="time-text" [appIstDatetime]="ot.timestamp" format="time"></span>
+                        </div>
+                      </td>
+                      <td>
+                        <span class="voucher-tag" (click)="copyVoucher(ot.voucherNumber)" matTooltip="Click to copy voucher no">
+                          <span class="v-num">{{ ot.voucherNumber }}</span>
+                          <mat-icon class="copy-icon">content_copy</mat-icon>
+                        </span>
+                      </td>
+                      <td>
+                        <div class="head-title">{{ ot.accountHead }}</div>
+                        <div class="remarks-sub">{{ ot.particulars }}</div>
+                      </td>
+                      <td>
+                        <div class="mode-pill-box">
+                          <mat-icon class="mode-icon">{{ getModeIcon(ot.paymentMode) }}</mat-icon>
+                          <span>{{ ot.paymentMode }}</span>
+                        </div>
+                        @if (ot.referenceNumber) {
+                          <div class="ref-sub">UTR/Ref: {{ ot.referenceNumber }}</div>
+                        }
+                      </td>
+                      <td class="text-right">
+                        @if (ot.creditAmount > 0) {
+                          <span class="credit-val">+₹{{ ot.creditAmount | number:'1.2-2' }}</span>
+                        } @else { <span class="text-muted">-</span> }
+                      </td>
+                      <td class="text-right">
+                        @if (ot.debitAmount > 0) {
+                          <span class="debit-val">-₹{{ ot.debitAmount | number:'1.2-2' }}</span>
+                        } @else { <span class="text-muted">-</span> }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          } @else {
+            <div class="empty-state">
+              <div class="empty-icon-circle"><mat-icon>account_balance</mat-icon></div>
+              <h3>No Online / Bank Entries</h3>
+              <p>All entries in this view were in Cash (no UPI/Bank transactions found).</p>
+            </div>
+          }
+        </div>
       </div>
 
-      <!-- Physical Cash Denomination Counter (गल्ला मिलान कैलकुलेटर) -->
-      <div class="content-card cash-counter-card" [formGroup]="denominationForm">
-        <div class="card-header-row">
-          <div class="card-title-wrap">
-            <mat-icon class="title-icon">calculate</mat-icon>
-            <span class="card-title">Physical Cash Milaan (गल्ला मिलान)</span>
+      <!-- Right Stack: Physical Cash Milaan + Online / Bank & UPI Milaan -->
+      <div class="milaan-stack">
+        <!-- Physical Cash Denomination Counter (गल्ला मिलान कैलकुलेटर) -->
+        <div class="content-card cash-counter-card" [formGroup]="denominationForm">
+          <div class="card-header-row">
+            <div class="card-title-wrap">
+              <mat-icon class="title-icon">calculate</mat-icon>
+              <span class="card-title">Physical Cash Milaan (गल्ला मिलान)</span>
+            </div>
+            <button type="button" mat-stroked-button (click)="resetDenominationCounter()">
+              <mat-icon>restart_alt</mat-icon> Reset
+            </button>
           </div>
-          <button type="button" mat-stroked-button (click)="resetDenominationCounter()">
-            <mat-icon>restart_alt</mat-icon> Reset
-          </button>
+
+          <div class="denomination-body">
+            <div class="denom-rows">
+              @for (d of denominations; track d.control) {
+                <div class="denom-row">
+                  <span class="denom-label">{{ d.label }}</span>
+                  <span class="denom-x">&times;</span>
+                  <input type="number" min="0" [formControlName]="d.control" class="denom-input" placeholder="0">
+                  <span class="denom-eq">=</span>
+                  <span class="denom-subtotal">₹{{ getDenomSubtotal(d.control, d.value) | number:'1.0-0' }}</span>
+                </div>
+              }
+              <div class="denom-row">
+                <span class="denom-label">Coins / Loose (₹)</span>
+                <span class="denom-x">+</span>
+                <input type="number" min="0" formControlName="coins" class="denom-input" placeholder="0">
+                <span class="denom-eq">=</span>
+                <span class="denom-subtotal">₹{{ (denominationForm.controls.coins.value || 0) | number:'1.0-0' }}</span>
+              </div>
+            </div>
+
+            <div class="milaan-reconcile-box">
+              <div class="reconcile-line">
+                <span>System Net Cash (Cash In - Cash Out):</span>
+                <strong>₹{{ systemNetCash | number:'1.2-2' }}</strong>
+              </div>
+              <div class="reconcile-line">
+                <span>Physical Cash Counted (गल्ला कुल):</span>
+                <strong>₹{{ physicalCashTotal | number:'1.2-2' }}</strong>
+              </div>
+              <div class="reconcile-status" [class.matched]="cashVariance === 0" [class.mismatch]="cashVariance !== 0">
+                @if (cashVariance === 0) {
+                  <mat-icon>verified</mat-icon>
+                  <span>Cash Matched Perfectly (मिलान 100% सही है)</span>
+                } @else if (cashVariance > 0) {
+                  <mat-icon>trending_up</mat-icon>
+                  <span>Excess Cash: +₹{{ cashVariance | number:'1.2-2' }}</span>
+                } @else {
+                  <mat-icon>warning_amber</mat-icon>
+                  <span>Short Cash: -₹{{ (-cashVariance) | number:'1.2-2' }}</span>
+                }
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div class="denomination-body">
-          <div class="denom-rows">
-            @for (d of denominations; track d.control) {
-              <div class="denom-row">
-                <span class="denom-label">{{ d.label }}</span>
-                <span class="denom-x">&times;</span>
-                <input type="number" min="0" [formControlName]="d.control" class="denom-input" placeholder="0">
-                <span class="denom-eq">=</span>
-                <span class="denom-subtotal">₹{{ getDenomSubtotal(d.control, d.value) | number:'1.0-0' }}</span>
-              </div>
-            }
-            <div class="denom-row">
-              <span class="denom-label">Coins / Loose (₹)</span>
-              <span class="denom-x">+</span>
-              <input type="number" min="0" formControlName="coins" class="denom-input" placeholder="0">
-              <span class="denom-eq">=</span>
-              <span class="denom-subtotal">₹{{ (denominationForm.controls.coins.value || 0) | number:'1.0-0' }}</span>
+        <!-- Online / Bank & UPI Milaan Card (बैंक / UPI मिलान) -->
+        <div class="content-card bank-reconcile-card" [formGroup]="bankReconcileForm">
+          <div class="card-header-row">
+            <div class="card-title-wrap">
+              <mat-icon class="title-icon">account_balance</mat-icon>
+              <span class="card-title">Online / Bank &amp; UPI Milaan (ऑनलाइन मिलान)</span>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button type="button" color="primary" matButton="filled" class="mini-open-btn" (click)="syncBankStatementWithSystem()" matTooltip="Auto-fill from system Bank/UPI totals">
+                <mat-icon>sync</mat-icon> Match System
+              </button>
+              <button type="button" mat-stroked-button (click)="resetBankReconcile()">
+                <mat-icon>restart_alt</mat-icon> Reset
+              </button>
             </div>
           </div>
 
-          <div class="milaan-reconcile-box">
-            <div class="reconcile-line">
-              <span>System Net Cash (Cash In - Cash Out):</span>
-              <strong>₹{{ systemNetCash | number:'1.2-2' }}</strong>
+          <div class="denomination-body">
+            <div class="bank-system-summary">
+              <div class="bs-cell">
+                <span class="bs-lbl">System UPI/Bank In (Receipts)</span>
+                <strong class="text-green">+₹{{ report.bankInflow | number:'1.2-2' }}</strong>
+              </div>
+              <div class="bs-cell">
+                <span class="bs-lbl">System UPI/Bank Out (Payments)</span>
+                <strong class="text-rose">-₹{{ report.bankOutflow | number:'1.2-2' }}</strong>
+              </div>
             </div>
-            <div class="reconcile-line">
-              <span>Physical Cash Counted (गल्ला कुल):</span>
-              <strong>₹{{ physicalCashTotal | number:'1.2-2' }}</strong>
+
+            <div class="denom-rows">
+              <div class="bank-input-row">
+                <span class="denom-label">Bank / Merchant App Credits Received (बैंक में जमा ₹):</span>
+                <input type="number" min="0" step="0.01" formControlName="bankAppCredits" class="denom-input" placeholder="0">
+              </div>
+              <div class="bank-input-row">
+                <span class="denom-label">Bank / UPI App Debits Paid (बैंक से कटा ₹):</span>
+                <input type="number" min="0" step="0.01" formControlName="bankAppDebits" class="denom-input" placeholder="0">
+              </div>
             </div>
-            <div class="reconcile-status" [class.matched]="cashVariance === 0" [class.mismatch]="cashVariance !== 0">
-              @if (cashVariance === 0) {
-                <mat-icon>verified</mat-icon>
-                <span>Cash Matched Perfectly (मिलान 100% सही है)</span>
-              } @else if (cashVariance > 0) {
-                <mat-icon>trending_up</mat-icon>
-                <span>Excess Cash: +₹{{ cashVariance | number:'1.2-2' }}</span>
-              } @else {
-                <mat-icon>warning_amber</mat-icon>
-                <span>Short Cash: -₹{{ (-cashVariance) | number:'1.2-2' }}</span>
+
+            <div class="milaan-reconcile-box">
+              <div class="reconcile-line">
+                <span>System Net Bank Change (In - Out):</span>
+                <strong class="text-indigo">₹{{ systemNetBank | number:'1.2-2' }}</strong>
+              </div>
+              <div class="reconcile-line">
+                <span>Bank / App Statement Net (Cr - Dr):</span>
+                <strong>₹{{ bankAppNetTotal | number:'1.2-2' }}</strong>
+              </div>
+              @if (bankCreditVariance !== 0 || bankDebitVariance !== 0) {
+                <div class="reconcile-sub-diffs">
+                  @if (bankCreditVariance !== 0) {
+                    <span>Receipt Diff: {{ bankCreditVariance > 0 ? '+' : '' }}₹{{ bankCreditVariance | number:'1.2-2' }}</span>
+                  }
+                  @if (bankDebitVariance !== 0) {
+                    <span>Payment Diff: {{ bankDebitVariance > 0 ? '+' : '' }}₹{{ bankDebitVariance | number:'1.2-2' }}</span>
+                  }
+                </div>
               }
+              <div class="reconcile-status" [class.matched]="bankNetVariance === 0 && bankCreditVariance === 0 && bankDebitVariance === 0" [class.mismatch]="bankNetVariance !== 0 || bankCreditVariance !== 0 || bankDebitVariance !== 0">
+                @if (bankNetVariance === 0 && bankCreditVariance === 0 && bankDebitVariance === 0) {
+                  <mat-icon>verified</mat-icon>
+                  <span>Online / Bank Matched Perfectly (बैंक मिलान 100% सही है)</span>
+                } @else {
+                  <mat-icon>warning_amber</mat-icon>
+                  <span>Bank / UPI Variance: {{ bankNetVariance > 0 ? '+' : '' }}₹{{ bankNetVariance | number:'1.2-2' }}</span>
+                }
+              </div>
             </div>
           </div>
         </div>
@@ -650,69 +1111,161 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
   <!-- Hidden Printable A4 Day Book Sheet -->
   <div id="printableDayBook" class="only-print">
     <app-print-brand-header
-      reportTitle="OFFICIAL DAY BOOK (दैनिक रोजनामचा बही)"
-      [subtitle]="'Branch: ' + getSelectedBranchName() + ' • Date: ' + (selectedDate | date:'fullDate')"
+      reportTitle="OFFICIAL DAY BOOK &amp; EXECUTIVE SUMMARY (दैनिक रोजनामचा बही)"
+      [subtitle]="getPrintSubtitle()"
       [branchId]="filterForm.get('branchId')?.value">
     </app-print-brand-header>
 
     <div class="print-kpi-strip">
       <div class="pk-item">
         <span class="pk-lbl">Opening Balance</span>
-        <span class="pk-val">₹{{ $safeNavigationMigration(report?.openingBalance) | number:'1.2-2' }}</span>
+        <span class="pk-val">₹{{ (report?.openingBalance ?? 0) | number:'1.2-2' }}</span>
       </div>
       <div class="pk-item">
         <span class="pk-lbl">Total Receipts (Cr)</span>
-        <span class="pk-val text-green">+₹{{ $safeNavigationMigration(report?.totalInflow) | number:'1.2-2' }}</span>
+        <span class="pk-val text-green">+₹{{ (report?.totalInflow ?? 0) | number:'1.2-2' }}</span>
       </div>
       <div class="pk-item">
         <span class="pk-lbl">Total Payments (Dr)</span>
-        <span class="pk-val text-rose">-₹{{ $safeNavigationMigration(report?.totalOutflow) | number:'1.2-2' }}</span>
+        <span class="pk-val text-rose">-₹{{ (report?.totalOutflow ?? 0) | number:'1.2-2' }}</span>
       </div>
       <div class="pk-item">
         <span class="pk-lbl">Closing Day Balance</span>
-        <span class="pk-val text-blue">₹{{ $safeNavigationMigration(report?.closingBalance) | number:'1.2-2' }}</span>
+        <span class="pk-val text-blue">₹{{ (report?.closingBalance ?? 0) | number:'1.2-2' }}</span>
       </div>
     </div>
 
-    <table class="print-table">
+    <!-- Print Section: Ek Nazar Mein Category Summary -->
+    @if (report?.categorySummary; as pcs) {
+      <div class="print-section-heading">CATEGORY-WISE EXECUTIVE SUMMARY (एक नज़र में सारांश)</div>
+      <div class="print-category-grid">
+        <div class="pc-box">
+          <div class="pc-title">Fee Collection ({{ pcs.feeReceiptCount }} Receipts)</div>
+          <div class="pc-val text-green">+₹{{ pcs.feeCollectionTotal | number:'1.2-2' }}</div>
+          <div class="pc-sub">Cash: ₹{{ pcs.feeCashTotal | number:'1.0-0' }} | Bank/UPI: ₹{{ pcs.feeBankTotal | number:'1.0-0' }}</div>
+        </div>
+        <div class="pc-box">
+          <div class="pc-title">School Expenses ({{ pcs.expenseCount }} Vouchers)</div>
+          <div class="pc-val text-rose">-₹{{ pcs.expenseTotal | number:'1.2-2' }}</div>
+          <div class="pc-sub">Cash: ₹{{ pcs.expenseCashTotal | number:'1.0-0' }} | Bank/UPI: ₹{{ pcs.expenseBankTotal | number:'1.0-0' }}</div>
+        </div>
+        <div class="pc-box">
+          <div class="pc-title">Inventory Purchased ({{ pcs.inventoryBillCount }} Bills • {{ pcs.inventoryTotalUnits | number:'1.0-2' }} Units)</div>
+          <div class="pc-val">₹{{ pcs.inventoryPurchaseTotal | number:'1.2-2' }}</div>
+          <div class="pc-sub">Paid: ₹{{ pcs.inventoryPaidToday | number:'1.0-0' }} | Credit: ₹{{ pcs.inventoryCreditToday | number:'1.0-0' }}</div>
+        </div>
+        <div class="pc-box">
+          <div class="pc-title">Payroll &amp; Advances ({{ pcs.payrollCount }})</div>
+          <div class="pc-val text-rose">-₹{{ pcs.payrollTotal | number:'1.2-2' }}</div>
+          <div class="pc-sub">Store Sales: +₹{{ pcs.storeSalesTotal | number:'1.0-0' }} ({{ pcs.storeSalesCount }})</div>
+        </div>
+      </div>
+    }
+
+    <!-- Print Section: Day-Wise Matrix Summary -->
+    @if ((report?.dailySummaries?.length || 0) > 0) {
+      <div class="print-section-heading">DAY-WISE SUMMARY (तारीख-वार फीस, खर्च व इन्वेंटरी)</div>
+      <table class="print-table print-daily-table">
+        <thead>
+          <tr>
+            <th>Date (IST)</th>
+            <th class="text-right">Fees (₹)</th>
+            <th class="text-right">Store/Other</th>
+            <th class="text-right">Expenses (₹)</th>
+            <th>Inventory Ordered (Qty &amp; Items)</th>
+            <th class="text-right">Inv Bill</th>
+            <th class="text-right">Inv Paid</th>
+            <th class="text-right">Payroll</th>
+            <th class="text-right">Net Cash (₹)</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (d of report?.dailySummaries || []; track d.date) {
+            <tr>
+              <td class="print-nowrap"><strong>{{ d.date | date:'dd MMM yyyy' }}</strong></td>
+              <td class="text-right print-nowrap">+₹{{ (d.feeInflow || 0) | number:'1.2-2' }}</td>
+              <td class="text-right print-nowrap">+₹{{ (d.otherInflow || 0) | number:'1.2-2' }}</td>
+              <td class="text-right print-nowrap">-₹{{ (d.expenseOutflow || 0) | number:'1.2-2' }}</td>
+              <td>
+                @if ((d.inventoryBillCount || 0) > 0) {
+                  <span>{{ d.inventoryBillCount }} Bills ({{ d.inventoryTotalUnits | number:'1.0-2' }} Units)</span>
+                  @if ((d.inventoryItemsSummary?.length || 0) > 0) {
+                    <div class="print-items-sub">
+                      @for (it of d.inventoryItemsSummary || []; track it; let last = $last) {
+                        <span>{{ it.label }} ({{ it.quantity | number:'1.0-2' }} {{ it.unit }} = ₹{{ it.amount | number:'1.0-0' }})@if (!last) {, }</span>
+                      }
+                    </div>
+                  }
+                } @else { - }
+              </td>
+              <td class="text-right print-nowrap">{{ (d.inventoryPurchaseTotal || 0) > 0 ? ('₹' + (d.inventoryPurchaseTotal | number:'1.2-2')) : '-' }}</td>
+              <td class="text-right print-nowrap">{{ (d.inventoryPaidOutflow || 0) > 0 ? ('-₹' + (d.inventoryPaidOutflow | number:'1.2-2')) : '-' }}</td>
+              <td class="text-right print-nowrap">{{ (d.payrollOutflow || 0) > 0 ? ('-₹' + (d.payrollOutflow | number:'1.2-2')) : '-' }}</td>
+              <td class="text-right print-nowrap"><strong>₹{{ d.netCash | number:'1.2-2' }}</strong></td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    }
+
+    <div class="print-section-heading">CHRONOLOGICAL TRANSACTION REGISTER</div>
+    <table class="print-table print-register-table">
       <thead>
         <tr>
-          <th style="width: 32px;">#</th>
-          <th style="width: 75px;">Time</th>
-          <th style="width: 130px;">Voucher No</th>
-          <th style="width: 60px;">Type</th>
-          <th>Account Head</th>
-          <th>Particulars</th>
-          <th style="width: 75px;">Mode</th>
-          <th style="width: 90px;" class="text-right">Debit (₹)</th>
-          <th style="width: 90px;" class="text-right">Credit (₹)</th>
-          <th style="width: 100px;" class="text-right">Balance (₹)</th>
+          <th style="width: 22px;">#</th>
+          <th style="width: 72px;">Date &amp; Time</th>
+          <th style="width: 95px;">Voucher No</th>
+          <th style="width: 48px;">Type</th>
+          <th style="width: 110px;">Account Head</th>
+          <th>Particulars &amp; Item Breakdown</th>
+          <th style="width: 58px;">Mode</th>
+          <th style="width: 68px;" class="text-right">Debit (₹)</th>
+          <th style="width: 68px;" class="text-right">Credit (₹)</th>
+          <th style="width: 76px;" class="text-right">Balance (₹)</th>
         </tr>
       </thead>
       <tbody>
         <tr>
           <td colspan="9"><strong>OPENING BALANCE B/F:</strong></td>
-          <td class="text-right"><strong>₹{{ $safeNavigationMigration(report?.openingBalance) | number:'1.2-2' }}</strong></td>
+          <td class="text-right print-nowrap"><strong>₹{{ (report?.openingBalance ?? 0) | number:'1.2-2' }}</strong></td>
         </tr>
-        @for (t of filteredTransactions; track t; let i = $index) {
+        @for (t of filteredTransactions; track t.id + t.voucherNumber; let i = $index) {
           <tr>
             <td>{{ i + 1 }}</td>
-            <td [appIstDatetime]="t.timestamp" format="timeSec"></td>
-            <td>{{ t.voucherNumber }}</td>
+            <td class="print-nowrap">
+              <div [appIstDatetime]="t.timestamp" format="date" style="font-weight:700;"></div>
+              <div [appIstDatetime]="t.timestamp" format="timeSec" style="font-size:0.6rem;color:#64748b;"></div>
+            </td>
+            <td class="print-nowrap" style="font-family:monospace;font-size:0.62rem;">{{ t.voucherNumber }}</td>
             <td>{{ t.voucherType }}</td>
             <td>{{ t.accountHead }}</td>
-            <td>{{ t.particulars }}</td>
+            <td>
+              <div>{{ t.particulars }}</div>
+              @if ((t.lineItems?.length || 0) > 0 && t.category === 'Inventory') {
+                <div class="print-items-sub">
+                  @for (li of t.lineItems || []; track li; let last = $last) {
+                    <span>{{ li.label }} x{{ li.quantity | number:'1.0-2' }} (₹{{ li.amount | number:'1.0-0' }})@if (!last) {, }</span>
+                  }
+                </div>
+              }
+            </td>
             <td>{{ t.paymentMode }}</td>
-            <td class="text-right">{{ t.debitAmount > 0 ? (t.debitAmount | number:'1.2-2') : '-' }}</td>
-            <td class="text-right">{{ t.creditAmount > 0 ? (t.creditAmount | number:'1.2-2') : '-' }}</td>
-            <td class="text-right">{{ t.runningBalance | number:'1.2-2' }}</td>
+            <td class="text-right print-nowrap">
+              @if (t.isNonCash && (t.memoAmount || 0) > 0) {
+                <span>Bill: ₹{{ t.memoAmount | number:'1.2-2' }}*</span>
+              } @else {
+                {{ t.debitAmount > 0 ? (t.debitAmount | number:'1.2-2') : '-' }}
+              }
+            </td>
+            <td class="text-right print-nowrap">{{ t.creditAmount > 0 ? (t.creditAmount | number:'1.2-2') : '-' }}</td>
+            <td class="text-right print-nowrap">{{ t.runningBalance | number:'1.2-2' }}</td>
           </tr>
         }
         <tr class="print-total-row">
           <td colspan="7" class="text-right"><strong>DAILY TOTALS:</strong></td>
-          <td class="text-right"><strong>₹{{ $safeNavigationMigration(report?.totalOutflow) | number:'1.2-2' }}</strong></td>
-          <td class="text-right"><strong>₹{{ $safeNavigationMigration(report?.totalInflow) | number:'1.2-2' }}</strong></td>
-          <td class="text-right"><strong>₹{{ $safeNavigationMigration(report?.closingBalance) | number:'1.2-2' }}</strong></td>
+          <td class="text-right print-nowrap"><strong>₹{{ (report?.totalOutflow ?? 0) | number:'1.2-2' }}</strong></td>
+          <td class="text-right print-nowrap"><strong>₹{{ (report?.totalInflow ?? 0) | number:'1.2-2' }}</strong></td>
+          <td class="text-right print-nowrap"><strong>₹{{ (report?.closingBalance ?? 0) | number:'1.2-2' }}</strong></td>
         </tr>
       </tbody>
     </table>
@@ -1431,7 +1984,7 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
 
     /* Column Widths & Alignments */
     .col-index { width: 44px; min-width: 44px; text-align: center; white-space: nowrap; }
-    .col-time { width: 110px; min-width: 110px; white-space: nowrap; }
+    .col-time { width: 128px; min-width: 128px; white-space: nowrap; }
     .col-voucher { width: 180px; min-width: 180px; white-space: nowrap; }
     .col-type { width: 95px; min-width: 95px; text-align: center; white-space: nowrap; }
     .col-account { min-width: 160px; }
@@ -1441,9 +1994,23 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
     .col-credit { width: 125px; min-width: 125px; white-space: nowrap; }
     .col-balance { width: 140px; min-width: 140px; white-space: nowrap; }
 
+    .dt-cell-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .date-text {
+      font-weight: 700;
+      font-size: 0.82rem;
+      color: #0f172a;
+      white-space: nowrap;
+    }
+
     .time-text {
       font-weight: 600;
-      color: #475569;
+      font-size: 0.74rem;
+      color: #64748b;
       white-space: nowrap;
     }
 
@@ -1821,63 +2388,63 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
     }
 
     @media print {
+      @page { size: A4 portrait; margin: 10mm; }
       .no-print { display: none !important; }
       .only-print { display: block !important; }
       body { background: #fff !important; }
       :host { padding: 0 !important; }
 
-      .print-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        padding-bottom: 12px;
-        border-bottom: 2px solid #0f172a;
-        margin-bottom: 12px;
+      ::ng-deep app-print-brand-header .pb-header {
+        padding-bottom: 6px !important;
+        margin-bottom: 8px !important;
       }
 
-      .print-inst-name { font-size: 1.4rem; font-weight: 800; margin: 0; color: #0f172a; }
-      .print-inst-sub { font-size: 0.8rem; color: #475569; margin: 2px 0; }
-      .print-branch { font-size: 0.78rem; color: #64748b; margin: 2px 0; }
-
-      .print-badge { text-align: right; }
-      .pb-title { font-size: 1.1rem; font-weight: 800; color: #1e40af; }
-      .pb-sub { font-size: 0.78rem; color: #64748b; }
-      .pb-date { font-size: 0.82rem; font-weight: 700; color: #0f172a; margin-top: 4px; }
+      ::ng-deep app-print-brand-footer .pb-signatures {
+        margin-top: 16px !important;
+        padding-top: 6px !important;
+      }
 
       .print-kpi-strip {
         display: grid;
         grid-template-columns: repeat(4, 1fr);
-        gap: 8px;
-        padding: 8px 12px;
+        gap: 6px;
+        padding: 6px 10px;
         background: #f8fafc;
         border: 1px solid #cbd5e1;
-        margin-bottom: 14px;
+        margin-bottom: 8px;
       }
 
       .pk-item { display: flex; flex-direction: column; }
-      .pk-lbl { font-size: 0.68rem; text-transform: uppercase; color: #64748b; font-weight: 700; }
-      .pk-val { font-size: 1rem; font-weight: 800; color: #0f172a; }
+      .pk-lbl { font-size: 0.62rem; text-transform: uppercase; color: #64748b; font-weight: 700; }
+      .pk-val { font-size: 0.88rem; font-weight: 800; color: #0f172a; white-space: nowrap; }
+
+      .print-nowrap {
+        white-space: nowrap !important;
+      }
 
       .print-table {
         width: 100%;
         border-collapse: collapse;
-        font-size: 0.74rem;
+        font-size: 0.66rem;
+        line-height: 1.25;
 
         th {
           background: #eff6ff !important;
           color: #1e3a8a !important;
           border-top: 1px solid #bfdbfe;
           border-bottom: 2px solid #bfdbfe;
-          padding: 6px 8px;
+          padding: 4px 5px;
           text-align: left;
           font-weight: 700;
+          white-space: nowrap;
           -webkit-print-color-adjust: exact;
           print-color-adjust: exact;
         }
 
         td {
-          padding: 6px 8px;
+          padding: 4px 5px;
           border-bottom: 1px solid #e2e8f0;
+          vertical-align: top;
         }
 
         .print-total-row {
@@ -1887,6 +2454,49 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
           -webkit-print-color-adjust: exact;
           print-color-adjust: exact;
         }
+      }
+
+      .print-daily-table {
+        margin-bottom: 8px;
+      }
+
+      .print-section-heading {
+        font-size: 0.7rem;
+        font-weight: 800;
+        color: #1e3a8a;
+        background: #eff6ff !important;
+        padding: 3px 8px;
+        border-left: 3px solid #2563eb;
+        margin: 6px 0 4px;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+
+      .print-category-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 6px;
+        margin-bottom: 8px;
+      }
+
+      .pc-box {
+        border: 1px solid #cbd5e1;
+        border-radius: 5px;
+        padding: 4px 7px;
+        background: #f8fafc !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+
+      .pc-title { font-size: 0.6rem; font-weight: 700; color: #475569; text-transform: uppercase; line-height: 1.2; }
+      .pc-val { font-size: 0.84rem; font-weight: 800; color: #0f172a; margin: 1px 0; white-space: nowrap; }
+      .pc-sub { font-size: 0.6rem; color: #64748b; }
+
+      .print-items-sub {
+        font-size: 0.6rem;
+        color: #475569;
+        margin-top: 2px;
+        line-height: 1.25;
       }
 
       .print-signatures {
@@ -2004,13 +2614,80 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
 
     .milaan-grid {
       display: grid;
-      grid-template-columns: 1.35fr 1fr;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
       gap: 20px;
       align-items: start;
 
-      @media (max-width: 1024px) {
-        grid-template-columns: 1fr;
+      @media (max-width: 1100px) {
+        grid-template-columns: minmax(0, 1fr);
       }
+    }
+
+    .milaan-stack {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .bank-system-summary {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+
+      .bs-cell {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 8px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .bs-lbl {
+        font-size: 0.72rem;
+        font-weight: 700;
+        color: #64748b;
+      }
+    }
+
+    .bank-input-row {
+      display: grid;
+      grid-template-columns: 1fr 120px;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+
+      .denom-label {
+        font-weight: 600;
+        color: #1e293b;
+        font-size: 0.84rem;
+      }
+
+      .denom-input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 6px 8px;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        text-align: right;
+        font-weight: 700;
+        font-size: 0.86rem;
+        background: #ffffff;
+      }
+    }
+
+    .reconcile-sub-diffs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      color: #b45309;
     }
 
     .denomination-body {
@@ -2106,6 +2783,256 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
         }
       }
     }
+
+    /* Ek Nazar Mein Category Pulse Cards */
+    .category-pulse-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+      gap: 12px;
+    }
+
+    .pulse-card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-left: 4px solid #2563eb;
+      border-radius: 12px;
+      padding: 12px 14px;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      box-shadow: 0 2px 6px -2px rgba(15, 23, 42, 0.05);
+
+      &:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 6px 14px -4px rgba(37, 99, 235, 0.14);
+      }
+
+      &.pulse-fees { border-left-color: #16a34a; }
+      &.pulse-expenses { border-left-color: #e11d48; }
+      &.pulse-inventory { border-left-color: #d97706; }
+      &.pulse-payroll { border-left-color: #4f46e5; }
+      &.pulse-store { border-left-color: #0d9488; }
+
+      &.pulse-active {
+        border-color: #2563eb;
+        box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
+        background: #f8fbff;
+      }
+    }
+
+    .pulse-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .pulse-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      color: #475569;
+
+      mat-icon {
+        font-size: 16px;
+        width: 16px;
+        height: 16px;
+      }
+    }
+
+    .pulse-badge {
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+
+      &.green { background: #dcfce7; color: #166534; }
+      &.rose { background: #ffe4e6; color: #9f1239; }
+      &.amber { background: #fef3c7; color: #92400e; }
+      &.indigo { background: #e0e7ff; color: #3730a3; }
+      &.teal { background: #ccfbf1; color: #115e59; }
+    }
+
+    .pulse-amount {
+      font-size: 1.25rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+
+    .text-amber { color: #b45309; }
+    .text-indigo { color: #4338ca; }
+    .text-teal { color: #0f766e; }
+
+    .pulse-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 0.72rem;
+      color: #64748b;
+      font-weight: 600;
+    }
+
+    .amber-pill.active {
+      background: #fffbeb !important;
+      color: #b45309 !important;
+      border-color: #fcd34d !important;
+    }
+
+    .indigo-pill.active {
+      background: #eef2ff !important;
+      color: #4338ca !important;
+      border-color: #a5b4fc !important;
+    }
+
+    .col-expand {
+      width: 34px;
+      padding: 4px !important;
+    }
+
+    .expand-mini-btn {
+      width: 28px !important;
+      height: 28px !important;
+      line-height: 28px !important;
+      padding: 0 !important;
+      color: #475569;
+
+      mat-icon {
+        font-size: 18px;
+        width: 18px;
+        height: 18px;
+      }
+    }
+
+    .purchase-row {
+      background: #fffcf5;
+    }
+
+    .badge-purchase {
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #fde68a;
+    }
+
+    .memo-bill-val {
+      color: #b45309;
+      font-weight: 700;
+      font-size: 0.84rem;
+    }
+
+    .head-tags-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+      margin-top: 2px;
+    }
+
+    .unit-pill {
+      font-size: 0.68rem;
+      font-weight: 700;
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+      border-radius: 6px;
+      padding: 1px 6px;
+      white-space: nowrap;
+    }
+
+    .expanded-detail-row > td {
+      padding: 0 !important;
+      background: #f8fafc;
+      border-bottom: 1px solid #cbd5e1;
+    }
+
+    .detail-drawer {
+      padding: 12px 18px 14px;
+      background: #f8fbff;
+      border-left: 3px solid #2563eb;
+    }
+
+    .detail-drawer-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.82rem;
+      color: #1e3a8a;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+
+      mat-icon {
+        font-size: 18px;
+        width: 18px;
+        height: 18px;
+        color: #2563eb;
+      }
+    }
+
+    .day-drawer-top {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 0.8rem;
+      color: #334155;
+      padding: 6px 10px;
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+    }
+
+    .mini-detail-table {
+      width: 100%;
+      border-collapse: collapse;
+      background: #ffffff;
+      border: 1px solid #dbeafe;
+      border-radius: 8px;
+      overflow: hidden;
+      font-size: 0.8rem;
+
+      th {
+        background: #eff6ff;
+        color: #1e3a8a;
+        font-weight: 700;
+        padding: 6px 10px;
+        text-align: left;
+        border-bottom: 1px solid #bfdbfe;
+      }
+
+      td {
+        padding: 6px 10px;
+        border-bottom: 1px solid #f1f5f9;
+        color: #1e293b;
+      }
+    }
+
+    .mini-tag {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: #e0f2fe;
+      color: #0369a1;
+      font-size: 0.68rem;
+      font-weight: 700;
+    }
+
+    .mini-open-btn {
+      height: 30px !important;
+      font-size: 0.75rem !important;
+      padding: 0 10px !important;
+      border-radius: 999px !important;
+
+      mat-icon {
+        font-size: 15px;
+        width: 15px;
+        height: 15px;
+        margin-right: 4px;
+      }
+    }
   `]
 })
 export class DayBookComponent implements OnInit, OnDestroy {
@@ -2133,10 +3060,14 @@ export class DayBookComponent implements OnInit, OnDestroy {
     toDate: new FormControl<Date>(new Date(), { nonNullable: true }),
     branchId: new FormControl<string | null>(null),
     academicScope: new FormControl<string>('All', { nonNullable: true }),
+    category: new FormControl<string>('All', { nonNullable: true }),
     voucherType: new FormControl<string>('All', { nonNullable: true }),
     paymentMode: new FormControl<string>('All', { nonNullable: true }),
     searchTerm: new FormControl<string>('', { nonNullable: true })
   });
+
+  expandedTxIds = new Set<string>();
+  expandedDayDates = new Set<string>();
 
   readonly denominations: { control: 'n2000' | 'n500' | 'n200' | 'n100' | 'n50' | 'n20' | 'n10' | 'n5'; label: string; value: number }[] = [
     { control: 'n2000', label: '₹2,000 Notes', value: 2000 },
@@ -2159,6 +3090,11 @@ export class DayBookComponent implements OnInit, OnDestroy {
     n10: new FormControl<number>(0, { nonNullable: true }),
     n5: new FormControl<number>(0, { nonNullable: true }),
     coins: new FormControl<number>(0, { nonNullable: true })
+  });
+
+  bankReconcileForm = new FormGroup({
+    bankAppCredits: new FormControl<number>(0, { nonNullable: true }),
+    bankAppDebits: new FormControl<number>(0, { nonNullable: true })
   });
 
   branches: BranchDto[] = [];
@@ -2194,6 +3130,10 @@ export class DayBookComponent implements OnInit, OnDestroy {
     return this.filterForm.controls.voucherType.value;
   }
 
+  get categoryFilter(): string {
+    return this.filterForm.controls.category.value;
+  }
+
   get paymentModeFilter(): string {
     return this.filterForm.controls.paymentMode.value;
   }
@@ -2205,6 +3145,47 @@ export class DayBookComponent implements OnInit, OnDestroy {
   get systemNetCash(): number {
     if (!this.report) return 0;
     return Number((this.report.cashInflow - this.report.cashOutflow).toFixed(2));
+  }
+
+  get systemNetBank(): number {
+    if (!this.report) return 0;
+    return Number((this.report.bankInflow - this.report.bankOutflow).toFixed(2));
+  }
+
+  get bankAppNetTotal(): number {
+    const v = this.bankReconcileForm.getRawValue();
+    return Number(((Number(v.bankAppCredits) || 0) - (Number(v.bankAppDebits) || 0)).toFixed(2));
+  }
+
+  get bankCreditVariance(): number {
+    const appCr = Number(this.bankReconcileForm.controls.bankAppCredits.value) || 0;
+    return Number((appCr - (this.report?.bankInflow || 0)).toFixed(2));
+  }
+
+  get bankDebitVariance(): number {
+    const appDr = Number(this.bankReconcileForm.controls.bankAppDebits.value) || 0;
+    return Number((appDr - (this.report?.bankOutflow || 0)).toFixed(2));
+  }
+
+  get bankNetVariance(): number {
+    return Number((this.bankAppNetTotal - this.systemNetBank).toFixed(2));
+  }
+
+  get onlineTransactions(): DayBookTransactionDto[] {
+    return this.filteredTransactions.filter(
+      t => !t.isNonCash && t.paymentMode && !t.paymentMode.toLowerCase().includes('cash')
+    );
+  }
+
+  syncBankStatementWithSystem(): void {
+    this.bankReconcileForm.patchValue({
+      bankAppCredits: Number((this.report?.bankInflow || 0).toFixed(2)),
+      bankAppDebits: Number((this.report?.bankOutflow || 0).toFixed(2))
+    });
+  }
+
+  resetBankReconcile(): void {
+    this.bankReconcileForm.reset({ bankAppCredits: 0, bankAppDebits: 0 });
   }
 
   get physicalCashTotal(): number {
@@ -2278,6 +3259,11 @@ export class DayBookComponent implements OnInit, OnDestroy {
     });
 
     this.filterForm.get('academicScope')?.valueChanges.subscribe(() => {
+      this.pageIndex = 0;
+      this.loadDayBook();
+    });
+
+    this.filterForm.get('category')?.valueChanges.subscribe(() => {
       this.pageIndex = 0;
       this.loadDayBook();
     });
@@ -2405,6 +3391,7 @@ export class DayBookComponent implements OnInit, OnDestroy {
     this.financeService.getDayBook({
       ...dateParams,
       branchId: this.selectedBranchId || undefined,
+      category: this.categoryFilter !== 'All' ? this.categoryFilter : undefined,
       voucherType: this.voucherTypeFilter !== 'All' ? this.voucherTypeFilter : undefined,
       paymentMode: this.paymentModeFilter !== 'All' ? this.paymentModeFilter : undefined,
       academicScope: this.selectedAcademicScope,
@@ -2416,6 +3403,7 @@ export class DayBookComponent implements OnInit, OnDestroy {
     }).subscribe({
       next: (res) => {
         this.report = res;
+        this.expandedTxIds.clear();
         this.loading = false;
       },
       error: (err) => {
@@ -2503,6 +3491,47 @@ export class DayBookComponent implements OnInit, OnDestroy {
     return false;
   }
 
+  setCategoryFilter(cat: string): void {
+    this.pageIndex = 0;
+    this.filterForm.patchValue({ category: cat });
+  }
+
+  toggleCategoryCard(cat: string): void {
+    const nextCat = this.categoryFilter === cat ? 'All' : cat;
+    this.activeTab = 'register';
+    this.setCategoryFilter(nextCat);
+  }
+
+  toggleTxExpand(id: string): void {
+    if (this.expandedTxIds.has(id)) this.expandedTxIds.delete(id);
+    else this.expandedTxIds.add(id);
+  }
+
+  isTxExpanded(id: string): boolean {
+    return this.expandedTxIds.has(id);
+  }
+
+  toggleDayExpand(dateStr: string): void {
+    if (this.expandedDayDates.has(dateStr)) this.expandedDayDates.delete(dateStr);
+    else this.expandedDayDates.add(dateStr);
+  }
+
+  isDayExpanded(dateStr: string): boolean {
+    return this.expandedDayDates.has(dateStr);
+  }
+
+  getPrintSubtitle(): string {
+    const branch = this.getSelectedBranchName();
+    const dateLabel = this.dateMode === 'range'
+      ? `${this.formatDateParam(this.selectedFromDate)} to ${this.formatDateParam(this.selectedToDate)}`
+      : (this.selectedDate ? this.selectedDate.toLocaleDateString('en-IN', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' }) : '');
+    const catLabel = this.categoryFilter !== 'All' ? ` • Head: ${this.categoryFilter}` : '';
+    const scopeLabel = (this.authService.hasSchoolModule() && this.authService.hasCoachingModule())
+      ? ` • Scope: ${this.selectedAcademicScope}`
+      : '';
+    return `Branch: ${branch} • Period: ${dateLabel}${catLabel}${scopeLabel}`;
+  }
+
   setVoucherFilter(type: string): void {
     this.pageIndex = 0;
     this.filterForm.patchValue({ voucherType: type });
@@ -2523,7 +3552,7 @@ export class DayBookComponent implements OnInit, OnDestroy {
     return this.report?.transactions || [];
   }
 
-  formatToISTTime(dateVal: string | Date | undefined): string {
+  formatToISTDateTime(dateVal: string | Date | undefined): string {
     if (!dateVal) return '-';
     let str = String(dateVal).trim();
     if (!str.endsWith('Z') && !str.includes('+') && str.includes('T')) {
@@ -2534,6 +3563,9 @@ export class DayBookComponent implements OnInit, OnDestroy {
 
     return new Intl.DateTimeFormat('en-IN', {
       timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
@@ -2573,10 +3605,18 @@ export class DayBookComponent implements OnInit, OnDestroy {
     // If the server has more matching records than the current page, fetch all for full CSV export
     if (total > this.report.transactions.length) {
       this.loading = true;
-      const dateStr = this.formatDateParam(this.selectedDate);
+      const dateParams = this.dateMode === 'range'
+        ? {
+            fromDate: this.formatDateParam(this.selectedFromDate),
+            toDate: this.formatDateParam(this.selectedToDate)
+          }
+        : {
+            date: this.formatDateParam(this.selectedDate)
+          };
       this.financeService.getDayBook({
-        date: dateStr,
+        ...dateParams,
         branchId: this.selectedBranchId || undefined,
+        category: this.categoryFilter !== 'All' ? this.categoryFilter : undefined,
         voucherType: this.voucherTypeFilter !== 'All' ? this.voucherTypeFilter : undefined,
         paymentMode: this.paymentModeFilter !== 'All' ? this.paymentModeFilter : undefined,
         academicScope: this.selectedAcademicScope,
@@ -2610,31 +3650,37 @@ export class DayBookComponent implements OnInit, OnDestroy {
 
     const headers = [
       '#',
-      'Time (IST)',
+      'Date & Time (IST)',
       'Voucher No',
       'Type',
+      'Category',
       'Account Head',
       'Division',
       'Particulars',
+      'Items / Units',
       'Payment Mode',
       'Reference No',
       'Debit Outflow (INR)',
       'Credit Inflow (INR)',
+      'Non-Cash Bill (INR)',
       'Running Balance (INR)'
     ];
 
     const rows = transactions.map((t, idx) => [
       (idx + 1).toString(),
-      `"${this.formatToISTTime(t.timestamp)}"`,
+      `"${this.formatToISTDateTime(t.timestamp)}"`,
       `"${t.voucherNumber}"`,
       `"${t.voucherType}"`,
+      `"${t.category || 'General'}"`,
       `"${t.accountHead}"`,
       `"${t.division}"`,
       `"${(t.particulars || '').replace(/"/g, '""')}"`,
+      `"${t.totalUnits ? `${t.itemCount || 0} items / ${t.totalUnits} units` : ''}"`,
       `"${t.paymentMode}"`,
       `"${t.referenceNumber || ''}"`,
       t.debitAmount.toFixed(2),
       t.creditAmount.toFixed(2),
+      (t.memoAmount || 0).toFixed(2),
       t.runningBalance.toFixed(2)
     ]);
 

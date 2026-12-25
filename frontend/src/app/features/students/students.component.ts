@@ -46,6 +46,7 @@ import { StudentTransitGpsDialogComponent } from './student-transit-gps-dialog.c
 import { QuickAddTransportStopDialogComponent } from './quick-add-transport-stop-dialog.component';
 import { QuickAddTransportRouteDialogComponent } from './quick-add-transport-route-dialog.component';
 import { BulkTransportMappingDialogComponent } from './bulk-transport-mapping-dialog.component';
+import { BulkDojUpdateDialogComponent } from './bulk-doj-update-dialog.component';
 import { AuthService } from '../../core/services/auth.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { UppercaseAutocorrectDirective } from '../../shared/directives/uppercase-autocorrect.directive';
@@ -194,6 +195,10 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
               </button>
             }
             @if (!authService.isTeacher()) {
+              <button mat-menu-item (click)="openBulkDojUpdateDialog()">
+                <mat-icon style="color:#2563eb;">event_note</mat-icon>
+                <span>Bulk Class-Wise DOJ &amp; SR Sync</span>
+              </button>
               <mat-divider></mat-divider>
               <button mat-menu-item (click)="openBulkImportDialog()">
                 <mat-icon style="color:#059669;">upload_file</mat-icon>
@@ -215,6 +220,10 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
           </mat-menu>
 
           @if (!authService.isTeacher() && !showForm) {
+            <button type="button" color="primary" class="action-btn" (click)="openBulkDojUpdateDialog()" matButton="filled" matTooltip="Update Admission Dates (DOJ) &amp; auto-sync SR Number years for an entire class in one grid">
+              <mat-icon>event_note</mat-icon>
+              <span>Bulk Update DOJ</span>
+            </button>
             @if (authService.hasTransportModule()) {
               <button type="button" color="primary" class="action-btn" (click)="openBulkTransportMappingDialog()" matButton="filled" matTooltip="Assign Bus Route, Stop & Custom Monthly Fare to a full Class in one screen">
                 <mat-icon>directions_bus</mat-icon>
@@ -306,7 +315,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                       </div>
                       <div class="listening-status-text">
                         <strong>🔴 AI सुन रहा है... (Listening in {{ aiSpeechLang === 'hi-IN' ? 'हिन्दी / Hinglish' : 'English' }})</strong>
-                        <span>बोलिए: "Student Name, Class, Father Name, Mobile Number, DOB, Address, Stream या Batch..."</span>
+                        <span>बोलिए: "{{ authService.hasCoachingModule() ? 'Student Name, Class, Father Name, Mobile Number, DOB, Address, Stream या Batch...' : 'Student Name, Class, Section, Father Name, Mobile Number, DOB, Address...' }}"</span>
                       </div>
                       <button type="button" class="stop-speech-action-btn" (click)="toggleAiSpeech()">
                         <mat-icon>mic_off</mat-icon> Stop
@@ -322,7 +331,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                       [(ngModel)]="aiInputText"
                       [ngModelOptions]="{standalone: true}"
                       (input)="onAiInputTextInput()"
-                      placeholder="यहाँ बोलें या टाइप/पेस्ट करें... (उदा: 'Student Name, Class, Father Name, Mobile Number, DOB, Address, Stream या Coaching Batch...')"></textarea>
+                      [placeholder]="authService.hasCoachingModule() ? 'यहाँ बोलें या टाइप/पेस्ट करें... (उदा: Student Name, Class, Father Name, Mobile Number, DOB, Address, Stream या Coaching Batch...)' : 'यहाँ बोलें या टाइप/पेस्ट करें... (उदा: Student Name, Class, Section, Father Name, Mobile Number, DOB, Address...)'"></textarea>
 
                     <div class="ai-prompt-toolbar">
                       <div class="toolbar-left">
@@ -464,13 +473,16 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                     <mat-panel-description>Class, section &amp; admission details</mat-panel-description>
                   </mat-expansion-panel-header>
                   <div class="enrollment-panel-fields">
-                <mat-form-field appearance="outline">
+                <mat-form-field appearance="outline" subscriptSizing="dynamic">
                   <mat-label>Admission / SR Number (दाखिला / Reg No)</mat-label>
                   <input matInput formControlName="admissionNumber" placeholder="e.g. 1042 or ADM-2026-0001" style="color:#1e40af;font-weight:600;" />
                   <button type="button" mat-icon-button matSuffix (click)="generateAdmissionNumber(true)" matTooltip="Auto-suggest next institutional admission number">
                     <mat-icon style="font-size: 20px; color: #2563eb;">autorenew</mat-icon>
                   </button>
                   <mat-hint>Enter manual register/reg no. or auto-suggest</mat-hint>
+                  @if (studentForm.get('admissionNumber')?.hasError('duplicateAdm')) {
+                    <mat-error>{{ admDuplicateError }}</mat-error>
+                  }
                 </mat-form-field>
                 <mat-form-field appearance="outline">
                   <mat-label>Admission / Joining Date</mat-label>
@@ -942,7 +954,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                 </mat-form-field>
                 <div class="phone-address-row full-span">
                   <div class="phone-field-wrap">
-                    <mat-form-field appearance="outline" class="full-width-field" [class.sibling-field-active]="!!siblingInfo">
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full-width-field" [class.sibling-field-active]="!!siblingInfo">
                       <mat-label>Parent WhatsApp Number</mat-label>
                       <span matPrefix class="phone-prefix">+91&nbsp;</span>
                       <input
@@ -1032,7 +1044,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                                       <span>Class: {{ siblingInfo.className }}{{ siblingInfo.sectionName ? ' - ' + siblingInfo.sectionName : '' }}</span>
                                     </span>
                                   }
-                                  @if (siblingInfo.batchName) {
+                                  @if (authService.hasCoachingModule() && siblingInfo.batchName) {
                                     <span class="sibling-tag batch">
                                       <mat-icon>school</mat-icon>
                                       <span>Batch: {{ siblingInfo.batchName }}</span>
@@ -1436,6 +1448,18 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                           </mat-select>
                         </mat-form-field>
                       }
+                      <!-- Admission Year (DOJ) Dynamic Filter -->
+                      <mat-form-field appearance="outline" class="filter-select year-select" [formGroup]="directoryFilterForm">
+                        <mat-label>Admission Year</mat-label>
+                        <mat-select formControlName="admissionYear" panelClass="batch-filter-panel">
+                          <mat-option [value]="null">All Years ({{ allEnrolledCount || totalCount }})</mat-option>
+                          @for (yr of admissionYearOptions; track yr.year) {
+                            <mat-option [value]="yr.year">
+                              {{ yr.year }} ({{ yr.count }} {{ yr.count === 1 ? 'Student' : 'Students' }})
+                            </mat-option>
+                          }
+                        </mat-select>
+                      </mat-form-field>
                       <!-- Enrollment Status Filter -->
                       <mat-form-field appearance="outline" class="filter-select status-select">
                         <mat-label>Status</mat-label>
@@ -2845,7 +2869,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
     .enrollment-panel-fields {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 12px;
+      gap: 16px 12px;
       align-items: start;
       padding-top: 12px;
     }
@@ -3588,6 +3612,11 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
         flex: 1 1 140px;
         min-width: 120px;
         max-width: 160px;
+      }
+      .year-select {
+        flex: 1 1 165px;
+        min-width: 150px;
+        max-width: 220px;
       }
     }
     .table-container {
@@ -4812,6 +4841,8 @@ export class StudentsComponent implements OnInit, OnDestroy {
   rollNumberLoading = false;
   phoneCheckLoading = false;
   phoneDuplicateError = '';
+  admCheckLoading = false;
+  admDuplicateError = '';
   siblingInfo: {
     studentId?: string | null;
     studentName: string | null;
@@ -4819,6 +4850,9 @@ export class StudentsComponent implements OnInit, OnDestroy {
     motherName?: string | null;
     address?: string | null;
     gender?: string | null;
+    admissionNumber?: string | null;
+    isActive?: boolean;
+    isSuspended?: boolean;
     className?: string | null;
     sectionName?: string | null;
     batchName: string | null;
@@ -4830,12 +4864,17 @@ export class StudentsComponent implements OnInit, OnDestroy {
       studentId: string;
       studentName: string;
       gender?: string | null;
+      admissionNumber?: string | null;
+      schoolRollNumber?: string | null;
+      isActive?: boolean;
+      isSuspended?: boolean;
       className?: string | null;
       sectionName?: string | null;
       batchName?: string | null;
       branchName?: string | null;
     }>;
   } | null = null;
+  private lastPhoneCheckResult: any = null;
 
   /** Mirrors StudentSibling.Relationship domain values (backend) */
   readonly siblingRelationshipOptions = ['Brother', 'Sister', 'Twin', 'Cousin'];
@@ -4843,7 +4882,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
   /** Live coaching-fee preview of the sibling concession using the selected batch's configured fee */
   get siblingCoachingDiscountPreview(): { base: number; discount: number } | null {
     const v = this.studentForm?.value;
-    if (!v?.linkSibling || !v.isCoachingStudent || !v.batchId) return null;
+    if (!this.authService.hasCoachingModule() || !v?.linkSibling || !v.isCoachingStudent || !v.batchId) return null;
     const pct = Number(v.siblingDiscountPercent) || 0;
     const batch = this.batches.find(b => b.id === v.batchId);
     const base = Number(batch?.standardMonthlyFee) || 0;
@@ -4856,6 +4895,11 @@ export class StudentsComponent implements OnInit, OnDestroy {
   siblingCount = 0;
   siblingFamilyCount = 0;
   suspendedCount = 0;
+  admissionYearOptions: Array<{ year: number; count: number }> = [];
+  directoryFilterForm: FormGroup = new FormGroup({
+    admissionYear: new FormControl<number | null>(null)
+  });
+  private directoryFilterSub?: Subscription;
   pageSize = 10;
   pageIndex = 0;
   searchTerm = '';
@@ -4975,6 +5019,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
   customFieldDefinitions: CustomFieldDefinitionDto[] = [];
   private batchIdSub?: Subscription;
   private phoneSub?: Subscription;
+  private admNumberSub?: Subscription;
   private studentNameSub?: Subscription;
 
   @ViewChild(MatPaginator) paginator!: MatPaginator;
@@ -5216,13 +5261,18 @@ export class StudentsComponent implements OnInit, OnDestroy {
       this.studentForm.updateValueAndValidity({ emitEvent: false });
       if (!this.isEditMode && this.showForm && this.studentForm.get('isSchoolStudent')?.value && val) {
         const currentAdm = String(this.studentForm.get('admissionNumber')?.value || '').trim();
-        if (!currentAdm || /^(ADM-\d{4}-\d+|[A-Z]{2,6}\d{6,14})$/i.test(currentAdm)) {
+        if (!currentAdm || /^(ADM-\d{4}-\d+|[A-Z]{2,8}[-/_]?\d{5,14})$/i.test(currentAdm)) {
           this.generateAdmissionNumber(true);
         }
       }
     });
     this.studentForm.get('dateOfBirth')?.valueChanges.subscribe(() => {
       this.studentForm.updateValueAndValidity({ emitEvent: false });
+    });
+
+    this.directoryFilterSub = this.directoryFilterForm.get('admissionYear')?.valueChanges.subscribe(() => {
+      this.pageIndex = 0;
+      this.loadStudents();
     });
   }
 
@@ -5362,6 +5412,8 @@ export class StudentsComponent implements OnInit, OnDestroy {
     if (this.selectedSectionFilter) params = params.set('sectionId', this.selectedSectionFilter);
     if (this.selectedBatchFilter) params = params.set('batchId', this.selectedBatchFilter);
     if (this.selectedStatusFilter && this.selectedStatusFilter !== 'all') params = params.set('status', this.selectedStatusFilter);
+    const admYear = this.directoryFilterForm.get('admissionYear')?.value;
+    if (admYear) params = params.set('admissionYear', String(admYear));
 
     this.http.get(`${environment.apiUrl}/students/bulk-import/export-excel`, {
       params,
@@ -5467,6 +5519,29 @@ export class StudentsComponent implements OnInit, OnDestroy {
     });
   }
 
+  openBulkDojUpdateDialog(): void {
+    const dialogRef = this.dialog.open(BulkDojUpdateDialogComponent, {
+      width: '1380px',
+      maxWidth: '98vw',
+      maxHeight: '94vh',
+      panelClass: 'custom-dialog-container',
+      autoFocus: false,
+      data: {
+        classes: this.schoolClasses,
+        batches: this.batches,
+        initialClassId: this.selectedClassFilter || '',
+        initialSectionId: this.selectedSectionFilter || '',
+        initialBatchId: this.selectedBatchFilter || ''
+      }
+    });
+
+    dialogRef.afterClosed().subscribe((hasChanges) => {
+      if (hasChanges) {
+        this.loadStudents();
+      }
+    });
+  }
+
   openBulkImportDialog(): void {
     const ref = this.dialog.open(StudentBulkImportDialogComponent, {
       width: '1040px',
@@ -5550,7 +5625,9 @@ export class StudentsComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.batchIdSub?.unsubscribe();
     this.phoneSub?.unsubscribe();
+    this.admNumberSub?.unsubscribe();
     this.studentNameSub?.unsubscribe();
+    this.directoryFilterSub?.unsubscribe();
     this.aiSpeechSub?.unsubscribe();
     this.aiAdmissionService.stopListening();
   }
@@ -5634,9 +5711,11 @@ export class StudentsComponent implements OnInit, OnDestroy {
 
       this.aiParsedResult = parsed;
 
-      // 1. Streams
-      const schoolOpt = parsed.isSchoolStudent ?? this.studentForm.value.isSchoolStudent;
-      const coachingOpt = parsed.isCoachingStudent ?? this.studentForm.value.isCoachingStudent;
+      // 1. Streams (strictly gated by licensed modules)
+      const hasSchool = this.authService.hasSchoolModule();
+      const hasCoaching = this.authService.hasCoachingModule();
+      const schoolOpt = hasSchool ? (parsed.isSchoolStudent ?? this.studentForm.value.isSchoolStudent) : false;
+      const coachingOpt = hasCoaching ? (parsed.isCoachingStudent ?? this.studentForm.value.isCoachingStudent) : false;
 
       this.studentForm.patchValue({
         isSchoolStudent: schoolOpt,
@@ -5725,7 +5804,9 @@ export class StudentsComponent implements OnInit, OnDestroy {
       // 5. Expand ALL panels so user sees all fields open
       setTimeout(() => {
         this.schoolAdmissionPanel?.open();
-        this.coachingAdmissionPanel?.open();
+        if (this.authService.hasCoachingModule()) {
+          this.coachingAdmissionPanel?.open();
+        }
         this.hostelAdmissionPanel?.open();
         this.transportAdmissionPanel?.open();
         this.libraryAdmissionPanel?.open();
@@ -6227,6 +6308,118 @@ export class StudentsComponent implements OnInit, OnDestroy {
     }, { emitEvent: false });
   }
 
+  private formatExistingStudentLocation(info: {
+    className?: string | null;
+    sectionName?: string | null;
+    batchName?: string | null;
+    branchName?: string | null;
+    admissionNumber?: string | null;
+    isActive?: boolean;
+    isSuspended?: boolean;
+  }, includeAdm: boolean): { locText: string; statusTag: string } {
+    const parts: string[] = [];
+    if (this.authService.hasSchoolModule() && info.className) {
+      parts.push(info.sectionName ? `${info.className} - ${info.sectionName}` : info.className);
+    }
+    if (this.authService.hasCoachingModule() && info.batchName) {
+      parts.push(`Batch: ${info.batchName}`);
+    }
+    if (info.branchName) {
+      parts.push(info.branchName);
+    }
+    if (includeAdm && info.admissionNumber) {
+      parts.push(`Adm: ${info.admissionNumber}`);
+    }
+    const locText = parts.length > 0 ? parts.join(' • ') : 'this institute';
+    const statusTag = info.isSuspended ? ' [Suspended]' : (info.isActive === false ? ' [Left / Inactive]' : '');
+    return { locText, statusTag };
+  }
+
+  private buildDuplicateStudentError(info: {
+    studentName?: string | null;
+    className?: string | null;
+    sectionName?: string | null;
+    batchName?: string | null;
+    branchName?: string | null;
+    admissionNumber?: string | null;
+    isActive?: boolean;
+    isSuspended?: boolean;
+  }): string {
+    const { locText, statusTag } = this.formatExistingStudentLocation(info, true);
+    return `Duplicate Entry: "${info.studentName}" is already registered in ${locText}${statusTag}. Enter a different student name to add as a Sibling.`;
+  }
+
+  private applyPhoneCheckResponse(res: any, control: AbstractControl, currentName: string): void {
+    const matches: any[] = res?.allSiblings || [];
+    const cleanName = (currentName || '').trim().toLowerCase();
+    const matchedSame = cleanName
+      ? matches.find((m: any) => (m.studentName || '').trim().toLowerCase() === cleanName)
+      : null;
+
+    if (res?.isFound) {
+      if (matchedSame || (!matches.length && res.isDuplicate)) {
+        const dupSource = matchedSame || res;
+        this.phoneDuplicateError = this.buildDuplicateStudentError(dupSource);
+        this.siblingInfo = null;
+        this.resetSiblingLinkControls();
+        control.setErrors({ ...control.errors, duplicate: true });
+        control.markAsTouched();
+      } else {
+        this.phoneDuplicateError = '';
+        const primary = res.studentId ? res : (matches[0] || res);
+        this.siblingInfo = {
+          studentId: primary.studentId,
+          studentName: primary.studentName,
+          parentName: res.parentName,
+          motherName: res.motherName,
+          address: res.address,
+          gender: primary.gender,
+          admissionNumber: primary.admissionNumber,
+          isActive: primary.isActive,
+          isSuspended: primary.isSuspended,
+          className: primary.className,
+          sectionName: primary.sectionName,
+          batchName: primary.batchName,
+          branchName: primary.branchName,
+          existingFamilyDiscountPercent: res.existingFamilyDiscountPercent,
+          isAlreadyLinked: res.isAlreadyLinked,
+          allSiblings: matches,
+          allSiblingNames: matches.map((s: any) => s.studentName).join(', ')
+        };
+        this.applySiblingLinkDefaults(res);
+        const parentCtrl = this.studentForm.get('parentName');
+        if (parentCtrl && !parentCtrl.value && res.parentName) {
+          parentCtrl.setValue(res.parentName);
+          parentCtrl.markAsDirty();
+        }
+        const motherCtrl = this.studentForm.get('motherName');
+        if (motherCtrl && !motherCtrl.value && res.motherName) {
+          motherCtrl.setValue(res.motherName);
+          motherCtrl.markAsDirty();
+        }
+        const addressCtrl = this.studentForm.get('address');
+        if (addressCtrl && (!addressCtrl.value || !addressCtrl.value.trim()) && res.address) {
+          addressCtrl.setValue(res.address);
+          addressCtrl.markAsDirty();
+        }
+        if (control.hasError('duplicate')) {
+          const errors = { ...control.errors };
+          delete errors['duplicate'];
+          control.setErrors(Object.keys(errors).length ? errors : null);
+        }
+      }
+    } else {
+      this.phoneDuplicateError = '';
+      this.siblingInfo = null;
+      this.resetSiblingLinkControls();
+      if (control.hasError('duplicate')) {
+        const errors = { ...control.errors };
+        delete errors['duplicate'];
+        control.setErrors(Object.keys(errors).length ? errors : null);
+      }
+    }
+  }
+
   private performPhoneSiblingCheck(rawDigits: string): void {
     const control = this.studentForm?.get('parentWhatsAppPhone');
     if (!control || rawDigits.length !== 10 || !/^[6-9]\d{9}$/.test(rawDigits)) return;
@@ -6238,64 +6431,8 @@ export class StudentsComponent implements OnInit, OnDestroy {
     this.coachingService.checkPhoneDuplicate(rawDigits, excludeId, currentStudentName).subscribe({
       next: (res) => {
         this.phoneCheckLoading = false;
-        if (res.isFound) {
-          if (res.isDuplicate) {
-            this.phoneDuplicateError = `Duplicate Entry: "${res.studentName}" is already registered in ${res.batchName || 'another batch'}.`;
-            this.siblingInfo = null;
-            this.resetSiblingLinkControls();
-            control.setErrors({ ...control.errors, duplicate: true });
-            control.markAsTouched();
-          } else {
-            this.phoneDuplicateError = '';
-            const allSiblings = res.allSiblings || [];
-            this.siblingInfo = {
-              studentId: res.studentId,
-              studentName: res.studentName,
-              parentName: res.parentName,
-              motherName: res.motherName,
-              address: res.address,
-              gender: res.gender,
-              className: res.className,
-              sectionName: res.sectionName,
-              batchName: res.batchName,
-              branchName: res.branchName,
-              existingFamilyDiscountPercent: res.existingFamilyDiscountPercent,
-              isAlreadyLinked: res.isAlreadyLinked,
-              allSiblings,
-              allSiblingNames: allSiblings.map(s => s.studentName).join(', ')
-            };
-            this.applySiblingLinkDefaults(res);
-            const parentCtrl = this.studentForm.get('parentName');
-            if (parentCtrl && !parentCtrl.value && res.parentName) {
-              parentCtrl.setValue(res.parentName);
-              parentCtrl.markAsDirty();
-            }
-            const motherCtrl = this.studentForm.get('motherName');
-            if (motherCtrl && !motherCtrl.value && res.motherName) {
-              motherCtrl.setValue(res.motherName);
-              motherCtrl.markAsDirty();
-            }
-            const addressCtrl = this.studentForm.get('address');
-            if (addressCtrl && (!addressCtrl.value || !addressCtrl.value.trim()) && res.address) {
-              addressCtrl.setValue(res.address);
-              addressCtrl.markAsDirty();
-            }
-            if (control.hasError('duplicate')) {
-              const errors = { ...control.errors };
-              delete errors['duplicate'];
-              control.setErrors(Object.keys(errors).length ? errors : null);
-            }
-          }
-        } else {
-          this.phoneDuplicateError = '';
-          this.siblingInfo = null;
-          this.resetSiblingLinkControls();
-          if (control.hasError('duplicate')) {
-            const errors = { ...control.errors };
-            delete errors['duplicate'];
-            control.setErrors(Object.keys(errors).length ? errors : null);
-          }
-        }
+        this.lastPhoneCheckResult = res;
+        this.applyPhoneCheckResponse(res, control, currentStudentName);
       },
       error: () => {
         this.phoneCheckLoading = false;
@@ -6484,6 +6621,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
       if (!rawDigits) {
         this.phoneDuplicateError = '';
         this.siblingInfo = null;
+        this.lastPhoneCheckResult = null;
         this.resetSiblingLinkControls();
         if (control.hasError('duplicate')) {
           const errors = { ...control.errors };
@@ -6495,29 +6633,65 @@ export class StudentsComponent implements OnInit, OnDestroy {
 
       if (rawDigits.length === 10 && /^[6-9]\d{9}$/.test(rawDigits)) {
         this.performPhoneSiblingCheck(rawDigits);
+      } else {
+        this.lastPhoneCheckResult = null;
       }
     });
 
     this.studentNameSub = this.studentForm.get('studentName')!.valueChanges.pipe(
       debounceTime(300)
     ).subscribe((name: string) => {
-      if (this.siblingInfo && name) {
-        if (this.siblingInfo.studentName?.trim().toLowerCase() === name.trim().toLowerCase()) {
-          this.phoneDuplicateError = `Duplicate Entry: "${this.siblingInfo.studentName}" is already registered in ${this.siblingInfo.batchName || 'another batch'}.`;
-          const control = this.studentForm.get('parentWhatsAppPhone');
-          if (control) {
-            control.setErrors({ ...control.errors, duplicate: true });
-            control.markAsTouched();
-          }
+      const control = this.studentForm.get('parentWhatsAppPhone');
+      if (!control) return;
+      if (this.lastPhoneCheckResult?.isFound) {
+        this.applyPhoneCheckResponse(this.lastPhoneCheckResult, control, name || '');
+      }
+    });
+
+    this.admNumberSub = this.studentForm.get('admissionNumber')!.valueChanges.pipe(
+      debounceTime(350),
+      distinctUntilChanged()
+    ).subscribe((val: string) => {
+      this.performAdmissionNumberCheck(val || '');
+    });
+  }
+
+  private performAdmissionNumberCheck(rawVal: string): void {
+    const control = this.studentForm?.get('admissionNumber');
+    if (!control) return;
+    const clean = rawVal.trim();
+
+    if (!clean) {
+      this.admDuplicateError = '';
+      if (control.hasError('duplicateAdm')) {
+        const errors = { ...control.errors };
+        delete errors['duplicateAdm'];
+        control.setErrors(Object.keys(errors).length ? errors : null);
+      }
+      return;
+    }
+
+    this.admCheckLoading = true;
+    const excludeId = this.isEditMode && this.selectedStudent ? this.selectedStudent.id : undefined;
+    this.coachingService.checkAdmissionNumberDuplicate(clean, excludeId).subscribe({
+      next: (res) => {
+        this.admCheckLoading = false;
+        if (res?.isDuplicate) {
+          const { locText, statusTag } = this.formatExistingStudentLocation(res, false);
+          this.admDuplicateError = `Duplicate SR / Adm No: "${res.admissionNumber || clean}" is already assigned to "${res.studentName}" (${locText}${statusTag}).`;
+          control.setErrors({ ...control.errors, duplicateAdm: true });
+          control.markAsTouched();
         } else {
-          this.phoneDuplicateError = '';
-          const control = this.studentForm.get('parentWhatsAppPhone');
-          if (control && control.hasError('duplicate')) {
+          this.admDuplicateError = '';
+          if (control.hasError('duplicateAdm')) {
             const errors = { ...control.errors };
-            delete errors['duplicate'];
+            delete errors['duplicateAdm'];
             control.setErrors(Object.keys(errors).length ? errors : null);
           }
         }
+      },
+      error: () => {
+        this.admCheckLoading = false;
       }
     });
   }
@@ -6722,6 +6896,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
 
   loadStudents(): void {
     this.loading = true;
+    const selectedAdmissionYear = this.directoryFilterForm.get('admissionYear')?.value;
     this.coachingService.getStudentsPaged(
       this.pageIndex + 1,
       this.pageSize,
@@ -6732,11 +6907,15 @@ export class StudentsComponent implements OnInit, OnDestroy {
       this.selectedStreamFilter === 'all' ? undefined : this.selectedStreamFilter,
       this.selectedClassFilter || undefined,
       this.selectedSectionFilter || undefined,
-      this.selectedStatusFilter === 'all' ? undefined : this.selectedStatusFilter
+      this.selectedStatusFilter === 'all' ? undefined : this.selectedStatusFilter,
+      selectedAdmissionYear
     ).subscribe({
       next: (res) => {
         this.students = res.items || [];
         this.totalCount = res.totalCount || 0;
+        if (Array.isArray(res.admissionYearCounts)) {
+          this.admissionYearOptions = res.admissionYearCounts;
+        }
         if (typeof res.siblingCount === 'number') {
           this.siblingCount = res.siblingCount;
         }
@@ -7084,7 +7263,10 @@ export class StudentsComponent implements OnInit, OnDestroy {
       this.selectedStudent = null;
       this.rollNumberLoading = false;
       this.phoneDuplicateError = '';
+      this.admDuplicateError = '';
+      this.admCheckLoading = false;
       this.siblingInfo = null;
+      this.lastPhoneCheckResult = null;
       this.phoneCheckLoading = false;
       this.photoPreview = null;
       this.selectedPhotoData = null;
@@ -7139,7 +7321,9 @@ export class StudentsComponent implements OnInit, OnDestroy {
       this.onStreamCheckChanged();
       setTimeout(() => {
         this.schoolAdmissionPanel?.open();
-        this.coachingAdmissionPanel?.open();
+        if (this.authService.hasCoachingModule()) {
+          this.coachingAdmissionPanel?.open();
+        }
         this.hostelAdmissionPanel?.open();
         this.transportAdmissionPanel?.open();
         this.libraryAdmissionPanel?.open();
@@ -7156,7 +7340,9 @@ export class StudentsComponent implements OnInit, OnDestroy {
     this.showForm = true;
     setTimeout(() => {
       this.schoolAdmissionPanel?.open();
-      this.coachingAdmissionPanel?.open();
+      if (this.authService.hasCoachingModule()) {
+        this.coachingAdmissionPanel?.open();
+      }
       this.hostelAdmissionPanel?.open();
       this.transportAdmissionPanel?.open();
       this.libraryAdmissionPanel?.open();
@@ -7165,7 +7351,9 @@ export class StudentsComponent implements OnInit, OnDestroy {
       this.historyAdmissionPanel?.open();
     }, 100);
     this.siblingInfo = null;
+    this.lastPhoneCheckResult = null;
     this.phoneDuplicateError = '';
+    this.admDuplicateError = '';
     this.photoPreview = student.profilePhoto ? this.getPhotoUrl(student.profilePhoto) : null;
     this.selectedPhotoData = null;
     this.admissionKitRows = [];
@@ -7579,11 +7767,17 @@ export class StudentsComponent implements OnInit, OnDestroy {
     if (f.get('parentName')?.hasError('required')) errors.push('Father / Guardian Name is required.');
 
     if (!f.value.isSchoolStudent && !f.value.isCoachingStudent) {
-      errors.push('Please select at least one stream (School or Coaching).');
+      const allowed = this.authService.hasSchoolModule() && this.authService.hasCoachingModule()
+        ? 'School or Coaching'
+        : (this.authService.hasSchoolModule() ? 'School' : 'Coaching');
+      errors.push(`Please select at least one stream (${allowed}).`);
     }
 
     if (this.phoneDuplicateError) {
       errors.push(this.phoneDuplicateError);
+    }
+    if (this.admDuplicateError) {
+      errors.push(this.admDuplicateError);
     }
 
     return errors;
@@ -7614,7 +7808,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
 
     const panel = invalid('studentName') || invalid('parentName') || invalid('dateOfBirth') || this.phoneDuplicateError
       ? this.personalAdmissionPanel
-      : (this.studentForm.value.isSchoolStudent && (invalid('classId') || invalid('joiningDate') || dateConflict))
+      : (this.studentForm.value.isSchoolStudent && (invalid('classId') || invalid('admissionNumber') || !!this.admDuplicateError || invalid('joiningDate') || dateConflict))
         ? this.schoolAdmissionPanel
         : (this.studentForm.value.isCoachingStudent && (invalid('batchId') || invalid('rollNumber') || (!this.studentForm.value.isSchoolStudent && (invalid('classId') || invalid('joiningDate'))) || dateConflict))
           ? this.coachingAdmissionPanel
@@ -7668,7 +7862,10 @@ export class StudentsComponent implements OnInit, OnDestroy {
     const formVal = this.studentForm.value;
 
     if (!formVal.isSchoolStudent && !formVal.isCoachingStudent) {
-      this.confirmDialog.alert('Stream Required', 'Please select at least one enrollment stream (School or Coaching).', 'warning');
+      const allowed = this.authService.hasSchoolModule() && this.authService.hasCoachingModule()
+        ? 'School or Coaching'
+        : (this.authService.hasSchoolModule() ? 'School' : 'Coaching');
+      this.confirmDialog.alert('Stream Required', `Please select at least one enrollment stream (${allowed}).`, 'warning');
       return;
     }
 
@@ -7697,10 +7894,12 @@ export class StudentsComponent implements OnInit, OnDestroy {
         cleanPhone = '+' + rawDigits;
       }
     }
+    const hasSchoolSub = this.authService.hasSchoolModule();
+    const hasCoachingSub = this.authService.hasCoachingModule();
     const payload = {
       ...formVal,
-      isSchoolStudent: !!formVal.isSchoolStudent,
-      isCoachingStudent: !!formVal.isCoachingStudent,
+      isSchoolStudent: hasSchoolSub && (!!formVal.isSchoolStudent || !hasCoachingSub),
+      isCoachingStudent: hasCoachingSub && !!formVal.isCoachingStudent,
       branchId: (this.isEditMode && this.selectedStudent?.branchId) ? this.selectedStudent.branchId : (this.authService.selectedBranchId() || null),
       isHostelStudent: !!formVal.isHostelStudent,
       hostelBedId: formVal.isHostelStudent && formVal.hostelBedId ? formVal.hostelBedId : null,

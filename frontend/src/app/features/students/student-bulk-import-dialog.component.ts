@@ -688,10 +688,12 @@ export class StudentBulkImportDialogComponent implements OnInit {
 
     const activeBranchId = this.authService.selectedBranchId() || this.authService.currentUser()?.branchId || null;
 
+    const hasSchool = this.authService.hasSchoolModule();
+    const hasCoaching = this.authService.hasCoachingModule();
     return {
       branchId: activeBranchId,
-      isSchoolStudent: !!opt.isSchoolStudent,
-      isCoachingStudent: !!opt.isCoachingStudent,
+      isSchoolStudent: hasSchool && (!!opt.isSchoolStudent || !hasCoaching),
+      isCoachingStudent: hasCoaching && !!opt.isCoachingStudent,
       autoCreateClassesAndSections: !!opt.autoCreateClassesAndSections,
       duplicateStrategy: opt.duplicateStrategy || 'Skip',
       dryRun,

@@ -263,11 +263,22 @@ export interface PagedLedgerResultDto {
   equityCount: number;
 }
 
+export interface DayBookLineItemDto {
+  label: string;
+  subLabel?: string | null;
+  quantity?: number | null;
+  unit?: string | null;
+  unitPrice?: number | null;
+  amount: number;
+  tag?: string | null;
+}
+
 export interface DayBookTransactionDto {
   id: string;
   timestamp: string;
   voucherNumber: string;
-  voucherType: 'Receipt' | 'Payment';
+  voucherType: 'Receipt' | 'Payment' | 'Purchase';
+  category?: string;
   accountHead: string;
   particulars: string;
   division: string;
@@ -279,6 +290,33 @@ export interface DayBookTransactionDto {
   payeeOrPayerName?: string;
   remarks?: string;
   createdBy?: string;
+  isNonCash?: boolean;
+  memoAmount?: number | null;
+  totalUnits?: number | null;
+  itemCount?: number | null;
+  lineItems?: DayBookLineItemDto[] | null;
+}
+
+export interface DayBookCategorySummaryDto {
+  feeCollectionTotal: number;
+  feeReceiptCount: number;
+  feeCashTotal: number;
+  feeBankTotal: number;
+  expenseTotal: number;
+  expenseCount: number;
+  expenseCashTotal: number;
+  expenseBankTotal: number;
+  inventoryPurchaseTotal: number;
+  inventoryBillCount: number;
+  inventoryTotalUnits: number;
+  inventoryPaidToday: number;
+  inventoryCreditToday: number;
+  payrollTotal: number;
+  payrollCount: number;
+  storeSalesTotal: number;
+  storeSalesCount: number;
+  otherReceiptsTotal: number;
+  otherOutflowsTotal: number;
 }
 
 export interface DayBookDailySummaryDto {
@@ -293,6 +331,18 @@ export interface DayBookDailySummaryDto {
   totalOutflow: number;
   netCash: number;
   netTotal: number;
+  feeInflow?: number;
+  feeCount?: number;
+  otherInflow?: number;
+  expenseOutflow?: number;
+  expenseCount?: number;
+  inventoryPurchaseTotal?: number;
+  inventoryBillCount?: number;
+  inventoryTotalUnits?: number;
+  inventoryPaidOutflow?: number;
+  payrollOutflow?: number;
+  payrollCount?: number;
+  inventoryItemsSummary?: DayBookLineItemDto[] | null;
 }
 
 export interface DayBookOperatorSummaryDto {
@@ -334,6 +384,10 @@ export interface DayBookReportDto {
   totalPages?: number;
   dailySummaries?: DayBookDailySummaryDto[];
   operatorSummaries?: DayBookOperatorSummaryDto[];
+  categorySummary?: DayBookCategorySummaryDto;
+  categoryFilter?: string;
+  hasCoachingSubscription?: boolean;
+  hasSchoolSubscription?: boolean;
 }
 
 @Injectable({
@@ -483,6 +537,7 @@ export class FinanceService {
     sortDescending?: boolean;
     pageNumber?: number;
     pageSize?: number;
+    category?: string;
   }): Observable<DayBookReportDto> {
     let httpParams = new HttpParams();
     if (params?.date) httpParams = httpParams.set('date', params.date);
@@ -497,6 +552,7 @@ export class FinanceService {
     if (params?.sortDescending !== undefined) httpParams = httpParams.set('sortDescending', params.sortDescending.toString());
     if (params?.pageNumber !== undefined) httpParams = httpParams.set('pageNumber', params.pageNumber.toString());
     if (params?.pageSize !== undefined) httpParams = httpParams.set('pageSize', params.pageSize.toString());
+    if (params?.category) httpParams = httpParams.set('category', params.category);
     return this.http.get<DayBookReportDto>(`${this.apiUrl}/daybook`, { params: httpParams });
   }
 }

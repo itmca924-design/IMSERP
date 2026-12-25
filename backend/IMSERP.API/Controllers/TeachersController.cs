@@ -1936,106 +1936,183 @@ public class TeachersController : ControllerBase
         var monthEnd = new DateTime(year, month, DateTime.DaysInMonth(year, month));
         var offDates = await GetAttendanceOffDates(monthStart, monthEnd);
         var attSettings = await _db.AttendanceSettings.AsNoTracking().FirstOrDefaultAsync(s => s.TenantId == _currentUser.TenantId);
-        var teachers = await _db.Teachers.AsNoTracking().Where(t => t.IsActive).OrderBy(t => t.FullName).ToListAsync();
+        var teachers = await _db.Teachers.AsNoTracking()
+            .Where(t => t.IsActive)
+            .OrderBy(t => t.FullName)
+            .Select(t => new
+            {
+                t.Id,
+                t.FullName,
+                t.EmployeeCode,
+                t.JoiningDate,
+                t.PhotoUrl,
+                t.BiometricUserId,
+                t.UserId,
+                t.Email
+            })
+            .ToListAsync();
         var canManage = await CanManageStaffAsync();
         if (!canManage)
         {
-            var curUser = await _db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
+            var curUser = await _db.Users.IgnoreQueryFilters().AsNoTracking()
+                .Where(u => u.Id == _currentUser.UserId)
+                .Select(u => new { u.Id, u.Email, u.FullName })
+                .FirstOrDefaultAsync();
             var selfTeacher = teachers.FirstOrDefault(t =>
                 (t.UserId.HasValue && t.UserId.Value == _currentUser.UserId) ||
                 (curUser != null && !string.IsNullOrEmpty(curUser.Email) && t.Email == curUser.Email) ||
                 (curUser != null && !string.IsNullOrEmpty(curUser.FullName) && t.FullName == curUser.FullName));
 
-            teachers = selfTeacher != null ? new List<Teacher> { selfTeacher } : new List<Teacher>();
+            teachers = selfTeacher != null ? new() { selfTeacher } : new();
         }
-        var teacherIds = teachers.Select(t => t.Id).ToList();
-        var records = await _db.TeacherAttendances.AsNoTracking()
-            .Where(a => teacherIds.Contains(a.TeacherId) && a.AttendanceDate >= monthStart && a.AttendanceDate <= monthEnd)
-            .ToListAsync();
 
-        var totalDaysInMonth = DateTime.DaysInMonth(year, month);
-        var totalWorkingDays = Math.Max(0, totalDaysInMonth - offDates.Count);
+        var teacherIdSet = teachers.Select(t => t.Id).ToHashSet();
+        var recordsByTeacher = new Dictionary<Guid, Dictionary<DateTime, TeacherAttendanceStatus>>(teachers.Count);
 
-        var rows = teachers.Select(teacher =>
+        if (teachers.Count > 0)
         {
-            var personRecords = records.Where(record => record.TeacherId == teacher.Id).ToList();
-            var dailyGroups = personRecords
-                .GroupBy(r => r.AttendanceDate.Date)
-                .ToDictionary(g => g.Key, g =>
-                {
-                    var evaluated = g.Select(rec => EvaluateSmartAttendanceStatus(rec.Status, rec.CheckInTime, rec.CheckOutTime, attSettings, rec.Stream)).ToList();
-                    if (evaluated.Contains(TeacherAttendanceStatus.Present)) return TeacherAttendanceStatus.Present;
-                    if (evaluated.Contains(TeacherAttendanceStatus.Late)) return TeacherAttendanceStatus.Late;
-                    if (evaluated.Contains(TeacherAttendanceStatus.HalfDay)) return TeacherAttendanceStatus.HalfDay;
-                    if (evaluated.Contains(TeacherAttendanceStatus.Leave)) return TeacherAttendanceStatus.Leave;
-                    return evaluated.First();
-                });
+            var attQuery = _db.TeacherAttendances.AsNoTracking()
+                .Where(a => a.AttendanceDate >= monthStart && a.AttendanceDate <= monthEnd);
 
-            var statuses = dailyGroups.Values.ToList();
-            var present = statuses.Count(status => status == TeacherAttendanceStatus.Present);
-            var recordedAbsent = statuses.Count(status => status == TeacherAttendanceStatus.Absent);
-            var late = statuses.Count(status => status == TeacherAttendanceStatus.Late);
-            var half = statuses.Count(status => status == TeacherAttendanceStatus.HalfDay);
-
-            var today = GetIstToday();
-            var pastUnmarkedWorkingDays = 0;
-            var dailyMap = new List<string>();
-            for (int day = 1; day <= totalDaysInMonth; day++)
+            if (teachers.Count <= 100)
             {
-                var curDate = new DateTime(year, month, day);
-                if (offDates.Contains(curDate.Date))
+                var teacherIds = teachers.Select(t => t.Id).ToList();
+                attQuery = attQuery.Where(a => teacherIds.Contains(a.TeacherId));
+            }
+
+            var rawRecords = await attQuery
+                .Select(a => new
                 {
-                    dailyMap.Add($"{day}:OFF");
+                    a.TeacherId,
+                    Date = a.AttendanceDate.Date,
+                    a.Status,
+                    a.CheckInTime,
+                    a.CheckOutTime,
+                    a.Stream
+                })
+                .ToListAsync();
+
+            foreach (var r in rawRecords)
+            {
+                if (!teacherIdSet.Contains(r.TeacherId)) continue;
+                var evaluated = EvaluateSmartAttendanceStatus(r.Status, r.CheckInTime, r.CheckOutTime, attSettings, r.Stream);
+
+                if (!recordsByTeacher.TryGetValue(r.TeacherId, out var dayDict))
+                {
+                    dayDict = new Dictionary<DateTime, TeacherAttendanceStatus>();
+                    recordsByTeacher[r.TeacherId] = dayDict;
+                }
+
+                if (!dayDict.TryGetValue(r.Date, out var curBest))
+                {
+                    dayDict[r.Date] = evaluated;
                 }
                 else
                 {
-                    if (dailyGroups.TryGetValue(curDate.Date, out var st))
+                    // Preserve exact priority: Present > Late > HalfDay > Leave > First
+                    int Priority(TeacherAttendanceStatus s) => s switch
                     {
-                        var code = st switch
-                        {
-                            TeacherAttendanceStatus.Present => "P",
-                            TeacherAttendanceStatus.Absent => "A",
-                            TeacherAttendanceStatus.Leave => "L",
-                            TeacherAttendanceStatus.Late => "LT",
-                            TeacherAttendanceStatus.HalfDay => "HD",
-                            _ => "P"
-                        };
-                        dailyMap.Add($"{day}:{code}");
+                        TeacherAttendanceStatus.Present => 5,
+                        TeacherAttendanceStatus.Late => 4,
+                        TeacherAttendanceStatus.HalfDay => 3,
+                        TeacherAttendanceStatus.Leave => 2,
+                        _ => 1
+                    };
+                    if (Priority(evaluated) > Priority(curBest))
+                    {
+                        dayDict[r.Date] = evaluated;
                     }
-                    else if (teacher.JoiningDate != default && curDate < teacher.JoiningDate.Date)
+                }
+            }
+        }
+
+        var totalDaysInMonth = DateTime.DaysInMonth(year, month);
+        var totalWorkingDays = Math.Max(0, totalDaysInMonth - offDates.Count);
+        var todayDate = GetIstToday();
+
+        var dayDates = new DateTime[totalDaysInMonth];
+        var dayIsOff = new bool[totalDaysInMonth];
+        var dayBeforeToday = new bool[totalDaysInMonth];
+        var dayLeqToday = new bool[totalDaysInMonth];
+        int monthElapsedWorkingDays = 0;
+        for (int i = 0; i < totalDaysInMonth; i++)
+        {
+            var d = new DateTime(year, month, i + 1);
+            dayDates[i] = d;
+            dayIsOff[i] = offDates.Contains(d);
+            dayBeforeToday[i] = d < todayDate;
+            dayLeqToday[i] = d <= todayDate;
+            if (dayLeqToday[i] && !dayIsOff[i]) monthElapsedWorkingDays++;
+        }
+
+        var rows = new List<AttendanceReportRowDto>(teachers.Count);
+        foreach (var teacher in teachers)
+        {
+            recordsByTeacher.TryGetValue(teacher.Id, out var dailyGroups);
+
+            int present = 0, recordedAbsent = 0, late = 0, half = 0;
+            if (dailyGroups != null)
+            {
+                foreach (var st in dailyGroups.Values)
+                {
+                    switch (st)
                     {
-                        dailyMap.Add($"{day}:-");
-                    }
-                    else if (curDate < today)
-                    {
-                        pastUnmarkedWorkingDays++;
-                        dailyMap.Add($"{day}:-");
-                    }
-                    else
-                    {
-                        dailyMap.Add($"{day}:-");
+                        case TeacherAttendanceStatus.Present: present++; break;
+                        case TeacherAttendanceStatus.Absent: recordedAbsent++; break;
+                        case TeacherAttendanceStatus.Late: late++; break;
+                        case TeacherAttendanceStatus.HalfDay: half++; break;
                     }
                 }
             }
 
-            int elapsedWorkingDays = 0;
-            for (int day = 1; day <= totalDaysInMonth; day++)
+            var hasJoin = teacher.JoiningDate != default;
+            var joinDateOnly = teacher.JoiningDate.Date;
+            var pastUnmarkedWorkingDays = 0;
+            var elapsedWorkingDays = 0;
+            var dailyMap = new List<string>(totalDaysInMonth);
+            for (int i = 0; i < totalDaysInMonth; i++)
             {
-                var curDate = new DateTime(year, month, day);
-                if (teacher.JoiningDate != default && curDate < teacher.JoiningDate.Date) continue;
-                if (curDate <= today && !offDates.Contains(curDate.Date))
+                int day = i + 1;
+                var curDate = dayDates[i];
+                bool afterJoin = !hasJoin || curDate >= joinDateOnly;
+
+                if (afterJoin && !dayIsOff[i] && dayLeqToday[i]) elapsedWorkingDays++;
+
+                if (dayIsOff[i])
                 {
-                    elapsedWorkingDays++;
+                    dailyMap.Add($"{day}:OFF");
+                }
+                else if (dailyGroups != null && dailyGroups.TryGetValue(curDate, out var st))
+                {
+                    var code = st switch
+                    {
+                        TeacherAttendanceStatus.Present => "P",
+                        TeacherAttendanceStatus.Absent => "A",
+                        TeacherAttendanceStatus.Leave => "L",
+                        TeacherAttendanceStatus.Late => "LT",
+                        TeacherAttendanceStatus.HalfDay => "HD",
+                        _ => "P"
+                    };
+                    dailyMap.Add($"{day}:{code}");
+                }
+                else if (!afterJoin)
+                {
+                    dailyMap.Add($"{day}:-");
+                }
+                else
+                {
+                    if (dayBeforeToday[i]) pastUnmarkedWorkingDays++;
+                    dailyMap.Add($"{day}:-");
                 }
             }
 
             var teacherWorkingDays = totalWorkingDays;
-            if (teacher.JoiningDate != default && teacher.JoiningDate.Year == year && teacher.JoiningDate.Month == month)
+            if (hasJoin && teacher.JoiningDate.Year == year && teacher.JoiningDate.Month == month)
             {
                 int priorDays = 0;
-                for (var d = monthStart; d < teacher.JoiningDate.Date; d = d.AddDays(1))
+                for (int i = 0; i < totalDaysInMonth && dayDates[i] < joinDateOnly; i++)
                 {
-                    if (!offDates.Contains(d)) priorDays++;
+                    if (!dayIsOff[i]) priorDays++;
                 }
                 teacherWorkingDays = Math.Max(0, totalWorkingDays - priorDays);
             }
@@ -2047,7 +2124,7 @@ public class TeachersController : ControllerBase
                 ? Math.Min(100m, Math.Round((attendedWeighted / (decimal)markedWorkingDays) * 100m, 1))
                 : 0m;
 
-            return new AttendanceReportRowDto(
+            rows.Add(new AttendanceReportRowDto(
                 teacher.Id,
                 teacher.FullName,
                 teacher.EmployeeCode,
@@ -2067,21 +2144,11 @@ public class TeachersController : ControllerBase
                 false,
                 false,
                 elapsedWorkingDays,
-                teacher.JoiningDate != default ? teacher.JoiningDate.ToString("yyyy-MM-dd") : null,
+                hasJoin ? teacher.JoiningDate.ToString("yyyy-MM-dd") : null,
                 teacher.PhotoUrl,
                 pastUnmarkedWorkingDays,
                 teacher.BiometricUserId
-            );
-        }).ToList();
-
-        var todayDate = GetIstToday();
-        int monthElapsedWorkingDays = 0;
-        for (var d = monthStart; d <= monthEnd; d = d.AddDays(1))
-        {
-            if (d.Date <= todayDate && !offDates.Contains(d.Date))
-            {
-                monthElapsedWorkingDays++;
-            }
+            ));
         }
 
         var totalPresentAll = rows.Sum(row => row.PresentDays);

@@ -75,7 +75,8 @@ export class CoachingService {
     stream?: string,
     classId?: string,
     sectionId?: string,
-    status?: string
+    status?: string,
+    admissionYear?: number | null
   ): Observable<any> {
     let params: any = {
       pageNumber: pageNumber.toString(),
@@ -90,6 +91,7 @@ export class CoachingService {
     if (classId) params.classId = classId;
     if (sectionId) params.sectionId = sectionId;
     if (status) params.status = status;
+    if (admissionYear) params.admissionYear = admissionYear.toString();
 
     return this.http.get<any>(`${this.BASE_URL}/students/paged`, { params });
   }
@@ -170,6 +172,10 @@ export class CoachingService {
     gender?: string | null;
     isSchoolStudent?: boolean;
     isCoachingStudent?: boolean;
+    admissionNumber?: string | null;
+    schoolRollNumber?: string | null;
+    isActive?: boolean;
+    isSuspended?: boolean;
     className?: string | null;
     sectionName?: string | null;
     batchName: string | null;
@@ -183,6 +189,10 @@ export class CoachingService {
       studentId: string;
       studentName: string;
       gender?: string | null;
+      admissionNumber?: string | null;
+      schoolRollNumber?: string | null;
+      isActive?: boolean;
+      isSuspended?: boolean;
       className?: string | null;
       sectionName?: string | null;
       batchName?: string | null;
@@ -195,6 +205,23 @@ export class CoachingService {
     return this.http.get<any>(
       `${this.BASE_URL}/students/check-phone`, { params }
     );
+  }
+
+  checkAdmissionNumberDuplicate(admissionNumber: string, excludeStudentId?: string): Observable<{
+    isDuplicate: boolean;
+    studentId?: string;
+    studentName?: string | null;
+    admissionNumber?: string | null;
+    isActive?: boolean;
+    isSuspended?: boolean;
+    className?: string | null;
+    sectionName?: string | null;
+    batchName?: string | null;
+    branchName?: string | null;
+  }> {
+    const params: any = { admissionNumber };
+    if (excludeStudentId) params.excludeStudentId = excludeStudentId;
+    return this.http.get<any>(`${this.BASE_URL}/students/check-admission-number`, { params });
   }
 
   deleteStudent(id: string): Observable<any> {

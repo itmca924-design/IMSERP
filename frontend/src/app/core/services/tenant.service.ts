@@ -244,8 +244,10 @@ export class TenantService {
     return this.http.get<TenantDto>(`${this.API_URL}/current`);
   }
 
-  getTenantById(id: string): Observable<TenantDto> {
-    return this.http.get<TenantDto>(`${this.API_URL}/${id}`);
+  getTenantById(id: string, skipLoader = false): Observable<TenantDto> {
+    return this.http.get<TenantDto>(`${this.API_URL}/${id}`,
+      skipLoader ? { headers: { 'X-Skip-Loader': 'true' } } : undefined
+    );
   }
 
   getMySubscription(tenantId?: string): Observable<MySubscriptionDto> {
@@ -327,8 +329,11 @@ export class TenantService {
     return this.http.delete<any>(`${this.API_URL}/assets/${assetType}/${assetId}`);
   }
 
-  getWhatsAppAutomation(tenantId: string): Observable<TenantWhatsAppAutomationDto> {
-    return this.http.get<TenantWhatsAppAutomationDto>(`${this.API_URL}/${tenantId}/whatsapp-automation`);
+  getWhatsAppAutomation(tenantId: string, skipLoader = false): Observable<TenantWhatsAppAutomationDto> {
+    return this.http.get<TenantWhatsAppAutomationDto>(
+      `${this.API_URL}/${tenantId}/whatsapp-automation`,
+      skipLoader ? { headers: { 'X-Skip-Loader': 'true' } } : undefined
+    );
   }
 
   updateWhatsAppAutomation(tenantId: string, dto: UpdateTenantWhatsAppAutomationDto): Observable<TenantWhatsAppAutomationDto> {

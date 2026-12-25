@@ -931,9 +931,33 @@ public class InventoryController : ControllerBase
         inward.NetAmount = Math.Max(0, totalAmount - inward.DiscountAmount + inward.TaxAmount);
 
         _db.InventoryInwards.Add(inward);
+
+        string? autoPaymentVoucher = null;
+        if (inward.VendorId.HasValue &&
+            inward.NetAmount > 0 &&
+            string.Equals(inward.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase))
+        {
+            autoPaymentVoucher = $"VP-{inward.InwardDate:yyyyMMdd}-{new Random().Next(100, 999)}";
+            _db.InventoryVendorPayments.Add(new InventoryVendorPayment
+            {
+                TenantId = tenantId,
+                BranchId = branchId,
+                VendorId = inward.VendorId.Value,
+                VoucherNumber = autoPaymentVoucher,
+                PaymentDate = inward.InwardDate,
+                Amount = inward.NetAmount,
+                PaymentMode = inward.PaymentMode,
+                PaymentType = "Disbursement",
+                ReferenceNumber = billNumber,
+                Remarks = $"Auto-payment against Stock Inward {inwardNumber} (Bill: {billNumber})",
+                CreatedBy = _currentUser.UserId,
+                CreatedAt = DateTime.UtcNow
+            });
+        }
+
         await _db.SaveChangesAsync();
 
-        return Ok(new { message = "Stock inward saved and item quantities updated successfully.", inwardNumber, invoiceBillNumber = billNumber });
+        return Ok(new { message = "Stock inward saved and item quantities updated successfully.", inwardNumber, invoiceBillNumber = billNumber, vendorPaymentVoucher = autoPaymentVoucher });
     }
 
     // =========================================================================

@@ -87,22 +87,24 @@ import { PrintBrandHeaderComponent, PrintBrandFooterComponent } from '../../shar
         </div>
       }
 
-      <div class="unit-separator"></div>
+      <!-- Academic Division Scope Filter (Dynamic: Only shown when BOTH School & Coaching modules are active) -->
+      @if (authService.hasSchoolModule() && authService.hasCoachingModule()) {
+        <div class="unit-separator"></div>
 
-      <!-- Academic Division Scope Filter (School / Coaching / Hybrid) -->
-      <div class="control-unit unit-division">
-        <div class="unit-icon-badge">
-          <mat-icon>hub</mat-icon>
+        <div class="control-unit unit-division">
+          <div class="unit-icon-badge">
+            <mat-icon>hub</mat-icon>
+          </div>
+          <div class="unit-details">
+            <span class="unit-label">Division Scope</span>
+            <mat-select formControlName="academicScope" class="unit-select division-select">
+              <mat-option value="All">All Divisions (Hybrid Consolidated)</mat-option>
+              <mat-option value="School">School Operations Only</mat-option>
+              <mat-option value="Coaching">Coaching / Prep Division Only</mat-option>
+            </mat-select>
+          </div>
         </div>
-        <div class="unit-details">
-          <span class="unit-label">Division Scope</span>
-          <mat-select formControlName="academicScope" class="unit-select division-select">
-            <mat-option value="All">All Divisions (Hybrid Consolidated)</mat-option>
-            <mat-option value="School">School Operations Only</mat-option>
-            <mat-option value="Coaching">Coaching / Prep Division Only</mat-option>
-          </mat-select>
-        </div>
-      </div>
+      }
 
       <div class="unit-separator"></div>
 
@@ -1367,10 +1369,15 @@ export class ProfitLossComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    const hasSchool = this.authService.hasSchoolModule();
+    const hasCoaching = this.authService.hasCoachingModule();
+    const defaultScope = (hasSchool && hasCoaching) ? 'All' : (hasCoaching && !hasSchool ? 'Coaching' : 'School');
     const activeBranch = this.authService.selectedBranchId();
-    if (activeBranch) {
-      this.filterForm.patchValue({ branchId: activeBranch }, { emitEvent: false });
-    }
+
+    this.filterForm.patchValue({
+      branchId: activeBranch || null,
+      academicScope: defaultScope
+    }, { emitEvent: false });
 
     this.generateFinancialYears();
 

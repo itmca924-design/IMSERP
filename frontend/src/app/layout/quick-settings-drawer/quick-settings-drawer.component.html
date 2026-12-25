@@ -591,19 +591,23 @@
                               <div class="toggle-title-row">
                                 <span class="toggle-title">Auto-Pilot Fee Invoicing (Pro)</span>
                                 <span class="status-pill green" [class.paused]="!settingsService.autoPilotInvoicing()">
-                                  {{ settingsService.autoPilotInvoicing() ? 'Scheduled (25th of Month)' : 'Disabled' }}
+                                  {{ settingsService.autoPilotInvoicing() ? ('25th @ ' + settingsService.getAutoPilotTimeFormatted() + ' IST') : 'Disabled' }}
                                 </span>
                               </div>
-                              <p class="toggle-desc">Automatically generates next month's invoices for all active students on the 25th with a {{ settingsService.lateFineDueCutoffDay() || 10 }}th-day due date.</p>
-                              <div class="toggle-actions-row">
+                              <p class="toggle-desc">Automatically generates next month's invoices on the 25th night ({{ settingsService.getAutoPilotTimeFormatted() }} IST) with a {{ settingsService.lateFineDueCutoffDay() || 10 }}th-day due date.</p>
+                              <div class="toggle-actions-row" style="display: flex; align-items: center; flex-wrap: wrap; gap: 8px;">
+                                <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.74rem; font-weight: 600; color: #334155; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 3px 8px;">
+                                  <span>Run Time (IST):</span>
+                                  <input type="time" [formControl]="autoPilotTimeControl" (change)="onAutoPilotTimeChange()" style="border: none; background: transparent; font-size: 0.75rem; font-weight: 700; color: #1e3a8a; outline: none; cursor: pointer;" />
+                                </label>
                                 <button
                                   type="button"
                                   class="run-test-btn"
                                   (click)="onRunJob('autopilot', $event)"
                                   [disabled]="runningJob === 'autopilot' || !settingsService.autoPilotInvoicing()"
-                                  [matTooltip]="!settingsService.autoPilotInvoicing() ? 'Please enable toggle above first to run Auto-Pilot' : 'Trigger Auto-Pilot invoice generation now'" matButton="filled">
+                                  [matTooltip]="!settingsService.autoPilotInvoicing() ? 'Please enable toggle above first' : 'Force immediate generation now (normally runs automatically at night)'" matButton="filled">
                                   <mat-icon [class.spinning]="runningJob === 'autopilot'">{{ runningJob === 'autopilot' ? 'sync' : 'bolt' }}</mat-icon>
-                                  <span>{{ runningJob === 'autopilot' ? 'Generating Invoices...' : 'Run Auto-Pilot Invoicing Now' }}</span>
+                                  <span>{{ runningJob === 'autopilot' ? 'Generating Invoices...' : 'Force Run Now' }}</span>
                                 </button>
                               </div>
                             </div>

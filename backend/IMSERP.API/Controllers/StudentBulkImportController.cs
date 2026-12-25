@@ -152,6 +152,14 @@ public class StudentBulkImportController : ControllerBase
                 .FirstOrDefaultAsync();
         }
 
+        var tenantModules = await _dbContext.Tenants
+            .AsNoTracking()
+            .Where(t => t.Id == tenantId)
+            .Select(t => new { t.HasSchoolModule, t.HasCoachingModule })
+            .FirstOrDefaultAsync();
+        bool effectiveIsCoaching = (tenantModules?.HasCoachingModule ?? false) && dto.IsCoachingStudent;
+        bool effectiveIsSchool = (tenantModules?.HasSchoolModule ?? true) && (dto.IsSchoolStudent || !effectiveIsCoaching);
+
         var strategy = string.Equals(dto.DuplicateStrategy, "UpdateMissing", StringComparison.OrdinalIgnoreCase)
             ? "UpdateMissing"
             : "Skip";
@@ -386,22 +394,26 @@ public class StudentBulkImportController : ControllerBase
             if (!string.IsNullOrWhiteSpace(admNo) && existingByAdmNo.TryGetValue(admNo, out var byAdm))
             {
                 matchedExisting = byAdm;
-                dupReason = $"Matched existing Adm No '{byAdm.AdmissionNumber}' ({byAdm.StudentName})";
+                var clsTag = byAdm.Class != null ? $" • Class: {byAdm.Class.Name}" : "";
+                dupReason = $"Matched existing Adm No '{byAdm.AdmissionNumber}' ({byAdm.StudentName}{clsTag})";
             }
             else if (!string.IsNullOrEmpty(nParent) && existingByNameFatherClass.TryGetValue($"{nName}|{nParent}|{nClass}", out var byNfc))
             {
                 matchedExisting = byNfc;
-                dupReason = $"Matched existing student '{byNfc.StudentName}' (Name + Father + Class)";
+                var clsTag = byNfc.Class != null ? $" • Class: {byNfc.Class.Name}" : "";
+                dupReason = $"Matched existing student '{byNfc.StudentName}' (Name + Father + Class{clsTag})";
             }
             else if (!string.IsNullOrEmpty(nParent) && string.IsNullOrEmpty(nClass) && existingByNameFatherClass.TryGetValue($"{nName}|{nParent}|", out var byNf))
             {
                 matchedExisting = byNf;
-                dupReason = $"Matched existing student '{byNf.StudentName}' (Name + Father)";
+                var clsTag = byNf.Class != null ? $" • Class: {byNf.Class.Name}" : "";
+                dupReason = $"Matched existing student '{byNf.StudentName}' (Name + Father{clsTag})";
             }
             else if (primaryPhone10.Length == 10 && existingByNamePhone.TryGetValue($"{nName}|{primaryPhone10}", out var byNp))
             {
                 matchedExisting = byNp;
-                dupReason = $"Matched existing student '{byNp.StudentName}' (Name + Mobile)";
+                var clsTag = byNp.Class != null ? $" • Class: {byNp.Class.Name}" : "";
+                dupReason = $"Matched existing student '{byNp.StudentName}' (Name + Mobile{clsTag})";
             }
 
             // Also detect duplicates inside the uploaded Excel file itself
@@ -560,11 +572,11 @@ public class StudentBulkImportController : ControllerBase
                     BranchId = targetBranchId,
                     ClassId = resolvedClassId,
                     SectionId = resolvedSectionId,
-                    IsSchoolStudent = dto.IsSchoolStudent,
-                    IsCoachingStudent = dto.IsCoachingStudent,
+                    IsSchoolStudent = effectiveIsSchool,
+                    IsCoachingStudent = effectiveIsCoaching,
                     AdmissionNumber = finalAdmNo,
-                    SchoolRollNumber = dto.IsSchoolStudent ? finalRollNo : null,
-                    CoachingRollNumber = dto.IsCoachingStudent ? finalRollNo : null,
+                    SchoolRollNumber = effectiveIsSchool ? finalRollNo : null,
+                    CoachingRollNumber = effectiveIsCoaching ? finalRollNo : null,
                     RollNumber = finalRollNo,
                     StudentName = studentName,
                     ParentName = string.IsNullOrWhiteSpace(parentName) ? "Guardian" : parentName,
@@ -1359,7 +1371,8 @@ public class StudentBulkImportController : ControllerBase
         [FromQuery] Guid? classId = null,
         [FromQuery] Guid? sectionId = null,
         [FromQuery] Guid? batchId = null,
-        [FromQuery] string? status = null)
+        [FromQuery] string? status = null,
+        [FromQuery] int? admissionYear = null)
     {
         var tenantId = _currentUser.TenantId;
         var branchId = _currentUser.BranchId;
@@ -1387,6 +1400,13 @@ public class StudentBulkImportController : ControllerBase
 
         if (batchId.HasValue)
             query = query.Where(s => s.BatchId == batchId.Value);
+
+        if (admissionYear.HasValue && admissionYear.Value > 1900 && admissionYear.Value < 2200)
+        {
+            var istYearStartUtc = new DateTime(admissionYear.Value, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMinutes(-330);
+            var istYearEndUtc = new DateTime(admissionYear.Value + 1, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMinutes(-330);
+            query = query.Where(s => s.JoiningDate >= istYearStartUtc && s.JoiningDate < istYearEndUtc);
+        }
 
         if (!string.IsNullOrWhiteSpace(stream) && !string.Equals(stream, "all", StringComparison.OrdinalIgnoreCase))
         {
@@ -1434,6 +1454,12 @@ public class StudentBulkImportController : ControllerBase
             .ThenBy(f => f.CreatedAt)
             .ToListAsync();
 
+        var hasCoachingExport = await _dbContext.Tenants
+            .AsNoTracking()
+            .Where(t => t.Id == tenantId)
+            .Select(t => t.HasCoachingModule)
+            .FirstOrDefaultAsync();
+
         var headers = new List<string>
         {
             "S.No",
@@ -1444,9 +1470,15 @@ public class StudentBulkImportController : ControllerBase
             "Date of Birth",
             "Date of Admission",
             "Class",
-            "Section",
-            "Stream",
-            "Batch",
+            "Section"
+        };
+        if (hasCoachingExport)
+        {
+            headers.Add("Stream");
+            headers.Add("Batch");
+        }
+        headers.AddRange(new[]
+        {
             "Father's / Guardian Name",
             "Mother's Name",
             "WhatsApp / Primary Phone",
@@ -1461,7 +1493,7 @@ public class StudentBulkImportController : ControllerBase
             "Transport",
             "Hostel",
             "Status"
-        };
+        });
 
         foreach (var cf in customDefs)
             headers.Add(cf.FieldLabel);
@@ -1505,9 +1537,15 @@ public class StudentBulkImportController : ControllerBase
                 s.DateOfBirth.HasValue ? s.DateOfBirth.Value.ToString("dd-MM-yyyy") : "",
                 s.JoiningDate.ToString("dd-MM-yyyy"),
                 s.Class?.Name ?? "",
-                s.Section?.Name ?? "",
-                streamLabel,
-                s.Batch?.Name ?? "",
+                s.Section?.Name ?? ""
+            };
+            if (hasCoachingExport)
+            {
+                row.Add(streamLabel);
+                row.Add(s.Batch?.Name ?? "");
+            }
+            row.AddRange(new[]
+            {
                 s.ParentName ?? "",
                 s.MotherName ?? "",
                 s.ParentWhatsAppPhone ?? "",
@@ -1522,7 +1560,7 @@ public class StudentBulkImportController : ControllerBase
                 transportLabel,
                 s.IsHostelStudent ? "Yes" : "No",
                 s.IsActive ? "Active" : (string.IsNullOrWhiteSpace(s.TCNumber) ? "Inactive / Left" : $"Left ({s.TCNumber})")
-            };
+            });
 
             foreach (var cf in customDefs)
             {

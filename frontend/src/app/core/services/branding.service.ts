@@ -39,6 +39,7 @@ export class BrandingService {
    * persisted storage, or domain host before login.
    */
   private hostResolvedTenantCode = '';
+  private lastBrandedIconKey = '';
 
   private initBranding(): void {
     const user = this.authService.currentUser();
@@ -123,6 +124,12 @@ export class BrandingService {
     // 2. Dynamic Meta Tags (sets apple-mobile-web-app-title to exact shortName e.g. JNANDEEP)
     this.updateMetaTags(companyName, shortName);
 
+    const iconKey = `${shortName}|${logoUrl || ''}`;
+    if (this.lastBrandedIconKey === iconKey) {
+      return;
+    }
+    this.lastBrandedIconKey = iconKey;
+
     // 3. Dynamic Icons for Desktop, Android, and iOS
     // Standard HTTP URLs served by Service Worker Cache (required by W3C & Chromium PWA specs)
     const icon192Url = '/__tenant_icon_192.png';
@@ -134,6 +141,8 @@ export class BrandingService {
     let appleTouchDataUrl: string | null = null;
 
     if (logoUrl) {
+      // Yield off initial render frame so heavy canvas resizing never freezes initial page load
+      await new Promise<void>(resolve => setTimeout(resolve, 200));
       try {
         const [blob192, blobMask192, blob512, blobMask512, blobApple, appleData] = await Promise.all([
           this.generateSquareIconBlob(logoUrl, 192, false),

@@ -262,11 +262,27 @@ export class AttendanceReportsComponent implements OnInit, OnDestroy {
     return pages;
   }
 
-  /** Client-side: search filter + sort applied on current page data */
+  private _cachedReportRef: AttendanceReport | null = null;
+  private _cachedSearch = '';
+  private _cachedSortCol: SortColumn = '';
+  private _cachedSortDir: SortDir = 'asc';
+  private _cachedFilteredRows: ReportRow[] = [];
+  private _cachedOverallRateRef: AttendanceReport | null = null;
+  private _cachedOverallRate = 0;
+
+  /** Client-side: search filter + sort applied on current page data (memoized for zero CD lag) */
   get filteredAndSortedRows(): ReportRow[] {
     if (!this.report?.rows) return [];
+    if (
+      this._cachedReportRef === this.report &&
+      this._cachedSearch === this.searchQuery &&
+      this._cachedSortCol === this.sortColumn &&
+      this._cachedSortDir === this.sortDir
+    ) {
+      return this._cachedFilteredRows;
+    }
+
     let rows = this.report.rows;
-    // Client-side search
     const q = this.searchQuery.trim().toLowerCase();
     if (q) {
       rows = rows.filter(r =>
@@ -275,7 +291,6 @@ export class AttendanceReportsComponent implements OnInit, OnDestroy {
         (r.groupName && r.groupName.toLowerCase().includes(q))
       );
     }
-    // Client-side sort
     if (this.sortColumn) {
       const col = this.sortColumn;
       const dir = this.sortDir === 'asc' ? 1 : -1;
@@ -286,6 +301,12 @@ export class AttendanceReportsComponent implements OnInit, OnDestroy {
         return String(av).localeCompare(String(bv)) * dir;
       });
     }
+
+    this._cachedReportRef = this.report;
+    this._cachedSearch = this.searchQuery;
+    this._cachedSortCol = this.sortColumn;
+    this._cachedSortDir = this.sortDir;
+    this._cachedFilteredRows = rows;
     return rows;
   }
 
@@ -347,15 +368,16 @@ export class AttendanceReportsComponent implements OnInit, OnDestroy {
   }
 
   private initAfterPermissions(): void {
+    this.loadAttendanceSettings();
+    this.loadHolidays();
     if (this.isTeacherSelfMode) {
+      // loadTeacherClassSection -> loadSchoolClasses triggers loadReport once after class auto-selection
       this.loadTeacherClassSection();
     } else {
       this.loadBatches();
       this.loadSchoolClasses();
+      this.loadReport();
     }
-    this.loadAttendanceSettings();
-    this.loadHolidays();
-    this.loadReport();
   }
 
   attendanceSettings: AttendanceSettingsDto | null = null;
@@ -493,9 +515,14 @@ export class AttendanceReportsComponent implements OnInit, OnDestroy {
             this.classSections = this.schoolClasses[0].sections || [];
           }
           this.loadReport();
+        } else if (this.isTeacherSelfMode) {
+          this.loadReport();
         }
       },
-      error: () => this.schoolClasses = []
+      error: () => {
+        this.schoolClasses = [];
+        if (this.isTeacherSelfMode) this.loadReport();
+      }
     });
   }
 
@@ -611,9 +638,13 @@ export class AttendanceReportsComponent implements OnInit, OnDestroy {
 
   get overallAttendanceRate(): number {
     if (!this.report || this.report.rows.length === 0) return 0;
+    if (this._cachedOverallRateRef === this.report) return this._cachedOverallRate;
     const activeRows = this.report.rows.filter(r => (r.presentDays + r.absentDays + r.lateDays + r.halfDays) > 0);
-    if (activeRows.length === 0) return 0;
-    return Math.round(activeRows.reduce((a, r) => a + (r.attendancePercentage || 0), 0) / activeRows.length);
+    this._cachedOverallRate = activeRows.length === 0
+      ? 0
+      : Math.round(activeRows.reduce((a, r) => a + (r.attendancePercentage || 0), 0) / activeRows.length);
+    this._cachedOverallRateRef = this.report;
+    return this._cachedOverallRate;
   }
 
   get totalWorkingDaysInMonth(): number {

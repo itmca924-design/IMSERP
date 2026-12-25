@@ -39,7 +39,7 @@ public class TenantsController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<TenantDto>>> GetAllTenants()
+    public async Task<ActionResult<IEnumerable<TenantDto>>> GetAllTenants([FromQuery] bool includeAssets = false)
     {
         var isSuperAdmin = string.Equals(_currentUser.UserRole, nameof(UserRole.SuperAdmin), StringComparison.OrdinalIgnoreCase);
 
@@ -61,31 +61,19 @@ public class TenantsController : ControllerBase
             query = query.Where(t => t.Id == _currentUser.TenantId);
         }
 
-        var tenants = await query.ToListAsync();
-
-        var tenantDtos = new List<TenantDto>();
-        foreach (var t in tenants)
-        {
-            var studentCount = await _dbContext.Students
-                .IgnoreQueryFilters()
-                .CountAsync(s => s.TenantId == t.Id);
-
-            var batchCount = await _dbContext.Batches
-                .IgnoreQueryFilters()
-                .CountAsync(b => b.TenantId == t.Id);
-
-            tenantDtos.Add(new TenantDto(
+        // Skinny SQL projection: omit multi-MB base64 seals/signatures JSON during initial grid/profile load unless explicitly requested
+        var tenants = await query
+            .Select(t => new
+            {
                 t.Id,
                 t.Name,
                 t.Code,
                 t.ContactPhone,
                 t.Address,
                 t.ProfilePhoto,
-                isSuperAdmin ? t.WhatsAppPhoneId : MaskIdentifier(t.WhatsAppPhoneId),
+                t.WhatsAppPhoneId,
                 t.IsActive,
                 t.CreatedAt,
-                studentCount,
-                batchCount,
                 t.HasSchoolModule,
                 t.HasCoachingModule,
                 t.HasHostelModule,
@@ -120,15 +108,85 @@ public class TenantsController : ControllerBase
                 t.EstablishedYear,
                 t.OfficialSeal,
                 t.DigitalSignature,
-                t.OfficialSealsJson,
-                t.DigitalSignaturesJson,
-                RememberMe: false,
-                IdleTimeoutMinutes: 60,
-                AllowMultiBranch: t.AllowMultiBranch,
-                MaxBiometricDevicesLimit: t.MaxBiometricDevicesLimit,
-                AllowCustomerBiometricDeviceManage: t.AllowCustomerBiometricDeviceManage
-            ));
-        }
+                OfficialSealsJson = includeAssets ? t.OfficialSealsJson : null,
+                DigitalSignaturesJson = includeAssets ? t.DigitalSignaturesJson : null,
+                t.AllowMultiBranch,
+                t.MaxBiometricDevicesLimit,
+                t.AllowCustomerBiometricDeviceManage
+            })
+            .ToListAsync();
+
+        var tenantIds = tenants.Select(t => t.Id).ToList();
+        var studentCounts = tenantIds.Count > 0
+            ? await _dbContext.Students.IgnoreQueryFilters().AsNoTracking()
+                .Where(s => tenantIds.Contains(s.TenantId) && !s.IsDeleted)
+                .GroupBy(s => s.TenantId)
+                .Select(g => new { TenantId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.TenantId, x => x.Count)
+            : new Dictionary<Guid, int>();
+
+        var batchCounts = tenantIds.Count > 0
+            ? await _dbContext.Batches.IgnoreQueryFilters().AsNoTracking()
+                .Where(b => tenantIds.Contains(b.TenantId))
+                .GroupBy(b => b.TenantId)
+                .Select(g => new { TenantId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.TenantId, x => x.Count)
+            : new Dictionary<Guid, int>();
+
+        var tenantDtos = tenants.Select(t => new TenantDto(
+            t.Id,
+            t.Name,
+            t.Code,
+            t.ContactPhone,
+            t.Address,
+            t.ProfilePhoto,
+            isSuperAdmin ? t.WhatsAppPhoneId : MaskIdentifier(t.WhatsAppPhoneId),
+            t.IsActive,
+            t.CreatedAt,
+            studentCounts.GetValueOrDefault(t.Id, 0),
+            batchCounts.GetValueOrDefault(t.Id, 0),
+            t.HasSchoolModule,
+            t.HasCoachingModule,
+            t.HasHostelModule,
+            t.HasLibraryModule,
+            t.HasTransportModule,
+            t.HasOrnamentsModule,
+            t.LicensedModules,
+            t.SubscriptionPlan,
+            t.SubscriptionStatus,
+            t.TrialStartDate,
+            t.TrialEndDate,
+            t.PaidUntil,
+            t.MaxStudentsLimit,
+            t.MaxBranchesLimit,
+            t.UpiId,
+            t.UpiMerchantName,
+            t.UpiMerchantCode,
+            t.UpiQrEnabled,
+            t.UpiAutoVerify,
+            t.BankName,
+            t.BankAccountNumber,
+            t.BankIfscCode,
+            t.BankAccountHolderName,
+            t.BankAccountType,
+            t.BankBranch,
+            t.Email,
+            t.City,
+            t.State,
+            t.Pincode,
+            t.Website,
+            t.AffiliationNumber,
+            t.EstablishedYear,
+            t.OfficialSeal,
+            t.DigitalSignature,
+            t.OfficialSealsJson,
+            t.DigitalSignaturesJson,
+            RememberMe: false,
+            IdleTimeoutMinutes: 60,
+            AllowMultiBranch: t.AllowMultiBranch,
+            MaxBiometricDevicesLimit: t.MaxBiometricDevicesLimit,
+            AllowCustomerBiometricDeviceManage: t.AllowCustomerBiometricDeviceManage
+        )).ToList();
 
         return Ok(tenantDtos);
     }
@@ -145,21 +203,72 @@ public class TenantsController : ControllerBase
 
     [HttpGet("current")]
     [IMSERP.API.Services.SkipMenuPermission]
-    public async Task<ActionResult<TenantDto>> GetCurrentTenant()
+    public async Task<ActionResult<TenantDto>> GetCurrentTenant([FromQuery] bool includeAssets = false)
     {
         var tenantId = _currentUser.TenantId;
-        Tenant? t = null;
+        if (tenantId == Guid.Empty) return NotFound(new { message = "Institute tenant not found." });
 
-        if (tenantId != Guid.Empty)
-        {
-            t = await _dbContext.Tenants.AsNoTracking().FirstOrDefaultAsync(x => x.Id == tenantId);
-        }
+        var t = await _dbContext.Tenants
+            .AsNoTracking()
+            .Where(x => x.Id == tenantId)
+            .Select(x => new
+            {
+                x.Id,
+                x.Name,
+                x.Code,
+                x.ContactPhone,
+                x.Address,
+                x.ProfilePhoto,
+                x.WhatsAppPhoneId,
+                x.IsActive,
+                x.CreatedAt,
+                x.HasSchoolModule,
+                x.HasCoachingModule,
+                x.HasHostelModule,
+                x.HasLibraryModule,
+                x.HasTransportModule,
+                x.HasOrnamentsModule,
+                x.LicensedModules,
+                x.SubscriptionPlan,
+                x.SubscriptionStatus,
+                x.TrialStartDate,
+                x.TrialEndDate,
+                x.PaidUntil,
+                x.MaxStudentsLimit,
+                x.MaxBranchesLimit,
+                x.UpiId,
+                x.UpiMerchantName,
+                x.UpiMerchantCode,
+                x.UpiQrEnabled,
+                x.UpiAutoVerify,
+                x.BankName,
+                x.BankAccountNumber,
+                x.BankIfscCode,
+                x.BankAccountHolderName,
+                x.BankAccountType,
+                x.BankBranch,
+                x.Email,
+                x.City,
+                x.State,
+                x.Pincode,
+                x.Website,
+                x.AffiliationNumber,
+                x.EstablishedYear,
+                x.OfficialSeal,
+                x.DigitalSignature,
+                OfficialSealsJson = includeAssets ? x.OfficialSealsJson : null,
+                DigitalSignaturesJson = includeAssets ? x.DigitalSignaturesJson : null,
+                x.AllowMultiBranch,
+                x.MaxBiometricDevicesLimit,
+                x.AllowCustomerBiometricDeviceManage
+            })
+            .FirstOrDefaultAsync();
 
         if (t == null) return NotFound(new { message = "Institute tenant not found." });
 
         var isSuperAdmin = IsPlatformSuperAdmin();
-        var studentCount = await _dbContext.Students.IgnoreQueryFilters().CountAsync(s => s.TenantId == t.Id);
-        var batchCount = await _dbContext.Batches.IgnoreQueryFilters().CountAsync(b => b.TenantId == t.Id);
+        var studentCount = await _dbContext.Students.IgnoreQueryFilters().AsNoTracking().CountAsync(s => s.TenantId == t.Id && !s.IsDeleted);
+        var batchCount = await _dbContext.Batches.IgnoreQueryFilters().AsNoTracking().CountAsync(b => b.TenantId == t.Id);
 
         return Ok(new TenantDto(
             t.Id,

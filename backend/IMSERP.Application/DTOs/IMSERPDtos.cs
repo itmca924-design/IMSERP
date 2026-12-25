@@ -767,6 +767,46 @@ public record BulkTransportSaveRequestDto(
     List<BulkTransportSaveItemDto> Items
 );
 
+public record BulkDojSiblingDto(
+    Guid StudentId,
+    string StudentName,
+    string? ClassName,
+    string? SectionName,
+    string? RollNumber,
+    DateTime JoiningDate,
+    string? AdmissionNumber
+);
+
+public record BulkDojRosterItemDto(
+    Guid StudentId,
+    string RollNumber,
+    string? AdmissionNumber,
+    string StudentName,
+    string ParentName,
+    string ParentWhatsAppPhone,
+    Guid? ClassId,
+    string? ClassName,
+    Guid? SectionId,
+    string? SectionName,
+    Guid? BatchId,
+    string? BatchName,
+    DateTime JoiningDate,
+    int ActiveInvoicesCount,
+    DateTime? EarliestInvoiceDate,
+    List<BulkDojSiblingDto>? Siblings = null
+);
+
+public record BulkDojUpdateItemDto(
+    Guid StudentId,
+    DateTime NewJoiningDate,
+    string? NewAdmissionNumber = null
+);
+
+public record BulkDojUpdateRequestDto(
+    List<BulkDojUpdateItemDto> Items,
+    bool AutoSyncSrYear = true
+);
+
 public record StudentDirectorySiblingDto(
     Guid StudentId,
     string StudentName,
@@ -2432,12 +2472,53 @@ public record GenerateMonthlyInvoicesRequestDto(
     List<StudentBillingCycleOverrideDto>? StudentCycleOverrides = null,
     Guid? BranchId = null,
     bool AutoBillNewAdmissionsFromDoj = false,
-    List<Guid>? ClassIds = null
+    List<Guid>? ClassIds = null,
+    string? DivisionScope = null
 );
 
 public record GenerateMonthlyInvoicesResultDto(
     int GeneratedCount,
     int SkippedCount,
+    string Message,
+    string? MessageHi = null
+);
+
+public record CatchUpInvoicesRequestDto(
+    int ToYear,
+    int ToMonth,
+    string CatchUpMode = "Monthly",
+    string ScopeMode = "all",
+    Guid? ClassId = null,
+    List<Guid>? ClassIds = null,
+    Guid? BatchId = null,
+    Guid? BranchId = null,
+    int? AdmissionYear = null,
+    DateTime? DueDate = null
+);
+
+public record CatchUpYearBreakdownDto(
+    int Year,
+    int StudentCount,
+    DateTime EarliestDoj,
+    int EstimatedInvoices
+);
+
+public record CatchUpInvoicesPreviewDto(
+    int EligibleStudentCount,
+    int SuspendedExcludedCount,
+    int EstimatedInvoicesToCreate,
+    int EstimatedMonthsAlreadyCovered,
+    int MinAdmissionYear,
+    int MaxAdmissionYear,
+    List<int> AvailableYears,
+    List<CatchUpYearBreakdownDto> AdmissionYearBreakdown,
+    List<string> MissingFeeMatrixClasses
+);
+
+public record CatchUpInvoicesResultDto(
+    int GeneratedCount,
+    int SkippedCount,
+    int StudentsProcessed,
     string Message,
     string? MessageHi = null
 );
@@ -5015,7 +5096,8 @@ public record AutomationSettingsDto(
     string? WhatsAppFeeReminderTemplateLanguage = "en_US",
     string FeeDueReminderStartTime = "09:00",
     string FeeDueReminderEndTime = "11:00",
-    string FeeDueReminderFrequencyMode = "OncePerWindow"
+    string FeeDueReminderFrequencyMode = "OncePerWindow",
+    string AutoPilotInvoicingTime = "22:00"
 );
 
 public record SaveAutomationSettingsDto(
@@ -5053,7 +5135,8 @@ public record SaveAutomationSettingsDto(
     string? WhatsAppFeeReminderTemplateLanguage = null,
     string? FeeDueReminderStartTime = null,
     string? FeeDueReminderEndTime = null,
-    string? FeeDueReminderFrequencyMode = null
+    string? FeeDueReminderFrequencyMode = null,
+    string? AutoPilotInvoicingTime = null
 );
 
 public record TenantWhatsAppAutomationDto(
@@ -5090,7 +5173,8 @@ public record TenantWhatsAppAutomationDto(
     string? WhatsAppCloudApiToken = null,
     string FeeDueReminderStartTime = "09:00",
     string FeeDueReminderEndTime = "11:00",
-    string FeeDueReminderFrequencyMode = "OncePerWindow"
+    string FeeDueReminderFrequencyMode = "OncePerWindow",
+    string AutoPilotInvoicingTime = "22:00"
 );
 
 public record UpdateTenantWhatsAppAutomationDto(
@@ -5124,7 +5208,8 @@ public record UpdateTenantWhatsAppAutomationDto(
     string? WhatsAppDemandBillTemplateLanguage = "en",
     string? FeeDueReminderStartTime = null,
     string? FeeDueReminderEndTime = null,
-    string? FeeDueReminderFrequencyMode = null
+    string? FeeDueReminderFrequencyMode = null,
+    string? AutoPilotInvoicingTime = null
 );
 
 public record SendBulkDemandBillsWhatsAppRequest(
@@ -5393,16 +5478,27 @@ public record FinanceDashboardKpiDto(
 );
 
 // ─── Day Book (दैनिक रोकड़ / रोजनामचा बही) DTOs ──────────────────────────────
+public record DayBookLineItemDto(
+    string Label,
+    string? SubLabel,
+    decimal? Quantity,
+    string? Unit,
+    decimal? UnitPrice,
+    decimal Amount,
+    string? Tag = null
+);
+
 public class DayBookTransactionDto
 {
     public string Id { get; set; } = string.Empty;
     public DateTime Timestamp { get; set; }
     public string VoucherNumber { get; set; } = string.Empty;
-    public string VoucherType { get; set; } = "Receipt"; // "Receipt", "Payment"
+    public string VoucherType { get; set; } = "Receipt"; // "Receipt", "Payment", "Purchase"
+    public string Category { get; set; } = "General"; // "Fees", "Expenses", "Inventory", "Payroll", "StoreSales", "Library", "Refunds"
     public string AccountHead { get; set; } = string.Empty;
     public string Particulars { get; set; } = string.Empty;
     public string Division { get; set; } = "General"; // "School", "Coaching", "Integrated", "General"
-    public string PaymentMode { get; set; } = "Cash"; // "Cash", "UPI / Online", "Bank Transfer", "Cheque"
+    public string PaymentMode { get; set; } = "Cash"; // "Cash", "UPI / Online", "Bank Transfer", "Cheque", "Credit (Pending)"
     public string? ReferenceNumber { get; set; }
     public decimal DebitAmount { get; set; } // Outflow (₹)
     public decimal CreditAmount { get; set; } // Inflow (₹)
@@ -5410,7 +5506,34 @@ public class DayBookTransactionDto
     public string? PayeeOrPayerName { get; set; }
     public string? Remarks { get; set; }
     public string? CreatedBy { get; set; }
+    public bool IsNonCash { get; set; } = false;
+    public decimal? MemoAmount { get; set; }
+    public decimal? TotalUnits { get; set; }
+    public int? ItemCount { get; set; }
+    public List<DayBookLineItemDto>? LineItems { get; set; }
 }
+
+public record DayBookCategorySummaryDto(
+    decimal FeeCollectionTotal,
+    int FeeReceiptCount,
+    decimal FeeCashTotal,
+    decimal FeeBankTotal,
+    decimal ExpenseTotal,
+    int ExpenseCount,
+    decimal ExpenseCashTotal,
+    decimal ExpenseBankTotal,
+    decimal InventoryPurchaseTotal,
+    int InventoryBillCount,
+    decimal InventoryTotalUnits,
+    decimal InventoryPaidToday,
+    decimal InventoryCreditToday,
+    decimal PayrollTotal,
+    int PayrollCount,
+    decimal StoreSalesTotal,
+    int StoreSalesCount,
+    decimal OtherReceiptsTotal,
+    decimal OtherOutflowsTotal
+);
 
 public record DayBookDailySummaryDto(
     DateTime Date,
@@ -5423,7 +5546,19 @@ public record DayBookDailySummaryDto(
     decimal BankOutflow,
     decimal TotalOutflow,
     decimal NetCash,
-    decimal NetTotal
+    decimal NetTotal,
+    decimal FeeInflow = 0m,
+    int FeeCount = 0,
+    decimal OtherInflow = 0m,
+    decimal ExpenseOutflow = 0m,
+    int ExpenseCount = 0,
+    decimal InventoryPurchaseTotal = 0m,
+    int InventoryBillCount = 0,
+    decimal InventoryTotalUnits = 0m,
+    decimal InventoryPaidOutflow = 0m,
+    decimal PayrollOutflow = 0m,
+    int PayrollCount = 0,
+    List<DayBookLineItemDto>? InventoryItemsSummary = null
 );
 
 public record DayBookOperatorSummaryDto(
@@ -5464,7 +5599,11 @@ public record DayBookReportDto(
     int TotalCount = 0,
     int TotalPages = 0,
     List<DayBookDailySummaryDto>? DailySummaries = null,
-    List<DayBookOperatorSummaryDto>? OperatorSummaries = null
+    List<DayBookOperatorSummaryDto>? OperatorSummaries = null,
+    DayBookCategorySummaryDto? CategorySummary = null,
+    string CategoryFilter = "All",
+    bool HasCoachingSubscription = false,
+    bool HasSchoolSubscription = true
 );
 
 // ─── School Events, Functions & Celebrations DTOs ──────────────────────
@@ -7307,6 +7446,71 @@ public record CreateFeeConcessionDto(
     DateTime? ApplicableTo = null,
     string? ApprovedBy = null,
     string? Remarks = null
+);
+
+public record FeeMonthExemptionDto(
+    Guid Id,
+    Guid? BranchId,
+    string? BranchName,
+    Guid? ClassId,
+    string? ClassName,
+    Guid? BatchId,
+    string? BatchName,
+    string ScopeMode,
+    int Year,
+    int Month,
+    string PeriodLabel,
+    string WaiverScope,
+    decimal DiscountPercent,
+    List<Guid> FeeHeadIds,
+    string InvoiceAction,
+    bool CreditPaidToAdvance,
+    string Reason,
+    int AffectedInvoicesCount,
+    decimal TotalWaivedAmount,
+    int AdvanceCreditedStudentsCount,
+    bool IsActive,
+    string? CreatedBy,
+    DateTime CreatedAt,
+    DateTime? RevertedAt,
+    string? RevertedBy
+);
+
+public record CreateMonthExemptionRequestDto(
+    int Year,
+    int Month,
+    Guid? BranchId = null,
+    string ScopeMode = "school",
+    List<Guid>? ClassIds = null,
+    Guid? BatchId = null,
+    string WaiverScope = "FullMonth",
+    decimal DiscountPercent = 100m,
+    List<Guid>? FeeHeadIds = null,
+    string InvoiceAction = "CancelUnpaid",
+    bool CreditPaidToAdvance = true,
+    string Reason = ""
+);
+
+public record MonthExemptionPreviewDto(
+    int EligibleStudentsCount,
+    int UnpaidMonthlyInvoicesCount,
+    decimal UnpaidMonthlyAmount,
+    int PaidOrPartialInvoicesCount,
+    decimal RefundableToAdvanceAmount,
+    int ConsolidatedInvoicesAffectedCount,
+    int AlreadyExemptedMatchesCount,
+    List<int> AvailableYears
+);
+
+public record MonthExemptionApplyResultDto(
+    int RulesCreatedCount,
+    int CancelledInvoicesCount,
+    int WaivedInvoicesCount,
+    decimal TotalWaivedAmount,
+    int AdvanceCreditedStudentsCount,
+    decimal TotalAdvanceCredited,
+    string Message,
+    string? MessageHi = null
 );
 
 public record UpdateFeeConcessionStatusDto(

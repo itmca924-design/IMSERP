@@ -114,6 +114,7 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
     public DbSet<StudentHealthRecord> StudentHealthRecords => Set<StudentHealthRecord>();
     public DbSet<StudentSibling> StudentSiblings => Set<StudentSibling>();
     public DbSet<StudentFeeConcession> StudentFeeConcessions => Set<StudentFeeConcession>();
+    public DbSet<FeeMonthExemption> FeeMonthExemptions => Set<FeeMonthExemption>();
     public DbSet<StudyMaterial> StudyMaterials => Set<StudyMaterial>();
     public DbSet<SchoolPeriodSlot> SchoolPeriodSlots => Set<SchoolPeriodSlot>();
     public DbSet<SmartBellSetting> SmartBellSettings => Set<SmartBellSetting>();
@@ -243,6 +244,10 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
             (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
 
         modelBuilder.Entity<StudentFeeConcession>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+
+        modelBuilder.Entity<FeeMonthExemption>().HasQueryFilter(x =>
             (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
             (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
 

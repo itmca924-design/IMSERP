@@ -1,4 +1,4 @@
-import { Injectable, signal, computed, inject } from '@angular/core';
+import { Injectable, signal, computed, inject, NgZone } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { SchoolService, SchoolPeriodSlotDto, SmartBellSettingDto } from './school.service';
 import { RoomService, RoomDto, DEFAULT_SPEAKER_PRESETS, SpeakerProtocolPreset } from './room.service';
@@ -12,6 +12,7 @@ export class SmartBellService {
   private readonly schoolService = inject(SchoolService);
   private readonly roomService = inject(RoomService);
   private readonly authService = inject(AuthService);
+  private readonly ngZone = inject(NgZone);
 
   readonly settings = signal<SmartBellSettingDto>({
     isEnabled: true,
@@ -90,9 +91,11 @@ export class SmartBellService {
     this.refreshPeriodSlots();
     this.refreshRooms();
 
-    // Start 1-second interval loop for zero-touch precision countdown & bell monitoring
+    // Start 1-second interval loop outside Angular Zone so global change detection never runs every second across every page
     if (typeof window !== 'undefined') {
-      this.timerRef = setInterval(() => this.tick(), 1000);
+      this.ngZone.runOutsideAngular(() => {
+        this.timerRef = setInterval(() => this.tick(), 1000);
+      });
       setTimeout(() => this.tick(), 200);
 
       // Global browser interaction listeners to unlock AudioContext and SpeechSynthesis on valid user gestures (click/pointerup)

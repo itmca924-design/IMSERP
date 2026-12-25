@@ -1,4 +1,4 @@
-const CACHE_NAME = 'imserp-cache-v26';
+const CACHE_NAME = 'imserp-cache-v29';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -370,7 +370,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 7. Static assets (JS, CSS, images, fonts): Network-first so installed apps receive updates.
+  // 7. Immutable hashed bundle assets (main-*.js, chunk-*.js, styles-*.css): Cache-First for instant navigation!
+  const isHashedBundle = /\/(?:main|chunk|polyfills|styles)-[A-Za-z0-9_-]{6,16}\.(?:js|css)$/i.test(url.pathname);
+  if (isHashedBundle) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(req);
+        if (cached) return cached;
+        const networkRes = await fetch(req);
+        if (networkRes && networkRes.status === 200) {
+          cache.put(req, networkRes.clone());
+        }
+        return networkRes;
+      }).catch(() => Response.error())
+    );
+    return;
+  }
+
+  // 8. Other static assets (env.js, fonts, images, icons): Network-first so config/branding updates immediately.
   const isStatic =
     url.pathname.endsWith('.js') ||
     url.pathname.endsWith('.css') ||

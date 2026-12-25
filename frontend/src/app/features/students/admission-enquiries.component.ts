@@ -14,6 +14,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatDividerModule } from '@angular/material/divider';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
+import { AuthService } from '../../core/services/auth.service';
 import { AiErpCopilotService } from '../../core/services/ai-erp-copilot.service';
 import { AiAdmissionNurtureDialogComponent } from './ai-admission-nurture-dialog.component';
 import { UppercaseAutocorrectDirective } from '../../shared/directives/uppercase-autocorrect.directive';
@@ -470,7 +471,7 @@ export interface EnquiryStatsDto {
                       </a>
                     </div>
                   </td>
-                  <td>{{e.interestedClassName || e.interestedBatchName || '—'}}</td>
+                  <td>{{e.interestedClassName || (authService.hasCoachingModule() ? e.interestedBatchName : null) || '—'}}</td>
                   <td><span class="source-tag" [class.source-online]="e.source === 'Online Portal'">{{e.source === 'Online Portal' ? '🌐 Online Lead' : e.source}}</span></td>
                   <td><span class="prio-tag" [ngClass]="e.priority.toLowerCase()">{{e.priority}}</span></td>
                   <td>
@@ -822,12 +823,15 @@ export class AdmissionEnquiriesComponent implements OnInit {
   constructor(
     private http: HttpClient,
     private dialog: MatDialog,
-    private confirmDialog: ConfirmDialogService
+    private confirmDialog: ConfirmDialogService,
+    public authService: AuthService
   ) {}
 
   ngOnInit(): void {
     this.loadClasses();
-    this.loadBatches();
+    if (this.authService.hasCoachingModule()) {
+      this.loadBatches();
+    }
     this.loadStats();
     this.loadEnquiries();
   }
@@ -921,7 +925,8 @@ export class AdmissionEnquiriesComponent implements OnInit {
       data: {
         enquiry: item,
         classes: this.classes,
-        batches: this.batches
+        batches: this.batches,
+        hasCoachingModule: this.authService.hasCoachingModule()
       }
     });
 
@@ -967,7 +972,8 @@ export class AdmissionEnquiriesComponent implements OnInit {
       data: {
         enquiry: item,
         classes: this.classes,
-        batches: this.batches
+        batches: this.batches,
+        hasCoachingModule: this.authService.hasCoachingModule()
       }
     });
 
@@ -1201,15 +1207,17 @@ export class AdmissionEnquiriesComponent implements OnInit {
             </mat-select>
           </mat-form-field>
     
-          <mat-form-field appearance="outline" class="form-field">
-            <mat-label>Interested Batch (Coaching)</mat-label>
-            <mat-select [(ngModel)]="model.interestedBatchId" (selectionChange)="onBatchSelect()">
-              <mat-option [value]="null">Not Applicable</mat-option>
-              @for (b of data.batches; track b) {
-                <mat-option [value]="b.id">{{b.name}}</mat-option>
-              }
-            </mat-select>
-          </mat-form-field>
+          @if (data.hasCoachingModule) {
+            <mat-form-field appearance="outline" class="form-field">
+              <mat-label>Interested Batch (Coaching)</mat-label>
+              <mat-select [(ngModel)]="model.interestedBatchId" (selectionChange)="onBatchSelect()">
+                <mat-option [value]="null">Not Applicable</mat-option>
+                @for (b of data.batches; track b) {
+                  <mat-option [value]="b.id">{{b.name}}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+          }
         </div>
     
         <div class="form-row">
@@ -1610,15 +1618,17 @@ export class EnquiryFormDialogComponent implements OnInit, OnDestroy {
       </div>
     
       <div class="form-row">
-        <mat-form-field appearance="outline" class="form-field">
-          <mat-label>Coaching Batch</mat-label>
-          <mat-select [(ngModel)]="model.batchId">
-            <mat-option [value]="null">Not a Coaching Student</mat-option>
-            @for (b of data.batches; track b) {
-              <mat-option [value]="b.id">{{b.name}}</mat-option>
-            }
-          </mat-select>
-        </mat-form-field>
+        @if (data.hasCoachingModule) {
+          <mat-form-field appearance="outline" class="form-field">
+            <mat-label>Coaching Batch</mat-label>
+            <mat-select [(ngModel)]="model.batchId">
+              <mat-option [value]="null">Not a Coaching Student</mat-option>
+              @for (b of data.batches; track b) {
+                <mat-option [value]="b.id">{{b.name}}</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+        }
     
         <mat-form-field appearance="outline" class="form-field">
           <mat-label>Gender</mat-label>

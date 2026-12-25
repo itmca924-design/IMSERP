@@ -490,18 +490,30 @@ export class AuthService {
     return this.resolveLogoUrl(def?.url || null);
   }
 
+  private cachedSealsRaw: string | null = null;
+  private cachedSealsParsed: TenantAssetItem[] = [];
+  private cachedSignsRaw: string | null = null;
+  private cachedSignsParsed: TenantAssetItem[] = [];
+
   /**
-   * Retrieves all saved official seals from the library.
+   * Retrieves all saved official seals from the library (memoized to avoid repeated JSON.parse).
    */
   getOfficialSeals(): TenantAssetItem[] {
     const raw = this.currentUser()?.officialSealsJson
       || sessionStorage.getItem('officialSealsJson')
       || localStorage.getItem('officialSealsJson');
-    if (!raw) return [];
+    if (!raw) {
+      this.cachedSealsRaw = null;
+      this.cachedSealsParsed = [];
+      return [];
+    }
+    if (this.cachedSealsRaw === raw) {
+      return this.cachedSealsParsed;
+    }
     try {
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return [];
-      return parsed
+      const list = parsed
         .map((x: any) => ({
           id: x.id || x.Id || '',
           title: x.title || x.Title || (x.name || x.Name || 'Official Seal'),
@@ -511,23 +523,33 @@ export class AuthService {
           createdAt: x.createdAt || x.CreatedAt || ''
         }))
         .filter((item: TenantAssetItem) => !!item.url);
+      this.cachedSealsRaw = raw;
+      this.cachedSealsParsed = list;
+      return list;
     } catch {
       return [];
     }
   }
 
   /**
-   * Retrieves all saved digital signatures from the library.
+   * Retrieves all saved digital signatures from the library (memoized to avoid repeated JSON.parse).
    */
   getDigitalSignatures(): TenantAssetItem[] {
     const raw = this.currentUser()?.digitalSignaturesJson
       || sessionStorage.getItem('digitalSignaturesJson')
       || localStorage.getItem('digitalSignaturesJson');
-    if (!raw) return [];
+    if (!raw) {
+      this.cachedSignsRaw = null;
+      this.cachedSignsParsed = [];
+      return [];
+    }
+    if (this.cachedSignsRaw === raw) {
+      return this.cachedSignsParsed;
+    }
     try {
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return [];
-      return parsed
+      const list = parsed
         .map((x: any) => ({
           id: x.id || x.Id || '',
           title: x.title || x.Title || (x.name || x.Name || 'Digital Signature'),
@@ -537,6 +559,9 @@ export class AuthService {
           createdAt: x.createdAt || x.CreatedAt || ''
         }))
         .filter((item: TenantAssetItem) => !!item.url);
+      this.cachedSignsRaw = raw;
+      this.cachedSignsParsed = list;
+      return list;
     } catch {
       return [];
     }
@@ -643,67 +668,49 @@ export class AuthService {
     this.menuService?.clearCache();
   }
 
+  private persistLightUserInfo(storage: Storage, user: LoginResponse): void {
+    try {
+      // Strip multi-MB asset vaults / raw base64 blobs before serializing user_info to prevent storage stalls & QuotaExceededError
+      const lightCopy: any = { ...user };
+      if (lightCopy.officialSealsJson && lightCopy.officialSealsJson.length > 50000) delete lightCopy.officialSealsJson;
+      if (lightCopy.digitalSignaturesJson && lightCopy.digitalSignaturesJson.length > 50000) delete lightCopy.digitalSignaturesJson;
+      if (lightCopy.profilePhoto && lightCopy.profilePhoto.length > 80000) delete lightCopy.profilePhoto;
+      if (lightCopy.officialSeal && lightCopy.officialSeal.length > 80000) delete lightCopy.officialSeal;
+      if (lightCopy.digitalSignature && lightCopy.digitalSignature.length > 80000) delete lightCopy.digitalSignature;
+      storage.setItem('user_info', JSON.stringify(lightCopy));
+    } catch {
+      // Ignore QuotaExceededError safely without blocking UI thread
+    }
+  }
+
   private writeAuthToStorages(res: LoginResponse, rememberMe: boolean): void {
     // Store in localStorage ONLY when Remember Me is explicitly checked; otherwise strictly sessionStorage
     const storages: Storage[] = rememberMe ? [sessionStorage, localStorage] : [sessionStorage];
     for (const storage of storages) {
-      storage.setItem('auth_token', res.token);
-      if (res.refreshToken) {
-        storage.setItem('refresh_token', res.refreshToken);
-      }
-      if (res.tenantCode) {
-        storage.setItem('last_tenant_code', res.tenantCode);
-      }
-      if (res.userId) {
-        storage.setItem('userId', res.userId);
-      }
-      if (res.username) {
-        storage.setItem('userName', res.username);
-      }
-      if (res.fullName) {
-        storage.setItem('fullName', res.fullName);
-      }
-      if (res.role) {
-        storage.setItem('role', res.role);
-      }
-      if (res.tenantId) {
-        storage.setItem('tenantId', res.tenantId);
-      }
-      if (res.instituteName) {
-        storage.setItem('instituteName', res.instituteName);
-      }
-      if (res.branchId) {
-        storage.setItem('branchId', res.branchId);
-      }
-      if (res.branchName) {
-        storage.setItem('branchName', res.branchName);
-      }
-      if (res.profilePhoto) {
-        storage.setItem('profilePhoto', res.profilePhoto);
-      } else {
-        storage.removeItem('profilePhoto');
-      }
-      if (res.officialSeal) {
-        storage.setItem('officialSeal', res.officialSeal);
-      } else {
-        storage.removeItem('officialSeal');
-      }
-      if (res.digitalSignature) {
-        storage.setItem('digitalSignature', res.digitalSignature);
-      } else {
-        storage.removeItem('digitalSignature');
-      }
-      if (res.officialSealsJson) {
-        storage.setItem('officialSealsJson', res.officialSealsJson);
-      } else {
-        storage.removeItem('officialSealsJson');
-      }
-      if (res.digitalSignaturesJson) {
-        storage.setItem('digitalSignaturesJson', res.digitalSignaturesJson);
-      } else {
-        storage.removeItem('digitalSignaturesJson');
-      }
-      storage.setItem('user_info', JSON.stringify(res));
+      try {
+        storage.setItem('auth_token', res.token);
+        if (res.refreshToken) storage.setItem('refresh_token', res.refreshToken);
+        if (res.tenantCode) storage.setItem('last_tenant_code', res.tenantCode);
+        if (res.userId) storage.setItem('userId', res.userId);
+        if (res.username) storage.setItem('userName', res.username);
+        if (res.fullName) storage.setItem('fullName', res.fullName);
+        if (res.role) storage.setItem('role', res.role);
+        if (res.tenantId) storage.setItem('tenantId', res.tenantId);
+        if (res.instituteName) storage.setItem('instituteName', res.instituteName);
+        if (res.branchId) storage.setItem('branchId', res.branchId);
+        if (res.branchName) storage.setItem('branchName', res.branchName);
+        if (res.profilePhoto && res.profilePhoto.length < 250000) storage.setItem('profilePhoto', res.profilePhoto);
+        else if (!res.profilePhoto) storage.removeItem('profilePhoto');
+        if (res.officialSeal && res.officialSeal.length < 250000) storage.setItem('officialSeal', res.officialSeal);
+        else if (!res.officialSeal) storage.removeItem('officialSeal');
+        if (res.digitalSignature && res.digitalSignature.length < 250000) storage.setItem('digitalSignature', res.digitalSignature);
+        else if (!res.digitalSignature) storage.removeItem('digitalSignature');
+        if (res.officialSealsJson && res.officialSealsJson.length < 250000) storage.setItem('officialSealsJson', res.officialSealsJson);
+        else if (!res.officialSealsJson) storage.removeItem('officialSealsJson');
+        if (res.digitalSignaturesJson && res.digitalSignaturesJson.length < 250000) storage.setItem('digitalSignaturesJson', res.digitalSignaturesJson);
+        else if (!res.digitalSignaturesJson) storage.removeItem('digitalSignaturesJson');
+      } catch {}
+      this.persistLightUserInfo(storage, res);
     }
   }
 
@@ -721,7 +728,7 @@ export class AuthService {
       const updated = { ...user, ...patch };
       this.currentUser.set(updated);
       const storage = this.isRememberMe() ? localStorage : sessionStorage;
-      storage.setItem('user_info', JSON.stringify(updated));
+      this.persistLightUserInfo(storage, updated);
     }
   }
 
@@ -784,30 +791,53 @@ export class AuthService {
   ): void {
     const current = this.currentUser();
     if (!current) return;
+
+    const nextPhoto = profilePhoto !== undefined ? profilePhoto : current.profilePhoto;
+    const nextSeal = officialSeal !== undefined ? officialSeal : current.officialSeal;
+    const nextSign = digitalSignature !== undefined ? digitalSignature : current.digitalSignature;
+    const nextSealsJson = officialSealsJson !== undefined ? officialSealsJson : current.officialSealsJson;
+    const nextSignsJson = digitalSignaturesJson !== undefined ? digitalSignaturesJson : current.digitalSignaturesJson;
+    const nextName = instituteName || current.instituteName;
+    const nextCode = tenantCode || current.tenantCode;
+
+    if (
+      nextPhoto === current.profilePhoto &&
+      nextSeal === current.officialSeal &&
+      nextSign === current.digitalSignature &&
+      nextSealsJson === current.officialSealsJson &&
+      nextSignsJson === current.digitalSignaturesJson &&
+      nextName === current.instituteName &&
+      nextCode === current.tenantCode
+    ) {
+      return;
+    }
+
     const updated: LoginResponse = {
       ...current,
-      profilePhoto: profilePhoto !== undefined ? profilePhoto : current.profilePhoto,
-      officialSeal: officialSeal !== undefined ? officialSeal : current.officialSeal,
-      digitalSignature: digitalSignature !== undefined ? digitalSignature : current.digitalSignature,
-      officialSealsJson: officialSealsJson !== undefined ? officialSealsJson : current.officialSealsJson,
-      digitalSignaturesJson: digitalSignaturesJson !== undefined ? digitalSignaturesJson : current.digitalSignaturesJson,
-      instituteName: instituteName || current.instituteName,
-      tenantCode: tenantCode || current.tenantCode
+      profilePhoto: nextPhoto,
+      officialSeal: nextSeal,
+      digitalSignature: nextSign,
+      officialSealsJson: nextSealsJson,
+      digitalSignaturesJson: nextSignsJson,
+      instituteName: nextName,
+      tenantCode: nextCode
     };
     for (const storage of this.getTargetStorages()) {
-      if (updated.profilePhoto) storage.setItem('profilePhoto', updated.profilePhoto);
-      else storage.removeItem('profilePhoto');
-      if (updated.officialSeal) storage.setItem('officialSeal', updated.officialSeal);
-      else storage.removeItem('officialSeal');
-      if (updated.digitalSignature) storage.setItem('digitalSignature', updated.digitalSignature);
-      else storage.removeItem('digitalSignature');
-      if (updated.officialSealsJson) storage.setItem('officialSealsJson', updated.officialSealsJson);
-      else storage.removeItem('officialSealsJson');
-      if (updated.digitalSignaturesJson) storage.setItem('digitalSignaturesJson', updated.digitalSignaturesJson);
-      else storage.removeItem('digitalSignaturesJson');
-      if (updated.instituteName) storage.setItem('instituteName', updated.instituteName);
-      if (updated.tenantCode) storage.setItem('tenantCode', updated.tenantCode);
-      storage.setItem('user_info', JSON.stringify(updated));
+      try {
+        if (updated.profilePhoto && updated.profilePhoto.length < 250000) storage.setItem('profilePhoto', updated.profilePhoto);
+        else if (!updated.profilePhoto) storage.removeItem('profilePhoto');
+        if (updated.officialSeal && updated.officialSeal.length < 250000) storage.setItem('officialSeal', updated.officialSeal);
+        else if (!updated.officialSeal) storage.removeItem('officialSeal');
+        if (updated.digitalSignature && updated.digitalSignature.length < 250000) storage.setItem('digitalSignature', updated.digitalSignature);
+        else if (!updated.digitalSignature) storage.removeItem('digitalSignature');
+        if (updated.officialSealsJson && updated.officialSealsJson.length < 250000) storage.setItem('officialSealsJson', updated.officialSealsJson);
+        else if (!updated.officialSealsJson) storage.removeItem('officialSealsJson');
+        if (updated.digitalSignaturesJson && updated.digitalSignaturesJson.length < 250000) storage.setItem('digitalSignaturesJson', updated.digitalSignaturesJson);
+        else if (!updated.digitalSignaturesJson) storage.removeItem('digitalSignaturesJson');
+        if (updated.instituteName) storage.setItem('instituteName', updated.instituteName);
+        if (updated.tenantCode) storage.setItem('tenantCode', updated.tenantCode);
+      } catch {}
+      this.persistLightUserInfo(storage, updated);
     }
     this.currentUser.set(updated);
   }
@@ -823,18 +853,39 @@ export class AuthService {
   }): void {
     const current = this.currentUser();
     if (!current) return;
+
+    const nextSchool = modules.hasSchoolModule !== undefined ? modules.hasSchoolModule : current.hasSchoolModule;
+    const nextCoaching = modules.hasCoachingModule !== undefined ? modules.hasCoachingModule : current.hasCoachingModule;
+    const nextHostel = modules.hasHostelModule !== undefined ? modules.hasHostelModule : current.hasHostelModule;
+    const nextLibrary = modules.hasLibraryModule !== undefined ? modules.hasLibraryModule : current.hasLibraryModule;
+    const nextTransport = modules.hasTransportModule !== undefined ? modules.hasTransportModule : current.hasTransportModule;
+    const nextOrn = modules.hasOrnamentsModule !== undefined ? modules.hasOrnamentsModule : current.hasOrnamentsModule;
+    const nextLic = modules.licensedModules !== undefined ? modules.licensedModules : current.licensedModules;
+
+    if (
+      nextSchool === current.hasSchoolModule &&
+      nextCoaching === current.hasCoachingModule &&
+      nextHostel === current.hasHostelModule &&
+      nextLibrary === current.hasLibraryModule &&
+      nextTransport === current.hasTransportModule &&
+      nextOrn === current.hasOrnamentsModule &&
+      nextLic === current.licensedModules
+    ) {
+      return;
+    }
+
     const updated: LoginResponse = {
       ...current,
-      hasSchoolModule: modules.hasSchoolModule !== undefined ? modules.hasSchoolModule : current.hasSchoolModule,
-      hasCoachingModule: modules.hasCoachingModule !== undefined ? modules.hasCoachingModule : current.hasCoachingModule,
-      hasHostelModule: modules.hasHostelModule !== undefined ? modules.hasHostelModule : current.hasHostelModule,
-      hasLibraryModule: modules.hasLibraryModule !== undefined ? modules.hasLibraryModule : current.hasLibraryModule,
-      hasTransportModule: modules.hasTransportModule !== undefined ? modules.hasTransportModule : current.hasTransportModule,
-      hasOrnamentsModule: modules.hasOrnamentsModule !== undefined ? modules.hasOrnamentsModule : current.hasOrnamentsModule,
-      licensedModules: modules.licensedModules !== undefined ? modules.licensedModules : current.licensedModules
+      hasSchoolModule: nextSchool,
+      hasCoachingModule: nextCoaching,
+      hasHostelModule: nextHostel,
+      hasLibraryModule: nextLibrary,
+      hasTransportModule: nextTransport,
+      hasOrnamentsModule: nextOrn,
+      licensedModules: nextLic
     };
     for (const storage of this.getTargetStorages()) {
-      storage.setItem('user_info', JSON.stringify(updated));
+      this.persistLightUserInfo(storage, updated);
     }
     this.currentUser.set(updated);
   }
@@ -857,7 +908,7 @@ export class AuthService {
       maxBranchesLimit: sub.maxBranchesLimit ?? current.maxBranchesLimit
     };
     for (const storage of this.getTargetStorages()) {
-      storage.setItem('user_info', JSON.stringify(updated));
+      this.persistLightUserInfo(storage, updated);
     }
     this.currentUser.set(updated);
   }
@@ -914,7 +965,7 @@ export class AuthService {
       branches
     };
     for (const storage of this.getTargetStorages()) {
-      storage.setItem('user_info', JSON.stringify(updated));
+      this.persistLightUserInfo(storage, updated);
     }
     this.currentUser.set(updated);
   }

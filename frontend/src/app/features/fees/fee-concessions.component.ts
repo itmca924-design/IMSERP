@@ -8,14 +8,27 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatChipsModule } from '@angular/material/chips';
+import { MatCheckboxModule } from '@angular/material/checkbox';
 import { Subscription } from 'rxjs';
 import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
-import { FeesService, StudentFeeConcession, FeeConcessionStats, CreateFeeConcessionDto, FeeHead } from '../../core/services/fees.service';
+import {
+  FeesService,
+  StudentFeeConcession,
+  FeeConcessionStats,
+  CreateFeeConcessionDto,
+  FeeHead,
+  FeeMonthExemption,
+  MonthExemptionPreview
+} from '../../core/services/fees.service';
 import { CoachingService, StudentDetail360 } from '../../core/services/coaching.service';
+import { SchoolService, SchoolClassDto } from '../../core/services/school.service';
+import { BatchesService, BatchDto } from '../../core/services/batches.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
+import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.directive';
 
 @Component({
   selector: 'app-fee-concessions',
@@ -30,8 +43,11 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
     MatInputModule,
     MatSelectModule,
     MatProgressBarModule,
+    MatProgressSpinnerModule,
     MatTooltipModule,
-    MatChipsModule
+    MatChipsModule,
+    MatCheckboxModule,
+    IstDatetimeDirective
   ],
   template: `
     <div class="page-container">
@@ -54,7 +70,10 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
             <button (click)="loadData()" [disabled]="loading" class="action-btn" matButton="filled">
               <mat-icon>refresh</mat-icon> Refresh
             </button>
-            <button color="primary" (click)="openAddModal()" class="action-btn-primary" matButton="filled">
+            <button type="button" color="primary" (click)="switchSection('month-waiver')" class="action-btn" matButton="filled" matTooltip="Emergency / Flood Class-Wise Month Fee Waiver & Exemption Lock">
+              <mat-icon>shield_moon</mat-icon> Emergency Month Waiver
+            </button>
+            <button color="primary" (click)="openAddModal()" class="action-btn" matButton="filled">
               <mat-icon>add</mat-icon> Grant Concession
             </button>
           </div>
@@ -65,6 +84,28 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
       @if (loading) {
         <mat-progress-bar mode="indeterminate" class="global-progress-bar"></mat-progress-bar>
       }
+
+      <!-- Section Mode Switcher -->
+      <div class="section-mode-bar">
+        <button
+          type="button"
+          class="section-pill"
+          [class.active]="activeSection === 'concessions'"
+          (click)="switchSection('concessions')">
+          <mat-icon>card_giftcard</mat-icon>
+          <span>Student Concessions &amp; Scholarships ({{ stats?.totalActiveConcessions || 0 }})</span>
+        </button>
+        <button
+          type="button"
+          class="section-pill relief"
+          [class.active]="activeSection === 'month-waiver'"
+          (click)="switchSection('month-waiver')">
+          <mat-icon>emergency</mat-icon>
+          <span>Emergency / Class-Wise Month Waiver ({{ activeExemptionCount }})</span>
+        </button>
+      </div>
+
+      @if (activeSection === 'concessions') {
     
       <!-- KPI Metrics Deck -->
       <div class="kpi-grid">
@@ -281,6 +322,247 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
         </div>
     
       </mat-card>
+      }
+
+      <!-- Section 2: Emergency / Class-Wise Month Fee Waiver & Exemption Lock -->
+      @if (activeSection === 'month-waiver') {
+        <mat-card class="exemption-builder-card">
+          <div class="exemption-header-strip">
+            <div class="ex-ic-box">
+              <mat-icon>volunteer_activism</mat-icon>
+            </div>
+            <div>
+              <h2 class="ex-title">Class-Wise Emergency / Month Fee Waiver &amp; Exemption Lock</h2>
+              <p class="ex-sub">
+                Exempt any full month (e.g. Flood, Disaster, Lockdown) or apply partial fee head relief across classes. Automatically locks future invoice generation (Catch-Up &amp; Auto-Pilot) AND handles already-generated or paid invoices!
+              </p>
+            </div>
+          </div>
+
+          <form [formGroup]="exemptionForm" (ngSubmit)="submitMonthExemption()" class="exemption-form-grid">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>Exemption Month*</mat-label>
+              <mat-select formControlName="month">
+                @for (m of monthsList; track m.value) {
+                  <mat-option [value]="m.value">{{ m.name }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>Exemption Year*</mat-label>
+              <mat-select formControlName="year">
+                @for (y of exemptionYears; track y) {
+                  <mat-option [value]="y">{{ y }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
+            @if (authService.hasSchoolModule() && authService.hasCoachingModule()) {
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Division Scope</mat-label>
+                <mat-select formControlName="scopeMode">
+                  <mat-option value="all">All Divisions (School + Coaching)</mat-option>
+                  <mat-option value="school">School Division Only</mat-option>
+                  <mat-option value="coaching">Coaching Division Only</mat-option>
+                </mat-select>
+              </mat-form-field>
+            }
+
+            @if (authService.hasSchoolModule() && exemptionForm.value.scopeMode !== 'coaching') {
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Target School Classes (Blank = All Classes)</mat-label>
+                <mat-select formControlName="classIds" multiple>
+                  @for (cls of schoolClasses; track cls.id) {
+                    <mat-option [value]="cls.id">{{ cls.name }}</mat-option>
+                  }
+                </mat-select>
+                <mat-hint>Leave empty to apply across All Classes</mat-hint>
+              </mat-form-field>
+            }
+
+            @if (authService.hasCoachingModule() && exemptionForm.value.scopeMode !== 'school') {
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Target Coaching Batch (Optional)</mat-label>
+                <mat-select formControlName="batchId">
+                  <mat-option value="">All Coaching Batches</mat-option>
+                  @for (b of filteredExemptionBatches; track b.id) {
+                    <mat-option [value]="b.id">{{ b.name }}{{ b.className ? ' [' + b.className + ']' : '' }}</mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+            }
+
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>Waiver Coverage Mode*</mat-label>
+              <mat-select formControlName="waiverScope">
+                <mat-option value="FullMonth">100% Complete Month Waiver (Skip &amp; Exempt All Fee Heads)</mat-option>
+                <mat-option value="PartialPercent">Partial Percentage Relief (e.g. 50% Concession on Month)</mat-option>
+                <mat-option value="SpecificHeads">Specific Fee Heads Only (e.g. Waive Transport or Tuition Only)</mat-option>
+              </mat-select>
+            </mat-form-field>
+
+            @if (exemptionForm.value.waiverScope !== 'FullMonth') {
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Waiver Percentage (%)*</mat-label>
+                <input matInput type="number" min="1" max="100" formControlName="discountPercent" placeholder="e.g. 50 or 100" />
+              </mat-form-field>
+            }
+
+            @if (exemptionForm.value.waiverScope === 'SpecificHeads') {
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Select Fee Heads to Waive*</mat-label>
+                <mat-select formControlName="feeHeadIds" multiple>
+                  @for (fh of feeHeadsList; track fh.id) {
+                    <mat-option [value]="fh.id">{{ fh.name }}</mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+            }
+
+            @if (exemptionForm.value.waiverScope === 'FullMonth') {
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Existing Unpaid Monthly Bills Action</mat-label>
+                <mat-select formControlName="invoiceAction">
+                  <mat-option value="CancelUnpaid">Void / Remove Unpaid Invoices for This Month (Recommended)</mat-option>
+                  <mat-option value="WaiveToZero">Keep Invoices Visible with ₹0 Waived Balance</mat-option>
+                </mat-select>
+              </mat-form-field>
+            }
+
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="reason-span">
+              <mat-label>Official Emergency / Exemption Reason*</mat-label>
+              <input matInput formControlName="reason" placeholder="e.g. Flood Emergency Fee Exemption / Disaster Relief" />
+              @if (exemptionForm.get('reason')?.hasError('required') && exemptionForm.get('reason')?.touched) {
+                <mat-error>Reason is required for audit &amp; parent Fee Card display</mat-error>
+              }
+            </mat-form-field>
+
+            <div class="adv-check-row">
+              <mat-checkbox formControlName="creditPaidToAdvance" color="primary">
+                <strong>Credit Already-Paid Students to Advance Wallet</strong>
+                <span class="adv-check-sub"> (If parents already paid this month, refund waived amount to their Advance Wallet so next month auto-adjusts)</span>
+              </mat-checkbox>
+            </div>
+
+            <!-- Live Impact Preview Strip -->
+            @if (exemptionPreview) {
+              <div class="exemption-preview-box">
+                <div class="ep-stat">
+                  <span class="ep-lbl">Eligible Students</span>
+                  <strong class="ep-val">{{ exemptionPreview.eligibleStudentsCount }}</strong>
+                </div>
+                <div class="ep-stat warn">
+                  <span class="ep-lbl">Unpaid Bills to {{ exemptionForm.value.waiverScope === 'FullMonth' && exemptionForm.value.invoiceAction === 'CancelUnpaid' ? 'Void/Remove' : 'Waive' }}</span>
+                  <strong class="ep-val">{{ exemptionPreview.unpaidMonthlyInvoicesCount }} (₹{{ exemptionPreview.unpaidMonthlyAmount | number:'1.0-0' }})</strong>
+                </div>
+                <div class="ep-stat ok">
+                  <span class="ep-lbl">Paid Bills &rarr; Advance Credit</span>
+                  <strong class="ep-val">{{ exemptionPreview.paidOrPartialInvoicesCount }} (₹{{ exemptionPreview.refundableToAdvanceAmount | number:'1.0-0' }})</strong>
+                </div>
+                @if (exemptionPreview.consolidatedInvoicesAffectedCount > 0) {
+                  <div class="ep-stat">
+                    <span class="ep-lbl">Consolidated Bills Adjusted</span>
+                    <strong class="ep-val">{{ exemptionPreview.consolidatedInvoicesAffectedCount }}</strong>
+                  </div>
+                }
+                @if (exemptionPreview.alreadyExemptedMatchesCount > 0) {
+                  <div class="ep-stat alert">
+                    <span class="ep-lbl">Prior Active Rules (Will Replace)</span>
+                    <strong class="ep-val">{{ exemptionPreview.alreadyExemptedMatchesCount }}</strong>
+                  </div>
+                }
+              </div>
+            }
+
+            <div class="exemption-submit-row">
+              <button
+                type="submit"
+                color="primary"
+                class="action-btn"
+                matButton="filled"
+                [disabled]="exemptionForm.invalid || saving || (exemptionForm.value.waiverScope === 'SpecificHeads' && !(exemptionForm.value.feeHeadIds?.length))">
+                <mat-icon>shield_moon</mat-icon>
+                <span>{{ saving ? 'Applying Month Waiver...' : 'Apply Emergency Month Waiver & Lock' }}</span>
+              </button>
+            </div>
+          </form>
+        </mat-card>
+
+        <!-- Exemption History & Revert Table -->
+        <mat-card class="table-card">
+          <div class="ex-history-header">
+            <h3>Month Exemption Locks &amp; Relief History</h3>
+            <span class="ex-count-badge">{{ monthExemptions.length }} Records</span>
+          </div>
+          <div class="table-responsive">
+            @if (monthExemptions.length > 0) {
+              <table class="custom-table">
+                <thead>
+                  <tr>
+                    <th>Period</th>
+                    <th>Classes / Scope</th>
+                    <th>Relief Coverage</th>
+                    <th>Official Reason</th>
+                    <th>Impact &amp; Wallet Credit</th>
+                    <th>Created (IST)</th>
+                    <th>Status</th>
+                    <th style="text-align: right;">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (ex of monthExemptions; track ex.id) {
+                    <tr [class.suspended-row]="!ex.isActive">
+                      <td><strong>{{ ex.periodLabel }}</strong></td>
+                      <td>
+                        <div class="student-name">{{ ex.className || 'All School Classes' }}</div>
+                        <div class="student-meta">
+                          {{ ex.branchName || 'Active Campus' }}
+                          @if (ex.batchName) { &bull; {{ ex.batchName }} }
+                        </div>
+                      </td>
+                      <td>
+                        <span class="discount-badge">{{ ex.discountPercent }}% &bull; {{ ex.waiverScope }}</span>
+                      </td>
+                      <td>{{ ex.reason }}</td>
+                      <td>
+                        <div class="student-name">{{ ex.affectedInvoicesCount }} Inv &bull; ₹{{ ex.totalWaivedAmount | number:'1.0-0' }} Waived</div>
+                        @if (ex.advanceCreditedStudentsCount > 0) {
+                          <div class="student-meta">{{ ex.advanceCreditedStudentsCount }} Paid Student(s) Credited</div>
+                        }
+                      </td>
+                      <td>
+                        <span [appIstDatetime]="ex.createdAt" format="shortDatetime"></span>
+                      </td>
+                      <td>
+                        <span class="status-pill" [class.active]="ex.isActive" [class.suspended]="!ex.isActive">
+                          <span class="dot"></span>
+                          {{ ex.isActive ? 'Locked (Active)' : 'Reverted' }}
+                        </span>
+                      </td>
+                      <td style="text-align: right;">
+                        @if (ex.isActive) {
+                          <button type="button" color="warn" class="action-btn" matButton="filled" (click)="revertMonthExemption(ex)">
+                            <mat-icon>undo</mat-icon> Revert
+                          </button>
+                        } @else {
+                          <span class="text-muted">Reverted by {{ ex.revertedBy || 'Admin' }}</span>
+                        }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            } @else {
+              <div class="empty-state-box">
+                <mat-icon class="empty-icon">verified_user</mat-icon>
+                <h3>No Emergency Month Exemptions Configured</h3>
+                <p>Use the form above whenever you need to declare an emergency/disaster fee waiver for any month across classes.</p>
+              </div>
+            }
+          </div>
+        </mat-card>
+      }
     
       <!-- Grant Concession Modal Dialog -->
       @if (showAddModal) {
@@ -1000,19 +1282,158 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
     @media (max-width: 340px) {
       .kpi-grid { grid-template-columns: minmax(0, 1fr); }
     }
+
+    .action-btn {
+      border-radius: 999px !important;
+      font-weight: 600 !important;
+    }
+
+    .section-mode-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .section-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 16px;
+      border-radius: 999px;
+      border: 1.5px solid #cbd5e1;
+      background: #ffffff;
+      color: #475569;
+      font-size: 0.85rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.18s ease;
+
+      mat-icon { font-size: 18px; width: 18px; height: 18px; }
+      &:hover:not(.active) { background: #f8fafc; border-color: #93c5fd; color: #1e3a8a; }
+      &.active {
+        background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+        border-color: #1d4ed8;
+        color: #ffffff;
+        box-shadow: 0 3px 10px -2px rgba(37, 99, 235, 0.4);
+      }
+      &.relief.active {
+        background: linear-gradient(135deg, #0f766e 0%, #0d9488 100%);
+        border-color: #0f766e;
+      }
+    }
+
+    .exemption-builder-card {
+      padding: 20px 22px;
+      border-radius: 12px;
+      border: 1px solid #cbd5e1;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .exemption-header-strip {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+      border: 1px solid #bfdbfe;
+
+      .ex-ic-box {
+        width: 42px;
+        height: 42px;
+        border-radius: 10px;
+        background: #2563eb;
+        color: #ffffff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .ex-title { margin: 0; font-size: 1.05rem; font-weight: 700; color: #1e3a8a; }
+      .ex-sub { margin: 3px 0 0; font-size: 0.81rem; color: #1e40af; line-height: 1.4; }
+    }
+
+    .exemption-form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      align-items: start;
+    }
+
+    .reason-span, .adv-check-row, .exemption-preview-box, .exemption-submit-row {
+      grid-column: 1 / -1;
+    }
+
+    .adv-check-sub { font-size: 0.78rem; color: #64748b; }
+
+    .exemption-preview-box {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+      padding: 12px;
+      border-radius: 10px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+    }
+
+    .ep-stat {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 8px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      .ep-lbl { font-size: 0.72rem; color: #64748b; font-weight: 600; }
+      .ep-val { font-size: 0.98rem; color: #0f172a; font-weight: 700; }
+      &.warn { background: #fffbeb; border-color: #fde68a; .ep-val { color: #b45309; } }
+      &.ok { background: #ecfdf5; border-color: #a7f3d0; .ep-val { color: #047857; } }
+      &.alert { background: #fef2f2; border-color: #fecaca; .ep-val { color: #b91c1c; } }
+    }
+
+    .exemption-submit-row {
+      display: flex;
+      justify-content: flex-end;
+    }
+
+    .ex-history-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 18px;
+      border-bottom: 1px solid #e2e8f0;
+      h3 { margin: 0; font-size: 1rem; font-weight: 700; color: #1e3a8a; }
+      .ex-count-badge { font-size: 0.76rem; font-weight: 700; background: #eff6ff; color: #1d4ed8; padding: 3px 10px; border-radius: 999px; }
+    }
   `]
 })
 export class FeeConcessionsComponent implements OnInit, OnDestroy {
   loading = false;
   saving = false;
   searchingStudents = false;
+  activeSection: 'concessions' | 'month-waiver' = 'concessions';
 
   concessions: StudentFeeConcession[] = [];
   stats: FeeConcessionStats | null = null;
   feeHeadsList: FeeHead[] = [];
+  schoolClasses: SchoolClassDto[] = [];
+  batches: BatchDto[] = [];
+  monthExemptions: FeeMonthExemption[] = [];
+  exemptionPreview: MonthExemptionPreview | null = null;
+  exemptionYears: number[] = [];
+
+  monthsList = [
+    { value: 1, name: 'January' }, { value: 2, name: 'February' }, { value: 3, name: 'March' },
+    { value: 4, name: 'April' }, { value: 5, name: 'May' }, { value: 6, name: 'June' },
+    { value: 7, name: 'July' }, { value: 8, name: 'August' }, { value: 9, name: 'September' },
+    { value: 10, name: 'October' }, { value: 11, name: 'November' }, { value: 12, name: 'December' }
+  ];
 
   // Filter form
   filterForm: FormGroup;
+  exemptionForm: FormGroup;
 
   // Add Concession form & candidate selection
   showAddModal = false;
@@ -1027,13 +1448,34 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
     private fb: FormBuilder,
     private feesService: FeesService,
     private coachingService: CoachingService,
+    private schoolService: SchoolService,
+    private batchesService: BatchesService,
     public authService: AuthService,
     private confirmDialog: ConfirmDialogService
   ) {
+    const nowIst = new Date();
+    const curYr = nowIst.getFullYear();
+    const curMo = nowIst.getMonth() + 1;
+    this.exemptionYears = [curYr - 1, curYr, curYr + 1];
+
     this.filterForm = this.fb.group({
       searchTerm: [''],
       concessionType: ['all'],
       status: ['all']
+    });
+
+    this.exemptionForm = this.fb.group({
+      month: [curMo, Validators.required],
+      year: [curYr, Validators.required],
+      scopeMode: [authService.hasSchoolModule() && !authService.hasCoachingModule() ? 'school' : 'all'],
+      classIds: [[]],
+      batchId: [''],
+      waiverScope: ['FullMonth', Validators.required],
+      discountPercent: [50, [Validators.min(1), Validators.max(100)]],
+      feeHeadIds: [[]],
+      invoiceAction: ['CancelUnpaid'],
+      creditPaidToAdvance: [true],
+      reason: ['', Validators.required]
     });
 
     this.concessionForm = this.fb.group({
@@ -1052,6 +1494,8 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.loadData();
     this.loadFeeHeads();
+    this.loadClassesAndBatches();
+    this.loadMonthExemptions();
 
     // Auto-search on filter changes
     this.subs.push(
@@ -1059,6 +1503,13 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
         .pipe(debounceTime(300), distinctUntilChanged())
         .subscribe(() => {
           this.loadConcessions();
+        }),
+      this.exemptionForm.valueChanges
+        .pipe(debounceTime(250))
+        .subscribe(() => {
+          if (this.activeSection === 'month-waiver') {
+            this.loadExemptionPreview();
+          }
         })
     );
 
@@ -1078,6 +1529,167 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.subs.forEach(s => s.unsubscribe());
+  }
+
+  get activeExemptionCount(): number {
+    return (this.monthExemptions || []).filter(x => x.isActive).length;
+  }
+
+  get filteredExemptionBatches(): BatchDto[] {
+    if (!this.authService.hasCoachingModule()) return [];
+    const selClasses: string[] = this.exemptionForm?.value?.classIds || [];
+    if (selClasses.length === 0) return this.batches;
+    return (this.batches || []).filter(b => !b.classId || selClasses.includes(b.classId));
+  }
+
+  switchSection(section: 'concessions' | 'month-waiver'): void {
+    this.activeSection = section;
+    if (section === 'month-waiver') {
+      this.loadMonthExemptions();
+      this.loadExemptionPreview();
+    }
+  }
+
+  loadClassesAndBatches(): void {
+    if (this.authService.hasSchoolModule()) {
+      this.schoolService.getClasses(true).subscribe({
+        next: cls => { this.schoolClasses = cls || []; },
+        error: () => {}
+      });
+    }
+    if (this.authService.hasCoachingModule()) {
+      const bId = this.authService.selectedBranchId() || undefined;
+      this.batchesService.getBatches(bId).subscribe({
+        next: b => { this.batches = b || []; },
+        error: () => {}
+      });
+    }
+  }
+
+  loadMonthExemptions(): void {
+    const branchId = this.authService.selectedBranchId() || undefined;
+    this.feesService.getMonthExemptions(branchId).subscribe({
+      next: list => { this.monthExemptions = list || []; },
+      error: () => {}
+    });
+  }
+
+  loadExemptionPreview(): void {
+    const v = this.exemptionForm.getRawValue();
+    this.feesService.previewMonthExemption({
+      year: Number(v.year),
+      month: Number(v.month),
+      branchId: this.authService.selectedBranchId() || null,
+      scopeMode: v.scopeMode || 'all',
+      classIds: Array.isArray(v.classIds) ? v.classIds : [],
+      batchId: v.batchId || null,
+      waiverScope: v.waiverScope || 'FullMonth',
+      discountPercent: v.waiverScope === 'FullMonth' ? 100 : (Number(v.discountPercent) || 100),
+      feeHeadIds: v.waiverScope === 'SpecificHeads' ? (v.feeHeadIds || []) : [],
+      invoiceAction: v.invoiceAction || 'CancelUnpaid',
+      creditPaidToAdvance: !!v.creditPaidToAdvance,
+      reason: v.reason || ''
+    }).subscribe({
+      next: res => {
+        this.exemptionPreview = res;
+        if (Array.isArray(res?.availableYears) && res.availableYears.length > 0) {
+          const merged = new Set([...this.exemptionYears, ...res.availableYears]);
+          this.exemptionYears = Array.from(merged).sort((a, b) => a - b);
+        }
+      },
+      error: () => {}
+    });
+  }
+
+  submitMonthExemption(): void {
+    this.exemptionForm.markAllAsTouched();
+    if (this.exemptionForm.invalid || this.saving) return;
+
+    const v = this.exemptionForm.getRawValue();
+    const mName = this.monthsList.find(m => m.value === Number(v.month))?.name || String(v.month);
+    const periodLabel = `${mName} ${v.year}`;
+    const prev = this.exemptionPreview;
+    const summaryText = prev
+      ? `Apply ${v.waiverScope === 'FullMonth' ? '100% Complete Exemption' : `${v.discountPercent}% Relief`} for ${periodLabel}?\n\n• Reason: ${v.reason}\n• Eligible Students: ${prev.eligibleStudentsCount}\n• Unpaid Monthly Bills (${v.invoiceAction === 'CancelUnpaid' ? 'Void/Remove' : 'Waive ₹0'}): ${prev.unpaidMonthlyInvoicesCount} (₹${prev.unpaidMonthlyAmount})\n• Paid Bills Advance Wallet Credit: ${prev.paidOrPartialInvoicesCount} (₹${prev.refundableToAdvanceAmount})\n\nFuture invoice runs (Catch-Up, Regular Billing & Auto-Pilot) will automatically honor this exemption!`
+      : `Apply emergency month fee exemption for ${periodLabel} (${v.reason})?`;
+
+    this.confirmDialog.confirm(
+      `Confirm Month Exemption (${periodLabel})`,
+      summaryText,
+      'Yes, Apply & Lock Month',
+      'Cancel',
+      'warning'
+    ).subscribe(confirmed => {
+      if (!confirmed) return;
+
+      this.saving = true;
+      this.loading = true;
+      this.feesService.applyMonthExemption({
+        year: Number(v.year),
+        month: Number(v.month),
+        branchId: this.authService.selectedBranchId() || null,
+        scopeMode: v.scopeMode || 'all',
+        classIds: Array.isArray(v.classIds) ? v.classIds : [],
+        batchId: v.batchId || null,
+        waiverScope: v.waiverScope || 'FullMonth',
+        discountPercent: v.waiverScope === 'FullMonth' ? 100 : (Number(v.discountPercent) || 100),
+        feeHeadIds: v.waiverScope === 'SpecificHeads' ? (v.feeHeadIds || []) : [],
+        invoiceAction: v.invoiceAction || 'CancelUnpaid',
+        creditPaidToAdvance: !!v.creditPaidToAdvance,
+        reason: String(v.reason || '').trim()
+      }).subscribe({
+        next: res => {
+          this.saving = false;
+          this.loading = false;
+          this.exemptionForm.patchValue({ reason: '' }, { emitEvent: false });
+          this.loadMonthExemptions();
+          this.loadExemptionPreview();
+          this.loadStats();
+          this.confirmDialog.alert(
+            'Month Waiver Applied',
+            res.message || 'Emergency month fee waiver applied.',
+            'success',
+            {
+              titleEn: 'Month Waiver Applied',
+              titleHi: 'मासिक शुल्क माफी लागू हो गई',
+              messageEn: res.message,
+              messageHi: res.messageHi || res.message
+            }
+          );
+        },
+        error: err => {
+          this.saving = false;
+          this.loading = false;
+          this.confirmDialog.alert('Failed to Apply Waiver', err?.error?.message || 'Error applying month exemption.', 'danger');
+        }
+      });
+    });
+  }
+
+  revertMonthExemption(ex: FeeMonthExemption): void {
+    this.confirmDialog.confirm(
+      `Revert Exemption Lock (${ex.periodLabel})?`,
+      `Are you sure you want to deactivate the exemption "${ex.reason}" for ${ex.periodLabel} (${ex.className || 'All Classes'})?\n\nOnce reverted, future Catch-Up or Monthly invoice generation will be allowed to bill ${ex.periodLabel} again.`,
+      'Yes, Revert Lock',
+      'Cancel',
+      'warning'
+    ).subscribe(confirmed => {
+      if (!confirmed) return;
+
+      this.loading = true;
+      this.feesService.revertMonthExemption(ex.id).subscribe({
+        next: res => {
+          this.loading = false;
+          this.loadMonthExemptions();
+          this.loadExemptionPreview();
+          this.confirmDialog.alert('Exemption Reverted', res?.message || 'Exemption lock deactivated.', 'success');
+        },
+        error: err => {
+          this.loading = false;
+          this.confirmDialog.alert('Revert Failed', err?.error?.message || 'Failed to revert exemption.', 'danger');
+        }
+      });
+    });
   }
 
   loadData(): void {

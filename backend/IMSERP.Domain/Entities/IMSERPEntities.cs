@@ -669,11 +669,38 @@ public class FeeInvoice
         if (dueDate >= targetStart && dueDate <= targetEnd)
             return true;
 
-        // 2. Title mentions "{MonthName} {Year}", e.g. "October 2026"
-        var monthName = targetStart.ToString("MMMM", System.Globalization.CultureInfo.InvariantCulture);
-        var periodString = $"{monthName} {targetYear}";
-        if (!string.IsNullOrEmpty(title) && title.Contains(periodString, StringComparison.OrdinalIgnoreCase))
-            return true;
+        // 2. Title mentions a multi-month range "{Month1} {Year1} – {Month2} {Year2}" (e.g. "May 2025 – December 2025")
+        if (!string.IsNullOrEmpty(title))
+        {
+            var rangeMatch = System.Text.RegularExpressions.Regex.Match(
+                title,
+                @"([A-Za-z]+)\s+(\d{4})\s*[–\-]\s*([A-Za-z]+)\s+(\d{4})",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (rangeMatch.Success &&
+                DateTime.TryParseExact(
+                    $"{rangeMatch.Groups[1].Value} {rangeMatch.Groups[2].Value}",
+                    new[] { "MMMM yyyy", "MMM yyyy" },
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None,
+                    out var rangeStart) &&
+                DateTime.TryParseExact(
+                    $"{rangeMatch.Groups[3].Value} {rangeMatch.Groups[4].Value}",
+                    new[] { "MMMM yyyy", "MMM yyyy" },
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None,
+                    out var rangeEndMonth))
+            {
+                var rangeEnd = new DateTime(rangeEndMonth.Year, rangeEndMonth.Month, 1).AddMonths(1).AddDays(-1);
+                if (targetStart >= new DateTime(rangeStart.Year, rangeStart.Month, 1) && targetStart <= rangeEnd)
+                    return true;
+            }
+
+            // 2b. Title mentions "{MonthName} {Year}", e.g. "October 2026"
+            var monthName = targetStart.ToString("MMMM", System.Globalization.CultureInfo.InvariantCulture);
+            var periodString = $"{monthName} {targetYear}";
+            if (title.Contains(periodString, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
 
         // 3. Parse InvoiceNumber format: INV-yyyyMM[QHY]?-... or INV-HOSTEL-yyyyMM-...
         // e.g. INV-202608Q-481 -> year 2026, month 8, cycle Q (3 months: Aug, Sep, Oct)
@@ -1162,6 +1189,7 @@ public class AutomationSettings
 
     public bool AutoPilotFeeInvoicingEnabled { get; set; } = false;
     public int AutoPilotInvoicingDayOfMonth { get; set; } = 25;
+    public string AutoPilotInvoicingTime { get; set; } = "22:00";
     public DateTime? LastAutoPilotInvoicingRun { get; set; }
 
     public int AdmissionCutoffDay { get; set; } = 20;
@@ -2894,6 +2922,99 @@ public class StudentFeeConcession
 
     [ForeignKey("FeeHeadId")]
     public FeeHead? FeeHead { get; set; }
+}
+
+public class FeeMonthExemption
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? BranchId { get; set; }
+    public Guid? ClassId { get; set; }
+    public Guid? BatchId { get; set; }
+    public string ScopeMode { get; set; } = "all"; // all, school, coaching
+    public int Year { get; set; }
+    public int Month { get; set; }
+    public string WaiverScope { get; set; } = "FullMonth"; // FullMonth, PartialPercent, SpecificHeads
+    public decimal DiscountPercent { get; set; } = 100m;
+    public string? ExemptedHeadIdsJson { get; set; }
+    public string InvoiceAction { get; set; } = "CancelUnpaid"; // CancelUnpaid, WaiveToZero
+    public bool CreditPaidToAdvance { get; set; } = true;
+    public string Reason { get; set; } = string.Empty;
+    public int AffectedInvoicesCount { get; set; } = 0;
+    public decimal TotalWaivedAmount { get; set; } = 0m;
+    public int AdvanceCreditedStudentsCount { get; set; } = 0;
+    public bool IsActive { get; set; } = true;
+    public string? CreatedBy { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? RevertedAt { get; set; }
+    public string? RevertedBy { get; set; }
+
+    [ForeignKey("BranchId")]
+    public Branch? Branch { get; set; }
+
+    [ForeignKey("ClassId")]
+    public SchoolClass? Class { get; set; }
+
+    [ForeignKey("BatchId")]
+    public Batch? Batch { get; set; }
+
+    public bool MatchesStudent(Student s, bool hasCoachingModule)
+    {
+        if (!IsActive || s.TenantId != TenantId) return false;
+        var studentBranchId = s.BranchId ?? s.Batch?.BranchId;
+        if (BranchId.HasValue && BranchId.Value != Guid.Empty && studentBranchId != BranchId.Value)
+            return false;
+
+        var mode = (ScopeMode ?? "all").Trim().ToLowerInvariant();
+        if (mode == "school" && !s.IsSchoolStudent) return false;
+        if (mode == "coaching" && (!hasCoachingModule || !s.IsCoachingStudent)) return false;
+
+        var effectiveClassId = s.ClassId ?? (hasCoachingModule ? s.Batch?.ClassId : null);
+        if (ClassId.HasValue && ClassId.Value != Guid.Empty && effectiveClassId != ClassId.Value)
+            return false;
+
+        if (BatchId.HasValue && BatchId.Value != Guid.Empty && (!hasCoachingModule || s.BatchId != BatchId.Value))
+            return false;
+
+        return true;
+    }
+
+    public HashSet<Guid> GetExemptedHeadIds()
+    {
+        if (string.IsNullOrWhiteSpace(ExemptedHeadIdsJson)) return new HashSet<Guid>();
+        try
+        {
+            var ids = System.Text.Json.JsonSerializer.Deserialize<List<Guid>>(ExemptedHeadIdsJson);
+            return ids != null ? ids.Where(x => x != Guid.Empty).ToHashSet() : new HashSet<Guid>();
+        }
+        catch
+        {
+            return new HashSet<Guid>();
+        }
+    }
+
+    public bool IsFullMonthExempt() =>
+        IsActive &&
+        DiscountPercent >= 100m &&
+        string.Equals(WaiverScope, "FullMonth", StringComparison.OrdinalIgnoreCase) &&
+        GetExemptedHeadIds().Count == 0;
+
+    public decimal ComputeExemptionConcessionForItems(IEnumerable<FeeInvoiceItem> items, int spanMonths = 1, int matchingMonthsInSpan = 1)
+    {
+        if (!IsActive || DiscountPercent <= 0m || spanMonths <= 0 || matchingMonthsInSpan <= 0) return 0m;
+        var headIds = GetExemptedHeadIds();
+        var eligible = items.Where(it => it.Amount > 0 && it.Description != "InventoryKit");
+        if (string.Equals(WaiverScope, "SpecificHeads", StringComparison.OrdinalIgnoreCase) && headIds.Count > 0)
+        {
+            eligible = eligible.Where(it => it.FeeHeadId.HasValue && headIds.Contains(it.FeeHeadId.Value));
+        }
+        decimal baseAmt = eligible.Sum(it => it.Amount);
+        if (baseAmt <= 0m) return 0m;
+        decimal share = spanMonths > 1
+            ? Math.Round((baseAmt / spanMonths) * matchingMonthsInSpan, 2)
+            : baseAmt;
+        return Math.Round(share * (Math.Clamp(DiscountPercent, 0m, 100m) / 100m), 2);
+    }
 }
 
 public class StudyMaterial

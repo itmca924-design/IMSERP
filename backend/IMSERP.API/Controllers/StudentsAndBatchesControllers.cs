@@ -242,6 +242,41 @@ public class StudentsController : ControllerBase
         return (student.Batch?.Shift ?? "coaching", student.Batch?.StartTime, student.Batch?.EndTime);
     }
 
+    private static (string ScopeOrShift, string? CustomStartTime, string? CustomEndTime) ResolveRecordEvaluationContext(
+        string? captureSource, string? checkInTime, bool isSchoolStudent, bool isCoachingStudent,
+        string? batchShift, string? batchStartTime, string? batchEndTime, string? requestedStream = null)
+    {
+        bool isSchoolRecord = string.Equals(requestedStream, "school", StringComparison.OrdinalIgnoreCase)
+            || captureSource == "ManualSchoolBulk"
+            || captureSource == "School"
+            || captureSource == "SchoolManual"
+            || captureSource == "ManualSchool"
+            || (captureSource == "Hybrid" && (string.Equals(requestedStream, "school", StringComparison.OrdinalIgnoreCase) || isSchoolStudent));
+
+        bool isCoachingRecord = !isSchoolRecord && (
+            string.Equals(requestedStream, "coaching", StringComparison.OrdinalIgnoreCase)
+            || captureSource == "ManualBulk"
+            || captureSource == "Coaching"
+            || captureSource == "CoachingManual"
+            || captureSource == "ManualCoaching"
+            || captureSource == "Hybrid"
+            || (isCoachingStudent && !isSchoolStudent)
+            || (!string.IsNullOrWhiteSpace(batchStartTime) && string.Equals(checkInTime, batchStartTime, StringComparison.OrdinalIgnoreCase))
+        );
+
+        if (isCoachingRecord)
+        {
+            return (batchShift ?? "coaching", batchStartTime, batchEndTime);
+        }
+
+        if (isSchoolRecord || isSchoolStudent)
+        {
+            return ("school", null, null);
+        }
+
+        return (batchShift ?? "coaching", batchStartTime, batchEndTime);
+    }
+
     private static int? ParseTimeToMinutes(string timeStr)
     {
         if (string.IsNullOrWhiteSpace(timeStr)) return null;
@@ -630,27 +665,92 @@ public class StudentsController : ControllerBase
             .AsNoTracking()
             .FirstOrDefaultAsync(t => t.Id == _currentUser.TenantId);
 
-        var settings = await _dbContext.AutomationSettings
+        // Derive uppercase alphabetic prefix dynamically from Tenant.Code (preferred) or Tenant.Name initials — zero hardcoding, no EstablishedYear merge
+        string codeLetters = new string((tenant?.Code ?? "").Where(char.IsLetter).ToArray()).ToUpperInvariant();
+        string instPrefix;
+        if (codeLetters.Length >= 2)
+        {
+            instPrefix = codeLetters.Length <= 6 ? codeLetters : codeLetters.Substring(0, 6);
+        }
+        else
+        {
+            var words = (tenant?.Name ?? "")
+                .Split(new[] { ' ', '-', '_', '.', '&', '/' }, StringSplitOptions.RemoveEmptyEntries);
+            var initials = string.Concat(words.Select(w => char.ToUpperInvariant(w[0])).Where(char.IsLetter));
+            if (initials.Length >= 2)
+            {
+                instPrefix = initials.Length <= 6 ? initials : initials.Substring(0, 6);
+            }
+            else
+            {
+                var nameLetters = new string((tenant?.Name ?? "").Where(char.IsLetter).ToArray()).ToUpperInvariant();
+                instPrefix = nameLetters.Length >= 2
+                    ? nameLetters.Substring(0, Math.Min(4, nameLetters.Length))
+                    : (nameLetters.Length == 1 ? nameLetters : "AD");
+            }
+        }
+
+        string dojYear = referenceDate.Year.ToString();
+        return (instPrefix, dojYear, string.Empty);
+    }
+
+    private async Task<(string AdmissionNumber, string Prefix, string InstPrefix, string EstYear, string FyCode)> GenerateUniqueAdmissionNumberAsync(DateTime referenceDate)
+    {
+        var (instPrefix, dojYear, fyCode) = await ResolveTenantAdmissionTokensAsync(referenceDate);
+
+        var allExistingAdmNos = await _dbContext.Students
             .IgnoreQueryFilters()
             .AsNoTracking()
-            .Where(a => a.TenantId == _currentUser.TenantId)
-            .OrderByDescending(a => a.UpdatedAt)
-            .FirstOrDefaultAsync();
+            .Where(s => s.TenantId == _currentUser.TenantId && !s.IsDeleted && s.AdmissionNumber != null && s.AdmissionNumber != "")
+            .Select(s => s.AdmissionNumber!.Trim())
+            .ToListAsync();
 
-        string rawSource = !string.IsNullOrWhiteSpace(tenant?.Code)
-            ? tenant!.Code
-            : (tenant?.Name ?? "");
-        string lettersOnly = new string(rawSource.Where(char.IsLetter).ToArray()).ToUpperInvariant();
-        string instPrefix = lettersOnly.Length >= 2 ? lettersOnly.Substring(0, 2) : (lettersOnly.Length == 1 ? lettersOnly : "AD");
+        var existingSet = new HashSet<string>(allExistingAdmNos, StringComparer.OrdinalIgnoreCase);
 
-        string estDigits = new string((tenant?.EstablishedYear ?? "").Where(char.IsDigit).ToArray());
-        string estYear = estDigits.Length >= 4 ? estDigits.Substring(0, 4) : estDigits;
+        string activePrefix = $"{instPrefix}{dojYear}";
+        int padWidth = 3;
 
-        int fyStartMonth = Math.Clamp(settings?.FinancialYearStartMonth ?? 4, 1, 12);
-        int fyStartYear = referenceDate.Month >= fyStartMonth ? referenceDate.Year : referenceDate.Year - 1;
-        string fyCode = $"{fyStartYear % 100:D2}{(fyStartYear + 1) % 100:D2}";
+        if (allExistingAdmNos.Any())
+        {
+            // Dynamically preserve this tenant's dominant {Prefix}{Year}{Seq} format across any selected DOJ year (e.g. RNMS2026... -> RNMS2025...)
+            var anyYearSeriesRegex = new System.Text.RegularExpressions.Regex(
+                @"^([A-Za-z]+[-/_]?)(?:19|20)\d{2}([-/_]?)(\d{1,6})$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
-        return (instPrefix, estYear, fyCode);
+            var dominantSeries = allExistingAdmNos
+                .Select(c => anyYearSeriesRegex.Match(c))
+                .Where(m => m.Success)
+                .GroupBy(m => $"{m.Groups[1].Value.ToUpperInvariant()}|{m.Groups[2].Value}")
+                .OrderByDescending(g => g.Count())
+                .FirstOrDefault();
+
+            if (dominantSeries != null)
+            {
+                var parts = dominantSeries.Key.Split('|');
+                activePrefix = $"{parts[0]}{dojYear}{parts[1]}";
+                padWidth = Math.Max(3, dominantSeries.Max(m => m.Groups[3].Value.Length));
+            }
+        }
+
+        int maxSeq = 0;
+        foreach (var code in allExistingAdmNos)
+        {
+            if (code.StartsWith(activePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var tail = code.Substring(activePrefix.Length);
+                if (int.TryParse(tail, out var num) && num > maxSeq) maxSeq = num;
+            }
+        }
+
+        int nextSeq = maxSeq + 1;
+        var candidate = $"{activePrefix}{nextSeq.ToString($"D{padWidth}")}";
+        while (existingSet.Contains(candidate))
+        {
+            nextSeq++;
+            candidate = $"{activePrefix}{nextSeq.ToString($"D{padWidth}")}";
+        }
+
+        return (candidate, activePrefix, instPrefix, dojYear, fyCode);
     }
 
     [HttpGet("next-admission-number")]
@@ -668,24 +768,7 @@ public class StudentsController : ControllerBase
             refDate = new DateTime(year.Value, istNow.Month, Math.Min(istNow.Day, 28));
         }
 
-        var (instPrefix, estYear, fyCode) = await ResolveTenantAdmissionTokensAsync(refDate);
-        var prefix = $"{instPrefix}{estYear}{fyCode}";
-
-        var existingAdmNos = await _dbContext.Students
-            .IgnoreQueryFilters()
-            .AsNoTracking()
-            .Where(s => s.TenantId == _currentUser.TenantId && !s.IsDeleted && s.AdmissionNumber != null && s.AdmissionNumber.StartsWith(prefix))
-            .Select(s => s.AdmissionNumber!)
-            .ToListAsync();
-
-        int maxSeq = 0;
-        foreach (var code in existingAdmNos)
-        {
-            var tail = code.Substring(prefix.Length);
-            if (int.TryParse(tail, out var num) && num > maxSeq) maxSeq = num;
-        }
-
-        var admissionNumber = $"{prefix}{(maxSeq + 1):D3}";
+        var (admissionNumber, prefix, instPrefix, estYear, fyCode) = await GenerateUniqueAdmissionNumberAsync(refDate);
         return Ok(new { admissionNumber, prefix, instPrefix, establishedYear = estYear, financialYear = fyCode });
     }
 
@@ -822,9 +905,6 @@ public class StudentsController : ControllerBase
         foreach (var h in holidayDates) offDates.Add(h);
 
         var studentsQuery = _dbContext.Students.AsNoTracking()
-            .Include(student => student.Batch)
-            .Include(student => student.Class)
-            .Include(student => student.Section)
             .Where(student => student.IsActive);
 
         var isStudentOrParent = string.Equals(_currentUser.UserRole, "Student", StringComparison.OrdinalIgnoreCase) ||
@@ -839,16 +919,22 @@ public class StudentsController : ControllerBase
             }
             else
             {
-                var user = await _dbContext.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
-                if (user != null && !string.IsNullOrEmpty(user.FullName))
+                var userName = await _dbContext.Users.AsNoTracking()
+                    .Where(u => u.Id == _currentUser.UserId)
+                    .Select(u => u.FullName)
+                    .FirstOrDefaultAsync();
+                if (!string.IsNullOrEmpty(userName))
                 {
-                    studentsQuery = studentsQuery.Where(student => student.StudentName == user.FullName);
+                    studentsQuery = studentsQuery.Where(student => student.StudentName == userName);
                 }
             }
         }
         else
         {
-            var user = await _dbContext.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == _currentUser.UserId);
+            var user = await _dbContext.Users.IgnoreQueryFilters().AsNoTracking()
+                .Where(u => u.Id == _currentUser.UserId)
+                .Select(u => new { u.Id, u.Role, u.Email, u.FullName })
+                .FirstOrDefaultAsync();
             bool canManage = user != null && (
                 user.Role == IMSERP.Domain.Enums.UserRole.SuperAdmin ||
                 user.Role == IMSERP.Domain.Enums.UserRole.InstituteAdmin ||
@@ -858,32 +944,33 @@ public class StudentsController : ControllerBase
                 await HasAttendancePermissionAsync("/attendance/reports", false));
             if (!canManage)
             {
-                var teacher = await _dbContext.Teachers.AsNoTracking().FirstOrDefaultAsync(t =>
-                    (t.UserId.HasValue && t.UserId.Value == _currentUser.UserId) ||
-                    (user != null && !string.IsNullOrEmpty(user.Email) && t.Email == user.Email) ||
-                    (user != null && !string.IsNullOrEmpty(user.FullName) && t.FullName == user.FullName));
+                var teacherId = await _dbContext.Teachers.AsNoTracking()
+                    .Where(t =>
+                        (t.UserId.HasValue && t.UserId.Value == _currentUser.UserId) ||
+                        (user != null && !string.IsNullOrEmpty(user.Email) && t.Email == user.Email) ||
+                        (user != null && !string.IsNullOrEmpty(user.FullName) && t.FullName == user.FullName))
+                    .Select(t => (Guid?)t.Id)
+                    .FirstOrDefaultAsync();
 
-                if (teacher != null)
+                if (teacherId.HasValue)
                 {
-                    var ctSectionIds = await _dbContext.SchoolSections.AsNoTracking()
-                        .Where(s => s.ClassTeacherId == teacher.Id && s.IsActive)
-                        .Select(s => s.Id)
-                        .ToListAsync();
-
-                    var ctClassIds = await _dbContext.SchoolSections.AsNoTracking()
-                        .Where(s => s.ClassTeacherId == teacher.Id && s.IsActive)
-                        .Select(s => s.ClassId)
+                    var ctSections = await _dbContext.SchoolSections.AsNoTracking()
+                        .Where(s => s.ClassTeacherId == teacherId.Value && s.IsActive)
+                        .Select(s => new { s.Id, s.ClassId })
                         .ToListAsync();
 
                     var assignments = await _dbContext.TeacherBatchAssignments.AsNoTracking()
-                        .Where(a => a.TeacherId == teacher.Id && a.IsActive)
+                        .Where(a => a.TeacherId == teacherId.Value && a.IsActive)
+                        .Select(a => new { a.SectionId, a.ClassId, a.BatchId })
                         .ToListAsync();
 
                     var assignedSectionIds = assignments.Where(a => a.SectionId.HasValue).Select(a => a.SectionId!.Value).ToHashSet();
-                    foreach (var sId in ctSectionIds) assignedSectionIds.Add(sId);
-
                     var assignedClassIds = assignments.Where(a => a.ClassId.HasValue).Select(a => a.ClassId!.Value).ToHashSet();
-                    foreach (var cId in ctClassIds) assignedClassIds.Add(cId);
+                    foreach (var s in ctSections)
+                    {
+                        assignedSectionIds.Add(s.Id);
+                        assignedClassIds.Add(s.ClassId);
+                    }
 
                     var assignedBatchIds = assignments.Where(a => a.BatchId.HasValue).Select(a => a.BatchId!.Value).ToHashSet();
 
@@ -913,13 +1000,84 @@ public class StudentsController : ControllerBase
                 studentsQuery = studentsQuery.Where(student => student.SectionId == sectionId.Value);
         }
 
-        var students = await studentsQuery.OrderBy(student => student.StudentName).ToListAsync();
-        var studentIds = students.Select(student => student.Id).ToList();
-        var records = await _dbContext.StudentAttendances.AsNoTracking()
-            .Where(record => studentIds.Contains(record.StudentId) && record.AttendanceDate >= monthStart && record.AttendanceDate <= monthEnd)
+        // Skinny SQL projection: load only the exact fields required (avoids joining full entities & unused blobs)
+        var students = await studentsQuery
+            .OrderBy(student => student.StudentName)
+            .Select(student => new
+            {
+                student.Id,
+                student.StudentName,
+                student.SchoolRollNumber,
+                student.CoachingRollNumber,
+                student.RollNumber,
+                student.AdmissionNumber,
+                student.IsSchoolStudent,
+                student.IsCoachingStudent,
+                student.JoiningDate,
+                student.ProfilePhoto,
+                student.BiometricUserId,
+                ClassName = student.Class != null ? student.Class.Name : null,
+                SectionName = student.Section != null ? student.Section.Name : null,
+                BatchName = student.Batch != null ? student.Batch.Name : null,
+                BatchShift = student.Batch != null ? student.Batch.Shift : null,
+                BatchStartTime = student.Batch != null ? student.Batch.StartTime : null,
+                BatchEndTime = student.Batch != null ? student.Batch.EndTime : null
+            })
             .ToListAsync();
 
-        var totalWorkingDaysInMonth = Math.Max(0, DateTime.DaysInMonth(year, month) - offDates.Count);
+        var isCoachingStream = string.Equals(stream, "coaching", StringComparison.OrdinalIgnoreCase);
+        var isSchoolStream = string.Equals(stream, "school", StringComparison.OrdinalIgnoreCase);
+
+        var studentIdSet = students.Select(s => s.Id).ToHashSet();
+        var recordsByStudent = new Dictionary<Guid, Dictionary<DateTime, (TeacherAttendanceStatus Status, string? CheckInTime, string? CheckOutTime, string? CaptureSource, DateTime SortTs)>>(students.Count);
+
+        if (students.Count > 0)
+        {
+            var attQuery = _dbContext.StudentAttendances.AsNoTracking()
+                .Where(record => record.AttendanceDate >= monthStart && record.AttendanceDate <= monthEnd);
+
+            if (isCoachingStream)
+                attQuery = attQuery.Where(r => r.Stream == "Coaching");
+            else if (isSchoolStream)
+                attQuery = attQuery.Where(r => r.Stream == "School");
+
+            // Use SQL IN filter only for targeted queries (<= 100 students); for larger rosters, SQL index (TenantId, AttendanceDate, StudentId) range seek + HashSet filter avoids 500+ parameter/OPENJSON overhead
+            if (students.Count <= 100)
+            {
+                var studentIds = students.Select(s => s.Id).ToList();
+                attQuery = attQuery.Where(r => studentIds.Contains(r.StudentId));
+            }
+
+            var rawRecords = await attQuery
+                .Select(r => new
+                {
+                    r.StudentId,
+                    Date = r.AttendanceDate.Date,
+                    r.Status,
+                    r.CheckInTime,
+                    r.CheckOutTime,
+                    r.CaptureSource,
+                    SortTs = r.CapturedAt ?? r.CreatedAt
+                })
+                .ToListAsync();
+
+            foreach (var r in rawRecords)
+            {
+                if (!studentIdSet.Contains(r.StudentId)) continue;
+                if (!recordsByStudent.TryGetValue(r.StudentId, out var dayDict))
+                {
+                    dayDict = new Dictionary<DateTime, (TeacherAttendanceStatus, string?, string?, string?, DateTime)>();
+                    recordsByStudent[r.StudentId] = dayDict;
+                }
+                if (!dayDict.TryGetValue(r.Date, out var existing) || r.SortTs > existing.SortTs)
+                {
+                    dayDict[r.Date] = (r.Status, r.CheckInTime, r.CheckOutTime, r.CaptureSource, r.SortTs);
+                }
+            }
+        }
+
+        var daysInMonth = DateTime.DaysInMonth(year, month);
+        var totalWorkingDaysInMonth = Math.Max(0, daysInMonth - offDates.Count);
         var attSettings = await _dbContext.AttendanceSettings.AsNoTracking().FirstOrDefaultAsync(s => s.TenantId == _currentUser.TenantId);
 
         bool isDual = false;
@@ -931,79 +1089,76 @@ public class StudentsController : ControllerBase
             defaultStream = isDual ? "all" : (st.IsSchoolStudent ? "school" : (st.IsCoachingStudent ? "coaching" : null));
         }
 
-        var rows = students.Select(student =>
+        // Precompute calendar flags & IST today ONCE instead of inside 500+ student iterations
+        var todayDate = GetIstToday();
+        var dayDates = new DateTime[daysInMonth];
+        var dayIsSunday = new bool[daysInMonth];
+        var dayIsHoliday = new bool[daysInMonth];
+        var dayIsOff = new bool[daysInMonth];
+        var dayBeforeToday = new bool[daysInMonth];
+        var dayLeqToday = new bool[daysInMonth];
+        int monthElapsedWorkingDays = 0;
+
+        for (int i = 0; i < daysInMonth; i++)
         {
-            var personRecords = records.Where(record => record.StudentId == student.Id).ToList();
+            var d = new DateTime(year, month, i + 1);
+            dayDates[i] = d;
+            dayIsSunday[i] = sundayDates.Contains(d);
+            dayIsHoliday[i] = holidayDates.Contains(d);
+            dayIsOff[i] = offDates.Contains(d);
+            dayBeforeToday[i] = d < todayDate;
+            dayLeqToday[i] = d <= todayDate;
+            if (dayLeqToday[i] && !dayIsOff[i]) monthElapsedWorkingDays++;
+        }
 
-            var targetRecords = personRecords;
-            if (string.Equals(stream, "coaching", StringComparison.OrdinalIgnoreCase))
-            {
-                targetRecords = personRecords.Where(r => r.Stream == "Coaching").ToList();
-            }
-            else if (string.Equals(stream, "school", StringComparison.OrdinalIgnoreCase))
-            {
-                targetRecords = personRecords.Where(r => r.Stream == "School").ToList();
-            }
-            else
-            {
-                // All/Hybrid view: deduplicate by AttendanceDate (prefer School or latest CapturedAt)
-                targetRecords = personRecords
-                    .GroupBy(r => r.AttendanceDate.Date)
-                    .Select(g => g.OrderByDescending(x => x.CapturedAt ?? x.CreatedAt).First())
-                    .ToList();
-            }
+        var photoUrlCache = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var evaluatedDayStatuses = new Dictionary<DateTime, TeacherAttendanceStatus>();
 
-            var today = GetIstToday();
-            var pastUnmarkedWorkingDays = 0;
-            var daysInMonth = DateTime.DaysInMonth(year, month);
-            var elapsedWorkingDaysForStudent = 0;
-            for (int day = 1; day <= daysInMonth; day++)
-            {
-                var curDate = new DateTime(year, month, day);
-                if (student.JoiningDate != default && curDate < student.JoiningDate.Date) continue;
+        var rows = new List<AttendanceReportRowDto>(students.Count);
+        foreach (var student in students)
+        {
+            recordsByStudent.TryGetValue(student.Id, out var dayDict);
+            evaluatedDayStatuses.Clear();
 
-                if (!offDates.Contains(curDate.Date))
+            int present = 0, recordedAbsent = 0, late = 0, half = 0;
+            if (dayDict != null && dayDict.Count > 0)
+            {
+                foreach (var kvp in dayDict)
                 {
-                    if (curDate <= today)
-                    {
-                        elapsedWorkingDaysForStudent++;
-                    }
+                    var rec = kvp.Value;
+                    var (scopeOrShift, customStart, customEnd) = ResolveRecordEvaluationContext(
+                        rec.CaptureSource, rec.CheckInTime, student.IsSchoolStudent, student.IsCoachingStudent,
+                        student.BatchShift, student.BatchStartTime, student.BatchEndTime, stream);
+                    var eff = EvaluateStudentSmartAttendanceStatus(
+                        rec.Status, rec.CheckInTime, rec.CheckOutTime, attSettings, scopeOrShift, customStart, customEnd);
+                    evaluatedDayStatuses[kvp.Key] = eff;
 
-                    if (curDate < today && !targetRecords.Any(r => r.AttendanceDate.Date == curDate.Date))
+                    switch (eff)
                     {
-                        pastUnmarkedWorkingDays++;
+                        case TeacherAttendanceStatus.Present: present++; break;
+                        case TeacherAttendanceStatus.Absent: recordedAbsent++; break;
+                        case TeacherAttendanceStatus.Late: late++; break;
+                        case TeacherAttendanceStatus.HalfDay: half++; break;
                     }
                 }
             }
 
-            var evaluatedStatuses = targetRecords.Select(r =>
-            {
-                var (scopeOrShift, customStart, customEnd) = ResolveRecordEvaluationContext(r, student, stream);
-                return EvaluateStudentSmartAttendanceStatus(r.Status, r.CheckInTime, r.CheckOutTime, attSettings, scopeOrShift, customStart, customEnd);
-            }).ToList();
-            var present = evaluatedStatuses.Count(st => st == TeacherAttendanceStatus.Present);
-            var recordedAbsent = evaluatedStatuses.Count(st => st == TeacherAttendanceStatus.Absent);
-            var absent = recordedAbsent;
-            var late = evaluatedStatuses.Count(st => st == TeacherAttendanceStatus.Late);
-            var half = evaluatedStatuses.Count(st => st == TeacherAttendanceStatus.HalfDay);
-            var attendedWeighted = present + late + (half * 0.5m);
-
-            var markedWorkingDays = present + recordedAbsent + late + half;
-            var attendancePercentage = markedWorkingDays > 0
-                ? Math.Min(100m, Math.Round((attendedWeighted / (decimal)markedWorkingDays) * 100m, 1))
+            int absent = recordedAbsent;
+            decimal attendedWeighted = present + late + (half * 0.5m);
+            int markedWorkingDays = present + recordedAbsent + late + half;
+            decimal attendancePercentage = markedWorkingDays > 0
+                ? Math.Min(100m, Math.Round((attendedWeighted / markedWorkingDays) * 100m, 1))
                 : 0m;
 
-            string schoolClass = student.Class != null
-                ? $"{student.Class.Name}{(student.Section != null ? " - " + student.Section.Name : "")}"
+            string schoolClass = student.ClassName != null
+                ? $"{student.ClassName}{(student.SectionName != null ? " - " + student.SectionName : "")}"
                 : "";
-            string coachingBatch = student.Batch != null
-                ? student.Batch.Name
-                : "";
+            string coachingBatch = student.BatchName ?? "";
 
             string roll;
             string group;
 
-            if (string.Equals(stream, "coaching", StringComparison.OrdinalIgnoreCase))
+            if (isCoachingStream)
             {
                 roll = !string.IsNullOrWhiteSpace(student.CoachingRollNumber)
                     ? student.CoachingRollNumber
@@ -1012,7 +1167,7 @@ public class StudentsController : ControllerBase
                     ? $"Batch: {coachingBatch}"
                     : (student.IsCoachingStudent ? "Coaching (No Batch)" : "");
             }
-            else if (string.Equals(stream, "school", StringComparison.OrdinalIgnoreCase))
+            else if (isSchoolStream)
             {
                 roll = !string.IsNullOrWhiteSpace(student.SchoolRollNumber)
                     ? student.SchoolRollNumber
@@ -1036,58 +1191,79 @@ public class StudentsController : ControllerBase
                         ? student.SchoolRollNumber
                         : (!string.IsNullOrWhiteSpace(student.RollNumber) ? student.RollNumber : student.AdmissionNumber ?? "");
 
-                    group = student.Batch?.Name
-                        ?? (student.Class != null
-                            ? $"{student.Class.Name}{(student.Section != null ? " - " + student.Section.Name : "")}"
-                            : "");
+                    group = student.BatchName
+                        ?? (!string.IsNullOrWhiteSpace(schoolClass) ? schoolClass : "");
                 }
             }
 
+            var hasJoiningDate = student.JoiningDate != default;
+            var joinDateOnly = student.JoiningDate.Date;
+            int pastUnmarkedWorkingDays = 0;
+            int elapsedWorkingDaysForStudent = 0;
+
             var dailyStatusesList = new List<string>(daysInMonth);
-            for (int dayNum = 1; dayNum <= daysInMonth; dayNum++)
+            for (int i = 0; i < daysInMonth; i++)
             {
-                var curDt = new DateTime(year, month, dayNum);
-                if (sundayDates.Contains(curDt.Date))
+                var curDt = dayDates[i];
+                bool afterJoining = !hasJoiningDate || curDt >= joinDateOnly;
+
+                if (afterJoining && !dayIsOff[i])
+                {
+                    if (dayLeqToday[i]) elapsedWorkingDaysForStudent++;
+                    if (dayBeforeToday[i] && (dayDict == null || !dayDict.ContainsKey(curDt)))
+                    {
+                        pastUnmarkedWorkingDays++;
+                    }
+                }
+
+                if (dayIsSunday[i])
                 {
                     dailyStatusesList.Add("Off");
-                    continue;
                 }
-                if (holidayDates.Contains(curDt.Date))
+                else if (dayIsHoliday[i])
                 {
                     dailyStatusesList.Add("H");
-                    continue;
                 }
-                var r = targetRecords.FirstOrDefault(rec => rec.AttendanceDate.Date == curDt.Date);
-                if (r != null)
+                else if (evaluatedDayStatuses.TryGetValue(curDt, out var eff))
                 {
-                    var (scopeOrShift, customStart, customEnd) = ResolveRecordEvaluationContext(r, student, stream);
-                    var eff = EvaluateStudentSmartAttendanceStatus(r.Status, r.CheckInTime, r.CheckOutTime, attSettings, scopeOrShift, customStart, customEnd);
-                    if (eff == TeacherAttendanceStatus.Present) dailyStatusesList.Add("P");
-                    else if (eff == TeacherAttendanceStatus.Absent) dailyStatusesList.Add("A");
-                    else if (eff == TeacherAttendanceStatus.Late) dailyStatusesList.Add("L");
-                    else if (eff == TeacherAttendanceStatus.HalfDay) dailyStatusesList.Add("HD");
-                    else dailyStatusesList.Add("LV");
+                    dailyStatusesList.Add(eff switch
+                    {
+                        TeacherAttendanceStatus.Present => "P",
+                        TeacherAttendanceStatus.Absent => "A",
+                        TeacherAttendanceStatus.Late => "L",
+                        TeacherAttendanceStatus.HalfDay => "HD",
+                        _ => "LV"
+                    });
                 }
                 else
                 {
                     dailyStatusesList.Add("-");
                 }
             }
-            var dailyStatuses = string.Join(",", dailyStatusesList);
 
-            return new AttendanceReportRowDto(
-                student.Id, 
-                student.StudentName, 
-                roll, 
-                group, 
-                present, 
-                absent, 
-                late, 
-                half, 
-                offDates.Count, 
-                totalWorkingDaysInMonth, 
+            string? resolvedPhoto = null;
+            if (!string.IsNullOrWhiteSpace(student.ProfilePhoto))
+            {
+                if (!photoUrlCache.TryGetValue(student.ProfilePhoto, out resolvedPhoto))
+                {
+                    resolvedPhoto = ImageStorageHelper.ResolveExistingFileUrl(student.ProfilePhoto, _env.ContentRootPath);
+                    photoUrlCache[student.ProfilePhoto] = resolvedPhoto;
+                }
+            }
+
+            rows.Add(new AttendanceReportRowDto(
+                student.Id,
+                student.StudentName,
+                roll,
+                group,
+                present,
+                absent,
+                late,
+                half,
+                offDates.Count,
+                totalWorkingDaysInMonth,
                 attendancePercentage,
-                dailyStatuses,
+                string.Join(",", dailyStatusesList),
                 schoolClass,
                 coachingBatch,
                 student.SchoolRollNumber,
@@ -1095,21 +1271,11 @@ public class StudentsController : ControllerBase
                 student.IsSchoolStudent,
                 student.IsCoachingStudent,
                 elapsedWorkingDaysForStudent,
-                student.JoiningDate != default ? student.JoiningDate.ToString("yyyy-MM-dd") : null,
-                ImageStorageHelper.ResolveExistingFileUrl(student.ProfilePhoto, _env.ContentRootPath),
+                hasJoiningDate ? student.JoiningDate.ToString("yyyy-MM-dd") : null,
+                resolvedPhoto,
                 pastUnmarkedWorkingDays,
                 student.BiometricUserId
-            );
-        }).ToList();
-
-        var todayDate = GetIstToday();
-        int monthElapsedWorkingDays = 0;
-        for (var d = monthStart; d <= monthEnd; d = d.AddDays(1))
-        {
-            if (d.Date <= todayDate && !offDates.Contains(d.Date))
-            {
-                monthElapsedWorkingDays++;
-            }
+            ));
         }
 
         return Ok(new AttendanceReportDto(
@@ -2535,6 +2701,13 @@ public class StudentsController : ControllerBase
             return BadRequest(new { message = "phone is required." });
 
         var tenantId = _currentUser.TenantId;
+        var tenantModules = await _dbContext.Tenants
+            .AsNoTracking()
+            .Where(t => t.Id == tenantId)
+            .Select(t => new { t.HasSchoolModule, t.HasCoachingModule })
+            .FirstOrDefaultAsync();
+        bool hasCoaching = tenantModules?.HasCoachingModule ?? false;
+
         var clean = phone.Trim().Replace(" ", "").Replace("-", "");
         var withPrefix = clean.StartsWith("+91") ? clean : "+91" + clean;
         var withoutPrefix = clean.StartsWith("+91") ? clean.Substring(3) : clean;
@@ -2560,11 +2733,15 @@ public class StudentsController : ControllerBase
                 s.MotherName,
                 s.Address,
                 s.Gender,
+                s.AdmissionNumber,
+                s.SchoolRollNumber,
+                s.IsActive,
+                s.IsSuspended,
                 s.IsSchoolStudent,
-                s.IsCoachingStudent,
+                IsCoachingStudent = hasCoaching && s.IsCoachingStudent,
                 ClassName = s.Class != null ? s.Class.Name : null,
                 SectionName = s.Section != null ? s.Section.Name : null,
-                BatchName = s.Batch != null ? s.Batch.Name : "",
+                BatchName = hasCoaching && s.Batch != null ? s.Batch.Name : "",
                 BranchName = s.Branch != null ? s.Branch.Name : (s.Batch != null && s.Batch.Branch != null ? s.Batch.Branch.Name : "")
             })
             .ToListAsync();
@@ -2616,6 +2793,10 @@ public class StudentsController : ControllerBase
                 motherName = existing.MotherName,
                 address = existing.Address,
                 gender = StudentBulkImportController.IsStudentFemale(existing.Gender, existing.StudentName) ? "Female" : existing.Gender,
+                admissionNumber = existing.AdmissionNumber,
+                schoolRollNumber = existing.SchoolRollNumber,
+                isActive = existing.IsActive,
+                isSuspended = existing.IsSuspended,
                 isSchoolStudent = existing.IsSchoolStudent,
                 isCoachingStudent = existing.IsCoachingStudent,
                 className = existing.ClassName,
@@ -2634,6 +2815,10 @@ public class StudentsController : ControllerBase
                     studentId = m.Id,
                     studentName = m.StudentName,
                     gender = StudentBulkImportController.IsStudentFemale(m.Gender, m.StudentName) ? "Female" : m.Gender,
+                    admissionNumber = m.AdmissionNumber,
+                    schoolRollNumber = m.SchoolRollNumber,
+                    isActive = m.IsActive,
+                    isSuspended = m.IsSuspended,
                     className = m.ClassName,
                     sectionName = m.SectionName,
                     batchName = m.BatchName,
@@ -2664,6 +2849,63 @@ public class StudentsController : ControllerBase
         });
     }
 
+    [HttpGet("check-admission-number")]
+    public async Task<IActionResult> CheckAdmissionNumberDuplicate(
+        [FromQuery] string admissionNumber,
+        [FromQuery] Guid? excludeStudentId = null)
+    {
+        if (string.IsNullOrWhiteSpace(admissionNumber))
+            return Ok(new { isDuplicate = false });
+
+        var tenantId = _currentUser.TenantId;
+        var cleanLower = admissionNumber.Trim().ToLowerInvariant();
+        var hasCoaching = await _dbContext.Tenants
+            .AsNoTracking()
+            .Where(t => t.Id == tenantId)
+            .Select(t => t.HasCoachingModule)
+            .FirstOrDefaultAsync();
+
+        var query = _dbContext.Students
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(s => s.TenantId == tenantId && !s.IsDeleted && s.AdmissionNumber != null && s.AdmissionNumber.Trim().ToLower() == cleanLower);
+
+        if (excludeStudentId.HasValue && excludeStudentId.Value != Guid.Empty)
+            query = query.Where(s => s.Id != excludeStudentId.Value);
+
+        var existing = await query
+            .Select(s => new
+            {
+                s.Id,
+                s.StudentName,
+                s.AdmissionNumber,
+                s.IsActive,
+                s.IsSuspended,
+                ClassName = s.Class != null ? s.Class.Name : null,
+                SectionName = s.Section != null ? s.Section.Name : null,
+                BatchName = hasCoaching && s.Batch != null ? s.Batch.Name : null,
+                BranchName = s.Branch != null ? s.Branch.Name : (s.Batch != null && s.Batch.Branch != null ? s.Batch.Branch.Name : null)
+            })
+            .FirstOrDefaultAsync();
+
+        if (existing == null)
+            return Ok(new { isDuplicate = false });
+
+        return Ok(new
+        {
+            isDuplicate = true,
+            studentId = existing.Id,
+            studentName = existing.StudentName,
+            admissionNumber = existing.AdmissionNumber,
+            isActive = existing.IsActive,
+            isSuspended = existing.IsSuspended,
+            className = existing.ClassName,
+            sectionName = existing.SectionName,
+            batchName = existing.BatchName,
+            branchName = existing.BranchName
+        });
+    }
+
     [HttpGet("paged")]
     public async Task<ActionResult<PagedResult<StudentDto>>> GetStudentsPaged(
         [FromQuery] int pageNumber = 1,
@@ -2677,7 +2919,8 @@ public class StudentsController : ControllerBase
         [FromQuery] string? stream = null, // "school", "coaching", or null for all
         [FromQuery] string? status = null, // "active", "left" / "inactive", or null / "all"
         [FromQuery] Guid? excludeBatchId = null,
-        [FromQuery] bool? unallocatedBatchOnly = null)
+        [FromQuery] bool? unallocatedBatchOnly = null,
+        [FromQuery] int? admissionYear = null)
     {
         IQueryable<Student> query;
         if (!string.IsNullOrWhiteSpace(status) && (status.Equals("left", StringComparison.OrdinalIgnoreCase) || status.Equals("inactive", StringComparison.OrdinalIgnoreCase) || status.Equals("all", StringComparison.OrdinalIgnoreCase)))
@@ -2716,10 +2959,20 @@ public class StudentsController : ControllerBase
         }
 
         var scopedStudentsForSiblings = await query
-            .Select(s => new { s.Id, s.ParentWhatsAppPhone })
+            .Select(s => new { s.Id, s.ParentWhatsAppPhone, s.JoiningDate })
             .ToListAsync();
         var unfilteredStatusCount = scopedStudentsForSiblings.Count;
         var scopedIdSet = scopedStudentsForSiblings.Select(s => s.Id).ToHashSet();
+
+        // Dynamically aggregate admission counts per IST year directly from DB records (zero hardcoding)
+        static int GetIstYear(DateTime dt) =>
+            (dt.Kind == DateTimeKind.Utc ? dt : DateTime.SpecifyKind(dt, DateTimeKind.Utc)).AddMinutes(330).Year;
+
+        var admissionYearCounts = scopedStudentsForSiblings
+            .GroupBy(x => GetIstYear(x.JoiningDate))
+            .OrderByDescending(g => g.Key)
+            .Select(g => new AdmissionYearCountDto(g.Key, g.Count()))
+            .ToList();
 
         var explicitSibLinks = await _dbContext.StudentSiblings
             .AsNoTracking()
@@ -2822,6 +3075,14 @@ public class StudentsController : ControllerBase
         if (sectionId.HasValue && sectionId != Guid.Empty)
         {
             query = query.Where(s => s.SectionId == sectionId.Value);
+        }
+
+        if (admissionYear.HasValue && admissionYear.Value > 1900 && admissionYear.Value < 2200)
+        {
+            // Filter strictly by IST (Asia/Kolkata) calendar year boundaries
+            var istYearStartUtc = new DateTime(admissionYear.Value, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMinutes(-330);
+            var istYearEndUtc = new DateTime(admissionYear.Value + 1, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMinutes(-330);
+            query = query.Where(s => s.JoiningDate >= istYearStartUtc && s.JoiningDate < istYearEndUtc);
         }
 
         if (!string.IsNullOrWhiteSpace(stream))
@@ -3127,7 +3388,8 @@ public class StudentsController : ControllerBase
             SiblingCount = siblingCount,
             SiblingFamilyCount = siblingFamilyCount,
             UnfilteredTotalCount = unfilteredStatusCount,
-            SuspendedCount = suspendedCount
+            SuspendedCount = suspendedCount,
+            AdmissionYearCounts = admissionYearCounts
         });
     }
 
@@ -3434,7 +3696,19 @@ public class StudentsController : ControllerBase
         {
             using var transaction = await _dbContext.Database.BeginTransactionAsync();
 
-            var batch = dto.BatchId.HasValue ? await _dbContext.Batches.Include(b => b.Branch).FirstOrDefaultAsync(b => b.Id == dto.BatchId.Value) : null;
+            var tenantModules = await _dbContext.Tenants
+                .AsNoTracking()
+                .Where(t => t.Id == _currentUser.TenantId)
+                .Select(t => new { t.HasSchoolModule, t.HasCoachingModule })
+                .FirstOrDefaultAsync();
+            bool hasCoachingSub = tenantModules?.HasCoachingModule ?? false;
+            bool hasSchoolSub = tenantModules?.HasSchoolModule ?? true;
+
+            bool effectiveIsCoaching = hasCoachingSub && dto.IsCoachingStudent;
+            bool effectiveIsSchool = hasSchoolSub && (dto.IsSchoolStudent || !effectiveIsCoaching);
+            Guid? effectiveBatchId = effectiveIsCoaching ? dto.BatchId : null;
+
+            var batch = effectiveBatchId.HasValue ? await _dbContext.Batches.Include(b => b.Branch).FirstOrDefaultAsync(b => b.Id == effectiveBatchId.Value) : null;
             var targetBranchId = dto.BranchId ?? batch?.BranchId ?? _currentUser.BranchId;
             if (!targetBranchId.HasValue || targetBranchId.Value == Guid.Empty)
             {
@@ -3444,34 +3718,25 @@ public class StudentsController : ControllerBase
 
             var targetClassId = dto.ClassId ?? batch?.ClassId;
 
-            // Handle Admission / SR Number with uniqueness check
+            // Handle Admission / SR Number with case-insensitive uniqueness check
             string? admNo = !string.IsNullOrWhiteSpace(dto.AdmissionNumber) ? dto.AdmissionNumber.Trim() : null;
-            if (string.IsNullOrWhiteSpace(admNo) && dto.IsSchoolStudent)
+            if (string.IsNullOrWhiteSpace(admNo) && effectiveIsSchool)
             {
-                var year = (dto.JoiningDate ?? DateTime.UtcNow).Year;
-                var prefix = $"ADM-{year}-";
-                var existingAdmNos = await _dbContext.Students
-                    .IgnoreQueryFilters()
-                    .AsNoTracking()
-                    .Where(s => s.TenantId == _currentUser.TenantId && s.AdmissionNumber != null && s.AdmissionNumber.StartsWith(prefix))
-                    .Select(s => s.AdmissionNumber!)
-                    .ToListAsync();
-                int maxSeq = 0;
-                foreach (var code in existingAdmNos)
-                {
-                    var tail = code.Substring(prefix.Length);
-                    if (int.TryParse(tail, out var num) && num > maxSeq) maxSeq = num;
-                }
-                admNo = $"{prefix}{(maxSeq + 1):D4}";
+                var gen = await GenerateUniqueAdmissionNumberAsync(dto.JoiningDate ?? DateTime.UtcNow.AddMinutes(330));
+                admNo = gen.AdmissionNumber;
             }
 
             if (!string.IsNullOrWhiteSpace(admNo))
             {
-                var isDuplicateAdm = await _dbContext.Students.AsNoTracking()
-                    .AnyAsync(s => s.TenantId == _currentUser.TenantId && !s.IsDeleted && s.AdmissionNumber == admNo);
-                if (isDuplicateAdm)
+                var admLower = admNo.ToLowerInvariant();
+                var dupHolder = await _dbContext.Students.IgnoreQueryFilters().AsNoTracking()
+                    .Where(s => s.TenantId == _currentUser.TenantId && !s.IsDeleted && s.AdmissionNumber != null && s.AdmissionNumber.Trim().ToLower() == admLower)
+                    .Select(s => new { s.StudentName, ClassName = s.Class != null ? s.Class.Name : null })
+                    .FirstOrDefaultAsync();
+                if (dupHolder != null)
                 {
-                    return BadRequest(new { message = $"Admission / SR Number '{admNo}' is already assigned to another student in this institute." });
+                    var clsInfo = !string.IsNullOrWhiteSpace(dupHolder.ClassName) ? $" ({dupHolder.ClassName})" : "";
+                    return BadRequest(new { message = $"Admission / SR Number '{admNo}' is already assigned to '{dupHolder.StudentName}'{clsInfo}." });
                 }
             }
 
@@ -3479,15 +3744,15 @@ public class StudentsController : ControllerBase
             {
                 TenantId = _currentUser.TenantId,
                 BranchId = targetBranchId,
-                BatchId = dto.BatchId,
+                BatchId = effectiveBatchId,
                 ClassId = targetClassId,
                 SectionId = dto.SectionId,
-                RollNumber = !string.IsNullOrWhiteSpace(dto.RollNumber) ? dto.RollNumber : (dto.SchoolRollNumber ?? dto.CoachingRollNumber ?? "N/A"),
+                RollNumber = !string.IsNullOrWhiteSpace(dto.RollNumber) ? dto.RollNumber : (dto.SchoolRollNumber ?? (effectiveIsCoaching ? dto.CoachingRollNumber : null) ?? "N/A"),
                 SchoolRollNumber = dto.SchoolRollNumber,
-                CoachingRollNumber = dto.IsCoachingStudent ? (!string.IsNullOrWhiteSpace(dto.CoachingRollNumber) ? dto.CoachingRollNumber : dto.RollNumber) : null,
+                CoachingRollNumber = effectiveIsCoaching ? (!string.IsNullOrWhiteSpace(dto.CoachingRollNumber) ? dto.CoachingRollNumber : dto.RollNumber) : null,
                 AdmissionNumber = admNo,
-                IsSchoolStudent = dto.IsSchoolStudent,
-                IsCoachingStudent = dto.IsCoachingStudent,
+                IsSchoolStudent = effectiveIsSchool,
+                IsCoachingStudent = effectiveIsCoaching,
                 IsHostelStudent = dto.IsHostelStudent,
                 HostelBedId = dto.IsHostelStudent ? dto.HostelBedId : null,
                 IsLibraryMember = dto.IsLibraryMember,
@@ -3521,10 +3786,10 @@ public class StudentsController : ControllerBase
                 PreviousSchoolName = dto.PreviousSchoolName,
                 PreviousBoard = dto.PreviousBoard,
                 CustomFieldsJson = dto.CustomFieldsJson,
-                JoiningDate = (dto.IsCoachingStudent && !dto.IsSchoolStudent)
+                JoiningDate = (effectiveIsCoaching && !effectiveIsSchool)
                     ? (dto.CoachingJoiningDate ?? dto.JoiningDate ?? DateTime.UtcNow)
                     : (dto.JoiningDate ?? DateTime.UtcNow),
-                CoachingJoiningDate = dto.IsCoachingStudent ? (dto.CoachingJoiningDate ?? dto.JoiningDate ?? DateTime.UtcNow) : null,
+                CoachingJoiningDate = effectiveIsCoaching ? (dto.CoachingJoiningDate ?? dto.JoiningDate ?? DateTime.UtcNow) : null,
                 IsActive = true
             };
 
@@ -3781,25 +4046,41 @@ public class StudentsController : ControllerBase
                 student.BranchId = _currentUser.BranchId;
             }
 
-            student.BatchId = dto.BatchId;
+            var tenantModules = await _dbContext.Tenants
+                .AsNoTracking()
+                .Where(t => t.Id == _currentUser.TenantId)
+                .Select(t => new { t.HasSchoolModule, t.HasCoachingModule })
+                .FirstOrDefaultAsync();
+            bool hasCoachingSub = tenantModules?.HasCoachingModule ?? false;
+            bool hasSchoolSub = tenantModules?.HasSchoolModule ?? true;
+
+            bool effectiveIsCoaching = hasCoachingSub && dto.IsCoachingStudent;
+            bool effectiveIsSchool = hasSchoolSub && (dto.IsSchoolStudent || !effectiveIsCoaching);
+            Guid? effectiveBatchId = effectiveIsCoaching ? dto.BatchId : null;
+
+            student.BatchId = effectiveBatchId;
             student.ClassId = dto.ClassId ?? batch?.ClassId;
             student.SectionId = dto.SectionId;
-            student.IsSchoolStudent = dto.IsSchoolStudent;
-            student.IsCoachingStudent = dto.IsCoachingStudent;
+            student.IsSchoolStudent = effectiveIsSchool;
+            student.IsCoachingStudent = effectiveIsCoaching;
             student.RollNumber = !string.IsNullOrWhiteSpace(dto.RollNumber) 
                 ? dto.RollNumber.Trim() 
-                : (dto.SchoolRollNumber?.Trim() ?? dto.CoachingRollNumber?.Trim() ?? student.RollNumber ?? "N/A");
+                : (dto.SchoolRollNumber?.Trim() ?? (effectiveIsCoaching ? dto.CoachingRollNumber?.Trim() : null) ?? student.RollNumber ?? "N/A");
             student.SchoolRollNumber = dto.SchoolRollNumber?.Trim();
-            student.CoachingRollNumber = dto.CoachingRollNumber?.Trim();
+            student.CoachingRollNumber = effectiveIsCoaching ? dto.CoachingRollNumber?.Trim() : null;
 
             var updateAdmNo = !string.IsNullOrWhiteSpace(dto.AdmissionNumber) ? dto.AdmissionNumber.Trim() : null;
             if (!string.IsNullOrWhiteSpace(updateAdmNo))
             {
-                var isDuplicateAdm = await _dbContext.Students.AsNoTracking()
-                    .AnyAsync(s => s.TenantId == _currentUser.TenantId && s.Id != id && !s.IsDeleted && s.AdmissionNumber == updateAdmNo);
-                if (isDuplicateAdm)
+                var updateAdmLower = updateAdmNo.ToLowerInvariant();
+                var dupHolder = await _dbContext.Students.IgnoreQueryFilters().AsNoTracking()
+                    .Where(s => s.TenantId == _currentUser.TenantId && s.Id != id && !s.IsDeleted && s.AdmissionNumber != null && s.AdmissionNumber.Trim().ToLower() == updateAdmLower)
+                    .Select(s => new { s.StudentName, ClassName = s.Class != null ? s.Class.Name : null })
+                    .FirstOrDefaultAsync();
+                if (dupHolder != null)
                 {
-                    return BadRequest(new { message = $"Admission / SR Number '{updateAdmNo}' is already assigned to another student in this institute." });
+                    var clsInfo = !string.IsNullOrWhiteSpace(dupHolder.ClassName) ? $" ({dupHolder.ClassName})" : "";
+                    return BadRequest(new { message = $"Admission / SR Number '{updateAdmNo}' is already assigned to '{dupHolder.StudentName}'{clsInfo}." });
                 }
             }
             student.AdmissionNumber = updateAdmNo;
@@ -3807,7 +4088,7 @@ public class StudentsController : ControllerBase
             {
                 student.JoiningDate = dto.JoiningDate.Value;
             }
-            if (dto.IsCoachingStudent)
+            if (effectiveIsCoaching)
             {
                 if (dto.CoachingJoiningDate.HasValue)
                 {
@@ -3818,7 +4099,7 @@ public class StudentsController : ControllerBase
                     student.CoachingJoiningDate = dto.JoiningDate.Value;
                 }
 
-                if (!dto.IsSchoolStudent && student.CoachingJoiningDate.HasValue)
+                if (!effectiveIsSchool && student.CoachingJoiningDate.HasValue)
                 {
                     student.JoiningDate = student.CoachingJoiningDate.Value;
                 }
@@ -4844,6 +5125,414 @@ public class StudentsController : ControllerBase
             message = $"Transport updated: {mappedUpdated} student(s) mapped" + (unmappedCount > 0 ? $", {unmappedCount} unmapped." : "."),
             mappedUpdated,
             unmappedCount
+        });
+    }
+
+    // =========================================================================
+    // CLASS-WISE BULK DOJ & ADMISSION SR YEAR SYNC MANAGER
+    // =========================================================================
+
+    [HttpGet("bulk-doj-roster")]
+    public async Task<IActionResult> GetBulkDojRoster(
+        [FromQuery] Guid? classId = null,
+        [FromQuery] Guid? sectionId = null,
+        [FromQuery] Guid? batchId = null,
+        [FromQuery] int? admissionYear = null,
+        [FromQuery] Guid? branchId = null,
+        [FromQuery] string? searchTerm = null)
+    {
+        if (User.IsInRole("Student") || User.IsInRole("Parent"))
+            return Forbid();
+
+        var tenantId = _currentUser.TenantId;
+        var tenant = await _dbContext.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId);
+        bool hasCoachingModule = tenant?.HasCoachingModule ?? true;
+
+        var effectiveBranchId = branchId ?? _currentUser.BranchId;
+
+        var query = _dbContext.Students
+            .AsNoTracking()
+            .Where(s => s.TenantId == tenantId && s.IsActive && !s.IsDeleted);
+
+        if (effectiveBranchId.HasValue && effectiveBranchId.Value != Guid.Empty)
+        {
+            query = query.Where(s => s.BranchId == effectiveBranchId.Value || (s.Batch != null && s.Batch.BranchId == effectiveBranchId.Value));
+        }
+
+        if (classId.HasValue && classId.Value != Guid.Empty)
+        {
+            query = query.Where(s => s.ClassId == classId.Value || (hasCoachingModule && s.Batch != null && s.Batch.ClassId == classId.Value));
+        }
+
+        if (sectionId.HasValue && sectionId.Value != Guid.Empty)
+        {
+            query = query.Where(s => s.SectionId == sectionId.Value);
+        }
+
+        if (hasCoachingModule && batchId.HasValue && batchId.Value != Guid.Empty)
+        {
+            query = query.Where(s => s.BatchId == batchId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(searchTerm))
+        {
+            var term = searchTerm.Trim().ToLower();
+            query = query.Where(s =>
+                s.StudentName.ToLower().Contains(term) ||
+                s.ParentName.ToLower().Contains(term) ||
+                s.ParentWhatsAppPhone.ToLower().Contains(term) ||
+                s.RollNumber.ToLower().Contains(term) ||
+                (s.SchoolRollNumber != null && s.SchoolRollNumber.ToLower().Contains(term)) ||
+                (s.AdmissionNumber != null && s.AdmissionNumber.ToLower().Contains(term)));
+        }
+
+        var rawList = await query
+            .Select(s => new
+            {
+                s.Id,
+                RollNumber = s.SchoolRollNumber ?? s.RollNumber ?? s.CoachingRollNumber ?? "",
+                s.AdmissionNumber,
+                s.StudentName,
+                s.ParentName,
+                s.ParentWhatsAppPhone,
+                ClassId = s.ClassId ?? (hasCoachingModule && s.Batch != null ? s.Batch.ClassId : null),
+                ClassName = s.Class != null ? s.Class.Name : (hasCoachingModule && s.Batch != null && s.Batch.Class != null ? s.Batch.Class.Name : ""),
+                ClassDisplayOrder = s.Class != null ? s.Class.DisplayOrder : (hasCoachingModule && s.Batch != null && s.Batch.Class != null ? s.Batch.Class.DisplayOrder : 9999),
+                s.SectionId,
+                SectionName = s.Section != null ? s.Section.Name : "",
+                BatchId = hasCoachingModule ? s.BatchId : null,
+                BatchName = hasCoachingModule && s.Batch != null ? s.Batch.Name : null,
+                s.JoiningDate
+            })
+            .ToListAsync();
+
+        var istNow = DateTime.UtcNow.AddMinutes(330);
+        var (instPrefix, _, _) = await ResolveTenantAdmissionTokensAsync(istNow);
+
+        var autoSettings = await _dbContext.AutomationSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(st => st.TenantId == tenantId);
+        int cutoffDay = autoSettings?.AdmissionCutoffDay > 0 ? Math.Clamp(autoSettings.AdmissionCutoffDay, 1, 28) : 20;
+
+        // Admission year distribution across current scope BEFORE admissionYear filter
+        var admissionYearCounts = rawList
+            .Where(x => x.JoiningDate > DateTime.MinValue)
+            .GroupBy(x => x.JoiningDate.AddMinutes(330).Year)
+            .Select(g => new { Year = g.Key, Count = g.Count() })
+            .OrderBy(x => x.Year)
+            .ToList();
+
+        var filteredRaw = admissionYear.HasValue
+            ? rawList.Where(x => x.JoiningDate > DateTime.MinValue && x.JoiningDate.AddMinutes(330).Year == admissionYear.Value).ToList()
+            : rawList;
+
+        var filteredIds = filteredRaw.Select(x => x.Id).ToList();
+        var invStats = filteredIds.Count == 0
+            ? new Dictionary<Guid, (int Count, DateTime? Earliest)>()
+            : (await _dbContext.FeeInvoices
+                .AsNoTracking()
+                .Where(i => i.TenantId == tenantId &&
+                            filteredIds.Contains(i.StudentId) &&
+                            i.Status != InvoiceStatus.Cancelled &&
+                            i.InvoiceCategory != "Inventory")
+                .GroupBy(i => i.StudentId)
+                .Select(g => new
+                {
+                    StudentId = g.Key,
+                    Count = g.Count(),
+                    Earliest = (DateTime?)g.Min(x => x.DueDate)
+                })
+                .ToListAsync())
+                .ToDictionary(x => x.StudentId, x => (x.Count, x.Earliest));
+
+        static int ParseRollForDoj(string? roll)
+        {
+            if (string.IsNullOrWhiteSpace(roll)) return int.MaxValue;
+            var d = new string(roll.Where(char.IsDigit).ToArray());
+            return int.TryParse(d, out var n) ? n : int.MaxValue;
+        }
+
+        var ordered = filteredRaw
+            .OrderBy(x => x.ClassDisplayOrder)
+            .ThenBy(x => x.SectionName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => ParseRollForDoj(x.RollNumber))
+            .ThenBy(x => x.StudentName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var items = ordered.Select(x =>
+        {
+            invStats.TryGetValue(x.Id, out var st);
+            return new BulkDojRosterItemDto(
+                x.Id,
+                x.RollNumber,
+                x.AdmissionNumber,
+                x.StudentName,
+                x.ParentName,
+                x.ParentWhatsAppPhone,
+                x.ClassId,
+                x.ClassName,
+                x.SectionId,
+                x.SectionName,
+                x.BatchId,
+                x.BatchName,
+                x.JoiningDate,
+                st.Count,
+                st.Earliest
+            );
+        }).ToList();
+
+        // Sibling resolution by explicit links + normalized 10-digit parent mobile
+        static string NormDojSibPhone10(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            var d = new string(raw.Where(char.IsDigit).ToArray());
+            if (d.Length == 12 && d.StartsWith("91")) d = d.Substring(2);
+            return d.Length == 10 && d[0] >= '6' && d[0] <= '9' ? d : "";
+        }
+
+        var allTenantStudents = await _dbContext.Students
+            .AsNoTracking()
+            .Where(s => s.TenantId == tenantId && s.IsActive && !s.IsDeleted)
+            .Select(s => new
+            {
+                s.Id,
+                s.StudentName,
+                ClassName = s.Class != null ? s.Class.Name : null,
+                SectionName = s.Section != null ? s.Section.Name : null,
+                RollNumber = s.SchoolRollNumber ?? s.RollNumber ?? s.CoachingRollNumber,
+                s.ParentWhatsAppPhone,
+                s.JoiningDate,
+                s.AdmissionNumber
+            })
+            .ToListAsync();
+
+        var allById = allTenantStudents.ToDictionary(s => s.Id);
+        var byPhone10 = allTenantStudents
+            .Select(s => new { St = s, Phone = NormDojSibPhone10(s.ParentWhatsAppPhone) })
+            .Where(x => x.Phone.Length == 10)
+            .GroupBy(x => x.Phone)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.St).ToList());
+
+        var explicitLinks = await _dbContext.StudentSiblings
+            .AsNoTracking()
+            .Where(l => l.TenantId == tenantId)
+            .Select(l => new { l.StudentId, l.SiblingStudentId })
+            .ToListAsync();
+
+        for (int i = 0; i < items.Count; i++)
+        {
+            var cur = items[i];
+            var relIds = new HashSet<Guid>();
+            foreach (var link in explicitLinks)
+            {
+                if (link.StudentId == cur.StudentId && link.SiblingStudentId != cur.StudentId)
+                    relIds.Add(link.SiblingStudentId);
+                else if (link.SiblingStudentId == cur.StudentId && link.StudentId != cur.StudentId)
+                    relIds.Add(link.StudentId);
+            }
+            var p10 = NormDojSibPhone10(cur.ParentWhatsAppPhone);
+            if (p10.Length == 10 && byPhone10.TryGetValue(p10, out var samePhone))
+            {
+                foreach (var sp in samePhone)
+                {
+                    if (sp.Id != cur.StudentId) relIds.Add(sp.Id);
+                }
+            }
+
+            if (relIds.Count > 0)
+            {
+                var sibList = relIds
+                    .Where(rid => allById.ContainsKey(rid))
+                    .Select(rid => allById[rid])
+                    .OrderBy(s => s.StudentName, StringComparer.OrdinalIgnoreCase)
+                    .Select(s => new BulkDojSiblingDto(
+                        s.Id,
+                        s.StudentName,
+                        s.ClassName,
+                        s.SectionName,
+                        s.RollNumber,
+                        s.JoiningDate,
+                        s.AdmissionNumber
+                    ))
+                    .ToList();
+
+                if (sibList.Count > 0)
+                {
+                    items[i] = cur with { Siblings = sibList };
+                }
+            }
+        }
+
+        return Ok(new
+        {
+            totalCount = rawList.Count,
+            filteredCount = items.Count,
+            instPrefix,
+            cutoffDay,
+            hasCoachingModule,
+            admissionYearCounts,
+            items
+        });
+    }
+
+    [HttpPost("bulk-update-doj")]
+    public async Task<IActionResult> BulkUpdateStudentsDoj([FromBody] BulkDojUpdateRequestDto dto)
+    {
+        if (User.IsInRole("Student") || User.IsInRole("Parent") || User.IsInRole("Teacher"))
+            return Forbid();
+
+        if (dto?.Items == null || dto.Items.Count == 0)
+            return BadRequest(new { message = "No students selected to update." });
+
+        var tenantId = _currentUser.TenantId;
+        var studentIds = dto.Items.Select(i => i.StudentId).Distinct().ToList();
+        var students = await _dbContext.Students
+            .Where(s => s.TenantId == tenantId && studentIds.Contains(s.Id) && !s.IsDeleted)
+            .ToDictionaryAsync(s => s.Id);
+
+        if (students.Count == 0)
+            return BadRequest(new { message = "No valid matching students found." });
+
+        // Load all existing AdmissionNumbers in this tenant for collision-free SR year syncing
+        var allExistingSr = await _dbContext.Students
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(s => s.TenantId == tenantId && !s.IsDeleted && s.AdmissionNumber != null && s.AdmissionNumber != "")
+            .Select(s => new { s.Id, Adm = s.AdmissionNumber!.Trim() })
+            .ToListAsync();
+
+        var existingSet = new HashSet<string>(allExistingSr.Select(x => x.Adm), StringComparer.OrdinalIgnoreCase);
+
+        var (instPrefix, _, _) = await ResolveTenantAdmissionTokensAsync(DateTime.UtcNow.AddMinutes(330));
+        var yearSeriesRegex = new System.Text.RegularExpressions.Regex(
+            @"^([A-Za-z]+[-/_]?)(?:19|20)\d{2}([-/_]?)(\d{1,6})$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        var dominantSeries = allExistingSr
+            .Select(x => yearSeriesRegex.Match(x.Adm))
+            .Where(m => m.Success)
+            .GroupBy(m => $"{m.Groups[1].Value.ToUpperInvariant()}|{m.Groups[2].Value}")
+            .OrderByDescending(g => g.Count())
+            .FirstOrDefault();
+
+        string domPrefix = instPrefix;
+        string domSep = "";
+        int domPadWidth = 3;
+        if (dominantSeries != null)
+        {
+            var parts = dominantSeries.Key.Split('|');
+            domPrefix = parts[0];
+            domSep = parts[1];
+            domPadWidth = Math.Max(3, dominantSeries.Max(m => m.Groups[3].Value.Length));
+        }
+
+        string AllocateNextUniqueSr(string basePrefix, string sep, int year, int padWidth)
+        {
+            string fullPrefix = $"{basePrefix}{year}{sep}";
+            int maxSeq = 0;
+            foreach (var code in existingSet)
+            {
+                if (code.StartsWith(fullPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    var tail = code.Substring(fullPrefix.Length);
+                    if (int.TryParse(tail, out var n) && n > maxSeq) maxSeq = n;
+                }
+            }
+            int nextSeq = maxSeq + 1;
+            var cand = $"{fullPrefix}{nextSeq.ToString($"D{padWidth}")}";
+            while (existingSet.Contains(cand))
+            {
+                nextSeq++;
+                cand = $"{fullPrefix}{nextSeq.ToString($"D{padWidth}")}";
+            }
+            return cand;
+        }
+
+        int updatedCount = 0;
+        int srSyncedCount = 0;
+
+        foreach (var item in dto.Items)
+        {
+            if (!students.TryGetValue(item.StudentId, out var student)) continue;
+
+            var newDate = item.NewJoiningDate.Date;
+            if (newDate.Year < 1990 || newDate.Year > 2050)
+            {
+                return BadRequest(new { message = $"Invalid admission date '{newDate:dd-MM-yyyy}' for student '{student.StudentName}'." });
+            }
+
+            // Store UTC-safe date preserving calendar day cleanly in IST
+            var normalizedDate = DateTime.SpecifyKind(newDate, DateTimeKind.Utc);
+            int oldYear = student.JoiningDate > DateTime.MinValue ? student.JoiningDate.AddMinutes(330).Year : 0;
+            int newYear = newDate.Year;
+
+            student.JoiningDate = normalizedDate;
+            if (student.IsCoachingStudent && student.CoachingJoiningDate.HasValue && !student.IsSchoolStudent)
+            {
+                student.CoachingJoiningDate = normalizedDate;
+            }
+
+            string? oldSr = student.AdmissionNumber?.Trim();
+            string? desiredSr = !string.IsNullOrWhiteSpace(item.NewAdmissionNumber) ? item.NewAdmissionNumber.Trim() : null;
+
+            if (!string.IsNullOrWhiteSpace(desiredSr) && !string.Equals(desiredSr, oldSr, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!string.IsNullOrWhiteSpace(oldSr)) existingSet.Remove(oldSr);
+                if (existingSet.Contains(desiredSr))
+                {
+                    return BadRequest(new { message = $"Duplicate SR / Admission Number '{desiredSr}' already exists for another student." });
+                }
+                student.AdmissionNumber = desiredSr;
+                existingSet.Add(desiredSr);
+                srSyncedCount++;
+            }
+            else if (dto.AutoSyncSrYear && oldYear != newYear)
+            {
+                if (!string.IsNullOrWhiteSpace(oldSr))
+                {
+                    existingSet.Remove(oldSr);
+                    var m = yearSeriesRegex.Match(oldSr);
+                    if (m.Success)
+                    {
+                        string pfx = m.Groups[1].Value.ToUpperInvariant();
+                        string sep = m.Groups[2].Value;
+                        string seqStr = m.Groups[3].Value;
+                        int pw = Math.Max(3, seqStr.Length);
+                        string swapped = $"{pfx}{newYear}{sep}{seqStr}";
+                        string finalSr = !existingSet.Contains(swapped)
+                            ? swapped
+                            : AllocateNextUniqueSr(pfx, sep, newYear, pw);
+                        student.AdmissionNumber = finalSr;
+                        existingSet.Add(finalSr);
+                        srSyncedCount++;
+                    }
+                    else
+                    {
+                        string finalSr = AllocateNextUniqueSr(domPrefix, domSep, newYear, domPadWidth);
+                        student.AdmissionNumber = finalSr;
+                        existingSet.Add(finalSr);
+                        srSyncedCount++;
+                    }
+                }
+                else
+                {
+                    string finalSr = AllocateNextUniqueSr(domPrefix, domSep, newYear, domPadWidth);
+                    student.AdmissionNumber = finalSr;
+                    existingSet.Add(finalSr);
+                    srSyncedCount++;
+                }
+            }
+
+            updatedCount++;
+        }
+
+        await _dbContext.SaveChangesAsync();
+
+        return Ok(new
+        {
+            message = $"Updated DOJ for {updatedCount} student(s)" + (srSyncedCount > 0 ? $" & synced SR/Admission No year for {srSyncedCount} student(s)." : "."),
+            updatedCount,
+            srSyncedCount
         });
     }
 

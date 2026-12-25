@@ -1182,6 +1182,11 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE AutomationSettings ADD AutoPilotInvoicingDayOfMonth INT NOT NULL DEFAULT 25;
                     END
 
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'AutoPilotInvoicingTime' AND object_id = OBJECT_ID('AutomationSettings'))
+                    BEGIN
+                        ALTER TABLE AutomationSettings ADD AutoPilotInvoicingTime NVARCHAR(10) NOT NULL CONSTRAINT DF_AutomationSettings_AutoPilotInvoicingTime DEFAULT '22:00';
+                    END
+
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'LastAutoPilotInvoicingRun' AND object_id = OBJECT_ID('AutomationSettings'))
                     BEGIN
                         ALTER TABLE AutomationSettings ADD LastAutoPilotInvoicingRun DATETIME2 NULL;
@@ -1417,6 +1422,35 @@ using (var scope = app.Services.CreateScope())
                         BEGIN
                             ALTER TABLE FeeInvoices ADD LastReminderStatus NVARCHAR(32) NULL;
                         END
+                    END
+
+                    IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'FeeMonthExemptions')
+                    BEGIN
+                        CREATE TABLE FeeMonthExemptions (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            ClassId UNIQUEIDENTIFIER NULL,
+                            BatchId UNIQUEIDENTIFIER NULL,
+                            ScopeMode NVARCHAR(24) NOT NULL DEFAULT 'all',
+                            [Year] INT NOT NULL,
+                            [Month] INT NOT NULL,
+                            WaiverScope NVARCHAR(32) NOT NULL DEFAULT 'FullMonth',
+                            DiscountPercent DECIMAL(5,2) NOT NULL DEFAULT 100.00,
+                            ExemptedHeadIdsJson NVARCHAR(MAX) NULL,
+                            InvoiceAction NVARCHAR(32) NOT NULL DEFAULT 'CancelUnpaid',
+                            CreditPaidToAdvance BIT NOT NULL DEFAULT 1,
+                            Reason NVARCHAR(300) NOT NULL,
+                            AffectedInvoicesCount INT NOT NULL DEFAULT 0,
+                            TotalWaivedAmount DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+                            AdvanceCreditedStudentsCount INT NOT NULL DEFAULT 0,
+                            IsActive BIT NOT NULL DEFAULT 1,
+                            CreatedBy NVARCHAR(120) NULL,
+                            CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            RevertedAt DATETIME2 NULL,
+                            RevertedBy NVARCHAR(120) NULL
+                        );
+                        CREATE INDEX IX_FeeMonthExemptions_Tenant_YearMonth ON FeeMonthExemptions (TenantId, [Year], [Month], IsActive);
                     END
 
                     -- Teacher Module Hybrid School & Login Migrations
@@ -2096,6 +2130,49 @@ using (var scope = app.Services.CreateScope())
                         CREATE NONCLUSTERED INDEX IX_Students_Tenant_Batch_Active 
                         ON Students (TenantId, BatchId, IsActive) 
                         INCLUDE (StudentName, RollNumber, JoiningDate);
+                    END
+
+                    -- High-Speed Covering Indexes for Finance Day Book, P&L & Balance Sheet
+                    IF OBJECT_ID('FeePayments') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_FeePayments_Tenant_PaymentDate' AND object_id = OBJECT_ID('FeePayments'))
+                    BEGIN
+                        CREATE NONCLUSTERED INDEX IX_FeePayments_Tenant_PaymentDate
+                        ON FeePayments (TenantId, PaymentDate)
+                        INCLUDE (BranchId, AmountPaid, IsReversed, IsAdvanceAdjustment, ReversalType, ReversedAt, Mode, InvoiceId, ReceiptNumber, AdvanceDepositAmount);
+                    END
+
+                    IF OBJECT_ID('ExpenseVouchers') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_ExpenseVouchers_Tenant_ExpenseDate' AND object_id = OBJECT_ID('ExpenseVouchers'))
+                    BEGIN
+                        CREATE NONCLUSTERED INDEX IX_ExpenseVouchers_Tenant_ExpenseDate
+                        ON ExpenseVouchers (TenantId, ExpenseDate)
+                        INCLUDE (BranchId, Amount, PaymentMode);
+                    END
+
+                    IF OBJECT_ID('TeacherSalaryPayments') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_TeacherSalaryPayments_Tenant_PaymentDate' AND object_id = OBJECT_ID('TeacherSalaryPayments'))
+                    BEGIN
+                        CREATE NONCLUSTERED INDEX IX_TeacherSalaryPayments_Tenant_PaymentDate
+                        ON TeacherSalaryPayments (TenantId, PaymentDate)
+                        INCLUDE (TeacherId, NetPaid, PaymentMode);
+                    END
+
+                    IF OBJECT_ID('InventoryVendorPayments') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_InventoryVendorPayments_Tenant_PaymentDate' AND object_id = OBJECT_ID('InventoryVendorPayments'))
+                    BEGIN
+                        CREATE NONCLUSTERED INDEX IX_InventoryVendorPayments_Tenant_PaymentDate
+                        ON InventoryVendorPayments (TenantId, PaymentDate)
+                        INCLUDE (BranchId, Amount, PaymentMode, PaymentType, VendorId, ReferenceNumber);
+                    END
+
+                    IF OBJECT_ID('InventoryInwards') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_InventoryInwards_Tenant_InwardDate' AND object_id = OBJECT_ID('InventoryInwards'))
+                    BEGIN
+                        CREATE NONCLUSTERED INDEX IX_InventoryInwards_Tenant_InwardDate
+                        ON InventoryInwards (TenantId, InwardDate)
+                        INCLUDE (BranchId, VendorId, NetAmount, PaymentStatus, PaymentMode, InvoiceBillNumber, InwardNumber);
+                    END
+
+                    IF OBJECT_ID('InventoryOutwards') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_InventoryOutwards_Tenant_IssueDate' AND object_id = OBJECT_ID('InventoryOutwards'))
+                    BEGIN
+                        CREATE NONCLUSTERED INDEX IX_InventoryOutwards_Tenant_IssueDate
+                        ON InventoryOutwards (TenantId, IssueDate)
+                        INCLUDE (BranchId, TotalAmount, PaymentStatus, PaymentMode);
                     END
 
                     IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'LeaveAndAttendancePolicies')

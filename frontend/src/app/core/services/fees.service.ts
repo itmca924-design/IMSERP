@@ -418,11 +418,52 @@ export interface GenerateInvoicesPayload {
   studentCycleOverrides?: StudentCycleOverridePayload[];
   branchId?: string | null;
   autoBillNewAdmissionsFromDoj?: boolean;
+  divisionScope?: string | null;
 }
 
 export interface GenerateInvoicesResult {
   generatedCount: number;
   skippedCount: number;
+  message: string;
+  messageHi?: string;
+}
+
+export interface CatchUpInvoicesRequest {
+  toYear: number;
+  toMonth: number;
+  catchUpMode: 'Monthly' | 'YearlyConsolidated';
+  scopeMode: 'all' | 'school' | 'coaching';
+  classId?: string | null;
+  classIds?: string[] | null;
+  batchId?: string | null;
+  branchId?: string | null;
+  admissionYear?: number | null;
+  dueDate?: string | null;
+}
+
+export interface CatchUpYearBreakdown {
+  year: number;
+  studentCount: number;
+  earliestDoj: string;
+  estimatedInvoices: number;
+}
+
+export interface CatchUpInvoicesPreview {
+  eligibleStudentCount: number;
+  suspendedExcludedCount: number;
+  estimatedInvoicesToCreate: number;
+  estimatedMonthsAlreadyCovered: number;
+  minAdmissionYear: number;
+  maxAdmissionYear: number;
+  availableYears: number[];
+  admissionYearBreakdown: CatchUpYearBreakdown[];
+  missingFeeMatrixClasses: string[];
+}
+
+export interface CatchUpInvoicesResult {
+  generatedCount: number;
+  skippedCount: number;
+  studentsProcessed: number;
   message: string;
   messageHi?: string;
 }
@@ -715,6 +756,14 @@ export class FeesService {
 
   generateMonthlyInvoices(payload: GenerateInvoicesPayload): Observable<GenerateInvoicesResult> {
     return this.http.post<GenerateInvoicesResult>(`${this.apiUrl}/generate-monthly-invoices`, payload);
+  }
+
+  previewCatchUpInvoices(payload: CatchUpInvoicesRequest): Observable<CatchUpInvoicesPreview> {
+    return this.http.post<CatchUpInvoicesPreview>(`${this.apiUrl}/catchup-from-doj/preview`, payload);
+  }
+
+  executeCatchUpInvoices(payload: CatchUpInvoicesRequest): Observable<CatchUpInvoicesResult> {
+    return this.http.post<CatchUpInvoicesResult>(`${this.apiUrl}/catchup-from-doj`, payload);
   }
 
   getPendingInvoicingStudents(month?: number, year?: number, branchId?: string, newAdmissionsOnly?: boolean): Observable<PendingInvoicingStudent[]> {
@@ -1015,6 +1064,25 @@ export class FeesService {
   deleteConcession(id: string): Observable<{ message: string }> {
     return this.http.delete<{ message: string }>(`${environment.apiUrl}/fees/concessions/${id}`);
   }
+
+  getMonthExemptions(branchId?: string, year?: number, activeOnly: boolean = false): Observable<FeeMonthExemption[]> {
+    let params = new HttpParams().set('activeOnly', String(activeOnly));
+    if (branchId) params = params.set('branchId', branchId);
+    if (year) params = params.set('year', String(year));
+    return this.http.get<FeeMonthExemption[]>(`${environment.apiUrl}/fees/concessions/month-exemptions`, { params });
+  }
+
+  previewMonthExemption(dto: CreateMonthExemptionRequest): Observable<MonthExemptionPreview> {
+    return this.http.post<MonthExemptionPreview>(`${environment.apiUrl}/fees/concessions/month-exemptions/preview`, dto);
+  }
+
+  applyMonthExemption(dto: CreateMonthExemptionRequest): Observable<MonthExemptionApplyResult> {
+    return this.http.post<MonthExemptionApplyResult>(`${environment.apiUrl}/fees/concessions/month-exemptions/apply`, dto);
+  }
+
+  revertMonthExemption(id: string): Observable<{ message: string }> {
+    return this.http.post<{ message: string }>(`${environment.apiUrl}/fees/concessions/month-exemptions/${id}/revert`, {});
+  }
 }
 
 export interface StudentFeeConcession {
@@ -1064,6 +1132,71 @@ export interface FeeConcessionStats {
   meritScholarshipsActive: number;
   ewsRteActive: number;
   totalConcessionAmountBilled: number;
+}
+
+export interface FeeMonthExemption {
+  id: string;
+  branchId?: string | null;
+  branchName?: string | null;
+  classId?: string | null;
+  className?: string | null;
+  batchId?: string | null;
+  batchName?: string | null;
+  scopeMode: string;
+  year: number;
+  month: number;
+  periodLabel: string;
+  waiverScope: string;
+  discountPercent: number;
+  feeHeadIds: string[];
+  invoiceAction: string;
+  creditPaidToAdvance: boolean;
+  reason: string;
+  affectedInvoicesCount: number;
+  totalWaivedAmount: number;
+  advanceCreditedStudentsCount: number;
+  isActive: boolean;
+  createdBy?: string | null;
+  createdAt: string;
+  revertedAt?: string | null;
+  revertedBy?: string | null;
+}
+
+export interface CreateMonthExemptionRequest {
+  year: number;
+  month: number;
+  branchId?: string | null;
+  scopeMode: string;
+  classIds?: string[] | null;
+  batchId?: string | null;
+  waiverScope: 'FullMonth' | 'PartialPercent' | 'SpecificHeads';
+  discountPercent: number;
+  feeHeadIds?: string[] | null;
+  invoiceAction: 'CancelUnpaid' | 'WaiveToZero';
+  creditPaidToAdvance: boolean;
+  reason: string;
+}
+
+export interface MonthExemptionPreview {
+  eligibleStudentsCount: number;
+  unpaidMonthlyInvoicesCount: number;
+  unpaidMonthlyAmount: number;
+  paidOrPartialInvoicesCount: number;
+  refundableToAdvanceAmount: number;
+  consolidatedInvoicesAffectedCount: number;
+  alreadyExemptedMatchesCount: number;
+  availableYears: number[];
+}
+
+export interface MonthExemptionApplyResult {
+  rulesCreatedCount: number;
+  cancelledInvoicesCount: number;
+  waivedInvoicesCount: number;
+  totalWaivedAmount: number;
+  advanceCreditedStudentsCount: number;
+  totalAdvanceCredited: number;
+  message: string;
+  messageHi?: string;
 }
 
 export interface UpiIntentResponse {

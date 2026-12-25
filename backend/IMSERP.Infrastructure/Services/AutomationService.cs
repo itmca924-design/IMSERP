@@ -106,6 +106,10 @@ public class AutomationService : IAutomationService
         settings.ShowFooterNoteOnDueSlip = dto.ShowFooterNoteOnDueSlip;
         settings.AutoPilotFeeInvoicingEnabled = dto.AutoPilotFeeInvoicingEnabled;
         settings.AutoPilotInvoicingDayOfMonth = Math.Clamp(dto.AutoPilotInvoicingDayOfMonth, 1, 28);
+        if (!string.IsNullOrWhiteSpace(dto.AutoPilotInvoicingTime) && TimeSpan.TryParse(dto.AutoPilotInvoicingTime.Trim(), out var parsedAutoPilotTime))
+        {
+            settings.AutoPilotInvoicingTime = $"{parsedAutoPilotTime.Hours:D2}:{parsedAutoPilotTime.Minutes:D2}";
+        }
         settings.AdmissionCutoffDay = Math.Clamp(dto.AdmissionCutoffDay, 1, 28);
         if (!string.IsNullOrWhiteSpace(dto.AdmissionRolloverPolicy))
         {
@@ -1142,12 +1146,12 @@ public class AutomationService : IAutomationService
 
         string periodLabel = periodStart.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
 
-        // Fetch active enrolled students for tenant
+        // Fetch active enrolled students for tenant (exclude suspended students with fee-pause active)
         var students = await _db.Students
             .Include(s => s.Batch)
             .Include(s => s.Class)
             .Include(s => s.Section)
-            .Where(s => s.TenantId == tenantId && s.IsActive)
+            .Where(s => s.TenantId == tenantId && s.IsActive && !(s.IsSuspended && s.PauseFeesDuringSuspension))
             .ToListAsync();
 
         if (students.Count == 0)
@@ -1332,6 +1336,14 @@ public class AutomationService : IAutomationService
             .Select(h => h.Id)
             .ToHashSetAsync();
 
+        var autoTenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId);
+        bool autoHasCoaching = autoTenant?.HasCoachingModule ?? true;
+        var autoMonthExemptions = await _db.FeeMonthExemptions
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(r => r.TenantId == tenantId && r.IsActive && r.Year == targetYear && r.Month == targetMonth)
+            .ToListAsync();
+
         foreach (var s in students)
         {
             // Enforce dynamic Admission Cutoff & Past-Month Shield
@@ -1360,7 +1372,8 @@ public class AutomationService : IAutomationService
             }
 
             bool alreadyBilled = existingStudentInvoices.Any(e => e.StudentId == s.Id && (e.ClassId == null || e.ClassId == s.ClassId));
-            if (alreadyBilled)
+            bool isFullMonthExempt = autoMonthExemptions.Any(r => r.IsFullMonthExempt() && r.MatchesStudent(s, autoHasCoaching));
+            if (alreadyBilled || isFullMonthExempt)
             {
                 skippedCount++;
                 continue;
@@ -1713,6 +1726,26 @@ public class AutomationService : IAutomationService
                 }
             }
 
+            foreach (var exRule in autoMonthExemptions.Where(r => r.MatchesStudent(s, autoHasCoaching)))
+            {
+                decimal exDisc = exRule.ComputeExemptionConcessionForItems(invoiceItems, 1, 1);
+                decimal maxRem = Math.Max(0m, totalAmount - totalConcessionAmount);
+                exDisc = Math.Min(exDisc, maxRem);
+                if (exDisc > 0)
+                {
+                    totalConcessionAmount += exDisc;
+                    concessionReasons.Add($"Month Relief ({exRule.DiscountPercent:0.##}%): {exRule.Reason}");
+                    invoiceItems.Add(new FeeInvoiceItem
+                    {
+                        TenantId = tenantId,
+                        FeeHeadId = null,
+                        HeadName = $"🛡️ Relief: {exRule.Reason} ({periodLabel})",
+                        Amount = -exDisc,
+                        PaidAmount = 0
+                    });
+                }
+            }
+
             var netTotalAmount = Math.Max(0m, totalAmount - totalConcessionAmount);
 
             var invoice = new FeeInvoice
@@ -1817,6 +1850,7 @@ public class AutomationService : IAutomationService
                 ShowFooterNoteOnDueSlip = true,
                 AutoPilotFeeInvoicingEnabled = false,
                 AutoPilotInvoicingDayOfMonth = 25,
+                AutoPilotInvoicingTime = "22:00",
                 AdmissionCutoffDay = 20,
                 AdmissionRolloverPolicy = "NextMonthFull",
                 FinancialYearStartMonth = 4,
@@ -1871,7 +1905,8 @@ public class AutomationService : IAutomationService
         WhatsAppFeeReminderTemplateLanguage: string.IsNullOrWhiteSpace(s.WhatsAppFeeReminderTemplateLanguage) ? "en" : s.WhatsAppFeeReminderTemplateLanguage,
         FeeDueReminderStartTime: string.IsNullOrWhiteSpace(s.FeeDueReminderStartTime) ? "09:00" : s.FeeDueReminderStartTime,
         FeeDueReminderEndTime: string.IsNullOrWhiteSpace(s.FeeDueReminderEndTime) ? "11:00" : s.FeeDueReminderEndTime,
-        FeeDueReminderFrequencyMode: NormalizeReminderFrequencyMode(s.FeeDueReminderFrequencyMode)
+        FeeDueReminderFrequencyMode: NormalizeReminderFrequencyMode(s.FeeDueReminderFrequencyMode),
+        AutoPilotInvoicingTime: string.IsNullOrWhiteSpace(s.AutoPilotInvoicingTime) ? "22:00" : s.AutoPilotInvoicingTime
     );
 
     private static string NormalizeReminderFrequencyMode(string? mode) => mode?.Trim() switch

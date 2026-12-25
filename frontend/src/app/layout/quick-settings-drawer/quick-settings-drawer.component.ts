@@ -1,5 +1,6 @@
-import { Component, HostListener, OnInit, inject, ChangeDetectionStrategy } from '@angular/core';
+import { Component, HostListener, OnInit, inject, ChangeDetectionStrategy, effect } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { RouterModule, Router } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
@@ -16,6 +17,7 @@ import { RolesService, UserPermissionSummary } from '../../core/services/roles.s
   standalone: true,
   imports: [
     CommonModule,
+    ReactiveFormsModule,
     RouterModule,
     MatIconModule,
     MatButtonModule,
@@ -305,9 +307,43 @@ export class QuickSettingsDrawerComponent implements OnInit {
   runningJob: string | null = null;
   jobMessage: string | null = null;
   jobSuccess: boolean = true;
+  readonly autoPilotTimeControl = new FormControl<string>('22:00', { nonNullable: true });
+
+  private readonly syncAutoPilotTimeEffect = effect(() => {
+    const t = this.settingsService.autoPilotInvoicingTime();
+    if (t && this.autoPilotTimeControl.value !== t) {
+      this.autoPilotTimeControl.setValue(t, { emitEvent: false });
+    }
+  });
+
+  onAutoPilotTimeChange(): void {
+    const val = this.autoPilotTimeControl.value;
+    if (val) {
+      this.settingsService.setAutoPilotInvoicingTime(val);
+    }
+  }
 
   onRunJob(jobName: string, event: MouseEvent): void {
     event.stopPropagation();
+    if (jobName === 'autopilot') {
+      const schedTime = this.settingsService.getAutoPilotTimeFormatted();
+      this.confirmDialog.confirm(
+        'Run Auto-Pilot Right Now?',
+        `Auto-Pilot is already scheduled to run automatically on the 25th night at ${schedTime} IST.\n\nIf you click "Force Run Now", it will IMMEDIATELY generate NEXT month's invoices right now without waiting for tonight.`,
+        'Force Run Now',
+        'Cancel',
+        'warning'
+      ).subscribe(confirmed => {
+        if (confirmed) {
+          this.executeRunJob(jobName);
+        }
+      });
+      return;
+    }
+    this.executeRunJob(jobName);
+  }
+
+  private executeRunJob(jobName: string): void {
     this.runningJob = jobName;
     this.jobMessage = null;
 

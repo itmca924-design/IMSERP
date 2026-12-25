@@ -8,22 +8,36 @@ export class LoadingService {
   loadingMessage = signal<string>('Processing, please wait...');
 
   private activeRequests = 0;
+  private safetyTimer: any = null;
 
   show(message: string = 'Loading, please wait...'): void {
     this.activeRequests++;
     this.loadingMessage.set(message);
     this.isLoading.set(true);
+
+    if (this.safetyTimer) clearTimeout(this.safetyTimer);
+    this.safetyTimer = setTimeout(() => {
+      this.forceHide();
+    }, 25000);
   }
 
   hide(): void {
     this.activeRequests = Math.max(0, this.activeRequests - 1);
     if (this.activeRequests === 0) {
+      if (this.safetyTimer) {
+        clearTimeout(this.safetyTimer);
+        this.safetyTimer = null;
+      }
       this.isLoading.set(false);
     }
   }
 
   forceHide(): void {
     this.activeRequests = 0;
+    if (this.safetyTimer) {
+      clearTimeout(this.safetyTimer);
+      this.safetyTimer = null;
+    }
     this.isLoading.set(false);
   }
 

@@ -1,7 +1,7 @@
-import { Component, Inject, OnInit, ChangeDetectionStrategy, ViewChild, ElementRef } from '@angular/core';
+import { Component, Inject, OnInit, OnDestroy, ChangeDetectionStrategy, ViewChild, ElementRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, FormGroup, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, Subscription } from 'rxjs';
 import { MatDialogRef, MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
@@ -11,7 +11,12 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { FeesService, GenerateInvoicesResult } from '../../core/services/fees.service';
+import {
+  CatchUpInvoicesPreview,
+  FeeMonthExemption,
+  FeesService,
+  GenerateInvoicesResult
+} from '../../core/services/fees.service';
 import { CoachingService } from '../../core/services/coaching.service';
 import { BatchDto } from '../../core/services/batches.service';
 import { SchoolClassDto } from '../../core/services/school.service';
@@ -190,11 +195,11 @@ interface BillingCycleOption {
                 </div>
                 <div class="autopilot-body">
                   <div class="autopilot-header">
-                    <strong>Auto-Pilot Active (Scheduled for 25th of month)</strong>
+                    <strong>Auto-Pilot Active (Scheduled for 25th @ {{ settingsService.getAutoPilotTimeFormatted() }} IST)</strong>
                     <span class="autopilot-badge">🤖 AUTO-PILOT ON</span>
                   </div>
                   <p class="autopilot-desc">
-                    Regular monthly batch billing will automatically execute on the <strong>25th of the month</strong>.
+                    Regular monthly batch billing will automatically execute on the <strong>25th night ({{ settingsService.getAutoPilotTimeFormatted() }} IST)</strong>.
                     You can safely use this manual dialog anytime for <strong>New Admissions</strong>, late joiners, or custom billing cycles.
                   </p>
                   <div class="autopilot-foot">
@@ -210,39 +215,83 @@ interface BillingCycleOption {
               <div class="info-callout">
                 <mat-icon class="info-icon">auto_awesome</mat-icon>
                 <div class="info-text">
-                  <strong>Smart Auto-Billing Engine:</strong> Invoices use each student's batch fee rate multiplied by the selected cycle. Students who already have an invoice for the selected period are <strong>automatically skipped</strong>.
+                  <strong>Smart Auto-Billing Engine:</strong> Invoices use each student's configured
+                  {{ hasSchoolModule && hasCoachingModule ? 'class fee matrix & batch rates' : (hasCoachingModule ? 'batch fee rate' : 'class fee matrix') }}
+                  with automatic Transport, Hostel, Concession &amp; Admission Cutoff rules. Already-billed periods are <strong>automatically skipped</strong>.
                 </div>
               </div>
             }
-    
-            <!-- Billing Cycle Selector -->
-            <div class="section-label">
-              <mat-icon class="section-icon">autorenew</mat-icon>
-              <span>Billing Cycle</span>
-            </div>
-            <div class="cycle-grid">
-              @for (c of billingCycles; track c) {
+
+            <!-- Active Month Exemption Shield Banner (Dynamic from Fee Concessions) -->
+            @if (activeMonthExemptions.length > 0) {
+              <div class="info-callout" style="background: #ecfdf5; border-color: #a7f3d0; color: #065f46; margin-bottom: 12px;">
+                <mat-icon class="info-icon" style="color: #059669;">verified_user</mat-icon>
+                <div class="info-text">
+                  <strong>Active Month Fee Exemption(s):</strong>
+                  {{ getActiveExemptionsSummary() }} — automatically waived/skipped during invoice generation.
+                </div>
+              </div>
+            }
+
+            <!-- Bulk Mode Tabs (Hidden for Single Student flow so single-student UX stays unchanged) -->
+            @if (!isTargetStudent) {
+              <div class="bulk-mode-switcher">
                 <button
                   type="button"
-                  class="cycle-tile"
-                  [class.selected]="selectedCycle === c.value"
-                  [style.--cycle-color]="c.color"
-                  [style.--cycle-bg]="c.bgColor"
-                  [style.--cycle-border]="c.borderColor"
-                  (click)="selectCycle(c.value)">
-                  <mat-icon class="cycle-icon">{{ c.icon }}</mat-icon>
-                  <span class="cycle-label">{{ c.label }}</span>
-                  <span class="cycle-desc">{{ c.description }}</span>
+                  class="bulk-mode-tab"
+                  [class.active]="bulkMode === 'regular'"
+                  (click)="setBulkMode('regular')">
+                  <mat-icon>event_repeat</mat-icon>
+                  <div class="tab-txt">
+                    <span class="tab-title">Regular Billing</span>
+                    <span class="tab-sub">Monthly / Quarterly / Yearly cycle</span>
+                  </div>
                 </button>
-              }
-            </div>
+                <button
+                  type="button"
+                  class="bulk-mode-tab"
+                  [class.active]="bulkMode === 'catchup'"
+                  (click)="setBulkMode('catchup')">
+                  <mat-icon>auto_fix_high</mat-icon>
+                  <div class="tab-txt">
+                    <span class="tab-title">Auto-DOJ Catch-Up <span class="smart-mini-tag">DOJ → Till Month</span></span>
+                    <span class="tab-sub">Auto-bill from each student's joining date</span>
+                  </div>
+                </button>
+              </div>
+            }
+
+            <!-- Regular Billing Cycle Selector (Hidden when Bulk Catch-Up mode is active) -->
+            @if (!isCatchUpActive()) {
+              <div class="section-label">
+                <mat-icon class="section-icon">autorenew</mat-icon>
+                <span>Billing Cycle</span>
+              </div>
+              <div class="cycle-grid">
+                @for (c of billingCycles; track c) {
+                  <button
+                    type="button"
+                    class="cycle-tile"
+                    [class.selected]="selectedCycle === c.value"
+                    [style.--cycle-color]="c.color"
+                    [style.--cycle-bg]="c.bgColor"
+                    [style.--cycle-border]="c.borderColor"
+                    (click)="selectCycle(c.value)">
+                    <mat-icon class="cycle-icon">{{ c.icon }}</mat-icon>
+                    <span class="cycle-label">{{ c.label }}</span>
+                    <span class="cycle-desc">{{ c.description }}</span>
+                  </button>
+                }
+              </div>
+            }
     
-            <!-- Period & Batch -->
+            <!-- Period & Batch / Catch-Up Config -->
             <div class="section-label">
               <mat-icon class="section-icon">calendar_month</mat-icon>
-              <span>Period &amp; Scope</span>
+              <span>{{ isCatchUpActive() ? 'Catch-Up Target, Format & Scope' : 'Period & Scope' }}</span>
             </div>
             <div class="form-grid">
+              @if (!isCatchUpActive()) {
               <mat-form-field appearance="outline" class="field-month">
                 <mat-label>{{ isMultiMonthRangeActive() ? 'From Month' : 'Starting Month' }}</mat-label>
                 <mat-select formControlName="month" (selectionChange)="onMonthYearChange()">
@@ -383,6 +432,79 @@ interface BillingCycleOption {
                   }
                 </div>
               }
+              }
+
+              <!-- Auto-DOJ Catch-Up Controls -->
+              @if (isCatchUpActive()) {
+                <div class="catchup-guide-callout full-width">
+                  <mat-icon class="guide-ic">tips_and_updates</mat-icon>
+                  <div class="guide-txt">
+                    <strong>Zero-DOJ Memory Needed:</strong> Har student ke khud ke admission date (with Day <strong>{{ cutoffDay }}</strong> cutoff rule &amp; Transport fee) se niche chune gaye month tak sabhi pending bills automatic ban jayenge.
+                  </div>
+                </div>
+
+                <mat-form-field appearance="outline" class="field-month">
+                  <mat-label>Bill All Students Up To Month</mat-label>
+                  <mat-select formControlName="catchUpToMonth" (selectionChange)="onCatchUpConfigChange()">
+                    @for (m of months; track m) {
+                      <mat-option [value]="m.value">{{ m.name }}</mat-option>
+                    }
+                  </mat-select>
+                  <mat-icon matSuffix color="primary">event_available</mat-icon>
+                </mat-form-field>
+
+                <mat-form-field appearance="outline" class="field-year">
+                  <mat-label>Up To Year</mat-label>
+                  <mat-select formControlName="catchUpToYear" (selectionChange)="onCatchUpConfigChange()">
+                    @for (y of years; track y) {
+                      <mat-option [value]="y">{{ y }}</mat-option>
+                    }
+                  </mat-select>
+                  <mat-icon matSuffix color="primary">calendar_today</mat-icon>
+                </mat-form-field>
+
+                <!-- Two Dynamic Catch-Up Format Options -->
+                <div class="catchup-format-section full-width">
+                  <div class="scope-mode-label">Choose Catch-Up Invoice Format</div>
+                  <div class="catchup-format-grid">
+                    <button
+                      type="button"
+                      class="format-card"
+                      [class.selected]="form.get('catchUpMode')?.value === 'Monthly'"
+                      (click)="setCatchUpMode('Monthly')">
+                      <div class="format-card-top">
+                        <div class="format-ic monthly"><mat-icon>view_agenda</mat-icon></div>
+                        <div class="format-badges-right">
+                          <span class="format-badge rec">Recommended</span>
+                          <mat-icon class="format-check-ic">{{ form.get('catchUpMode')?.value === 'Monthly' ? 'check_circle' : 'radio_button_unchecked' }}</mat-icon>
+                        </div>
+                      </div>
+                      <div class="format-title">Month-by-Month Invoices</div>
+                      <div class="format-desc">
+                        Har student ke DOJ se <strong>{{ getCatchUpTargetLabel() }}</strong> tak har mahine ka alag invoice (best for installments, fee card &amp; mid-year bus changes).
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      class="format-card"
+                      [class.selected]="form.get('catchUpMode')?.value === 'YearlyConsolidated'"
+                      (click)="setCatchUpMode('YearlyConsolidated')">
+                      <div class="format-card-top">
+                        <div class="format-ic yearly"><mat-icon>summarize</mat-icon></div>
+                        <div class="format-badges-right">
+                          <span class="format-badge cons">1 Bill / Year</span>
+                          <mat-icon class="format-check-ic">{{ form.get('catchUpMode')?.value === 'YearlyConsolidated' ? 'check_circle' : 'radio_button_unchecked' }}</mat-icon>
+                        </div>
+                      </div>
+                      <div class="format-title">Year-Wise Consolidated Bills</div>
+                      <div class="format-desc">
+                        Har year ka sirf 1 combined bill (e.g., 2025 DOJ &rarr; Dec '25 ek bill, 2026 &rarr; {{ getCatchUpTargetLabel() }} ek bill; auto-skips already billed months).
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              }
     
               <!-- Target Scope Mode Selector (Universal vs By School Class vs By Coaching Batch) -->
               @if (!data.targetStudentName && (hasSchoolModule || hasCoachingModule)) {
@@ -393,18 +515,24 @@ interface BillingCycleOption {
                       type="button"
                       class="scope-pill-btn"
                       [class.active]="scopeMode === 'all'"
-                      (click)="setScopeMode('all')" matButton="filled">
+                      (click)="setScopeMode('all')">
                       <mat-icon class="pill-ic">public</mat-icon>
                       <span>All Students (Universal)</span>
+                      @if (scopeMode === 'all') {
+                        <mat-icon class="pill-check">check_circle</mat-icon>
+                      }
                     </button>
                     @if (hasSchoolModule) {
                       <button
                         type="button"
                         class="scope-pill-btn"
                         [class.active]="scopeMode === 'school'"
-                        (click)="setScopeMode('school')" matButton="filled">
+                        (click)="setScopeMode('school')">
                         <mat-icon class="pill-ic">school</mat-icon>
                         <span>By School Class</span>
+                        @if (scopeMode === 'school') {
+                          <mat-icon class="pill-check">check_circle</mat-icon>
+                        }
                       </button>
                     }
                     @if (hasCoachingModule) {
@@ -412,9 +540,12 @@ interface BillingCycleOption {
                         type="button"
                         class="scope-pill-btn"
                         [class.active]="scopeMode === 'coaching'"
-                        (click)="setScopeMode('coaching')" matButton="filled">
+                        (click)="setScopeMode('coaching')">
                         <mat-icon class="pill-ic">groups</mat-icon>
                         <span>By Coaching Batch</span>
+                        @if (scopeMode === 'coaching') {
+                          <mat-icon class="pill-check">check_circle</mat-icon>
+                        }
                       </button>
                     }
                   </div>
@@ -422,7 +553,18 @@ interface BillingCycleOption {
                   @if (scopeMode === 'all') {
                     <div class="universal-scope-callout">
                       <mat-icon class="uni-ic">auto_awesome</mat-icon>
-                      <span><strong>Universal Bulk Billing Active:</strong> Invoices will be generated across all active school classes and coaching batches. Zero manual filtering needed.</span>
+                      <span>
+                        <strong>Universal Bulk Billing Active:</strong>
+                        Invoices will be generated across
+                        @if (hasSchoolModule && hasCoachingModule) {
+                          all active school classes and coaching batches.
+                        } @else if (hasCoachingModule) {
+                          all active coaching batches.
+                        } @else {
+                          all active school classes.
+                        }
+                        Zero manual filtering needed.
+                      </span>
                     </div>
                   }
                 </div>
@@ -469,8 +611,8 @@ interface BillingCycleOption {
                 </div>
               }
     
-              <!-- Target Student for School Class (Optional - Defaults to All) -->
-              @if (!data.targetStudentName && scopeMode === 'school' && form.get('classId')?.value && classStudents.length > 0) {
+              <!-- Target Student for School Class (Optional - Defaults to All; Regular mode only) -->
+              @if (!data.targetStudentName && !isCatchUpActive() && scopeMode === 'school' && form.get('classId')?.value && classStudents.length > 0) {
                 <mat-form-field appearance="outline" class="full-width">
                   <mat-label>Target Student (Optional - Defaults to All)</mat-label>
                   <mat-select formControlName="studentId" panelClass="smart-batch-panel invoice-dialog-select-panel" (closed)="studentSearchQuery = ''" (opened)="focusSearchInput()">
@@ -585,8 +727,8 @@ interface BillingCycleOption {
                 </div>
               }
     
-              <!-- Target Student for Coaching Batch (Optional - Defaults to All) -->
-              @if (!data.targetStudentName && scopeMode === 'coaching' && form.get('batchId')?.value && batchStudents.length > 0) {
+              <!-- Target Student for Coaching Batch (Optional - Defaults to All; Regular mode only) -->
+              @if (!data.targetStudentName && !isCatchUpActive() && scopeMode === 'coaching' && form.get('batchId')?.value && batchStudents.length > 0) {
                 <mat-form-field appearance="outline" class="full-width">
                   <mat-label>Target Student (Optional - Defaults to All)</mat-label>
                   <mat-select formControlName="studentId" panelClass="smart-batch-panel invoice-dialog-select-panel" (closed)="studentSearchQuery = ''" (opened)="focusSearchInput()">
@@ -650,18 +792,90 @@ interface BillingCycleOption {
                 </mat-form-field>
               }
     
-              @if (!data.targetStudentName && scopeMode === 'coaching' && form.get('batchId')?.value && !loadingBatchStudents && batchStudents.length === 0) {
+              @if (!data.targetStudentName && !isCatchUpActive() && scopeMode === 'coaching' && form.get('batchId')?.value && !loadingBatchStudents && batchStudents.length === 0) {
                 <div class="class-structure-warning-pill full-width">
                   <mat-icon class="warn-icon">info</mat-icon>
                   <span>No active students currently enrolled in this batch.</span>
                 </div>
               }
+
+              <!-- Dynamic Admission Year Filter + Live Breakdown (Only in Catch-Up mode) -->
+              @if (isCatchUpActive()) {
+                <div class="catchup-preview-panel full-width">
+                  <div class="catchup-preview-top">
+                    <div class="scope-mode-label" style="margin-bottom: 0;">Admission Year Filter &amp; Live Catch-Up Analysis</div>
+                    @if (loadingCatchUpPreview) {
+                      <div class="preview-loading-pill">
+                        <mat-spinner diameter="15"></mat-spinner>
+                        <span>Calculating DOJ...</span>
+                      </div>
+                    }
+                  </div>
+
+                  @if (catchUpPreview && catchUpPreview.admissionYearBreakdown.length > 0) {
+                    <div class="adm-year-chips-row">
+                      <button
+                        type="button"
+                        class="adm-year-chip"
+                        [class.active]="form.get('catchUpAdmissionYear')?.value === null"
+                        (click)="setCatchUpAdmissionYear(null)">
+                        <span>All Years ({{ getTotalBreakdownStudents() }})</span>
+                      </button>
+                      @for (yb of catchUpPreview.admissionYearBreakdown; track yb.year) {
+                        <button
+                          type="button"
+                          class="adm-year-chip"
+                          [class.active]="form.get('catchUpAdmissionYear')?.value === yb.year"
+                          (click)="setCatchUpAdmissionYear(yb.year)">
+                          <span>{{ yb.year }} DOJ • {{ yb.studentCount }} stu (~{{ yb.estimatedInvoices }} inv)</span>
+                        </button>
+                      }
+                    </div>
+                  }
+
+                  @if (catchUpPreview && !loadingCatchUpPreview) {
+                    <div class="catchup-stats-grid">
+                      <div class="cu-stat">
+                        <span class="cu-stat-lbl">Eligible Students</span>
+                        <strong class="cu-stat-val">{{ catchUpPreview.eligibleStudentCount }}</strong>
+                      </div>
+                      <div class="cu-stat accent">
+                        <span class="cu-stat-lbl">Invoices to Create</span>
+                        <strong class="cu-stat-val">{{ catchUpPreview.estimatedInvoicesToCreate }}</strong>
+                      </div>
+                      <div class="cu-stat muted">
+                        <span class="cu-stat-lbl">Already Covered (Mo)</span>
+                        <strong class="cu-stat-val">{{ catchUpPreview.estimatedMonthsAlreadyCovered }}</strong>
+                      </div>
+                      @if (catchUpPreview.suspendedExcludedCount > 0) {
+                        <div class="cu-stat warn">
+                          <span class="cu-stat-lbl">Suspended Paused</span>
+                          <strong class="cu-stat-val">{{ catchUpPreview.suspendedExcludedCount }}</strong>
+                        </div>
+                      }
+                    </div>
+
+                    @if (catchUpPreview.missingFeeMatrixClasses.length > 0) {
+                      <div class="class-structure-warning-pill" style="margin-top: 4px;">
+                        <mat-icon class="warn-icon">warning</mat-icon>
+                        <span>Fee Matrix missing for: <strong>{{ catchUpPreview.missingFeeMatrixClasses.join(', ') }}</strong>. Please configure Fee Matrix first.</span>
+                      </div>
+                    }
+                  }
+                </div>
+              }
     
               <mat-form-field appearance="outline" class="full-width">
-                <mat-label>Payment Due Date</mat-label>
+                <mat-label>{{ isCatchUpActive() ? 'Due Date for Target Month Invoices' : 'Payment Due Date' }}</mat-label>
                 <input matInput type="date" formControlName="dueDate" />
                 <mat-icon matSuffix color="primary">event</mat-icon>
-                <mat-hint>Parents will see this date on invoices and WhatsApp notifications</mat-hint>
+                <mat-hint>
+                  @if (isCatchUpActive()) {
+                    Earlier catch-up months automatically use Day {{ settingsService.lateFineDueCutoffDay() || 10 }} of their own month
+                  } @else {
+                    Parents will see this date on invoices and WhatsApp notifications
+                  }
+                </mat-hint>
                 @if (form.get('dueDate')?.hasError('required')) {
                   <mat-error>Due Date is required</mat-error>
                 }
@@ -741,24 +955,41 @@ interface BillingCycleOption {
                 <span>Invoice Preview</span>
               </div>
               <div class="preview-body">
-                <div class="preview-item">
-                  <span class="preview-label">Billing Cycle:</span>
-                  <span
-                    class="cycle-badge"
-                    [style.background]="getSelectedCycleOption()?.bgColor"
-                    [style.color]="getSelectedCycleOption()?.color"
-                    [style.border-color]="getSelectedCycleOption()?.borderColor"
-                  >{{ getSelectedCycleOption()?.label }}</span>
-                </div>
-                <div class="preview-item">
-                  <span class="preview-label">Period Covered:</span>
-                  <strong class="preview-val">{{ getEffectivePeriodLabel() }}</strong>
-                </div>
+                @if (isCatchUpActive()) {
+                  <div class="preview-item">
+                    <span class="preview-label">Catch-Up Mode:</span>
+                    <span class="cycle-badge" style="background: #eff6ff; color: #1d4ed8; border-color: #93c5fd;">
+                      {{ form.get('catchUpMode')?.value === 'YearlyConsolidated' ? 'Year-Wise Consolidated' : 'Month-by-Month' }}
+                    </span>
+                  </div>
+                  <div class="preview-item">
+                    <span class="preview-label">Period Covered:</span>
+                    <strong class="preview-val">Auto from Each Student's DOJ &rarr; {{ getCatchUpTargetLabel() }}</strong>
+                  </div>
+                  <div class="preview-item">
+                    <span class="preview-label">Admission Filter:</span>
+                    <span class="preview-val">{{ form.get('catchUpAdmissionYear')?.value ? (form.get('catchUpAdmissionYear')?.value + ' Admissions') : 'All Admission Years' }}</span>
+                  </div>
+                } @else {
+                  <div class="preview-item">
+                    <span class="preview-label">Billing Cycle:</span>
+                    <span
+                      class="cycle-badge"
+                      [style.background]="getSelectedCycleOption()?.bgColor"
+                      [style.color]="getSelectedCycleOption()?.color"
+                      [style.border-color]="getSelectedCycleOption()?.borderColor"
+                    >{{ getSelectedCycleOption()?.label }}</span>
+                  </div>
+                  <div class="preview-item">
+                    <span class="preview-label">Period Covered:</span>
+                    <strong class="preview-val">{{ getEffectivePeriodLabel() }}</strong>
+                  </div>
+                }
                 <div class="preview-item">
                   <span class="preview-label">Target Audience:</span>
                   <span class="preview-val highlight">{{ getSelectedScopeLabel() }}</span>
                 </div>
-                @if (getSelectedBatch()) {
+                @if (!isCatchUpActive() && getSelectedBatch()) {
                   <div class="preview-item">
                     <span class="preview-label">Amount / Student:</span>
                     <strong class="preview-val amount">₹{{ getInvoiceAmount() | number:'1.0-0' }}</strong>
@@ -781,7 +1012,7 @@ interface BillingCycleOption {
           <mat-dialog-actions align="end" class="dialog-actions">
             <button type="button" (click)="onCancel()" [disabled]="saving" matButton="filled" class="app-button-cancel">Cancel</button>
             <button color="primary" type="submit"
-              [disabled]="form.invalid || saving || isPreAdmissionMonthSelected() || (isMultiMonthRangeActive() && selectedRangeMonths.length === 0)"
+              [disabled]="isSubmitDisabled()"
               [class.btn-blocked]="isPreAdmissionMonthSelected()"
               class="submit-btn" matButton="filled">
               @if (saving) {
@@ -1320,47 +1551,59 @@ interface BillingCycleOption {
       }
       .scope-pills-row {
         display: flex;
+        flex-wrap: wrap;
         gap: 6px;
         background: #f1f5f9;
-        padding: 4px;
-        border-radius: 10px;
-        border: 1px solid #e2e8f0;
+        padding: 5px;
+        border-radius: 12px;
+        border: 1px solid #cbd5e1;
       }
       .scope-pill-btn {
-        flex: 1;
+        flex: 1 1 160px;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 6px;
-        padding: 8px 10px;
-        border: none;
+        gap: 7px;
+        padding: 9px 12px;
+        border: 1px solid transparent;
         background: transparent;
-        color: #64748b;
-        font-size: 0.8rem;
+        color: #475569;
+        font-size: 0.82rem;
         font-weight: 600;
-        border-radius: 8px;
+        border-radius: 9px;
         cursor: pointer;
-        transition: all 0.2s ease;
+        transition: all 0.18s ease;
+        font-family: inherit;
 
         .pill-ic {
+          font-size: 17px;
+          width: 17px;
+          height: 17px;
+          color: #64748b;
+          transition: color 0.18s ease;
+        }
+
+        .pill-check {
           font-size: 16px;
           width: 16px;
           height: 16px;
-          color: #94a3b8;
-          transition: color 0.2s ease;
+          color: #ffffff;
+          margin-left: 2px;
         }
 
         &:hover:not(.active) {
           color: #1e293b;
-          background: rgba(255, 255, 255, 0.6);
+          background: rgba(255, 255, 255, 0.8);
+          border-color: #cbd5e1;
         }
 
         &.active {
-          background: #ffffff;
-          color: #2563eb;
+          background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+          color: #ffffff;
           font-weight: 700;
-          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.06);
-          .pill-ic { color: #2563eb; }
+          border-color: #1d4ed8;
+          box-shadow: 0 3px 10px -2px rgba(37, 99, 235, 0.45);
+          .pill-ic { color: #ffffff; }
         }
       }
 
@@ -2019,9 +2262,291 @@ interface BillingCycleOption {
         }
       }
     }
+
+    /* Bulk Mode Switcher Tabs */
+    .bulk-mode-switcher {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 10px;
+      margin-bottom: 16px;
+
+      @media (max-width: 600px) {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .bulk-mode-tab {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 14px;
+      border-radius: 12px;
+      border: 1.5px solid #cbd5e1;
+      background: #f8fafc;
+      color: #334155;
+      cursor: pointer;
+      text-align: left;
+      transition: all 0.18s ease;
+      min-width: 0;
+
+      mat-icon {
+        font-size: 22px;
+        width: 22px;
+        height: 22px;
+        color: #64748b;
+        flex-shrink: 0;
+      }
+
+      .tab-txt {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+
+      .tab-title {
+        font-size: 0.86rem;
+        font-weight: 700;
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .tab-sub {
+        font-size: 0.73rem;
+        color: #64748b;
+      }
+
+      .smart-mini-tag {
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: #dbeafe;
+        color: #1d4ed8;
+        font-size: 0.67rem;
+        font-weight: 700;
+      }
+
+      &:hover {
+        border-color: #93c5fd;
+        background: #eff6ff;
+      }
+
+      &.active {
+        border-color: #2563eb;
+        background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+        color: #1e3a8a;
+        box-shadow: 0 3px 10px -2px rgba(37, 99, 235, 0.22);
+
+        mat-icon { color: #2563eb; }
+        .tab-sub { color: #1e40af; }
+        .smart-mini-tag { background: #2563eb; color: #ffffff; }
+      }
+    }
+
+    /* Auto-DOJ Catch-Up Wizard Styling */
+    .catchup-guide-callout {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1e40af;
+      font-size: 0.81rem;
+      line-height: 1.4;
+
+      .guide-ic {
+        font-size: 19px;
+        width: 19px;
+        height: 19px;
+        color: #2563eb;
+        flex-shrink: 0;
+        margin-top: 1px;
+      }
+    }
+
+    .catchup-format-section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .catchup-format-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 10px;
+
+      @media (max-width: 600px) {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .format-card {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1.5px solid #cbd5e1;
+      background: #ffffff;
+      text-align: left;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      min-width: 0;
+
+      .format-card-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .format-badges-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .format-check-ic {
+        font-size: 20px;
+        width: 20px;
+        height: 20px;
+        color: #cbd5e1;
+        transition: all 0.18s ease;
+      }
+
+      .format-ic {
+        width: 32px;
+        height: 32px;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        mat-icon { font-size: 18px; width: 18px; height: 18px; }
+        &.monthly { background: #dbeafe; color: #1d4ed8; }
+        &.yearly { background: #f3e8ff; color: #7e22ce; }
+      }
+
+      .format-badge {
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 999px;
+        &.rec { background: #dcfce7; color: #166534; }
+        &.cons { background: #f3e8ff; color: #6b21a8; }
+      }
+
+      .format-title {
+        font-size: 0.87rem;
+        font-weight: 700;
+        color: #0f172a;
+      }
+
+      .format-desc {
+        font-size: 0.76rem;
+        color: #475569;
+        line-height: 1.38;
+      }
+
+      &:hover:not(.selected) {
+        border-color: #93c5fd;
+        background: #f8fafc;
+      }
+
+      &.selected {
+        border: 2px solid #2563eb;
+        background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+        box-shadow: 0 5px 14px -3px rgba(37, 99, 235, 0.32);
+
+        .format-title { color: #1e3a8a; }
+        .format-desc { color: #1e40af; }
+        .format-check-ic { color: #2563eb; }
+      }
+    }
+
+    .catchup-preview-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid #bfdbfe;
+      background: #f8fafc;
+    }
+
+    .catchup-preview-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .preview-loading-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: #2563eb;
+    }
+
+    .adm-year-chips-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .adm-year-chip {
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #334155;
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+
+      &:hover {
+        border-color: #93c5fd;
+        background: #eff6ff;
+      }
+
+      &.active {
+        background: #2563eb;
+        border-color: #1d4ed8;
+        color: #ffffff;
+      }
+    }
+
+    .catchup-stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      gap: 8px;
+    }
+
+    .cu-stat {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+
+      .cu-stat-lbl { font-size: 0.71rem; color: #64748b; font-weight: 600; }
+      .cu-stat-val { font-size: 1rem; color: #0f172a; font-weight: 700; }
+
+      &.accent { background: #eff6ff; border-color: #bfdbfe; .cu-stat-val { color: #1d4ed8; } }
+      &.warn { background: #fffbeb; border-color: #fde68a; .cu-stat-val { color: #b45309; } }
+      &.muted { .cu-stat-val { color: #059669; } }
+    }
   `]
 })
-export class GenerateInvoicesDialogComponent implements OnInit {
+export class GenerateInvoicesDialogComponent implements OnInit, OnDestroy {
   @ViewChild('coachingStudentSearchInput') coachingStudentSearchInput?: ElementRef<HTMLInputElement>;
   @ViewChild('classStudentSearchInput') classStudentSearchInput?: ElementRef<HTMLInputElement>;
 
@@ -2034,6 +2559,12 @@ export class GenerateInvoicesDialogComponent implements OnInit {
       }
     }, 100);
   }
+
+  bulkMode: 'regular' | 'catchup' = 'regular';
+  catchUpPreview: CatchUpInvoicesPreview | null = null;
+  loadingCatchUpPreview = false;
+  activeMonthExemptions: FeeMonthExemption[] = [];
+  private previewSub?: Subscription;
 
   form: FormGroup;
   saving = false;
@@ -2091,6 +2622,10 @@ export class GenerateInvoicesDialogComponent implements OnInit {
       enableMonthRange: [false],
       toMonth:          [currentMonth],
       toYear:           [today.getFullYear()],
+      catchUpToMonth:       [currentMonth],
+      catchUpToYear:        [today.getFullYear()],
+      catchUpMode:          ['Monthly'],
+      catchUpAdmissionYear: [null as number | null],
       classId:          [data?.defaultClassId || ''],
       classIds:         [data?.defaultClassId ? [data.defaultClassId] : (data?.classes || []).map(c => c.id)],
       batchId:          [data?.defaultBatchId || ''],
@@ -2288,10 +2823,131 @@ export class GenerateInvoicesDialogComponent implements OnInit {
         this.lastAutoSelectedStudentId = '';
         return;
       }
+      this.bulkMode = 'regular';
       if (sid !== this.lastAutoSelectedStudentId) {
         this.autoSelectNextUnbilledMonthForStudent(sid);
       }
     });
+
+    if (!this.data?.targetStudentId && !this.data?.targetStudentName) {
+      this.refreshCatchUpPreview();
+    }
+    this.loadActiveMonthExemptions();
+  }
+
+  private loadActiveMonthExemptions(): void {
+    const branchId = this.authService.selectedBranchId() || undefined;
+    this.feesService.getMonthExemptions(branchId, undefined, true).subscribe({
+      next: list => { this.activeMonthExemptions = list || []; },
+      error: () => {}
+    });
+  }
+
+  getActiveExemptionsSummary(): string {
+    return (this.activeMonthExemptions || [])
+      .slice(0, 4)
+      .map(e => `${e.periodLabel} (${e.className || 'All Classes'} • ${e.discountPercent}%)`)
+      .join(', ') + (this.activeMonthExemptions.length > 4 ? ` +${this.activeMonthExemptions.length - 4} more` : '');
+  }
+
+  ngOnDestroy(): void {
+    this.previewSub?.unsubscribe();
+  }
+
+  isCatchUpActive(): boolean {
+    return !this.isTargetStudent && this.bulkMode === 'catchup';
+  }
+
+  setBulkMode(mode: 'regular' | 'catchup'): void {
+    this.bulkMode = mode;
+    if (mode === 'catchup') {
+      this.form.get('studentId')?.setValue('');
+      this.onCatchUpConfigChange();
+    }
+  }
+
+  setCatchUpMode(mode: 'Monthly' | 'YearlyConsolidated'): void {
+    this.form.patchValue({ catchUpMode: mode });
+    this.refreshCatchUpPreview();
+  }
+
+  setCatchUpAdmissionYear(year: number | null): void {
+    this.form.patchValue({ catchUpAdmissionYear: year });
+    this.refreshCatchUpPreview();
+  }
+
+  onCatchUpConfigChange(): void {
+    const m = Number(this.form.get('catchUpToMonth')?.value);
+    const y = Number(this.form.get('catchUpToYear')?.value);
+    if (m && y) {
+      const cutoffDay = String(this.settingsService.lateFineDueCutoffDay() || 10).padStart(2, '0');
+      this.form.get('dueDate')?.setValue(`${y}-${String(m).padStart(2, '0')}-${cutoffDay}`);
+    }
+    if (this.isCatchUpActive()) {
+      this.refreshCatchUpPreview();
+    }
+  }
+
+  getCatchUpTargetLabel(): string {
+    const m = Number(this.form?.get('catchUpToMonth')?.value);
+    const y = Number(this.form?.get('catchUpToYear')?.value);
+    if (!m || !y) return '';
+    return new Date(y, m - 1, 1).toLocaleString('en-IN', { month: 'short', year: 'numeric' });
+  }
+
+  getTotalBreakdownStudents(): number {
+    return (this.catchUpPreview?.admissionYearBreakdown || []).reduce((sum, x) => sum + x.studentCount, 0);
+  }
+
+  refreshCatchUpPreview(): void {
+    if (this.isTargetStudent) return;
+    this.previewSub?.unsubscribe();
+
+    const val = this.form.getRawValue();
+    const rawIds: string[] = Array.isArray(val.classIds) ? val.classIds : [];
+    const allSelected = this.isAllClassesSelected() || rawIds.length === 0;
+    const targetClassIds = (this.scopeMode === 'school' && !allSelected) ? rawIds : null;
+    const targetClassId = (this.scopeMode === 'school' && rawIds.length === 1) ? rawIds[0] : null;
+    const targetBatchId = (this.scopeMode === 'coaching' && val.batchId) ? val.batchId : null;
+
+    this.loadingCatchUpPreview = true;
+    this.previewSub = this.feesService.previewCatchUpInvoices({
+      toYear: Number(val.catchUpToYear) || new Date().getFullYear(),
+      toMonth: Number(val.catchUpToMonth) || (new Date().getMonth() + 1),
+      catchUpMode: val.catchUpMode || 'Monthly',
+      scopeMode: this.scopeMode,
+      classId: targetClassId,
+      classIds: targetClassIds,
+      batchId: targetBatchId,
+      branchId: this.authService.selectedBranchId() || null,
+      admissionYear: val.catchUpAdmissionYear ?? null,
+      dueDate: val.dueDate || null
+    }).subscribe({
+      next: (res) => {
+        this.loadingCatchUpPreview = false;
+        this.catchUpPreview = res;
+        if (Array.isArray(res?.availableYears) && res.availableYears.length > 0) {
+          const merged = new Set([...this.years, ...res.availableYears]);
+          this.years = Array.from(merged).sort((a, b) => a - b);
+        }
+      },
+      error: () => {
+        this.loadingCatchUpPreview = false;
+      }
+    });
+  }
+
+  isSubmitDisabled(): boolean {
+    if (this.saving) return true;
+    if (this.isCatchUpActive()) {
+      if (this.loadingCatchUpPreview) return true;
+      if (this.form.get('dueDate')?.invalid) return true;
+      if (this.catchUpPreview && this.catchUpPreview.estimatedInvoicesToCreate === 0 && this.catchUpPreview.missingFeeMatrixClasses.length === 0) {
+        return true;
+      }
+      return false;
+    }
+    return this.form.invalid || this.isPreAdmissionMonthSelected() || (this.isMultiMonthRangeActive() && this.selectedRangeMonths.length === 0);
   }
 
   private lastAutoSelectedStudentId: string = '';
@@ -2454,6 +3110,10 @@ export class GenerateInvoicesDialogComponent implements OnInit {
       },
       error: () => {}
     });
+
+    if (this.isCatchUpActive()) {
+      this.refreshCatchUpPreview();
+    }
   }
 
   isAllClassesSelected(): boolean {
@@ -2496,6 +3156,9 @@ export class GenerateInvoicesDialogComponent implements OnInit {
       this.selectedClassWarning = '';
       this.selectedClassFeeInfo = null;
       this.classStudents = [];
+    }
+    if (this.isCatchUpActive()) {
+      this.refreshCatchUpPreview();
     }
   }
 
@@ -2663,6 +3326,15 @@ export class GenerateInvoicesDialogComponent implements OnInit {
     if (this.saving) {
       return this.generatingProgressText || 'Generating...';
     }
+    if (this.isCatchUpActive()) {
+      const est = this.catchUpPreview?.estimatedInvoicesToCreate ?? 0;
+      const isCons = this.form.get('catchUpMode')?.value === 'YearlyConsolidated';
+      if (this.loadingCatchUpPreview) return 'Calculating Catch-Up...';
+      if (isCons) {
+        return est > 0 ? `Generate ${est} Year-Wise Bill${est === 1 ? '' : 's'}` : 'Generate Year-Wise Bills';
+      }
+      return est > 0 ? `Generate ${est} Monthly Invoice${est === 1 ? '' : 's'}` : 'Generate Auto-DOJ Invoices';
+    }
     if (this.isPreAdmissionMonthSelected()) {
       return 'Cannot Bill Pre-Admission Period';
     }
@@ -2770,6 +3442,9 @@ export class GenerateInvoicesDialogComponent implements OnInit {
       this.form.get('classId')?.setValue('');
       this.form.get('classIds')?.setValue([]);
       this.classStudents = [];
+    }
+    if (this.isCatchUpActive()) {
+      this.refreshCatchUpPreview();
     }
   }
 
@@ -2915,7 +3590,41 @@ export class GenerateInvoicesDialogComponent implements OnInit {
   }
 
   onSubmit(): void {
-    if (this.form.invalid || this.saving) return;
+    if (this.saving) return;
+
+    if (this.isCatchUpActive()) {
+      if (this.form.get('dueDate')?.invalid) return;
+      if (this.catchUpPreview && this.catchUpPreview.missingFeeMatrixClasses.length > 0 && this.scopeMode === 'school') {
+        this.confirmDialog.alert(
+          'Fee Matrix Required',
+          `Cannot generate invoices because Fee Matrix is not configured for: ${this.catchUpPreview.missingFeeMatrixClasses.join(', ')}. Please configure Fee Structure Matrix first.`,
+          'danger'
+        );
+        return;
+      }
+
+      const val = this.form.getRawValue();
+      const targetLabel = this.getCatchUpTargetLabel();
+      const isCons = val.catchUpMode === 'YearlyConsolidated';
+      const est = this.catchUpPreview?.estimatedInvoicesToCreate ?? 0;
+      const stuCount = this.catchUpPreview?.eligibleStudentCount ?? 0;
+      const yrLabel = val.catchUpAdmissionYear ? `${val.catchUpAdmissionYear} Admissions Only` : 'All Admission Years';
+      const formatLabel = isCons ? 'Year-Wise Consolidated Bills' : 'Month-by-Month Invoices';
+
+      this.confirmDialog.confirm(
+        `Confirm ${formatLabel}`,
+        `Generate ~${est} ${formatLabel.toLowerCase()} for ${stuCount} student(s) in ${this.getSelectedScopeLabel()} (${yrLabel})?\n\nEach student will be billed automatically from their admission date (respecting Day ${this.cutoffDay} cutoff & active Transport) up to ${targetLabel}. Already-billed months & paused suspended students are skipped automatically.`,
+        `Yes, Generate (${est})`,
+        'Cancel',
+        'info'
+      ).subscribe(confirmed => {
+        if (!confirmed) return;
+        this.executeCatchUpGeneration(val);
+      });
+      return;
+    }
+
+    if (this.form.invalid) return;
 
     if (this.isPreAdmissionMonthSelected()) {
       this.confirmDialog.alert('Pre-Admission Period', this.getPreAdmissionWarningMessage(), 'danger');
@@ -3043,13 +3752,55 @@ export class GenerateInvoicesDialogComponent implements OnInit {
       dueDate:      val.dueDate,
       billingCycle: this.selectedCycle,
       branchId:     this.authService.selectedBranchId() || null,
-      autoBillNewAdmissionsFromDoj: true
+      autoBillNewAdmissionsFromDoj: true,
+      divisionScope: this.scopeMode
     }).subscribe({
       next: res => { this.saving = false; this.dialogRef.close(res); },
       error: err => {
         this.saving = false;
         console.error('Failed to generate invoices', err);
         this.confirmDialog.alert('Generation Failed', err.error?.message || err.message || 'Failed to generate invoices', 'danger');
+      }
+    });
+  }
+
+  private executeCatchUpGeneration(val: any): void {
+    this.saving = true;
+    this.generatingProgressText = 'Generating Auto-DOJ Invoices...';
+
+    const rawIds: string[] = Array.isArray(val.classIds) ? val.classIds : [];
+    const allSelected = this.isAllClassesSelected() || rawIds.length === 0;
+    const targetClassIds = (this.scopeMode === 'school' && !allSelected) ? rawIds : null;
+    const targetClassId = (this.scopeMode === 'school' && rawIds.length === 1) ? rawIds[0] : null;
+    const targetBatchId = (this.scopeMode === 'coaching' && val.batchId) ? val.batchId : null;
+
+    this.feesService.executeCatchUpInvoices({
+      toYear: Number(val.catchUpToYear),
+      toMonth: Number(val.catchUpToMonth),
+      catchUpMode: val.catchUpMode || 'Monthly',
+      scopeMode: this.scopeMode,
+      classId: targetClassId,
+      classIds: targetClassIds,
+      batchId: targetBatchId,
+      branchId: this.authService.selectedBranchId() || null,
+      admissionYear: val.catchUpAdmissionYear ?? null,
+      dueDate: val.dueDate || null
+    }).subscribe({
+      next: res => {
+        this.saving = false;
+        this.generatingProgressText = '';
+        this.dialogRef.close({
+          generatedCount: res.generatedCount,
+          skippedCount: res.skippedCount,
+          message: res.message,
+          messageHi: res.messageHi
+        });
+      },
+      error: err => {
+        this.saving = false;
+        this.generatingProgressText = '';
+        console.error('Failed to generate catch-up invoices', err);
+        this.confirmDialog.alert('Catch-Up Generation Failed', err.error?.message || err.message || 'Failed to generate catch-up invoices', 'danger');
       }
     });
   }

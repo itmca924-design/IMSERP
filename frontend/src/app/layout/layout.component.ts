@@ -1,6 +1,6 @@
 import { Subscription } from 'rxjs';
 import { filter } from 'rxjs/operators';
-import { Component, OnInit, OnDestroy, signal, effect, ViewChild, ElementRef, inject, ChangeDetectionStrategy, ChangeDetectorRef, HostListener } from '@angular/core';
+import { Component, OnInit, OnDestroy, signal, effect, ViewChild, ElementRef, inject, ChangeDetectionStrategy, ChangeDetectorRef, HostListener, NgZone } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule, Router, NavigationEnd } from '@angular/router';
 import { BreakpointObserver, Breakpoints } from '@angular/cdk/layout';
@@ -4411,6 +4411,21 @@ export class LayoutComponent implements OnInit {
   headerLogoFailed = signal(false);
   userAvatarFailed = signal(false);
   private rawMenu: MenuItem[] = [];
+  private lastMenuLoadedUserId: string | null = null;
+  private readonly istTimeFormatter = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true
+  });
+  private readonly istDateFormatter = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    weekday: 'short',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric'
+  });
 
   constructor(
     private authService: AuthService,
@@ -4421,6 +4436,7 @@ export class LayoutComponent implements OnInit {
     private idleTimeout: IdleTimeoutService,
     private breakpointObserver: BreakpointObserver,
     private cdr: ChangeDetectorRef,
+    private ngZone: NgZone,
     public copilotService: AiErpCopilotService,
     public smartBell: SmartBellService
   ) {
@@ -4433,8 +4449,12 @@ export class LayoutComponent implements OnInit {
       if (user?.userProfilePhoto) {
         this.userAvatarFailed.set(false);
       }
-      if (user?.userId) {
+      const uid = user?.userId || null;
+      if (uid && uid !== this.lastMenuLoadedUserId) {
+        this.lastMenuLoadedUserId = uid;
         this.loadMenu(false);
+      } else if (!uid) {
+        this.lastMenuLoadedUserId = null;
       }
     });
 
@@ -4692,9 +4712,11 @@ export class LayoutComponent implements OnInit {
     this.loadMenu(true);
     this.loadCalendarHolidays();
     this.updateAnalogClock();
-    this.clockTimer = setInterval(() => {
-      this.updateAnalogClock();
-    }, 1000);
+    this.ngZone.runOutsideAngular(() => {
+      this.clockTimer = setInterval(() => {
+        this.updateAnalogClock();
+      }, 1000);
+    });
     if (typeof window !== 'undefined') {
       window.addEventListener('imserp-holidays-updated', this.onHolidaysUpdated);
       window.addEventListener('ornaments-ledger-updated', this.onOrnamentsLedgerUpdated);
@@ -4881,20 +4903,8 @@ export class LayoutComponent implements OnInit {
     this.clockMinuteAngle.set(mins * 6 + secs * 0.1);
     this.clockHourAngle.set(hrs * 30 + mins * 0.5);
 
-    const timeText = new Intl.DateTimeFormat('en-IN', {
-      timeZone: 'Asia/Kolkata',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: true
-    }).format(now);
-    const dateText = new Intl.DateTimeFormat('en-IN', {
-      timeZone: 'Asia/Kolkata',
-      weekday: 'short',
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric'
-    }).format(now);
+    const timeText = this.istTimeFormatter.format(now);
+    const dateText = this.istDateFormatter.format(now);
     this.istClockTooltip.set(`${timeText} IST • ${dateText}`);
   }
 

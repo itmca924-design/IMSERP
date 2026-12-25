@@ -192,20 +192,27 @@ public class InstituteAutomationBackgroundService : BackgroundService
                         }
                     }
 
-                    // 5. Auto-Pilot Monthly Fee Invoicing (Runs on configured day of month, default 25th)
+                    // 5. Auto-Pilot Monthly Fee Invoicing (Runs on configured day of month at configured night time IST, default 25th at 22:00 / 10:00 PM IST)
                     if (settings.AutoPilotFeeInvoicingEnabled)
                     {
                         var targetDay = settings.AutoPilotInvoicingDayOfMonth > 0 ? settings.AutoPilotInvoicingDayOfMonth : 25;
+                        var autoPilotTime = TimeSpan.TryParse(settings.AutoPilotInvoicingTime, out var parsedAutoTime)
+                            ? parsedAutoTime
+                            : new TimeSpan(22, 0, 0);
                         var lastRun = settings.LastAutoPilotInvoicingRun.HasValue
                             ? TimeZoneInfo.ConvertTimeFromUtc(settings.LastAutoPilotInvoicingRun.Value, istZone)
                             : (DateTime?)null;
 
-                        // Trigger if today's day of month >= targetDay AND (never run OR last run was in a different month)
-                        if (nowIst.Day >= targetDay && (lastRun == null || lastRun.Value.Year != nowIst.Year || lastRun.Value.Month != nowIst.Month))
+                        bool notRunThisMonth = lastRun == null || lastRun.Value.Year != nowIst.Year || lastRun.Value.Month != nowIst.Month;
+                        bool isScheduledMomentReached = nowIst.Day > targetDay || (nowIst.Day == targetDay && nowIst.TimeOfDay >= autoPilotTime);
+
+                        // On the target day (e.g. 25th), wait until configured night time (e.g. 22:00 IST); catch up on 26th+ if missed
+                        if (notRunThisMonth && isScheduledMomentReached)
                         {
                             try
                             {
-                                _logger.LogInformation("🤖 [BackgroundService] Triggering Auto-Pilot Monthly Fee Invoicing for Tenant {TenantId} at {Time}", tenantId, nowIst);
+                                _logger.LogInformation("🤖 [BackgroundService] Triggering Auto-Pilot Monthly Fee Invoicing for Tenant {TenantId} at {Time} (Schedule: Day {Day} @ {AutoTime} IST)",
+                                    tenantId, nowIst, targetDay, autoPilotTime);
                                 var result = await automationService.ExecuteAutoPilotFeeInvoicingAsync(tenantId);
                                 _logger.LogInformation("🤖 [BackgroundService] Auto-Pilot Invoicing complete for Tenant {TenantId}: {Message}", tenantId, result.Message);
                             }

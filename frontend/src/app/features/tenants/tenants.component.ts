@@ -183,7 +183,7 @@ import { environment } from '../../../environments/environment';
       <!-- Institutes Grid -->
       @if (!loading || tenants.length > 0) {
         <div class="tenants-grid">
-          @for (t of filteredTenants; track t) {
+          @for (t of filteredTenants; track t.id) {
             <mat-card class="tenant-card mat-elevation-z2" [class.inactive-card]="!t.isActive">
               <div class="card-top-bar">
                 <span class="code-pill">{{ t.code }}</span>
@@ -3798,9 +3798,7 @@ export class TenantsComponent implements OnInit {
             current.name,
             current.code,
             current.officialSeal,
-            current.digitalSignature,
-            current.officialSealsJson,
-            current.digitalSignaturesJson
+            current.digitalSignature
           );
         }
       },
@@ -3969,6 +3967,26 @@ export class TenantsComponent implements OnInit {
         isDefault: true
       }];
     }
+
+    // Hydrate multi-asset Vault JSON silently in background (never block UI with loader or re-trigger branding loop)
+    if (!tenant.officialSealsJson && !tenant.digitalSignaturesJson) {
+      this.tenantService.getTenantById(tenant.id, true).subscribe({
+        next: (full) => {
+          if (this.editingId !== tenant.id) return;
+          if (!this.officialSealPreview && full.officialSeal) {
+            this.officialSealPreview = full.officialSeal;
+          }
+          if (!this.digitalSignaturePreview && full.digitalSignature) {
+            this.digitalSignaturePreview = full.digitalSignature;
+          }
+          const seals = this.parseAssetsJson(full.officialSealsJson);
+          if (seals.length > 0) this.savedSeals = seals;
+          const signs = this.parseAssetsJson(full.digitalSignaturesJson);
+          if (signs.length > 0) this.savedSignatures = signs;
+        },
+        error: () => {}
+      });
+    }
     this.branchesFormArray.clear();
     this.tenantForm.patchValue({
       name: tenant.name,
@@ -4046,7 +4064,7 @@ export class TenantsComponent implements OnInit {
 
     this.waHasPermanentToken = false;
     this.waSentLast24Hours = 0;
-    this.tenantService.getWhatsAppAutomation(tenant.id).subscribe({
+    this.tenantService.getWhatsAppAutomation(tenant.id, true).subscribe({
       next: (wa) => {
         this.waHasPermanentToken = wa.hasPermanentToken;
         this.waSentLast24Hours = wa.sentLast24Hours;
