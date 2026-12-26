@@ -10,8 +10,9 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatExpansionModule } from '@angular/material/expansion';
+import { MatCheckboxModule } from '@angular/material/checkbox';
 import { forkJoin, Observable } from 'rxjs';
-import { FeesService, FeeInvoicePagedItem, FeeHead, ClassFeeStructureItem } from '../../core/services/fees.service';
+import { FeesService, FeeInvoicePagedItem, FeeHead, ClassFeeStructureItem, StudentDiscountInvoiceOption } from '../../core/services/fees.service';
 import { CoachingService } from '../../core/services/coaching.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
@@ -19,6 +20,9 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
 export interface EditInvoiceDialogData {
   invoice: FeeInvoicePagedItem;
   standardMonthlyFee?: number;
+  dueFrom?: string;
+  dueTo?: string;
+  tillCurrentMonth?: boolean;
 }
 
 interface EditableInvoiceItem {
@@ -68,7 +72,8 @@ interface MonthlyBreakdownRow {
     MatIconModule,
     MatTooltipModule,
     MatProgressSpinnerModule,
-    MatExpansionModule
+    MatExpansionModule,
+    MatCheckboxModule
   ],
   template: `
     <div class="edit-dialog-wrapper">
@@ -664,6 +669,120 @@ interface MonthlyBreakdownRow {
           </form>
         }
       </div>
+
+      <!-- Dynamic Multi-Month Sync Panel (Zero Hardcoding) -->
+      @if (editableSiblingInvoices.length > 1) {
+        <div class="multi-month-sync-card" [formGroup]="multiMonthForm">
+          <div class="mms-header">
+            <div class="title-with-icon">
+              <mat-icon class="section-icon" style="color: #0f766e;">date_range</mat-icon>
+              <div>
+                <span class="section-title">Apply Changes to Other Unpaid Months?</span>
+                <div class="mms-sub">{{ editableSiblingInvoices.length }} unpaid editable bills (₹0 paid) found for this student</div>
+              </div>
+            </div>
+            <div class="mms-scope-pills">
+              <button
+                type="button"
+                class="mms-pill"
+                [class.active]="multiMonthForm.value.applyScope === 'Single'"
+                (click)="setMultiScope('Single')">
+                This Month Only
+              </button>
+              <button
+                type="button"
+                class="mms-pill multi"
+                [class.active]="multiMonthForm.value.applyScope === 'Multiple'"
+                (click)="setMultiScope('Multiple')">
+                Multiple Unpaid Months ({{ selectedMultiInvoiceIds.size }})
+              </button>
+            </div>
+          </div>
+
+          @if (multiMonthForm.value.applyScope === 'Multiple') {
+            <div class="mms-body">
+              <div class="mms-strategy-row">
+                <span class="mms-lbl">How to update other months:</span>
+                <div class="mms-strategy-pills">
+                  <button
+                    type="button"
+                    class="mms-strat-btn"
+                    [class.active]="multiMonthForm.value.syncMode === 'SyncChangesOnly'"
+                    (click)="multiMonthForm.patchValue({ syncMode: 'SyncChangesOnly' })"
+                    matTooltip="Updates only the fee heads you edited, added, or deleted above — keeps Admission/other unique heads intact on other months">
+                    <mat-icon>sync_alt</mat-icon>
+                    <span>Sync Edited/Added/Removed Heads Only (Safe)</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="mms-strat-btn"
+                    [class.active]="multiMonthForm.value.syncMode === 'ReplaceAll'"
+                    (click)="multiMonthForm.patchValue({ syncMode: 'ReplaceAll' })"
+                    matTooltip="Copies this exact fee head list to every selected unpaid month">
+                    <mat-icon>content_copy</mat-icon>
+                    <span>Copy Exact List to Selected Months</span>
+                  </button>
+                </div>
+              </div>
+
+              @if (multiMonthForm.value.syncMode === 'SyncChangesOnly') {
+                <div class="mms-add-missing-row">
+                  <mat-checkbox formControlName="addMissingToOtherMonths" color="primary">
+                    Also <strong>add edited head</strong> to selected months if missing (already-added new heads always apply to selected months)
+                  </mat-checkbox>
+                </div>
+              }
+
+              <div class="mms-range-row">
+                <span class="mms-lbl">Month Range:</span>
+                <mat-form-field appearance="outline" subscriptSizing="dynamic" class="mms-sel-field">
+                  <mat-label>From Month</mat-label>
+                  <mat-select formControlName="rangeFromId" (selectionChange)="onMultiRangeChange()">
+                    @for (m of editableSiblingInvoices; track m.invoiceId) {
+                      <mat-option [value]="m.invoiceId">{{ getEditableMonthOptionLabel(m) }}</mat-option>
+                    }
+                  </mat-select>
+                </mat-form-field>
+                <span class="mms-arrow">&rarr;</span>
+                <mat-form-field appearance="outline" subscriptSizing="dynamic" class="mms-sel-field">
+                  <mat-label>To Month</mat-label>
+                  <mat-select formControlName="rangeToId" (selectionChange)="onMultiRangeChange()">
+                    @for (m of editableSiblingInvoices; track m.invoiceId) {
+                      <mat-option [value]="m.invoiceId">{{ getEditableMonthOptionLabel(m) }}</mat-option>
+                    }
+                  </mat-select>
+                </mat-form-field>
+                <div class="mms-quick-btns">
+                  <button type="button" class="mms-mini-btn" (click)="selectAllEditableMonths(true)">All ({{ editableSiblingInvoices.length }})</button>
+                  <button type="button" class="mms-mini-btn" (click)="selectThisAndFollowingMonths()">This &amp; Onward</button>
+                  <button type="button" class="mms-mini-btn" (click)="selectAllEditableMonths(false)">Current Only</button>
+                </div>
+              </div>
+
+              <div class="mms-chips-grid">
+                @for (m of editableSiblingInvoices; track m.invoiceId) {
+                  @let isCur = m.invoiceId === data.invoice.id;
+                  @let isSel = isEditableMonthSelected(m.invoiceId);
+                  <button
+                    type="button"
+                    class="mms-month-chip"
+                    [class.selected]="isSel"
+                    [class.current]="isCur"
+                    (click)="toggleEditableMonth(m.invoiceId)"
+                    [matTooltip]="isCur ? 'Current opened invoice (always included)' : (m.title + ' • ₹' + m.totalAmount)">
+                    <mat-icon>{{ isSel ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
+                    <span class="mmc-lbl">{{ getEditableMonthShortLabel(m) }}</span>
+                    <span class="mmc-amt">₹{{ m.totalAmount | number:'1.0-0' }}</span>
+                    @if (isCur) {
+                      <span class="mmc-cur-tag">Current</span>
+                    }
+                  </button>
+                }
+              </div>
+            </div>
+          }
+        </div>
+      }
     </mat-dialog-content>
     
     <!-- Actions -->
@@ -681,7 +800,7 @@ interface MonthlyBreakdownRow {
         @if (!saving) {
           <mat-icon>check_circle</mat-icon>
         }
-        <span>{{ saving ? 'Saving Changes...' : 'Save & Update Invoice' }}</span>
+        <span>{{ saving ? 'Saving Changes...' : saveButtonLabel }}</span>
       </button>
     </mat-dialog-actions>
     </div>
@@ -1828,6 +1947,152 @@ interface MonthlyBreakdownRow {
         gap: 6px;
       }
     }
+
+    .multi-month-sync-card {
+      margin-top: 14px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+
+      .mms-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px;
+        .mms-sub { font-size: 0.75rem; color: #64748b; }
+      }
+
+      .mms-scope-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .mms-pill {
+        padding: 6px 12px;
+        border-radius: 999px;
+        border: 1.5px solid #cbd5e1;
+        background: #ffffff;
+        color: #475569;
+        font-size: 0.78rem;
+        font-weight: 700;
+        cursor: pointer;
+        &.active { background: #2563eb; border-color: #2563eb; color: #ffffff; }
+        &.multi.active { background: #0f766e; border-color: #0f766e; color: #ffffff; }
+      }
+
+      .mms-body {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding-top: 10px;
+        border-top: 1px dashed #cbd5e1;
+      }
+
+      .mms-lbl {
+        font-size: 0.74rem;
+        font-weight: 700;
+        color: #475569;
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+
+      .mms-strategy-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .mms-strategy-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .mms-strat-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 12px;
+        border-radius: 8px;
+        border: 1.5px solid #cbd5e1;
+        background: #ffffff;
+        color: #334155;
+        font-size: 0.78rem;
+        font-weight: 600;
+        cursor: pointer;
+        mat-icon { font-size: 16px; width: 16px; height: 16px; }
+        &.active { background: #0f766e; border-color: #0f766e; color: #ffffff; }
+      }
+
+      .mms-add-missing-row {
+        font-size: 0.78rem;
+        color: #334155;
+      }
+
+      .mms-range-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        .mms-sel-field { flex: 1 1 155px; min-width: 140px; }
+        .mms-arrow { font-weight: 700; color: #64748b; }
+        .mms-quick-btns { display: flex; flex-wrap: wrap; gap: 5px; }
+        .mms-mini-btn {
+          border: 1px solid #cbd5e1;
+          background: #ffffff;
+          color: #1e40af;
+          border-radius: 6px;
+          padding: 4px 9px;
+          font-size: 0.73rem;
+          font-weight: 700;
+          cursor: pointer;
+          &:hover { background: #eff6ff; border-color: #93c5fd; }
+        }
+      }
+
+      .mms-chips-grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .mms-month-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 5px 10px;
+        border-radius: 8px;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #334155;
+        font-size: 0.76rem;
+        font-weight: 600;
+        cursor: pointer;
+        mat-icon { font-size: 16px; width: 16px; height: 16px; color: #64748b; }
+        .mmc-amt { font-weight: 700; color: #0f172a; }
+        .mmc-cur-tag {
+          font-size: 0.65rem;
+          padding: 1px 5px;
+          border-radius: 999px;
+          background: #dbeafe;
+          color: #1e40af;
+          font-weight: 700;
+        }
+        &.selected {
+          background: #f0fdfa;
+          border-color: #0d9488;
+          color: #0f766e;
+          mat-icon { color: #0d9488; }
+        }
+      }
+    }
   `]
 })
 export class EditInvoiceDialogComponent implements OnInit {
@@ -1836,6 +2101,10 @@ export class EditInvoiceDialogComponent implements OnInit {
   @ViewChild('addHeadSection') addHeadSection?: ElementRef<HTMLElement>;
 
   items: EditableInvoiceItem[] = [];
+  initialItemsSnapshot: EditableInvoiceItem[] = [];
+  editableSiblingInvoices: StudentDiscountInvoiceOption[] = [];
+  selectedMultiInvoiceIds = new Set<string>();
+  multiMonthForm: FormGroup;
   availableFeeHeads: FeeHead[] = [];
   filteredFeeHeads: FeeHead[] = [];
   feeHeadSearchText = '';
@@ -2219,6 +2488,14 @@ export class EditInvoiceDialogComponent implements OnInit {
       applicableTo: [defaultScope, [Validators.required]],
       targetMonthKey: ['']
     });
+
+    this.multiMonthForm = this.fb.group({
+      applyScope: ['Single'],
+      syncMode: ['SyncChangesOnly'],
+      addMissingToOtherMonths: [false],
+      rangeFromId: [''],
+      rangeToId: ['']
+    });
   }
 
   ngOnInit(): void {
@@ -2245,6 +2522,28 @@ export class EditInvoiceDialogComponent implements OnInit {
         isNew: false
       }];
     }
+
+    this.initialItemsSnapshot = this.items.map(it => ({ ...it }));
+    this.selectedMultiInvoiceIds.add(this.data.invoice.id);
+
+    this.feesService.getStudentDiscountContext(this.data.invoice.studentId, {
+      dueFrom: this.data?.dueFrom,
+      dueTo: this.data?.dueTo,
+      tillCurrentMonth: this.data?.tillCurrentMonth
+    }).subscribe({
+      next: (ctx) => {
+        const editable = (ctx?.pendingInvoices || []).filter(inv => (inv.paidAmount || 0) <= 0);
+        this.editableSiblingInvoices = editable;
+        if (editable.length > 0) {
+          const curIdx = editable.findIndex(x => x.invoiceId === this.data.invoice.id);
+          this.multiMonthForm.patchValue({
+            rangeFromId: curIdx >= 0 ? editable[curIdx].invoiceId : editable[0].invoiceId,
+            rangeToId: editable[editable.length - 1].invoiceId
+          }, { emitEvent: false });
+        }
+      },
+      error: () => {}
+    });
 
     // Load available active fee heads for dropdown (filtered by tenant's licensed modules)
     this.feesService.getFeeHeads(true).subscribe({
@@ -2609,8 +2908,156 @@ export class EditInvoiceDialogComponent implements OnInit {
     this.filteredFeeHeads = [...this.availableFeeHeads];
   }
 
+  get saveButtonLabel(): string {
+    if (this.multiMonthForm?.value?.applyScope === 'Multiple' && this.selectedMultiInvoiceIds.size > 1) {
+      return `Save & Update ${this.selectedMultiInvoiceIds.size} Month(s)`;
+    }
+    return 'Save & Update Invoice';
+  }
+
+  getEditableMonthShortLabel(inv: StudentDiscountInvoiceOption): string {
+    const dt = new Date(inv.dueDate);
+    if (!isNaN(dt.getTime())) {
+      return new Intl.DateTimeFormat('en-IN', { month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(dt);
+    }
+    return inv.title || inv.invoiceNumber;
+  }
+
+  getEditableMonthOptionLabel(inv: StudentDiscountInvoiceOption): string {
+    return `${this.getEditableMonthShortLabel(inv)} (${inv.invoiceNumber})`;
+  }
+
+  setMultiScope(scope: 'Single' | 'Multiple'): void {
+    this.multiMonthForm.patchValue({ applyScope: scope });
+    if (scope === 'Multiple' && this.selectedMultiInvoiceIds.size <= 1) {
+      this.onMultiRangeChange();
+    }
+  }
+
+  isEditableMonthSelected(invId: string): boolean {
+    return this.selectedMultiInvoiceIds.has(invId);
+  }
+
+  toggleEditableMonth(invId: string): void {
+    if (invId === this.data.invoice.id) return;
+    if (this.selectedMultiInvoiceIds.has(invId)) this.selectedMultiInvoiceIds.delete(invId);
+    else this.selectedMultiInvoiceIds.add(invId);
+  }
+
+  selectAllEditableMonths(includeAll: boolean): void {
+    this.selectedMultiInvoiceIds.clear();
+    this.selectedMultiInvoiceIds.add(this.data.invoice.id);
+    if (includeAll) {
+      if (this.editableSiblingInvoices.length > 0) {
+        this.multiMonthForm.patchValue({
+          rangeFromId: this.editableSiblingInvoices[0].invoiceId,
+          rangeToId: this.editableSiblingInvoices[this.editableSiblingInvoices.length - 1].invoiceId
+        }, { emitEvent: false });
+      }
+      for (const inv of this.editableSiblingInvoices) {
+        this.selectedMultiInvoiceIds.add(inv.invoiceId);
+      }
+    }
+  }
+
+  selectThisAndFollowingMonths(): void {
+    const list = this.editableSiblingInvoices;
+    if (list.length === 0) return;
+    const curIdx = Math.max(0, list.findIndex(x => x.invoiceId === this.data.invoice.id));
+    this.multiMonthForm.patchValue({
+      rangeFromId: list[curIdx].invoiceId,
+      rangeToId: list[list.length - 1].invoiceId
+    }, { emitEvent: false });
+    this.onMultiRangeChange();
+  }
+
+  onMultiRangeChange(): void {
+    const list = this.editableSiblingInvoices;
+    if (list.length === 0) return;
+    const fId = this.multiMonthForm.value.rangeFromId;
+    const tId = this.multiMonthForm.value.rangeToId;
+    const i1 = Math.max(0, list.findIndex(x => x.invoiceId === fId));
+    const i2 = list.findIndex(x => x.invoiceId === tId);
+    const endIdx = i2 >= 0 ? i2 : list.length - 1;
+    const lo = Math.min(i1, endIdx);
+    const hi = Math.max(i1, endIdx);
+
+    this.selectedMultiInvoiceIds.clear();
+    this.selectedMultiInvoiceIds.add(this.data.invoice.id);
+    for (let idx = lo; idx <= hi; idx++) {
+      this.selectedMultiInvoiceIds.add(list[idx].invoiceId);
+    }
+  }
+
+  private computeChangeOps(): { opType: 'Upsert' | 'Remove'; feeHeadId?: string; headName: string; amount: number; targetMonthKey?: string }[] {
+    const ops: { opType: 'Upsert' | 'Remove'; feeHeadId?: string; headName: string; amount: number; targetMonthKey?: string }[] = [];
+    const normKey = (it: { feeHeadId?: string; headName: string }) =>
+      it.feeHeadId ? `ID:${it.feeHeadId}` : `NAME:${(it.headName || '').trim().toLowerCase()}`;
+
+    const initialMap = new Map<string, EditableInvoiceItem>();
+    for (const orig of this.initialItemsSnapshot) {
+      if ((orig.amount || 0) <= 0) continue;
+      initialMap.set(normKey(orig), orig);
+    }
+
+    const currentMap = new Map<string, EditableInvoiceItem>();
+    for (const cur of this.items) {
+      if ((cur.amount || 0) <= 0) continue;
+      currentMap.set(normKey(cur), cur);
+    }
+
+    for (const [k, cur] of currentMap.entries()) {
+      const prev = initialMap.get(k);
+      if (!prev || Math.abs(Number(cur.amount) - Number(prev.amount)) > 0.001) {
+        ops.push({
+          opType: 'Upsert',
+          feeHeadId: cur.feeHeadId,
+          headName: cur.headName,
+          amount: Number(cur.amount),
+          targetMonthKey: cur.targetMonthKey
+        });
+      }
+    }
+
+    for (const [k, orig] of initialMap.entries()) {
+      if (!currentMap.has(k)) {
+        ops.push({
+          opType: 'Remove',
+          feeHeadId: orig.feeHeadId,
+          headName: orig.headName,
+          amount: 0,
+          targetMonthKey: orig.targetMonthKey
+        });
+      }
+    }
+
+    return ops;
+  }
+
   onSaveChanges(): void {
     if (this.items.length === 0 || this.saving) return;
+
+    const mv = this.multiMonthForm.value;
+    const isMulti = mv.applyScope === 'Multiple' && this.selectedMultiInvoiceIds.size > 1;
+    const syncMode = (mv.syncMode as 'SyncChangesOnly' | 'ReplaceAll') || 'SyncChangesOnly';
+    const changeOps = isMulti && syncMode === 'SyncChangesOnly' ? this.computeChangeOps() : undefined;
+
+    if (isMulti && syncMode === 'SyncChangesOnly' && (!changeOps || changeOps.length === 0)) {
+      this.confirmDialog.alert(
+        'No Fee Head Changes Detected',
+        'Please edit an amount, add a new fee head, or remove a head above before syncing across multiple months (or switch to "Copy Exact List to Selected Months").',
+        'warning'
+      );
+      return;
+    }
+
+    // If any brand-new head was added, auto-enable addMissingToOtherMonths when syncing changed heads
+    const hasAddedNewHead = (changeOps || []).some(op =>
+      op.opType === 'Upsert' && !this.initialItemsSnapshot.some(orig =>
+        (op.feeHeadId && orig.feeHeadId === op.feeHeadId) ||
+        orig.headName.trim().toLowerCase() === op.headName.trim().toLowerCase()
+      )
+    );
 
     this.saving = true;
     const payload = this.items.map(it => ({
@@ -2620,7 +3067,18 @@ export class EditInvoiceDialogComponent implements OnInit {
       targetMonthKey: it.targetMonthKey
     }));
 
-    this.feesService.updateInvoiceItems(this.data.invoice.id, payload).subscribe({
+    this.feesService.updateInvoiceItems(
+      this.data.invoice.id,
+      payload,
+      isMulti
+        ? {
+            targetInvoiceIds: Array.from(this.selectedMultiInvoiceIds),
+            syncMode,
+            addMissingToOtherMonths: !!mv.addMissingToOtherMonths || hasAddedNewHead,
+            changeOps
+          }
+        : undefined
+    ).subscribe({
       next: (res) => {
         this.saving = false;
         this.confirmDialog.alert(

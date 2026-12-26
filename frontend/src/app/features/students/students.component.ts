@@ -24,6 +24,7 @@ import { MatMenuModule } from '@angular/material/menu';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatExpansionModule, MatExpansionPanel } from '@angular/material/expansion';
 import { CoachingService } from '../../core/services/coaching.service';
+import { FeesService } from '../../core/services/fees.service';
 import { BatchDto } from '../../core/services/batches.service';
 import { SchoolService, SchoolClassDto, SchoolSectionDto } from '../../core/services/school.service';
 import { HostelService, HostelDto, HostelBedDto } from '../../core/services/hostel.service';
@@ -1314,6 +1315,64 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                             <li>{{ err }}</li>
                           }
                         </ul>
+                      </div>
+                    }
+                    @if (!isEditMode) {
+                      <div class="instant-invoice-card full-span">
+                        <div class="instant-invoice-header">
+                          <mat-checkbox formControlName="autoGenerateInvoiceOnAdmission" color="primary" class="instant-invoice-toggle">
+                            <span class="instant-invoice-title">
+                              Auto-Generate Fee Invoice Immediately on Admission
+                            </span>
+                          </mat-checkbox>
+                          <span class="instant-invoice-badge" [class.active]="studentForm.get('autoGenerateInvoiceOnAdmission')?.value">
+                            {{ studentForm.get('autoGenerateInvoiceOnAdmission')?.value ? 'Instant Counter Billing ON' : 'Manual Later' }}
+                          </span>
+                        </div>
+
+                        @if (studentForm.get('autoGenerateInvoiceOnAdmission')?.value) {
+                          <div class="instant-invoice-controls">
+                            <mat-form-field appearance="outline" class="instant-field">
+                              <mat-label>Billing Coverage</mat-label>
+                              <mat-select formControlName="admissionInvoiceCoverage">
+                                <mat-option value="JoiningMonth">
+                                  Joining Month Only ({{ admissionJoiningMonthLabel }})
+                                </mat-option>
+                                @if (isBackdatedAdmissionDoj) {
+                                  <mat-option value="CatchUpFromDoj">
+                                    Backdated Catch-Up ({{ admissionJoiningMonthLabel }} → {{ currentIstMonthLabel }})
+                                  </mat-option>
+                                }
+                              </mat-select>
+                            </mat-form-field>
+
+                            @if (studentForm.get('admissionInvoiceCoverage')?.value !== 'CatchUpFromDoj' || !isBackdatedAdmissionDoj) {
+                              <mat-form-field appearance="outline" class="instant-field">
+                                <mat-label>Billing Cycle</mat-label>
+                                <mat-select formControlName="admissionBillingCycle">
+                                  <mat-option [value]="1">Monthly (1 Month)</mat-option>
+                                  <mat-option [value]="3">Quarterly (3 Months)</mat-option>
+                                  <mat-option [value]="6">Half-Yearly (6 Months)</mat-option>
+                                  <mat-option [value]="12">Yearly (12 Months)</mat-option>
+                                </mat-select>
+                              </mat-form-field>
+                            }
+
+                            <div class="instant-cutoff-wrap">
+                              <mat-checkbox formControlName="admissionApplyStrictCutoff" color="primary">
+                                Enforce Monthly Admission Cutoff Rollover Policy
+                              </mat-checkbox>
+                              <span class="instant-hint">
+                                {{ studentForm.get('admissionApplyStrictCutoff')?.value
+                                  ? 'Joining after tenant cutoff day rolls billing to next month.'
+                                  : 'Counter Ready: Bills joining month immediately regardless of day of month.' }}
+                                @if (studentForm.get('isIssueAdmissionKit')?.value && studentForm.get('kitPaymentStatus')?.value === 'AddedToFeeBill' && admissionKitRows.length > 0) {
+                                  • Bundled Admission Kit (₹{{ totalKitPayable | number:'1.0-0' }}) will be auto-included.
+                                }
+                              </span>
+                            </div>
+                          </div>
+                        }
                       </div>
                     }
                     <div #studentFormActionsFooter class="form-actions full-span">
@@ -3535,6 +3594,66 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
       margin-top: 8px;
     }
 
+    .instant-invoice-card {
+      background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%);
+      border: 1px solid #bfdbfe;
+      border-radius: 12px;
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-top: 6px;
+      min-width: 0;
+    }
+    .instant-invoice-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .instant-invoice-title {
+      font-weight: 700;
+      color: #1e3a8a;
+      font-size: 0.92rem;
+    }
+    .instant-invoice-badge {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      color: #475569;
+      flex-shrink: 0;
+    }
+    .instant-invoice-badge.active {
+      background: #dcfce7;
+      color: #15803d;
+      border: 1px solid #86efac;
+    }
+    .instant-invoice-controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      align-items: center;
+    }
+    .instant-field {
+      width: 100%;
+      margin-bottom: -14px;
+    }
+    .instant-cutoff-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .instant-hint {
+      font-size: 0.74rem;
+      color: #3b82f6;
+      line-height: 1.35;
+      padding-left: 28px;
+    }
+
     /* Photo Upload */
     .photo-upload-area {
       display: flex;
@@ -4890,6 +5009,62 @@ export class StudentsComponent implements OnInit, OnDestroy {
     return { base, discount: Math.round(base * pct) / 100 };
   }
 
+  get currentIstDateParts(): { year: number; month: number; day: number } {
+    const istIso = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+    const [y, m, d] = istIso.split('-').map(Number);
+    return { year: y, month: m, day: d };
+  }
+
+  get admissionEffectiveDojParts(): { year: number; month: number; day: number } {
+    const raw = (!this.studentForm?.get('isSchoolStudent')?.value && this.studentForm?.get('isCoachingStudent')?.value)
+      ? (this.studentForm?.get('coachingJoiningDate')?.value || this.studentForm?.get('joiningDate')?.value)
+      : this.studentForm?.get('joiningDate')?.value;
+    if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw)) {
+      const [y, m, d] = raw.substring(0, 10).split('-').map(Number);
+      if (y >= 2010 && m >= 1 && m <= 12) return { year: y, month: m, day: d || 1 };
+    }
+    if (raw instanceof Date && !isNaN(raw.getTime())) {
+      const iso = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).format(raw);
+      const [y, m, d] = iso.split('-').map(Number);
+      return { year: y, month: m, day: d };
+    }
+    return this.currentIstDateParts;
+  }
+
+  get isBackdatedAdmissionDoj(): boolean {
+    const doj = this.admissionEffectiveDojParts;
+    const cur = this.currentIstDateParts;
+    return doj.year < cur.year || (doj.year === cur.year && doj.month < cur.month);
+  }
+
+  get admissionJoiningMonthLabel(): string {
+    const { year, month } = this.admissionEffectiveDojParts;
+    return new Intl.DateTimeFormat('en-IN', {
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'Asia/Kolkata'
+    }).format(new Date(Date.UTC(year, month - 1, 15)));
+  }
+
+  get currentIstMonthLabel(): string {
+    const { year, month } = this.currentIstDateParts;
+    return new Intl.DateTimeFormat('en-IN', {
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'Asia/Kolkata'
+    }).format(new Date(Date.UTC(year, month - 1, 15)));
+  }
+
   totalCount = 0;
   allEnrolledCount = 0;
   siblingCount = 0;
@@ -5109,6 +5284,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
 
   constructor(
     private coachingService: CoachingService,
+    private feesService: FeesService,
     private schoolService: SchoolService,
     private hostelService: HostelService,
     private libraryService: LibraryService,
@@ -5221,7 +5397,11 @@ export class StudentsComponent implements OnInit, OnDestroy {
       emergencyContactPhone: [''],
       previousSchoolName: [''],
       previousBoard: [''],
-      coachingRollNumber: ['']
+      coachingRollNumber: [''],
+      autoGenerateInvoiceOnAdmission: [true],
+      admissionInvoiceCoverage: ['JoiningMonth'],
+      admissionBillingCycle: [1],
+      admissionApplyStrictCutoff: [false]
     }, {
       validators: [
         (group: AbstractControl): ValidationErrors | null => {
@@ -7299,7 +7479,11 @@ export class StudentsComponent implements OnInit, OnDestroy {
         isIssueAdmissionKit: false,
         kitPaymentStatus: 'AddedToFeeBill',
         kitPaymentMode: 'Cash',
-        gender: 'Male'
+        gender: 'Male',
+        autoGenerateInvoiceOnAdmission: true,
+        admissionInvoiceCoverage: 'JoiningMonth',
+        admissionBillingCycle: 1,
+        admissionApplyStrictCutoff: false
       });
       this.resetCustomFieldsForm();
       this.onStreamCheckChanged();
@@ -7313,7 +7497,11 @@ export class StudentsComponent implements OnInit, OnDestroy {
       }
       this.studentForm.patchValue({
         isSchoolStudent: initSchool,
-        isCoachingStudent: initCoaching
+        isCoachingStudent: initCoaching,
+        autoGenerateInvoiceOnAdmission: true,
+        admissionInvoiceCoverage: 'JoiningMonth',
+        admissionBillingCycle: 1,
+        admissionApplyStrictCutoff: false
       });
       if (initSchool) {
         this.generateAdmissionNumber();
@@ -8017,16 +8205,132 @@ export class StudentsComponent implements OnInit, OnDestroy {
         }
       });
     } else {
+      const autoInvoiceEnabled = !!formVal.autoGenerateInvoiceOnAdmission;
+      const invoiceCoverage = formVal.admissionInvoiceCoverage === 'CatchUpFromDoj' ? 'CatchUpFromDoj' : 'JoiningMonth';
+      const billingCycle = Number(formVal.admissionBillingCycle) || 1;
+      const applyStrictCutoff = !!formVal.admissionApplyStrictCutoff;
+      const isBackdated = this.isBackdatedAdmissionDoj;
+      const dojParts = this.admissionEffectiveDojParts;
+      const curParts = this.currentIstDateParts;
+      const admittedName = formVal.studentName?.trim() || 'Student';
+
+      const finishCreateReset = () => {
+        this.saving = false;
+        this.showForm = false;
+        this.photoPreview = null;
+        this.selectedPhotoData = null;
+        this.admissionKitRows = [];
+        this.selectedKitItemId = '';
+        this.totalKitPayable = 0;
+        const initSch = this.authService.hasSchoolModule();
+        const initCoach = this.authService.hasCoachingModule();
+        this.studentForm.reset({
+          isSchoolStudent: initSch,
+          isCoachingStudent: initCoach,
+          joiningDate: this.formatDateForInput(new Date()),
+          coachingJoiningDate: '',
+          isHostelStudent: false,
+          isLibraryMember: false,
+          libraryCardNumber: '',
+          libraryMembershipType: 'Standard Book Lending',
+          maxLibraryBooks: 2,
+          monthlyLibraryFee: 0,
+          isTransportStudent: false,
+          transportRouteId: '',
+          transportRouteStopId: '',
+          transportPickupDropType: 'Both',
+          monthlyTransportFare: 0,
+          isIssueAdmissionKit: false,
+          kitPaymentStatus: 'AddedToFeeBill',
+          kitPaymentMode: 'Cash',
+          gender: 'Male',
+          autoGenerateInvoiceOnAdmission: true,
+          admissionInvoiceCoverage: 'JoiningMonth',
+          admissionBillingCycle: 1,
+          admissionApplyStrictCutoff: false
+        });
+        this.resetCustomFieldsForm();
+        this.loadStudents();
+        this.scrollToTop();
+      };
+
+      const navigateToCollectFee = (studentId: string, studentName: string) => {
+        this.router.navigate(['/fees'], {
+          queryParams: { studentId, studentName, from: 'students' }
+        });
+      };
+
       this.coachingService.createStudent(payload).subscribe({
-        next: () => {
-          this.saving = false;
-          this.showForm = false;
-          this.photoPreview = null;
-          this.selectedPhotoData = null;
-          this.studentForm.reset();
-          this.loadStudents();
-          this.scrollToTop();
-          this.confirmDialog.alert('Admission Confirmed', 'New student registered and enrolled successfully!', 'success');
+        next: (createdStudent: any) => {
+          const createdId: string | undefined = createdStudent?.id;
+          if (!autoInvoiceEnabled || !createdId) {
+            finishCreateReset();
+            this.confirmDialog.alert('Admission Confirmed', 'New student registered and enrolled successfully!', 'success');
+            return;
+          }
+
+          const resolvedBranchId = createdStudent?.branchId || this.authService.selectedBranchId() || null;
+          const resolvedClassId = createdStudent?.isSchoolStudent ? (createdStudent?.classId || null) : null;
+          const resolvedBatchId = createdStudent?.isCoachingStudent ? (createdStudent?.batchId || null) : null;
+          const resolvedName = createdStudent?.studentName || admittedName;
+
+          const billRequest$ = (invoiceCoverage === 'CatchUpFromDoj' && isBackdated)
+            ? this.feesService.executeCatchUpInvoices({
+                toYear: curParts.year,
+                toMonth: curParts.month,
+                catchUpMode: 'Monthly',
+                scopeMode: 'all',
+                classId: createdStudent?.classId || null,
+                batchId: (!createdStudent?.classId && createdStudent?.batchId) ? createdStudent.batchId : null,
+                branchId: resolvedBranchId,
+                studentId: createdId,
+                bypassAdmissionCutoff: !applyStrictCutoff,
+                dueDate: null
+              })
+            : this.feesService.generateMonthlyInvoices({
+                year: dojParts.year,
+                month: dojParts.month,
+                studentId: createdId,
+                classId: resolvedClassId,
+                batchId: resolvedBatchId,
+                branchId: resolvedBranchId,
+                billingCycle,
+                dueDate: `${dojParts.year}-${String(dojParts.month).padStart(2, '0')}-10`,
+                bypassAdmissionCutoff: !applyStrictCutoff
+              });
+
+          billRequest$.subscribe({
+            next: (invRes: { generatedCount: number; skippedCount: number; message: string }) => {
+              finishCreateReset();
+              if ((invRes?.generatedCount || 0) > 0) {
+                this.confirmDialog.confirm(
+                  'Admission & Fee Invoice Ready',
+                  `${resolvedName} registered & enrolled successfully!\n\n${invRes.message}\n\nDo you want to open Fee Collection right now to receive payment?`,
+                  'Collect Fee Now',
+                  'Done',
+                  'success'
+                ).subscribe((goToFees) => {
+                  if (goToFees) {
+                    navigateToCollectFee(createdId, resolvedName);
+                  }
+                });
+              } else {
+                this.confirmDialog.alert(
+                  'Admission Confirmed (Invoice Skipped)',
+                  `${resolvedName} has been admitted successfully!\n\nAutomatic invoice was skipped:\n${invRes?.message || 'Check monthly cutoff policy or Fee Matrix configuration.'}\n\nYou can generate the invoice anytime from Fee Management or Student Actions.`,
+                  'warning'
+                );
+              }
+            },
+            error: (invErr: unknown) => {
+              finishCreateReset();
+              this.confirmDialog.alert(
+                'Admission Confirmed (Invoice Pending)',
+                `${resolvedName} has been admitted successfully!\n\nAutomatic invoice could not be generated:\n${parseErrorMsg(invErr, 'Please verify Fee Structure Matrix and generate manually.')}\n\nNote: Student admission record is completely saved.`,
+                'warning'
+              );
+            }
+          });
         },
         error: (err) => {
           this.saving = false;

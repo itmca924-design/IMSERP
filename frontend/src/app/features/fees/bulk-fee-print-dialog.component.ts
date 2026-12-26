@@ -293,6 +293,12 @@ export interface BulkFeePrintDialogData {
                   <mat-option value="twelve_per_page">
                     <strong>12 Students / A4 (2×6 Mini Slips / Diary Reminders)</strong>
                   </mat-option>
+                  <mat-option value="summary_ten_per_page">
+                    <strong>10 Slips / A4 — Arrears + Current Summary Only (Zero History • Full A4 Fill)</strong>
+                  </mat-option>
+                  <mat-option value="summary_twelve_per_page">
+                    <strong>12 Slips / A4 — Arrears + Current Summary Only (Zero History • Full A4 Fill)</strong>
+                  </mat-option>
                   <mat-option value="two_per_page">
                     <span>2 Students / A4 (Half-Page Detailed)</span>
                   </mat-option>
@@ -1996,7 +2002,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       includeArrears: new FormControl<boolean>(true),
       groupClassWise: new FormControl<boolean>(true),
       groupSiblingsFirst: new FormControl<boolean>(true),
-      printLayout: new FormControl<'three_per_page' | 'four_per_page' | 'eight_per_page' | 'ten_per_page' | 'twelve_per_page' | 'two_per_page' | 'counterfoil'>('four_per_page'),
+      printLayout: new FormControl<'three_per_page' | 'four_per_page' | 'eight_per_page' | 'ten_per_page' | 'twelve_per_page' | 'summary_ten_per_page' | 'summary_twelve_per_page' | 'two_per_page' | 'counterfoil'>('four_per_page'),
       searchTerm: new FormControl<string>('')
     });
   }
@@ -3448,8 +3454,139 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
     `;
   }
 
+  private renderSummaryFullA4DueSlipCard(slip: BulkDueSlipItem, meta: any, rowsPerPage: 10 | 12): string {
+    const arrearsInvs = (slip.invoices || []).filter(i => i.isArrear && (i.balanceDue || 0) > 0);
+    const currentInvs = (slip.invoices || []).filter(i => !i.isArrear && (i.balanceDue || 0) > 0);
+    const arrearsDue = arrearsInvs.reduce((sum, i) => sum + (Number(i.balanceDue) || 0), 0);
+    const currentDue = currentInvs.reduce((sum, i) => sum + (Number(i.balanceDue) || 0), 0);
+    const arrearsLabel = arrearsInvs.length > 0
+      ? `Previous Arrears (${arrearsInvs.length} ${arrearsInvs.length === 1 ? 'Mo' : 'Mos'})`
+      : 'Previous Arrears';
+    const currentLabel = meta.periodLabel ? `Current (${meta.periodLabel})` : (slip.periodLabel || 'Current Month');
+
+    const sibsWithDues = (slip.siblingsInfo || []).filter(s => s.balanceDue > 0);
+    const sibLine = sibsWithDues.length > 0
+      ? (() => {
+          const sibText = sibsWithDues
+            .map(sb => `${sb.studentName}${sb.className ? ' (' + sb.className + ')' : ''}: ₹${Number(sb.balanceDue).toLocaleString('en-IN')}`)
+            .join(', ');
+          const famTot = Number(slip.familyTotalDue || (slip.totalBalanceDue + sibsWithDues.reduce((a, b) => a + b.balanceDue, 0))).toLocaleString('en-IN');
+          return `<div class="sum-sib-line"><span>👨‍👩‍👧 ${sibText}</span><strong>Fam: ₹${famTot}</strong></div>`;
+        })()
+      : '';
+
+    const isTwelve = rowsPerPage === 12;
+    return `
+      <div class="sum-a4-card ${isTwelve ? 'sum-12' : 'sum-10'}">
+        <div class="sum-card-top">
+          <div class="sum-hdr">
+            <div class="sum-brand">
+              ${meta.logoUrl ? `<img src="${meta.logoUrl}" class="sum-logo" alt="Logo" onerror="this.style.display='none'" />` : ''}
+              <div class="sum-inst-wrap">
+                <div class="sum-inst">${meta.instituteName}</div>
+                ${meta.branchName ? `<div class="sum-branch">${meta.branchName}</div>` : ''}
+              </div>
+            </div>
+            <span class="sum-badge">DEMAND SLIP</span>
+          </div>
+
+          <div class="sum-student">
+            <div class="sum-st-row">
+              <span class="sum-st-name">${slip.studentName} <span class="sum-meta-muted">(R:${slip.rollNumber || '—'} • ${slip.admissionNumber || '—'})</span></span>
+              <span class="sum-cls-chip">${slip.className || 'N/A'}${slip.sectionName ? '-' + slip.sectionName : ''}</span>
+            </div>
+            <div class="sum-st-row sum-parent-row">
+              <span>Parent: ${slip.parentName || '—'}</span>
+              <span>📞 ${slip.parentPhone || '—'}</span>
+            </div>
+          </div>
+
+          <div class="sum-dues-box">
+            <div class="sum-due-col">
+              <span class="sd-lbl">${arrearsLabel}</span>
+              <strong class="sd-val sd-arr">₹${arrearsDue.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong>
+            </div>
+            <div class="sum-due-plus">+</div>
+            <div class="sum-due-col">
+              <span class="sd-lbl">${currentLabel}</span>
+              <strong class="sd-val sd-cur">₹${currentDue.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong>
+            </div>
+            <div class="sum-due-eq">=</div>
+            <div class="sum-due-total">
+              <span class="sd-tot-lbl">NET DUE (कुल बकाया)</span>
+              <strong class="sd-tot-val">₹${Number(slip.totalBalanceDue).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong>
+            </div>
+          </div>
+          ${sibLine}
+        </div>
+
+        <div class="sum-card-bot">
+          <div class="sum-office-note">
+            <span>For full month-wise fee history, please visit school office. (पूर्ण विवरण हेतु विद्यालय कार्यालय में संपर्क करें)</span>
+            <span class="sum-date-stamp">IST: ${meta.nowIstStr}</span>
+          </div>
+          ${slip.qrDataUrl ? `
+            <div class="sum-qr-wrap">
+              <img src="${slip.qrDataUrl}" class="sum-qr-img" alt="UPI" />
+            </div>
+          ` : ''}
+          <div class="sum-sig-wrap">
+            <div class="sum-sig-line">Auth. Sign</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   private buildBulkDueSlipsHtml(slips: BulkDueSlipItem[], meta: any): string {
     const groups = this.groupItemsByClass(slips, !!meta.groupClassWise);
+
+    if (meta.printLayout === 'summary_ten_per_page' || meta.printLayout === 'summary_twelve_per_page') {
+      const perPage: 10 | 12 = meta.printLayout === 'summary_twelve_per_page' ? 12 : 10;
+      const isTwelve = perPage === 12;
+      const horizCutHtml = `
+        <div class="sum-h-cut ${isTwelve ? 'micro' : ''}">
+          <span class="cut-sc">✂</span>
+          <span class="cut-line"></span>
+          <span class="cut-txt">CUT HERE (यहाँ से काटें / अलग करें)</span>
+          <span class="cut-line"></span>
+          <span class="cut-sc flip">✂</span>
+        </div>
+      `;
+      const vertCutHtml = `
+        <div class="sum-v-cut" aria-hidden="true">
+          <span class="v-line"></span>
+          <span class="v-sc">✂</span>
+          <span class="v-line"></span>
+        </div>
+      `;
+
+      const rowBlocks: string[] = [];
+      groups.forEach((grp, gIdx) => {
+        const banner = this.renderClassGroupBanner(grp.label, grp.items.length, meta.periodLabel, true);
+        for (let r = 0; r < grp.items.length; r += 2) {
+          const s1 = grp.items[r];
+          const s2 = grp.items[r + 1];
+          const c1 = this.renderSummaryFullA4DueSlipCard(s1, meta, perPage);
+          const c2 = s2
+            ? this.renderSummaryFullA4DueSlipCard(s2, meta, perPage)
+            : `<div class="sum-a4-card sum-empty-slot ${isTwelve ? 'sum-12' : 'sum-10'}"></div>`;
+          const isVeryLast = gIdx === groups.length - 1 && r + 2 >= grp.items.length;
+          rowBlocks.push(`
+            <div class="sum-row-block">
+              ${r === 0 ? banner : ''}
+              <div class="sum-row-2">
+                ${c1}
+                ${vertCutHtml}
+                ${c2}
+              </div>
+              ${!isVeryLast ? horizCutHtml : ''}
+            </div>
+          `);
+        }
+      });
+      return `<div class="a4-flow-page">${rowBlocks.join('')}</div>`;
+    }
 
     if (meta.printLayout === 'three_per_page') {
       const dividerHtml = `
@@ -3477,11 +3614,13 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       meta.printLayout === 'four_per_page' ||
       meta.printLayout === 'eight_per_page' ||
       meta.printLayout === 'ten_per_page' ||
-      meta.printLayout === 'twelve_per_page'
+      meta.printLayout === 'twelve_per_page' ||
+      meta.printLayout === 'summary_ten_per_page' ||
+      meta.printLayout === 'summary_twelve_per_page'
     ) {
       const isFour = meta.printLayout === 'four_per_page';
       const isEight = meta.printLayout === 'eight_per_page';
-      const isTen = meta.printLayout === 'ten_per_page';
+      const isTen = meta.printLayout === 'ten_per_page' || meta.printLayout === 'summary_ten_per_page';
 
       const renderCard = (s: BulkDueSlipItem) =>
         isFour ? this.renderGrid4DueSlipCard(s, meta)
@@ -4024,11 +4163,13 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       meta.printLayout === 'four_per_page' ||
       meta.printLayout === 'eight_per_page' ||
       meta.printLayout === 'ten_per_page' ||
-      meta.printLayout === 'twelve_per_page'
+      meta.printLayout === 'twelve_per_page' ||
+      meta.printLayout === 'summary_ten_per_page' ||
+      meta.printLayout === 'summary_twelve_per_page'
     ) {
       const isFour = meta.printLayout === 'four_per_page';
       const isEight = meta.printLayout === 'eight_per_page';
-      const isTen = meta.printLayout === 'ten_per_page';
+      const isTen = meta.printLayout === 'ten_per_page' || meta.printLayout === 'summary_ten_per_page';
 
       const renderCard = (r: BulkReceiptItem) =>
         isFour ? this.renderGrid4ReceiptCard(r, meta)
@@ -5313,6 +5454,343 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             border: 1px solid #e2e8f0;
             border-radius: 3px;
             padding: 2px 4px;
+            box-sizing: border-box;
+          }
+
+          /* ── Full-A4 Summary-Only Class-Grouped Grid (10 = 2x5, 12 = 2x6) with Scissor Cut Marks ── */
+          .sum-row-block {
+            display: block;
+            width: 100%;
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
+          }
+          .sum-row-2 {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 4.5mm minmax(0, 1fr);
+            align-items: stretch;
+            width: 100%;
+            box-sizing: border-box;
+          }
+          .sum-v-cut {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            width: 4.5mm;
+            height: 100%;
+            box-sizing: border-box;
+          }
+          .sum-v-cut .v-line {
+            flex: 1;
+            width: 0;
+            border-left: 1px dashed #64748b;
+          }
+          .sum-v-cut .v-sc {
+            font-size: 9px;
+            line-height: 1;
+            color: #475569;
+            transform: rotate(90deg);
+            margin: 1px 0;
+          }
+          .sum-h-cut {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            width: 100%;
+            height: 3.8mm;
+            color: #475569;
+            font-size: 6.5px;
+            font-weight: 700;
+            letter-spacing: 0.4px;
+            box-sizing: border-box;
+          }
+          .sum-h-cut.micro {
+            height: 3.2mm;
+            font-size: 6px;
+          }
+          .sum-h-cut .cut-line {
+            flex: 1;
+            border-top: 1px dashed #64748b;
+            height: 0;
+          }
+          .sum-h-cut .cut-sc {
+            font-size: 9px;
+            line-height: 1;
+            color: #334155;
+          }
+          .sum-h-cut .cut-sc.flip {
+            display: inline-block;
+            transform: scaleX(-1);
+          }
+          .sum-a4-card {
+            border: 1px dashed #475569;
+            border-radius: 4px;
+            padding: 3.5px 6px;
+            height: 50mm;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            background: #ffffff;
+            overflow: hidden;
+            min-width: 0;
+            box-sizing: border-box;
+          }
+          .sum-a4-card.sum-12 {
+            padding: 3px 5.5px;
+            height: 41.5mm;
+          }
+          .sum-a4-card.sum-empty-slot {
+            border-color: transparent;
+            background: transparent;
+          }
+          .sum-card-top {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            min-width: 0;
+          }
+          .sum-12 .sum-card-top {
+            gap: 2px;
+          }
+          .sum-hdr {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+            border-bottom: 1px solid #cbd5e1;
+            padding-bottom: 2px;
+          }
+          .sum-brand {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            min-width: 0;
+            flex: 1;
+          }
+          .sum-logo {
+            width: 17px;
+            height: 17px;
+            object-fit: contain;
+            flex-shrink: 0;
+          }
+          .sum-12 .sum-logo {
+            width: 14px;
+            height: 14px;
+          }
+          .sum-inst-wrap {
+            min-width: 0;
+          }
+          .sum-inst {
+            font-size: 8.2px;
+            font-weight: 800;
+            color: #0f172a;
+            text-transform: uppercase;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            line-height: 1.1;
+          }
+          .sum-12 .sum-inst {
+            font-size: 7.5px;
+          }
+          .sum-branch {
+            font-size: 6.4px;
+            font-weight: 700;
+            color: #1e40af;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            line-height: 1;
+          }
+          .sum-badge {
+            font-size: 6.8px;
+            font-weight: 800;
+            color: #991b1b;
+            background: #fef2f2;
+            border: 1px solid #fecaca;
+            border-radius: 3px;
+            padding: 1px 4px;
+            white-space: nowrap;
+            flex-shrink: 0;
+          }
+          .sum-student {
+            display: flex;
+            flex-direction: column;
+            gap: 1.5px;
+            font-size: 7.6px;
+            line-height: 1.2;
+          }
+          .sum-12 .sum-student {
+            font-size: 7px;
+          }
+          .sum-st-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+            min-width: 0;
+          }
+          .sum-st-name {
+            font-weight: 700;
+            color: #0f172a;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .sum-meta-muted {
+            font-weight: 500;
+            color: #475569;
+            font-size: 6.8px;
+          }
+          .sum-cls-chip {
+            font-size: 6.8px;
+            font-weight: 800;
+            color: #1e3a8a;
+            background: #eff6ff;
+            border: 1px solid #bfdbfe;
+            border-radius: 3px;
+            padding: 0.5px 4px;
+            white-space: nowrap;
+            flex-shrink: 0;
+          }
+          .sum-parent-row {
+            font-size: 6.8px;
+            color: #475569;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .sum-dues-box {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+            background: #f8fafc;
+            border: 1px solid #cbd5e1;
+            border-radius: 4px;
+            padding: 3.5px 6px;
+          }
+          .sum-12 .sum-dues-box {
+            padding: 2.5px 5px;
+          }
+          .sum-due-col {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+            flex: 1;
+          }
+          .sd-lbl {
+            font-size: 6.2px;
+            color: #64748b;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            line-height: 1.1;
+          }
+          .sd-val {
+            font-size: 8.6px;
+            font-weight: 800;
+            line-height: 1.2;
+          }
+          .sum-12 .sd-val {
+            font-size: 7.8px;
+          }
+          .sd-arr { color: #b45309; }
+          .sd-cur { color: #1d4ed8; }
+          .sum-due-plus, .sum-due-eq {
+            font-size: 9px;
+            font-weight: 800;
+            color: #64748b;
+            flex-shrink: 0;
+          }
+          .sum-due-total {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            background: #fef2f2;
+            border: 1px solid #fca5a5;
+            border-radius: 3px;
+            padding: 2px 5px;
+            flex-shrink: 0;
+          }
+          .sd-tot-lbl {
+            font-size: 5.8px;
+            font-weight: 700;
+            color: #991b1b;
+            line-height: 1.05;
+          }
+          .sd-tot-val {
+            font-size: 9.5px;
+            font-weight: 900;
+            color: #b91c1c;
+            line-height: 1.15;
+          }
+          .sum-12 .sd-tot-val {
+            font-size: 8.6px;
+          }
+          .sum-sib-line {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+            background: #fffbeb;
+            border: 1px solid #fde68a;
+            border-radius: 3px;
+            padding: 1.5px 5px;
+            font-size: 6.4px;
+            color: #92400e;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .sum-card-bot {
+            display: flex;
+            align-items: flex-end;
+            justify-content: space-between;
+            gap: 5px;
+            border-top: 1px solid #e2e8f0;
+            padding-top: 2.5px;
+            margin-top: 2px;
+          }
+          .sum-office-note {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            font-size: 6px;
+            color: #334155;
+            line-height: 1.15;
+            flex: 1;
+            min-width: 0;
+          }
+          .sum-date-stamp {
+            color: #64748b;
+            font-size: 5.8px;
+          }
+          .sum-qr-wrap {
+            flex-shrink: 0;
+          }
+          .sum-qr-img {
+            width: 24px;
+            height: 24px;
+            display: block;
+          }
+          .sum-12 .sum-qr-img {
+            width: 20px;
+            height: 20px;
+          }
+          .sum-sig-wrap {
+            min-width: 44px;
+            text-align: center;
+            flex-shrink: 0;
+          }
+          .sum-sig-line {
+            border-top: 1px solid #475569;
+            padding-top: 1px;
+            font-size: 6px;
+            font-weight: 700;
+            color: #334155;
+          }
             font-size: 7.2px;
           }
           .g10-stat span {

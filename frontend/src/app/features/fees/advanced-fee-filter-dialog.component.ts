@@ -7,6 +7,8 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
+import { MatDatepickerModule } from '@angular/material/datepicker';
+import { MatNativeDateModule } from '@angular/material/core';
 import { SchoolClassDto } from '../../core/services/school.service';
 import { BatchDto } from '../../core/services/batches.service';
 
@@ -20,6 +22,9 @@ export interface AdvancedFeeFilterResult {
   classId: string;
   sectionId: string;
   batchId: string;
+  dueFrom?: string | null;
+  dueTo?: string | null;
+  tillCurrentMonth?: boolean;
 }
 
 export interface AdvancedFeeFilterDialogData {
@@ -41,7 +46,9 @@ export interface AdvancedFeeFilterDialogData {
     MatInputModule,
     MatSelectModule,
     MatButtonModule,
-    MatIconModule
+    MatIconModule,
+    MatDatepickerModule,
+    MatNativeDateModule
   ],
   template: `
     <div class="adv-filter-dialog">
@@ -166,6 +173,21 @@ export interface AdvancedFeeFilterDialogData {
                 <mat-option value="Paid">Fully Paid</mat-option>
                 <mat-option value="Cancelled">Cancelled</mat-option>
               </mat-select>
+            </mat-form-field>
+
+            <!-- Billing Period Date Range (From - To) -->
+            <mat-form-field appearance="outline">
+              <mat-label>Due From Date</mat-label>
+              <input matInput [matDatepicker]="advFromPicker" formControlName="dueFromDate" placeholder="DD/MM/YYYY" (click)="advFromPicker.open()" />
+              <mat-datepicker-toggle matIconSuffix [for]="advFromPicker"></mat-datepicker-toggle>
+              <mat-datepicker #advFromPicker></mat-datepicker>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Due To Date</mat-label>
+              <input matInput [matDatepicker]="advToPicker" formControlName="dueToDate" placeholder="DD/MM/YYYY" (click)="advToPicker.open()" />
+              <mat-datepicker-toggle matIconSuffix [for]="advToPicker"></mat-datepicker-toggle>
+              <mat-datepicker #advToPicker></mat-datepicker>
             </mat-form-field>
           </div>
         </mat-dialog-content>
@@ -331,6 +353,21 @@ export class AdvancedFeeFilterDialogComponent implements OnInit {
     }
   }
 
+  private toPickerDate(iso?: string | null): Date | null {
+    if (!iso) return null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+    if (!m) return null;
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
+  }
+
+  private toIstIsoDate(d?: Date | null): string | null {
+    if (!d || isNaN(d.getTime())) return null;
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
   ngOnInit(): void {
     const cur = this.data.current;
     this.filterForm = this.fb.group({
@@ -342,7 +379,9 @@ export class AdvancedFeeFilterDialogComponent implements OnInit {
       status: [cur.status || ''],
       classId: [cur.classId || ''],
       sectionId: [cur.sectionId || ''],
-      batchId: [cur.batchId || '']
+      batchId: [cur.batchId || ''],
+      dueFromDate: [this.toPickerDate(cur.dueFrom)],
+      dueToDate: [this.toPickerDate(cur.dueTo)]
     });
 
     this.syncCascadeLists(cur.classId || '');
@@ -383,13 +422,18 @@ export class AdvancedFeeFilterDialogComponent implements OnInit {
       status: '',
       classId: '',
       sectionId: '',
-      batchId: ''
+      batchId: '',
+      dueFromDate: null,
+      dueToDate: null
     });
     this.syncCascadeLists('');
   }
 
   onApply(): void {
     const v = this.filterForm.getRawValue();
+    const dueFrom = this.toIstIsoDate(v.dueFromDate);
+    const dueTo = this.toIstIsoDate(v.dueToDate);
+    const hasExplicitRangeOrMonth = !!(dueFrom || dueTo || v.month || v.year);
     this.dialogRef.close({
       searchTerm: (v.searchTerm || '').trim(),
       rollNumber: (v.rollNumber || '').trim(),
@@ -399,7 +443,10 @@ export class AdvancedFeeFilterDialogComponent implements OnInit {
       status: v.status || '',
       classId: v.classId || '',
       sectionId: v.sectionId || '',
-      batchId: this.data.hasCoachingModule ? (v.batchId || '') : ''
+      batchId: this.data.hasCoachingModule ? (v.batchId || '') : '',
+      dueFrom,
+      dueTo,
+      tillCurrentMonth: hasExplicitRangeOrMonth ? false : (this.data.current.tillCurrentMonth ?? true)
     });
   }
 

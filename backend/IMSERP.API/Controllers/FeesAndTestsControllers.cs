@@ -48,7 +48,10 @@ public class FeesController : ControllerBase
         [FromQuery] int? year = null,
         [FromQuery] Guid? studentId = null,
         [FromQuery] bool siblingsOnly = false,
-        [FromQuery] bool suspendedOnly = false)
+        [FromQuery] bool suspendedOnly = false,
+        [FromQuery] string? dueFrom = null,
+        [FromQuery] string? dueTo = null,
+        [FromQuery] bool tillCurrentMonth = false)
     {
         if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View))
             return Forbid();
@@ -294,6 +297,33 @@ public class FeesController : ControllerBase
                 : query.Where(i => false);
         }
 
+        // Billing Period Range / Due Cutoff Filter (IST calendar-aware; zero breaking impact on existing filters)
+        var (effectiveDueFrom, effectiveDueTo, effectiveCutoffLabel) = (month.HasValue || year.HasValue)
+            ? ResolveDueDateWindow(dueFrom, dueTo, false)
+            : ResolveDueDateWindow(dueFrom, dueTo, tillCurrentMonth);
+
+        int hiddenFutureCount = 0;
+        decimal hiddenFutureDue = 0m;
+        if (effectiveDueTo.HasValue)
+        {
+            var futureAgg = await query
+                .Where(i => i.DueDate > effectiveDueTo.Value && i.Status != InvoiceStatus.Cancelled)
+                .GroupBy(_ => 1)
+                .Select(g => new
+                {
+                    Cnt = g.Count(),
+                    Due = g.Sum(x => x.TotalAmount > x.PaidAmount ? x.TotalAmount - x.PaidAmount : 0m)
+                })
+                .FirstOrDefaultAsync();
+            hiddenFutureCount = futureAgg?.Cnt ?? 0;
+            hiddenFutureDue = futureAgg?.Due ?? 0m;
+        }
+
+        if (effectiveDueFrom.HasValue)
+            query = query.Where(i => i.DueDate >= effectiveDueFrom.Value);
+        if (effectiveDueTo.HasValue)
+            query = query.Where(i => i.DueDate <= effectiveDueTo.Value);
+
         // Sorting: when searching, prioritize Exact Match (Rank 0) -> StartsWith (Rank 1) -> Contains (Rank 2),
         // and group each student's invoices consecutively together so another student never breaks in between.
         if (!string.IsNullOrEmpty(term))
@@ -427,15 +457,22 @@ public class FeesController : ControllerBase
         if (items.Count > 0)
         {
             var pageStudentIds = items.Select(x => x.StudentId).Distinct().ToList();
-            var siblingMap = await BuildStudentSiblingFamilyMapAsync(tenantId, pageStudentIds);
+            var siblingMap = await BuildStudentSiblingFamilyMapAsync(tenantId, pageStudentIds, effectiveDueFrom, effectiveDueTo);
 
-            var unpaidInvoicesForPage = await _dbContext.FeeInvoices
+            var unpaidQ = _dbContext.FeeInvoices
                 .AsNoTracking()
                 .Where(inv => inv.TenantId == tenantId &&
                               pageStudentIds.Contains(inv.StudentId) &&
                               inv.Status != InvoiceStatus.Cancelled &&
                               inv.Status != InvoiceStatus.Paid &&
-                              inv.TotalAmount > inv.PaidAmount)
+                              inv.TotalAmount > inv.PaidAmount);
+
+            if (effectiveDueFrom.HasValue)
+                unpaidQ = unpaidQ.Where(inv => inv.DueDate >= effectiveDueFrom.Value);
+            if (effectiveDueTo.HasValue)
+                unpaidQ = unpaidQ.Where(inv => inv.DueDate <= effectiveDueTo.Value);
+
+            var unpaidInvoicesForPage = await unpaidQ
                 .OrderBy(inv => inv.DueDate)
                 .Select(inv => new { inv.StudentId, inv.DueDate })
                 .ToListAsync();
@@ -490,7 +527,10 @@ public class FeesController : ControllerBase
             siblingStudentCount,
             siblingFamilyCount,
             suspendedInvoiceCount,
-            suspendedStudentCount
+            suspendedStudentCount,
+            hiddenFutureCount,
+            hiddenFutureDue,
+            effectiveCutoffLabel
         ));
     }
 
@@ -538,7 +578,11 @@ public class FeesController : ControllerBase
     }
 
     [HttpGet("student-ledger/{studentId}")]
-    public async Task<ActionResult<StudentLedgerDto>> GetStudentLedger(Guid studentId)
+    public async Task<ActionResult<StudentLedgerDto>> GetStudentLedger(
+        Guid studentId,
+        [FromQuery] string? dueFrom = null,
+        [FromQuery] string? dueTo = null,
+        [FromQuery] bool tillCurrentMonth = false)
     {
         var student = await _dbContext.Students
             .AsNoTracking()
@@ -588,12 +632,30 @@ public class FeesController : ControllerBase
             ledgerBranchName = mainBr?.Name;
         }
 
-        var invoices = await _dbContext.FeeInvoices
+        var (effectiveFromUtc, effectiveToUtc, effectiveCutoffLabel) = ResolveDueDateWindow(dueFrom, dueTo, tillCurrentMonth);
+
+        var allInvoices = await _dbContext.FeeInvoices
             .AsNoTracking()
             .Include(i => i.Items)
             .Where(i => i.StudentId == studentId)
             .OrderBy(i => i.DueDate)
             .ToListAsync();
+
+        int hiddenFutureCount = 0;
+        decimal hiddenFutureDue = 0m;
+        if (effectiveToUtc.HasValue)
+        {
+            var futureInvs = allInvoices
+                .Where(i => i.Status != InvoiceStatus.Cancelled && i.DueDate > effectiveToUtc.Value)
+                .ToList();
+            hiddenFutureCount = futureInvs.Count;
+            hiddenFutureDue = futureInvs.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
+        }
+
+        var invoices = allInvoices
+            .Where(i => (!effectiveFromUtc.HasValue || i.DueDate >= effectiveFromUtc.Value) &&
+                        (!effectiveToUtc.HasValue || i.DueDate <= effectiveToUtc.Value))
+            .ToList();
 
         // Separate active and cancelled invoices for correct calculation
         var activeInvoices = invoices.Where(i => i.Status != InvoiceStatus.Cancelled).ToList();
@@ -680,7 +742,7 @@ public class FeesController : ControllerBase
             .Where(c => c.StudentId == studentId && c.FineStatus == "Pending")
             .SumAsync(c => c.FineAmount);
 
-        var siblingInfoMap = await BuildSiblingFeeSummaryMapAsync(student.TenantId, [student.Id]);
+        var siblingInfoMap = await BuildSiblingFeeSummaryMapAsync(student.TenantId, [student.Id], effectiveFromUtc, effectiveToUtc);
         var siblingsList = siblingInfoMap.TryGetValue(student.Id, out var foundSiblings)
             ? foundSiblings
             : new List<SiblingFeeSummaryDto>();
@@ -712,7 +774,10 @@ public class FeesController : ControllerBase
             student.SuspendedFromDate.HasValue ? DateTime.SpecifyKind(student.SuspendedFromDate.Value, DateTimeKind.Utc) : (DateTime?)null,
             student.SuspendedUntilDate.HasValue ? DateTime.SpecifyKind(student.SuspendedUntilDate.Value, DateTimeKind.Utc) : (DateTime?)null,
             student.SuspensionRemarks,
-            student.PauseFeesDuringSuspension
+            student.PauseFeesDuringSuspension,
+            hiddenFutureCount,
+            hiddenFutureDue,
+            effectiveCutoffLabel
         ));
     }
 
@@ -1079,7 +1144,9 @@ public class FeesController : ControllerBase
 
     private async Task<Dictionary<Guid, List<SiblingFeeSummaryDto>>> BuildSiblingFeeSummaryMapAsync(
         Guid tenantId,
-        IReadOnlyCollection<Guid> targetStudentIds)
+        IReadOnlyCollection<Guid> targetStudentIds,
+        DateTime? dueFrom = null,
+        DateTime? dueTo = null)
     {
         var result = new Dictionary<Guid, List<SiblingFeeSummaryDto>>();
         if (targetStudentIds.Count == 0) return result;
@@ -1141,15 +1208,21 @@ public class FeesController : ControllerBase
             foreach (var sid in sibSet) allSiblingIds.Add(sid);
         }
 
+        var sibDueQuery = _dbContext.FeeInvoices
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(i => i.TenantId == tenantId &&
+                        allSiblingIds.Contains(i.StudentId) &&
+                        i.Status != InvoiceStatus.Paid &&
+                        i.Status != InvoiceStatus.Cancelled &&
+                        (i.TotalAmount - i.PaidAmount) > 0);
+        if (dueFrom.HasValue)
+            sibDueQuery = sibDueQuery.Where(i => i.DueDate >= dueFrom.Value);
+        if (dueTo.HasValue)
+            sibDueQuery = sibDueQuery.Where(i => i.DueDate <= dueTo.Value);
+
         var duesBySibling = allSiblingIds.Count > 0
-            ? await _dbContext.FeeInvoices
-                .IgnoreQueryFilters()
-                .AsNoTracking()
-                .Where(i => i.TenantId == tenantId &&
-                            allSiblingIds.Contains(i.StudentId) &&
-                            i.Status != InvoiceStatus.Paid &&
-                            i.Status != InvoiceStatus.Cancelled &&
-                            (i.TotalAmount - i.PaidAmount) > 0)
+            ? await sibDueQuery
                 .GroupBy(i => i.StudentId)
                 .Select(g => new { StudentId = g.Key, Due = g.Sum(x => x.TotalAmount - x.PaidAmount) })
                 .ToDictionaryAsync(x => x.StudentId, x => x.Due)
@@ -2001,8 +2074,46 @@ public class FeesController : ControllerBase
         ));
     }
 
+    private static (DateTime? FromUtc, DateTime? ToUtc, string? CutoffLabel) ResolveDueDateWindow(
+        string? dueFrom,
+        string? dueTo,
+        bool tillCurrentMonth)
+    {
+        DateTime? fromUtc = null;
+        DateTime? toUtc = null;
+        string? cutoffLabel = null;
+
+        if (!string.IsNullOrWhiteSpace(dueFrom) && DateTime.TryParseExact(
+            dueFrom.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var parsedFrom))
+        {
+            fromUtc = new DateTime(parsedFrom.Year, parsedFrom.Month, parsedFrom.Day, 0, 0, 0, DateTimeKind.Utc).AddHours(-5.5);
+        }
+
+        if (!string.IsNullOrWhiteSpace(dueTo) && DateTime.TryParseExact(
+            dueTo.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var parsedTo))
+        {
+            toUtc = new DateTime(parsedTo.Year, parsedTo.Month, parsedTo.Day, 18, 29, 59, 999, DateTimeKind.Utc);
+            cutoffLabel = parsedTo.ToString("dd MMM yyyy");
+        }
+        else if (tillCurrentMonth)
+        {
+            var nowIst = DateTime.UtcNow.AddHours(5.5);
+            var lastDay = DateTime.DaysInMonth(nowIst.Year, nowIst.Month);
+            toUtc = new DateTime(nowIst.Year, nowIst.Month, lastDay, 18, 29, 59, 999, DateTimeKind.Utc);
+            cutoffLabel = new DateTime(nowIst.Year, nowIst.Month, 1).ToString("MMM yyyy");
+        }
+
+        return (fromUtc, toUtc, cutoffLabel);
+    }
+
     [HttpGet("student/{studentId:guid}/sibling-dues")]
-    public async Task<ActionResult<List<SiblingPendingDueDto>>> GetStudentSiblingDues(Guid studentId)
+    public async Task<ActionResult<List<SiblingPendingDueDto>>> GetStudentSiblingDues(
+        Guid studentId,
+        [FromQuery] string? dueFrom = null,
+        [FromQuery] string? dueTo = null,
+        [FromQuery] bool tillCurrentMonth = false)
     {
         var primaryStudent = await _dbContext.Students.AsNoTracking()
             .FirstOrDefaultAsync(s => s.Id == studentId && s.TenantId == _currentUser.TenantId);
@@ -2039,15 +2150,22 @@ public class FeesController : ControllerBase
         if (!siblings.Any()) return Ok(new List<SiblingPendingDueDto>());
 
         var sibIds = siblings.Select(s => s.Id).ToList();
+        var (effectiveDueFrom, effectiveDueTo, _) = ResolveDueDateWindow(dueFrom, dueTo, tillCurrentMonth);
 
         // Fetch all discount links owned by these siblings
         var allSibDiscounts = await _dbContext.StudentSiblings.AsNoTracking()
             .Where(l => l.TenantId == _currentUser.TenantId && (sibIds.Contains(l.StudentId) || sibIds.Contains(l.SiblingStudentId)))
             .ToListAsync();
 
-        // Fetch full session ledger totals (TotalCharged & TotalPaid across all non-cancelled invoices) for all siblings
-        var ledgerTotalsByStudent = await _dbContext.FeeInvoices.AsNoTracking()
-            .Where(i => sibIds.Contains(i.StudentId) && i.Status != InvoiceStatus.Cancelled)
+        // Fetch session ledger totals (respecting optional due range cutoff so Grand Total matches Demand Bill)
+        var ledgerQuery = _dbContext.FeeInvoices.AsNoTracking()
+            .Where(i => sibIds.Contains(i.StudentId) && i.Status != InvoiceStatus.Cancelled);
+        if (effectiveDueFrom.HasValue)
+            ledgerQuery = ledgerQuery.Where(i => i.DueDate >= effectiveDueFrom.Value);
+        if (effectiveDueTo.HasValue)
+            ledgerQuery = ledgerQuery.Where(i => i.DueDate <= effectiveDueTo.Value);
+
+        var ledgerTotalsByStudent = await ledgerQuery
             .GroupBy(i => i.StudentId)
             .Select(g => new
             {
@@ -2058,9 +2176,15 @@ public class FeesController : ControllerBase
             .ToDictionaryAsync(x => x.StudentId);
 
         // Fetch unpaid/partial invoices for all siblings in a single query
-        var unpaidInvoices = await _dbContext.FeeInvoices.AsNoTracking()
+        var unpaidQuery = _dbContext.FeeInvoices.AsNoTracking()
             .Include(i => i.Items)
-            .Where(i => sibIds.Contains(i.StudentId) && i.Status != InvoiceStatus.Cancelled && i.TotalAmount > i.PaidAmount)
+            .Where(i => sibIds.Contains(i.StudentId) && i.Status != InvoiceStatus.Cancelled && i.TotalAmount > i.PaidAmount);
+        if (effectiveDueFrom.HasValue)
+            unpaidQuery = unpaidQuery.Where(i => i.DueDate >= effectiveDueFrom.Value);
+        if (effectiveDueTo.HasValue)
+            unpaidQuery = unpaidQuery.Where(i => i.DueDate <= effectiveDueTo.Value);
+
+        var unpaidInvoices = await unpaidQuery
             .OrderBy(i => i.DueDate)
             .ToListAsync();
 
@@ -2616,21 +2740,33 @@ public class FeesController : ControllerBase
             await _dbContext.SaveChangesAsync();
             await transaction.CommitAsync();
 
-            // Calculate remaining total outstanding balance — exclude Cancelled invoices
-            var totalOutstandingDue = await _dbContext.FeeInvoices
-                .Where(i => i.StudentId == dto.StudentId && i.Status != InvoiceStatus.Cancelled)
+            // Calculate remaining total outstanding balance — exclude Cancelled invoices & respect active period cutoff (unless this payment settled an invoice beyond cutoff)
+            var (reqFromUtc, reqToUtc, _) = ResolveDueDateWindow(dto.DueFrom, dto.DueTo, dto.TillCurrentMonth);
+            var maxPaidDueDate = allocatedInvoicesList.Select(x => x.Invoice.DueDate).DefaultIfEmpty(DateTime.MinValue).Max();
+            var receiptEffectiveToUtc = (reqToUtc.HasValue && maxPaidDueDate > reqToUtc.Value) ? (DateTime?)null : reqToUtc;
+
+            var remDueQuery = _dbContext.FeeInvoices
+                .Where(i => i.StudentId == dto.StudentId && i.Status != InvoiceStatus.Cancelled);
+            if (reqFromUtc.HasValue) remDueQuery = remDueQuery.Where(i => i.DueDate >= reqFromUtc.Value);
+            if (receiptEffectiveToUtc.HasValue) remDueQuery = remDueQuery.Where(i => i.DueDate <= receiptEffectiveToUtc.Value);
+
+            var totalOutstandingDue = await remDueQuery
                 .SumAsync(i => i.TotalAmount - i.PaidAmount);
 
             var remainingPendingLibFine = await _dbContext.LibraryCirculations
                 .Where(c => c.StudentId == dto.StudentId && c.FineStatus == "Pending")
                 .SumAsync(c => c.FineAmount);
 
-            var pendingArrearsInvoices = await _dbContext.FeeInvoices
+            var arrearsQuery = _dbContext.FeeInvoices
                 .AsNoTracking()
                 .Where(i => i.StudentId == dto.StudentId 
                          && i.Status != InvoiceStatus.Paid 
                          && i.Status != InvoiceStatus.Cancelled
-                         && (i.TotalAmount - i.PaidAmount) > 0)
+                         && (i.TotalAmount - i.PaidAmount) > 0);
+            if (reqFromUtc.HasValue) arrearsQuery = arrearsQuery.Where(i => i.DueDate >= reqFromUtc.Value);
+            if (receiptEffectiveToUtc.HasValue) arrearsQuery = arrearsQuery.Where(i => i.DueDate <= receiptEffectiveToUtc.Value);
+
+            var pendingArrearsInvoices = await arrearsQuery
                 .OrderBy(i => i.DueDate)
                 .ToListAsync();
 
@@ -2763,9 +2899,13 @@ public class FeesController : ControllerBase
                 if (siblingAllocatedRecords.Count > 0)
                 {
                     var sibIdsForWa = siblingAllocatedRecords.Select(x => x.Sibling.Id).Distinct().ToList();
-                    var sibRemainingForWa = await _dbContext.FeeInvoices
+                    var sibWaQuery = _dbContext.FeeInvoices
                         .AsNoTracking()
-                        .Where(i => sibIdsForWa.Contains(i.StudentId) && i.Status != InvoiceStatus.Cancelled && i.TotalAmount > i.PaidAmount)
+                        .Where(i => sibIdsForWa.Contains(i.StudentId) && i.Status != InvoiceStatus.Cancelled && i.TotalAmount > i.PaidAmount);
+                    if (reqFromUtc.HasValue) sibWaQuery = sibWaQuery.Where(i => i.DueDate >= reqFromUtc.Value);
+                    if (receiptEffectiveToUtc.HasValue) sibWaQuery = sibWaQuery.Where(i => i.DueDate <= receiptEffectiveToUtc.Value);
+
+                    var sibRemainingForWa = await sibWaQuery
                         .SumAsync(i => (decimal?)(i.TotalAmount - i.PaidAmount)) ?? 0m;
                     waBalanceDue += sibRemainingForWa;
                 }
@@ -2888,8 +3028,14 @@ public class FeesController : ControllerBase
                 foreach (var (sibSt, sibPaidAmt, sibAllocInvs, sibItemDict, sibAdvDep) in siblingAllocatedRecords)
                 {
                     grandTotalFamilyAmountPaid += sibPaidAmt;
-                    var sibRemDue = await _dbContext.FeeInvoices
-                        .Where(i => i.StudentId == sibSt.Id && i.Status != InvoiceStatus.Cancelled)
+                    var sibMaxPaidDue = sibAllocInvs.Select(x => x.Item1.DueDate).DefaultIfEmpty(DateTime.MinValue).Max();
+                    var sibToUtc = (reqToUtc.HasValue && sibMaxPaidDue > reqToUtc.Value) ? (DateTime?)null : reqToUtc;
+                    var sibRemQuery = _dbContext.FeeInvoices
+                        .Where(i => i.StudentId == sibSt.Id && i.Status != InvoiceStatus.Cancelled);
+                    if (reqFromUtc.HasValue) sibRemQuery = sibRemQuery.Where(i => i.DueDate >= reqFromUtc.Value);
+                    if (sibToUtc.HasValue) sibRemQuery = sibRemQuery.Where(i => i.DueDate <= sibToUtc.Value);
+
+                    var sibRemDue = await sibRemQuery
                         .SumAsync(i => i.TotalAmount - i.PaidAmount);
                     grandTotalFamilyRemainingDue += sibRemDue;
                     totalDemandBeforePayment += (sibPaidAmt - sibAdvDep) + sibRemDue;
@@ -3063,7 +3209,11 @@ public class FeesController : ControllerBase
     }
 
     [HttpGet("receipt/{receiptNumber}")]
-    public async Task<ActionResult<FeePaymentReceiptDto>> GetReceiptByNumber(string receiptNumber)
+    public async Task<ActionResult<FeePaymentReceiptDto>> GetReceiptByNumber(
+        string receiptNumber,
+        [FromQuery] string? dueFrom = null,
+        [FromQuery] string? dueTo = null,
+        [FromQuery] bool tillCurrentMonth = false)
     {
         if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View))
         {
@@ -3094,7 +3244,7 @@ public class FeesController : ControllerBase
             }
         }
 
-        return await BuildReceiptDtoAsync(receiptNumber, ignoreQueryFilters: false);
+        return await BuildReceiptDtoAsync(receiptNumber, ignoreQueryFilters: false, dueFrom, dueTo, tillCurrentMonth);
     }
 
     [HttpGet("public-receipt/{receiptNumber}")]
@@ -3104,7 +3254,12 @@ public class FeesController : ControllerBase
         return await BuildReceiptDtoAsync(receiptNumber, ignoreQueryFilters: true);
     }
 
-    private async Task<ActionResult<FeePaymentReceiptDto>> BuildReceiptDtoAsync(string receiptNumber, bool ignoreQueryFilters)
+    private async Task<ActionResult<FeePaymentReceiptDto>> BuildReceiptDtoAsync(
+        string receiptNumber,
+        bool ignoreQueryFilters,
+        string? dueFrom = null,
+        string? dueTo = null,
+        bool tillCurrentMonth = false)
     {
         var paymentsQuery = _dbContext.FeePayments.AsNoTracking();
         if (ignoreQueryFilters)
@@ -3162,8 +3317,16 @@ public class FeesController : ControllerBase
         var invQuery = _dbContext.FeeInvoices.AsNoTracking();
         if (ignoreQueryFilters) invQuery = invQuery.IgnoreQueryFilters();
 
+        var (rcptFromUtc, rcptToUtc, _) = ResolveDueDateWindow(dueFrom, dueTo, tillCurrentMonth);
+        var maxPaidInvDueRec = payments.Where(p => p.Invoice != null).Select(p => p.Invoice!.DueDate).DefaultIfEmpty(DateTime.MinValue).Max();
+        var effectiveRcptToUtc = (rcptToUtc.HasValue && maxPaidInvDueRec > rcptToUtc.Value) ? (DateTime?)null : rcptToUtc;
+
+        var filteredInvQuery = invQuery;
+        if (rcptFromUtc.HasValue) filteredInvQuery = filteredInvQuery.Where(i => i.DueDate >= rcptFromUtc.Value);
+        if (effectiveRcptToUtc.HasValue) filteredInvQuery = filteredInvQuery.Where(i => i.DueDate <= effectiveRcptToUtc.Value);
+
         var remainingDue = student != null
-            ? await invQuery
+            ? await filteredInvQuery
                 .Where(i => i.StudentId == student.Id && i.Status != InvoiceStatus.Cancelled)
                 .SumAsync(i => i.TotalAmount - i.PaidAmount)
             : 0m;
@@ -3175,7 +3338,7 @@ public class FeesController : ControllerBase
             : 0m;
 
         var pendingArrearsInvoices = student != null
-            ? await invQuery
+            ? await filteredInvQuery
                 .Where(i => i.StudentId == student.Id 
                          && i.Status != InvoiceStatus.Paid 
                          && i.Status != InvoiceStatus.Cancelled
@@ -3349,7 +3512,7 @@ public class FeesController : ControllerBase
                 .Where(l => l.TenantId == tenantId && (distinctStIds.Contains(l.StudentId) || distinctStIds.Contains(l.SiblingStudentId)))
                 .ToListAsync();
 
-            var duesByStRec = await invQuery
+            var duesByStRec = await filteredInvQuery
                 .Where(i => distinctStIds.Contains(i.StudentId) && i.Status != InvoiceStatus.Cancelled)
                 .GroupBy(i => i.StudentId)
                 .Select(g => new { StudentId = g.Key, RemainingDue = g.Sum(x => x.TotalAmount - x.PaidAmount) })
@@ -3535,7 +3698,12 @@ public class FeesController : ControllerBase
     }
 
     [HttpGet("due-slip/{studentId}")]
-    public async Task<ActionResult<FeeDueSlipDto>> GetDueSlip(Guid studentId, [FromQuery] Guid? invoiceId = null)
+    public async Task<ActionResult<FeeDueSlipDto>> GetDueSlip(
+        Guid studentId,
+        [FromQuery] Guid? invoiceId = null,
+        [FromQuery] string? dueFrom = null,
+        [FromQuery] string? dueTo = null,
+        [FromQuery] bool tillCurrentMonth = false)
     {
         var student = await _dbContext.Students
             .AsNoTracking()
@@ -3571,6 +3739,14 @@ public class FeesController : ControllerBase
         if (invoiceId.HasValue && invoiceId.Value != Guid.Empty)
         {
             query = query.Where(i => i.Id == invoiceId.Value);
+        }
+        else
+        {
+            var (effectiveDueFrom, effectiveDueTo, _) = ResolveDueDateWindow(dueFrom, dueTo, tillCurrentMonth);
+            if (effectiveDueFrom.HasValue)
+                query = query.Where(i => i.DueDate >= effectiveDueFrom.Value);
+            if (effectiveDueTo.HasValue)
+                query = query.Where(i => i.DueDate <= effectiveDueTo.Value);
         }
 
         var dueInvoices = await query.OrderBy(i => i.DueDate).ToListAsync();
@@ -3973,11 +4149,16 @@ public class FeesController : ControllerBase
             .Where(l => l.TenantId == tenantId)
             .ToListAsync();
 
-        var allTenantUnpaidInvoicesList = await _dbContext.FeeInvoices.AsNoTracking()
+        var rawTenantUnpaidInvoicesList = await _dbContext.FeeInvoices.AsNoTracking()
             .Where(i => i.TenantId == tenantId && i.Status != InvoiceStatus.Cancelled && i.TotalAmount > i.PaidAmount)
             .Include(i => i.Items)
             .OrderBy(i => i.DueDate)
             .ToListAsync();
+
+        // Keep sibling family dues strictly aligned with the selected demand bill cutoff (excludes future Auto-Pilot bills like Jan 2027)
+        var allTenantUnpaidInvoicesList = rawTenantUnpaidInvoicesList
+            .Where(inv => includeArrears ? IsInvoiceBeforeOrInCycle(inv) : IsInvoiceInCycle(inv))
+            .ToList();
 
         var allTenantUnpaidInvoicesByStudent = allTenantUnpaidInvoicesList
             .GroupBy(i => i.StudentId)
@@ -5735,9 +5916,9 @@ public class FeesController : ControllerBase
                 ? (effectiveSchoolDate < effectiveCoachingDate ? effectiveSchoolDate : effectiveCoachingDate)
                 : (s.IsCoachingStudent ? effectiveCoachingDate : effectiveSchoolDate);
 
-            // Dynamic Admission Cutoff Billing Start Date (always enforced from tenant settings, regardless of prior invoices)
+            // Dynamic Admission Cutoff Billing Start Date (always enforced from tenant settings, unless BypassAdmissionCutoff is explicitly requested)
             DateTime effectiveBillingStartDate = effectiveEarliestDate > DateTime.MinValue
-                ? (effectiveEarliestDate.Day > cutoffDay && rolloverPolicy == "NextMonthFull"
+                ? (!dto.BypassAdmissionCutoff && effectiveEarliestDate.Day > cutoffDay && rolloverPolicy == "NextMonthFull"
                     ? new DateTime(effectiveEarliestDate.Year, effectiveEarliestDate.Month, 1).AddMonths(1)
                     : new DateTime(effectiveEarliestDate.Year, effectiveEarliestDate.Month, 1))
                 : DateTime.MinValue;
@@ -5757,7 +5938,7 @@ public class FeesController : ControllerBase
             {
                 // Even if AutoBillNewAdmissionsFromDoj is unchecked or other months' invoices already exist,
                 // if target month is student's joining month and they joined after cutoffDay, billing rolls over to next month!
-                if (effectiveEarliestDate.Day > cutoffDay && rolloverPolicy == "NextMonthFull")
+                if (!dto.BypassAdmissionCutoff && effectiveEarliestDate.Day > cutoffDay && rolloverPolicy == "NextMonthFull")
                 {
                     if (dto.StudentId.HasValue && dto.StudentId.Value == s.Id)
                     {
@@ -5809,7 +5990,8 @@ public class FeesController : ControllerBase
                 skippedCount++;
                 continue;
             }
-            if (!(hasOverride && customOverride!.StartMonth.HasValue && customOverride.StartYear.HasValue) &&
+            if (!dto.BypassAdmissionCutoff &&
+                !(hasOverride && customOverride!.StartMonth.HasValue && customOverride.StartYear.HasValue) &&
                 effectiveBillingStartDate > DateTime.MinValue &&
                 studentPeriodEnd.Date < effectiveBillingStartDate.Date)
             {
@@ -6704,6 +6886,11 @@ public class FeesController : ControllerBase
             .Where(s => s.TenantId == tenantId && !s.IsDeleted && s.IsActive)
             .AsQueryable();
 
+        if (dto.StudentId.HasValue && dto.StudentId.Value != Guid.Empty)
+        {
+            baseQuery = baseQuery.Where(s => s.Id == dto.StudentId.Value);
+        }
+
         if (normalizedScope == "school" || (!hasCoachingModule && hasSchoolModule))
         {
             baseQuery = baseQuery.Where(s => s.IsSchoolStudent);
@@ -6873,7 +7060,9 @@ public class FeesController : ControllerBase
             if (!hasSchoolMatrix && !hasCoachingPricing)
                 continue;
 
-            var billStart = ComputeBillingStartMonth(doj, ctx.CutoffDay, ctx.RolloverPolicy);
+            var billStart = dto.BypassAdmissionCutoff && doj > DateTime.MinValue
+                ? new DateTime(doj.Year, doj.Month, 1)
+                : ComputeBillingStartMonth(doj, ctx.CutoffDay, ctx.RolloverPolicy);
             var unbilledMonths = new List<(int Year, int Month)>();
             int studentCovered = 0;
 
@@ -7135,7 +7324,9 @@ public class FeesController : ControllerBase
         {
             var s = entry.Student;
             var doj = entry.Doj;
-            var billStart = ComputeBillingStartMonth(doj, ctx.CutoffDay, ctx.RolloverPolicy);
+            var billStart = dto.BypassAdmissionCutoff && doj > DateTime.MinValue
+                ? new DateTime(doj.Year, doj.Month, 1)
+                : ComputeBillingStartMonth(doj, ctx.CutoffDay, ctx.RolloverPolicy);
             if (billStart == DateTime.MinValue || billStart > targetEndMonth)
             {
                 skippedStudents++;
@@ -7867,49 +8058,181 @@ public class FeesController : ControllerBase
         if (invoice.PaidAmount > 0)
             return BadRequest(new { message = "Invoice has recorded payments. Please use the Add Item or Reverse Payment feature instead." });
 
-        // Remove existing items cleanly
-        var existingItems = await _dbContext.FeeInvoiceItems
-            .IgnoreQueryFilters()
-            .Where(it => it.InvoiceId == invoiceId)
-            .ToListAsync();
+        var requestedOtherIds = (dto.TargetInvoiceIds ?? new List<Guid>())
+            .Where(id => id != Guid.Empty && id != invoiceId)
+            .Distinct()
+            .ToList();
 
-        _dbContext.FeeInvoiceItems.RemoveRange(existingItems);
-        await _dbContext.SaveChangesAsync();
-
-        // Add new items
-        var newItems = new List<FeeInvoiceItem>();
-        foreach (var itemDto in dto.Items)
+        var executionStrategy = _dbContext.Database.CreateExecutionStrategy();
+        return await executionStrategy.ExecuteAsync<ActionResult>(async () =>
         {
-            if (itemDto.Amount > 0 && !string.IsNullOrWhiteSpace(itemDto.HeadName))
+            await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+
+            // 1. Update primary invoice cleanly
+            var existingItems = await _dbContext.FeeInvoiceItems
+                .IgnoreQueryFilters()
+                .Where(it => it.InvoiceId == invoiceId)
+                .ToListAsync();
+
+            _dbContext.FeeInvoiceItems.RemoveRange(existingItems);
+            await _dbContext.SaveChangesAsync();
+
+            var newItems = new List<FeeInvoiceItem>();
+            foreach (var itemDto in dto.Items)
             {
-                newItems.Add(new FeeInvoiceItem
+                if (itemDto.Amount != 0 && !string.IsNullOrWhiteSpace(itemDto.HeadName))
                 {
-                    TenantId = _currentUser.TenantId,
-                    InvoiceId = invoice.Id,
-                    FeeHeadId = itemDto.FeeHeadId,
-                    HeadName = itemDto.HeadName.Trim(),
-                    Amount = itemDto.Amount,
-                    TargetMonthKey = itemDto.TargetMonthKey,
-                    PaidAmount = 0
-                });
+                    newItems.Add(new FeeInvoiceItem
+                    {
+                        TenantId = _currentUser.TenantId,
+                        InvoiceId = invoice.Id,
+                        FeeHeadId = itemDto.FeeHeadId,
+                        HeadName = itemDto.HeadName.Trim(),
+                        Amount = itemDto.Amount,
+                        TargetMonthKey = itemDto.TargetMonthKey,
+                        PaidAmount = 0
+                    });
+                }
             }
-        }
 
-        if (newItems.Count > 0)
-        {
+            if (newItems.Count == 0)
+                return BadRequest(new { message = "At least one valid fee head item is required." });
+
             await _dbContext.FeeInvoiceItems.AddRangeAsync(newItems);
-        }
+            invoice.TotalAmount = Math.Max(0m, newItems.Sum(x => x.Amount));
+            invoice.Status = invoice.TotalAmount <= 0m ? InvoiceStatus.Paid : InvoiceStatus.Pending;
+            await _dbContext.SaveChangesAsync();
 
-        invoice.TotalAmount = newItems.Sum(x => x.Amount);
-        invoice.Status = InvoiceStatus.Pending;
+            int updatedInvoicesCount = 1;
 
-        await _dbContext.SaveChangesAsync();
+            // 2. Optionally sync changes / items to additional selected unpaid invoices of the same student
+            if (requestedOtherIds.Count > 0)
+            {
+                var otherInvoicesQuery = _dbContext.FeeInvoices
+                    .IgnoreQueryFilters()
+                    .Include(i => i.Items)
+                    .Where(i => i.TenantId == _currentUser.TenantId &&
+                                i.StudentId == invoice.StudentId &&
+                                requestedOtherIds.Contains(i.Id) &&
+                                i.Status != InvoiceStatus.Cancelled &&
+                                i.PaidAmount <= 0);
 
-        return Ok(new
-        {
-            message = $"Invoice {invoice.InvoiceNumber} items updated successfully.",
-            invoiceTotal = invoice.TotalAmount,
-            dueAmount = invoice.DueAmount
+                if (_currentUser.BranchId.HasValue)
+                    otherInvoicesQuery = otherInvoicesQuery.Where(i => i.BranchId == _currentUser.BranchId.Value || i.BranchId == null);
+
+                var otherInvoices = await otherInvoicesQuery
+                    .OrderBy(i => i.DueDate)
+                    .ToListAsync();
+
+                bool replaceAll = string.Equals(dto.SyncMode, "ReplaceAll", StringComparison.OrdinalIgnoreCase);
+
+                foreach (var otherInv in otherInvoices)
+                {
+                    if (replaceAll)
+                    {
+                        var oldList = otherInv.Items.ToList();
+                        if (oldList.Count > 0)
+                            _dbContext.FeeInvoiceItems.RemoveRange(oldList);
+
+                        var clonedItems = newItems.Select(src => new FeeInvoiceItem
+                        {
+                            Id = Guid.NewGuid(),
+                            TenantId = _currentUser.TenantId,
+                            InvoiceId = otherInv.Id,
+                            FeeHeadId = src.FeeHeadId,
+                            HeadName = src.HeadName,
+                            Amount = src.Amount,
+                            TargetMonthKey = src.TargetMonthKey,
+                            PaidAmount = 0
+                        }).ToList();
+
+                        await _dbContext.FeeInvoiceItems.AddRangeAsync(clonedItems);
+                        otherInv.TotalAmount = Math.Max(0m, clonedItems.Sum(x => x.Amount));
+                        otherInv.Status = otherInv.TotalAmount <= 0m ? InvoiceStatus.Paid : InvoiceStatus.Pending;
+                        updatedInvoicesCount++;
+                    }
+                    else if (dto.ChangeOps != null && dto.ChangeOps.Count > 0)
+                    {
+                        bool modifiedOther = false;
+                        var currentList = otherInv.Items.ToList();
+
+                        foreach (var op in dto.ChangeOps)
+                        {
+                            var opNameNorm = (op.HeadName ?? "").Trim();
+                            var matchingItems = currentList
+                                .Where(it => it.Amount > 0 && it.PaidAmount <= 0 && (
+                                    (op.FeeHeadId.HasValue && it.FeeHeadId == op.FeeHeadId.Value) ||
+                                    (!string.IsNullOrWhiteSpace(opNameNorm) &&
+                                     string.Equals(it.HeadName?.Trim(), opNameNorm, StringComparison.OrdinalIgnoreCase))))
+                                .ToList();
+
+                            if (string.Equals(op.OpType, "Remove", StringComparison.OrdinalIgnoreCase))
+                            {
+                                if (matchingItems.Count > 0)
+                                {
+                                    _dbContext.FeeInvoiceItems.RemoveRange(matchingItems);
+                                    foreach (var m in matchingItems) currentList.Remove(m);
+                                    modifiedOther = true;
+                                }
+                            }
+                            else if (string.Equals(op.OpType, "Upsert", StringComparison.OrdinalIgnoreCase) && op.Amount > 0 && !string.IsNullOrWhiteSpace(opNameNorm))
+                            {
+                                if (matchingItems.Count > 0)
+                                {
+                                    matchingItems[0].Amount = op.Amount;
+                                    matchingItems[0].HeadName = opNameNorm;
+                                    for (int dupIdx = 1; dupIdx < matchingItems.Count; dupIdx++)
+                                    {
+                                        _dbContext.FeeInvoiceItems.Remove(matchingItems[dupIdx]);
+                                        currentList.Remove(matchingItems[dupIdx]);
+                                    }
+                                    modifiedOther = true;
+                                }
+                                else if (dto.AddMissingToOtherMonths)
+                                {
+                                    var addedItem = new FeeInvoiceItem
+                                    {
+                                        Id = Guid.NewGuid(),
+                                        TenantId = _currentUser.TenantId,
+                                        InvoiceId = otherInv.Id,
+                                        FeeHeadId = op.FeeHeadId,
+                                        HeadName = opNameNorm,
+                                        Amount = op.Amount,
+                                        TargetMonthKey = op.TargetMonthKey,
+                                        PaidAmount = 0
+                                    };
+                                    await _dbContext.FeeInvoiceItems.AddAsync(addedItem);
+                                    currentList.Add(addedItem);
+                                    modifiedOther = true;
+                                }
+                            }
+                        }
+
+                        if (modifiedOther && currentList.Count > 0)
+                        {
+                            otherInv.TotalAmount = Math.Max(0m, currentList.Sum(x => x.Amount));
+                            otherInv.Status = otherInv.TotalAmount <= 0m ? InvoiceStatus.Paid : InvoiceStatus.Pending;
+                            updatedInvoicesCount++;
+                        }
+                    }
+                }
+
+                await _dbContext.SaveChangesAsync();
+            }
+
+            await transaction.CommitAsync();
+
+            var msg = updatedInvoicesCount > 1
+                ? $"Updated fee heads across {updatedInvoicesCount} unpaid invoice(s) successfully!"
+                : $"Invoice {invoice.InvoiceNumber} items updated successfully.";
+
+            return Ok(new
+            {
+                message = msg,
+                updatedInvoicesCount,
+                invoiceTotal = invoice.TotalAmount,
+                dueAmount = invoice.DueAmount
+            });
         });
     }
 
@@ -9484,7 +9807,8 @@ public class FeesController : ControllerBase
         [FromQuery] DateTime? toDate = null,
         [FromQuery] string? searchTerm = null,
         [FromQuery] int pageNumber = 1,
-        [FromQuery] int pageSize = 15)
+        [FromQuery] int pageSize = 15,
+        [FromQuery] bool tillCurrentMonth = false)
     {
         if (pageNumber < 1) pageNumber = 1;
         if (pageSize < 1) pageSize = 15;
@@ -9560,6 +9884,29 @@ public class FeesController : ControllerBase
             );
         }
 
+        int hiddenFutureCount = 0;
+        decimal hiddenFutureDue = 0m;
+        string? effectiveCutoffLabel = null;
+        DateTime? effectiveDueTo = null;
+
+        if (!fromDate.HasValue && !toDate.HasValue && tillCurrentMonth)
+        {
+            var (_, cutToUtc, cutLabel) = ResolveDueDateWindow(null, null, true);
+            effectiveDueTo = cutToUtc;
+            effectiveCutoffLabel = cutLabel;
+            if (effectiveDueTo.HasValue)
+            {
+                var futureStats = await query
+                    .Where(i => i.DueDate > effectiveDueTo.Value && i.Status != IMSERP.Domain.Enums.InvoiceStatus.Cancelled)
+                    .GroupBy(_ => 1)
+                    .Select(g => new { Cnt = g.Count(), Due = g.Sum(x => x.TotalAmount > x.PaidAmount ? x.TotalAmount - x.PaidAmount : 0m) })
+                    .FirstOrDefaultAsync();
+                hiddenFutureCount = futureStats?.Cnt ?? 0;
+                hiddenFutureDue = futureStats?.Due ?? 0m;
+                query = query.Where(i => i.DueDate <= effectiveDueTo.Value);
+            }
+        }
+
         var kpiRows = await query
             .Select(x => new
             {
@@ -9601,7 +9948,7 @@ public class FeesController : ControllerBase
 
         if (pagedStudentIds.Count == 0)
         {
-            return Ok(new AllInvoicesLedgerResponseDto(kpis, new List<StudentInvoiceLedgerGroupDto>(), totalStudentsCount, pageNumber, pageSize));
+            return Ok(new AllInvoicesLedgerResponseDto(kpis, new List<StudentInvoiceLedgerGroupDto>(), totalStudentsCount, pageNumber, pageSize, hiddenFutureCount, hiddenFutureDue, effectiveCutoffLabel));
         }
 
         var matchingInvoices = await query
@@ -9623,7 +9970,7 @@ public class FeesController : ControllerBase
             .GroupBy(i => i.StudentId)
             .ToDictionary(g => g.Key, g => g.ToList());
 
-        var siblingMap = await BuildStudentSiblingFamilyMapAsync(_currentUser.TenantId, pagedStudentIds);
+        var siblingMap = await BuildStudentSiblingFamilyMapAsync(_currentUser.TenantId, pagedStudentIds, null, effectiveDueTo);
         var resultItems = new List<StudentInvoiceLedgerGroupDto>();
 
         foreach (var sid in pagedStudentIds)
@@ -9701,7 +10048,7 @@ public class FeesController : ControllerBase
             ));
         }
 
-        return Ok(new AllInvoicesLedgerResponseDto(kpis, resultItems, totalStudentsCount, pageNumber, pageSize));
+        return Ok(new AllInvoicesLedgerResponseDto(kpis, resultItems, totalStudentsCount, pageNumber, pageSize, hiddenFutureCount, hiddenFutureDue, effectiveCutoffLabel));
     }
 
     private sealed record StudentSiblingFamilyEnrichment(
@@ -9714,7 +10061,9 @@ public class FeesController : ControllerBase
 
     private async Task<Dictionary<Guid, StudentSiblingFamilyEnrichment>> BuildStudentSiblingFamilyMapAsync(
         Guid tenantId,
-        List<Guid> pageStudentIds)
+        List<Guid> pageStudentIds,
+        DateTime? dueFrom = null,
+        DateTime? dueTo = null)
     {
         var result = new Dictionary<Guid, StudentSiblingFamilyEnrichment>();
         if (pageStudentIds.Count == 0) return result;
@@ -9782,8 +10131,14 @@ public class FeesController : ControllerBase
         }
 
         var relevantStudentIdList = allRelevantStudentIds.ToList();
-        var unpaidDuesByStudent = await _dbContext.FeeInvoices.AsNoTracking()
-            .Where(i => i.TenantId == tenantId && relevantStudentIdList.Contains(i.StudentId) && i.Status != InvoiceStatus.Cancelled && i.TotalAmount > i.PaidAmount)
+        var unpaidDueQuery = _dbContext.FeeInvoices.AsNoTracking()
+            .Where(i => i.TenantId == tenantId && relevantStudentIdList.Contains(i.StudentId) && i.Status != InvoiceStatus.Cancelled && i.TotalAmount > i.PaidAmount);
+        if (dueFrom.HasValue)
+            unpaidDueQuery = unpaidDueQuery.Where(i => i.DueDate >= dueFrom.Value);
+        if (dueTo.HasValue)
+            unpaidDueQuery = unpaidDueQuery.Where(i => i.DueDate <= dueTo.Value);
+
+        var unpaidDuesByStudent = await unpaidDueQuery
             .GroupBy(i => i.StudentId)
             .Select(g => new { StudentId = g.Key, TotalDue = g.Sum(x => x.TotalAmount - x.PaidAmount) })
             .ToDictionaryAsync(x => x.StudentId, x => x.TotalDue);

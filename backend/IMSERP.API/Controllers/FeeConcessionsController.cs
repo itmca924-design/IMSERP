@@ -195,7 +195,7 @@ public class FeeConcessionsController : ControllerBase
             if (dto.ApplyToExistingPendingInvoices)
             {
                 var label = $"{concession.Title} ({(concession.DiscountMode == "Percentage" ? $"{concession.DiscountValue}%" : $"₹{concession.DiscountValue}")})";
-                (retroUpdated, retroTotal) = await ApplyStudentDiscountToInvoicesAsync(
+                (retroUpdated, retroTotal, _) = await ApplyStudentDiscountToInvoicesAsync(
                     student.Id,
                     dto.FeeHeadId,
                     feeHead?.Name,
@@ -913,17 +913,22 @@ public class FeeConcessionsController : ControllerBase
 
     private static int EstimateMonthsInInvoice(FeeInvoice inv, IReadOnlyCollection<FeeInvoiceItem>? targetItems = null)
     {
-        if (targetItems != null)
+        int distinctKeys = 0;
+        bool allHaveMonthKey = false;
+        if (targetItems != null && targetItems.Count > 0)
         {
-            var distinctKeys = targetItems
+            var posItems = targetItems.Where(it => it.Amount > 0).ToList();
+            allHaveMonthKey = posItems.Count > 0 && posItems.All(it => !string.IsNullOrWhiteSpace(it.TargetMonthKey));
+            distinctKeys = targetItems
                 .Select(it => it.TargetMonthKey)
                 .Where(k => !string.IsNullOrWhiteSpace(k))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Count();
-            if (distinctKeys > 0)
+            if (allHaveMonthKey && distinctKeys > 0)
                 return distinctKeys;
         }
 
+        int headerMonths = 1;
         if (!string.IsNullOrEmpty(inv.InvoiceNumber))
         {
             var match = System.Text.RegularExpressions.Regex.Match(
@@ -932,7 +937,7 @@ public class FeeConcessionsController : ControllerBase
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             if (match.Success)
             {
-                return match.Groups[1].Value.ToUpperInvariant() switch
+                headerMonths = match.Groups[1].Value.ToUpperInvariant() switch
                 {
                     "Q" => 3,
                     "H" => 6,
@@ -942,7 +947,7 @@ public class FeeConcessionsController : ControllerBase
             }
         }
 
-        if (!string.IsNullOrEmpty(inv.Title))
+        if (headerMonths == 1 && !string.IsNullOrEmpty(inv.Title))
         {
             var rangeMatch = System.Text.RegularExpressions.Regex.Match(
                 inv.Title,
@@ -962,21 +967,24 @@ public class FeeConcessionsController : ControllerBase
             {
                 int months = ((rEnd.Year - rStart.Year) * 12) + (rEnd.Month - rStart.Month) + 1;
                 if (months >= 1 && months <= 24)
-                    return months;
+                    headerMonths = months;
             }
 
-            if (inv.Title.Contains("Quarterly", StringComparison.OrdinalIgnoreCase) || inv.Title.Contains("3 Mos", StringComparison.OrdinalIgnoreCase))
-                return 3;
-            if (inv.Title.Contains("Half-Yearly", StringComparison.OrdinalIgnoreCase) || inv.Title.Contains("6 Mos", StringComparison.OrdinalIgnoreCase))
-                return 6;
-            if (inv.Title.Contains("Yearly", StringComparison.OrdinalIgnoreCase) || inv.Title.Contains("Annual", StringComparison.OrdinalIgnoreCase))
-                return 12;
+            if (headerMonths == 1)
+            {
+                if (inv.Title.Contains("Quarterly", StringComparison.OrdinalIgnoreCase) || inv.Title.Contains("3 Mos", StringComparison.OrdinalIgnoreCase))
+                    headerMonths = 3;
+                else if (inv.Title.Contains("Half-Yearly", StringComparison.OrdinalIgnoreCase) || inv.Title.Contains("6 Mos", StringComparison.OrdinalIgnoreCase))
+                    headerMonths = 6;
+                else if (inv.Title.Contains("Yearly", StringComparison.OrdinalIgnoreCase) || inv.Title.Contains("Annual", StringComparison.OrdinalIgnoreCase))
+                    headerMonths = 12;
+            }
         }
 
-        return 1;
+        return Math.Max(distinctKeys, headerMonths);
     }
 
-    private async Task<(int InvoicesUpdated, decimal TotalDiscountApplied)> ApplyStudentDiscountToInvoicesAsync(
+    private async Task<(int InvoicesUpdated, decimal TotalDiscountApplied, int HeadsRemoved)> ApplyStudentDiscountToInvoicesAsync(
         Guid studentId,
         Guid? feeHeadId,
         string? targetHeadName,
@@ -986,7 +994,9 @@ public class FeeConcessionsController : ControllerBase
         string referenceTag,
         IReadOnlyCollection<Guid>? explicitInvoiceIds,
         DateTime? filterFromDate,
-        DateTime? filterToDate)
+        DateTime? filterToDate,
+        string pendingBillMode = "ConcessionItem",
+        HashSet<Guid>? trackedUpdatedInvoiceIds = null)
     {
         var invQuery = _dbContext.FeeInvoices
             .Include(i => i.Items)
@@ -1013,7 +1023,11 @@ public class FeeConcessionsController : ControllerBase
             ? new DateTime(filterToDate.Value.Year, filterToDate.Value.Month, 1).AddMonths(1).AddDays(-1)
             : null;
 
+        bool wantsRemoveHead = string.Equals(pendingBillMode, "RemoveHead", StringComparison.OrdinalIgnoreCase) &&
+                               (feeHeadId.HasValue || !string.IsNullOrWhiteSpace(targetHeadName));
+
         int updatedCount = 0;
+        int headsRemovedCount = 0;
         decimal totalApplied = 0m;
 
         foreach (var inv in candidates)
@@ -1030,6 +1044,7 @@ public class FeeConcessionsController : ControllerBase
 
             var invItems = inv.Items.ToList();
             List<FeeInvoiceItem> targetPosItems;
+            List<FeeInvoiceItem> matchingNegItems;
             decimal alreadyDiscountedOnTarget;
 
             if (feeHeadId.HasValue)
@@ -1043,9 +1058,10 @@ public class FeeConcessionsController : ControllerBase
                 if (targetPosItems.Count == 0)
                     continue;
 
-                alreadyDiscountedOnTarget = invItems
+                matchingNegItems = invItems
                     .Where(it => it.Amount < 0 && it.FeeHeadId == feeHeadId.Value)
-                    .Sum(it => -it.Amount);
+                    .ToList();
+                alreadyDiscountedOnTarget = matchingNegItems.Sum(it => -it.Amount);
             }
             else if (!string.IsNullOrWhiteSpace(targetHeadName))
             {
@@ -1055,9 +1071,10 @@ public class FeeConcessionsController : ControllerBase
                 if (targetPosItems.Count == 0)
                     continue;
 
-                alreadyDiscountedOnTarget = invItems
+                matchingNegItems = invItems
                     .Where(it => it.Amount < 0 && it.HeadName.Contains(targetHeadName.Trim(), StringComparison.OrdinalIgnoreCase))
-                    .Sum(it => -it.Amount);
+                    .ToList();
+                alreadyDiscountedOnTarget = matchingNegItems.Sum(it => -it.Amount);
             }
             else
             {
@@ -1067,9 +1084,10 @@ public class FeeConcessionsController : ControllerBase
                 if (targetPosItems.Count == 0)
                     continue;
 
-                alreadyDiscountedOnTarget = invItems
+                matchingNegItems = invItems
                     .Where(it => it.Amount < 0)
-                    .Sum(it => -it.Amount);
+                    .ToList();
+                alreadyDiscountedOnTarget = matchingNegItems.Sum(it => -it.Amount);
             }
 
             decimal targetGross = targetPosItems.Sum(it => it.Amount);
@@ -1078,14 +1096,52 @@ public class FeeConcessionsController : ControllerBase
                 continue;
 
             int monthsInTarget = EstimateMonthsInInvoice(inv, targetPosItems);
-            decimal rawDiscount = string.Equals(discountMode, "Percentage", StringComparison.OrdinalIgnoreCase)
-                ? Math.Round(targetRemaining * (discountValue / 100m), 2)
-                : Math.Min(targetRemaining, Math.Round(discountValue * monthsInTarget, 2));
+            decimal desiredTotalDiscount = string.Equals(discountMode, "Percentage", StringComparison.OrdinalIgnoreCase)
+                ? Math.Round(targetGross * (discountValue / 100m), 2)
+                : Math.Min(targetGross, Math.Round(discountValue * monthsInTarget, 2));
 
+            decimal additionalNeeded = Math.Max(0m, Math.Round(desiredTotalDiscount - alreadyDiscountedOnTarget, 2));
             decimal invBalanceDue = Math.Max(0m, inv.TotalAmount - inv.PaidAmount);
-            decimal finalDiscount = Math.Round(Math.Min(rawDiscount, invBalanceDue), 2);
+            decimal finalDiscount = Math.Round(Math.Min(additionalNeeded, Math.Min(targetRemaining, invBalanceDue)), 2);
             if (finalDiscount <= 0m)
                 continue;
+
+            // If RemoveHead requested AND waiver covers full remaining head AND no item payment recorded AND safe for invoice PaidAmount
+            bool canRemoveTargetHead = wantsRemoveHead &&
+                desiredTotalDiscount >= targetGross &&
+                targetPosItems.All(it => it.PaidAmount <= 0m) &&
+                (inv.TotalAmount - targetRemaining) >= inv.PaidAmount;
+
+            if (canRemoveTargetHead)
+            {
+                _dbContext.FeeInvoiceItems.RemoveRange(targetPosItems);
+                if (matchingNegItems.Count > 0)
+                    _dbContext.FeeInvoiceItems.RemoveRange(matchingNegItems);
+
+                inv.ConcessionAmount = Math.Max(0m, inv.ConcessionAmount - alreadyDiscountedOnTarget);
+                inv.TotalAmount = Math.Max(inv.PaidAmount, inv.TotalAmount - targetRemaining);
+
+                string headTitle = !string.IsNullOrWhiteSpace(targetHeadName) ? targetHeadName.Trim() : targetPosItems[0].HeadName;
+                string removedNote = $"{discountLabel} [Head Removed: {headTitle}]";
+                inv.ConcessionReason = string.IsNullOrWhiteSpace(inv.ConcessionReason)
+                    ? removedNote
+                    : (inv.ConcessionReason.Contains(removedNote, StringComparison.OrdinalIgnoreCase)
+                        ? inv.ConcessionReason
+                        : $"{inv.ConcessionReason}; {removedNote}");
+
+                if (inv.TotalAmount <= inv.PaidAmount)
+                    inv.Status = InvoiceStatus.Paid;
+                else if (inv.PaidAmount > 0m)
+                    inv.Status = InvoiceStatus.Partial;
+                else
+                    inv.Status = InvoiceStatus.Pending;
+
+                headsRemovedCount += targetPosItems.Count;
+                updatedCount++;
+                trackedUpdatedInvoiceIds?.Add(inv.Id);
+                totalApplied += targetRemaining;
+                continue;
+            }
 
             var discountItem = new FeeInvoiceItem
             {
@@ -1117,17 +1173,22 @@ public class FeeConcessionsController : ControllerBase
                 inv.Status = InvoiceStatus.Pending;
 
             updatedCount++;
+            trackedUpdatedInvoiceIds?.Add(inv.Id);
             totalApplied += finalDiscount;
         }
 
         if (updatedCount > 0)
             await _dbContext.SaveChangesAsync();
 
-        return (updatedCount, totalApplied);
+        return (updatedCount, totalApplied, headsRemovedCount);
     }
 
     [HttpGet("student/{studentId}/discount-context")]
-    public async Task<ActionResult<StudentDiscountContextDto>> GetStudentDiscountContext(Guid studentId)
+    public async Task<ActionResult<StudentDiscountContextDto>> GetStudentDiscountContext(
+        Guid studentId,
+        [FromQuery] string? dueFrom = null,
+        [FromQuery] string? dueTo = null,
+        [FromQuery] bool tillCurrentMonth = false)
     {
         if (User.IsInRole("Student") || User.IsInRole("Parent"))
             return Forbid();
@@ -1158,9 +1219,32 @@ public class FeeConcessionsController : ControllerBase
         if (_currentUser.BranchId.HasValue)
             invQuery = invQuery.Where(i => i.BranchId == _currentUser.BranchId.Value || i.BranchId == null);
 
+        if (!string.IsNullOrWhiteSpace(dueFrom) && DateTime.TryParseExact(
+            dueFrom.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var parsedFrom))
+        {
+            var fromUtc = new DateTime(parsedFrom.Year, parsedFrom.Month, parsedFrom.Day, 0, 0, 0, DateTimeKind.Utc).AddHours(-5.5);
+            invQuery = invQuery.Where(i => i.DueDate >= fromUtc);
+        }
+
+        if (!string.IsNullOrWhiteSpace(dueTo) && DateTime.TryParseExact(
+            dueTo.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var parsedTo))
+        {
+            var toUtc = new DateTime(parsedTo.Year, parsedTo.Month, parsedTo.Day, 18, 29, 59, 999, DateTimeKind.Utc);
+            invQuery = invQuery.Where(i => i.DueDate <= toUtc);
+        }
+        else if (tillCurrentMonth)
+        {
+            var nowIst = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, ResolveIstTz());
+            var lastDay = DateTime.DaysInMonth(nowIst.Year, nowIst.Month);
+            var toUtc = new DateTime(nowIst.Year, nowIst.Month, lastDay, 18, 29, 59, 999, DateTimeKind.Utc);
+            invQuery = invQuery.Where(i => i.DueDate <= toUtc);
+        }
+
         var pendingInvoices = await invQuery
-            .OrderByDescending(i => i.DueDate)
-            .ThenByDescending(i => i.CreatedAt)
+            .OrderBy(i => i.DueDate)
+            .ThenBy(i => i.CreatedAt)
             .ToListAsync();
 
         var pendingDtos = pendingInvoices.Select(inv =>
@@ -1240,7 +1324,8 @@ public class FeeConcessionsController : ControllerBase
                 FeeHead? fh = null;
                 if (it.FeeHeadId.HasValue)
                     headById.TryGetValue(it.FeeHeadId.Value, out fh);
-                decimal perMonth = months > 1 ? Math.Round(it.Amount / months, 2) : it.Amount;
+                int itemMonths = !string.IsNullOrWhiteSpace(it.TargetMonthKey) ? 1 : months;
+                decimal perMonth = itemMonths > 1 ? Math.Round(it.Amount / itemMonths, 2) : it.Amount;
                 headOptions.Add(new StudentDiscountHeadOptionDto(it.FeeHeadId, fh?.Name ?? it.HeadName, fh?.Code ?? "CUSTOM", perMonth));
             }
         }
@@ -1316,7 +1401,7 @@ public class FeeConcessionsController : ControllerBase
         bool saveFutureRule = scope is "PendingAndFuture" or "FutureOnly";
         bool applyToPending = scope is "PendingAndFuture" or "SelectedPendingInvoices";
 
-        if (applyToPending && (dto.InvoiceIds == null || dto.InvoiceIds.Count == 0))
+        if (scope == "SelectedPendingInvoices" && (dto.InvoiceIds == null || dto.InvoiceIds.Count == 0))
             return BadRequest(new { message = "Please select at least one pending invoice to apply discount." });
 
         var student = await _dbContext.Students
@@ -1329,8 +1414,359 @@ public class FeeConcessionsController : ControllerBase
         if (_currentUser.BranchId.HasValue && student.BranchId.HasValue && student.BranchId != _currentUser.BranchId.Value)
             return Forbid();
 
+        var rawTargets = (dto.TargetHeads != null && dto.TargetHeads.Count > 0)
+            ? dto.TargetHeads
+            : new List<ApplyStudentDiscountTargetHeadDto> { new(dto.FeeHeadId, dto.TargetHeadName) };
+
+        var targetSpecs = rawTargets
+            .GroupBy(t => $"{(t.FeeHeadId.HasValue ? t.FeeHeadId.Value.ToString() : "NONE")}|{(t.TargetHeadName ?? "").Trim().ToLowerInvariant()}")
+            .Select(g => g.First())
+            .ToList();
+
+        var tenantHeads = await _dbContext.FeeHeads
+            .Where(h => h.TenantId == _currentUser.TenantId)
+            .ToDictionaryAsync(h => h.Id, h => h);
+
+        string cleanTitle = dto.Title.Trim();
+        string valueSuffix = mode == "Percentage" ? $"{dto.DiscountValue:0.##}%" : $"₹{dto.DiscountValue:0.##}";
+
+        var executionStrategy = _dbContext.Database.CreateExecutionStrategy();
+        return await executionStrategy.ExecuteAsync(async () =>
+        {
+            await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+
+            Guid? firstCreatedConcessionId = null;
+            var updatedInvoiceIdsSet = new HashSet<Guid>();
+            int headsRemovedCount = 0;
+            decimal totalDiscount = 0m;
+            int rulesSaved = 0;
+
+            foreach (var spec in targetSpecs)
+            {
+                var specFeeHead = spec.FeeHeadId.HasValue && tenantHeads.TryGetValue(spec.FeeHeadId.Value, out var fhFound)
+                    ? fhFound
+                    : null;
+                string resolvedSpecHeadName = specFeeHead?.Name ?? spec.TargetHeadName?.Trim() ?? string.Empty;
+                string specTitle = (targetSpecs.Count > 1 && !string.IsNullOrWhiteSpace(resolvedSpecHeadName))
+                    ? $"{resolvedSpecHeadName} Waiver"
+                    : cleanTitle;
+                string fullSpecLabel = specTitle.Contains(valueSuffix, StringComparison.OrdinalIgnoreCase)
+                    ? specTitle
+                    : $"{specTitle} ({valueSuffix})";
+
+                Guid? createdConcessionId = null;
+                if (saveFutureRule)
+                {
+                    StudentFeeConcession? existingToUpdate = (targetSpecs.Count == 1 && dto.ReplaceExistingConcessionId.HasValue)
+                        ? await _dbContext.StudentFeeConcessions.FirstOrDefaultAsync(c =>
+                            c.Id == dto.ReplaceExistingConcessionId.Value &&
+                            c.TenantId == _currentUser.TenantId &&
+                            c.StudentId == student.Id)
+                        : (spec.FeeHeadId.HasValue
+                            ? await _dbContext.StudentFeeConcessions.FirstOrDefaultAsync(c =>
+                                c.TenantId == _currentUser.TenantId &&
+                                c.StudentId == student.Id &&
+                                c.FeeHeadId == spec.FeeHeadId.Value &&
+                                (c.Status == "Active" || c.Status == "Suspended"))
+                            : null);
+
+                    if (existingToUpdate != null)
+                    {
+                        existingToUpdate.ConcessionType = !string.IsNullOrWhiteSpace(dto.ConcessionType) ? dto.ConcessionType.Trim() : existingToUpdate.ConcessionType;
+                        existingToUpdate.Title = specTitle;
+                        existingToUpdate.DiscountMode = mode;
+                        existingToUpdate.DiscountValue = dto.DiscountValue;
+                        existingToUpdate.FeeHeadId = spec.FeeHeadId;
+                        if (dto.ApplicableFrom.HasValue)
+                            existingToUpdate.ApplicableFrom = NormalizeFromDate(dto.ApplicableFrom)!.Value;
+                        existingToUpdate.ApplicableTo = NormalizeToDate(dto.ApplicableTo);
+                        existingToUpdate.Status = "Active";
+                        if (!string.IsNullOrWhiteSpace(dto.ApprovedBy))
+                            existingToUpdate.ApprovedBy = dto.ApprovedBy.Trim();
+                        existingToUpdate.Remarks = string.IsNullOrWhiteSpace(dto.Remarks) ? null : dto.Remarks.Trim();
+                        await _dbContext.SaveChangesAsync();
+                        createdConcessionId = existingToUpdate.Id;
+                    }
+                    else
+                    {
+                        var concession = new StudentFeeConcession
+                        {
+                            Id = Guid.NewGuid(),
+                            TenantId = _currentUser.TenantId,
+                            BranchId = student.BranchId ?? _currentUser.BranchId,
+                            StudentId = student.Id,
+                            ConcessionType = !string.IsNullOrWhiteSpace(dto.ConcessionType) ? dto.ConcessionType.Trim() : "SpecialManagement",
+                            Title = specTitle,
+                            DiscountMode = mode,
+                            DiscountValue = dto.DiscountValue,
+                            FeeHeadId = spec.FeeHeadId,
+                            ApplicableFrom = NormalizeFromDate(dto.ApplicableFrom) ?? TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, ResolveIstTz()).Date,
+                            ApplicableTo = NormalizeToDate(dto.ApplicableTo),
+                            Status = "Active",
+                            ApprovedBy = !string.IsNullOrWhiteSpace(dto.ApprovedBy) ? dto.ApprovedBy.Trim() : (_currentUser.Username ?? "Administration"),
+                            Remarks = string.IsNullOrWhiteSpace(dto.Remarks) ? null : dto.Remarks.Trim(),
+                            CreatedAt = DateTime.UtcNow
+                        };
+                        _dbContext.StudentFeeConcessions.Add(concession);
+                        await _dbContext.SaveChangesAsync();
+                        createdConcessionId = concession.Id;
+                    }
+                    firstCreatedConcessionId ??= createdConcessionId;
+                    rulesSaved++;
+                }
+
+                if (applyToPending && dto.InvoiceIds != null && dto.InvoiceIds.Count > 0)
+                {
+                    var (_, specDisc, specRem) = await ApplyStudentDiscountToInvoicesAsync(
+                        student.Id,
+                        spec.FeeHeadId,
+                        string.IsNullOrWhiteSpace(resolvedSpecHeadName) ? null : resolvedSpecHeadName,
+                        mode,
+                        dto.DiscountValue,
+                        fullSpecLabel,
+                        createdConcessionId?.ToString() ?? "OneTime",
+                        dto.InvoiceIds,
+                        null,
+                        null,
+                        dto.PendingBillMode,
+                        updatedInvoiceIdsSet
+                    );
+                    totalDiscount += specDisc;
+                    headsRemovedCount += specRem;
+                }
+            }
+
+            int updatedCount = updatedInvoiceIdsSet.Count;
+            await transaction.CommitAsync();
+
+            string actionDesc = headsRemovedCount > 0
+                ? $"removed {headsRemovedCount} fee head item(s) across {updatedCount} pending invoice(s) (-₹{totalDiscount:N0})"
+                : $"updated {updatedCount} pending invoice(s) (-₹{totalDiscount:N0})";
+
+            string msgEn = saveFutureRule && updatedCount > 0
+                ? $"Applied ({targetSpecs.Count} fee head(s)) for {student.StudentName}: {actionDesc} AND saved {rulesSaved} future rule(s)."
+                : saveFutureRule
+                    ? $"Saved {rulesSaved} future concession rule(s) for {student.StudentName}."
+                    : $"Successfully {actionDesc} for {student.StudentName}.";
+
+            string msgHi = saveFutureRule && updatedCount > 0
+                ? $"{student.StudentName} के {targetSpecs.Count} फीस मदों पर छूट लागू हो गई: {updatedCount} बिलों में ₹{totalDiscount:N0} कम हुए और आगे के महीनों के नियम सेव हो गए।"
+                : saveFutureRule
+                    ? $"{student.StudentName} के लिए आगे के महीनों के स्थायी छूट नियम सेव हो गए।"
+                    : $"{student.StudentName} के {updatedCount} चुने गए बिलों पर ₹{totalDiscount:N0} की छूट लागू हो गई।";
+
+            return Ok(new ApplyStudentDiscountResultDto(
+                firstCreatedConcessionId,
+                updatedCount,
+                Math.Round(totalDiscount, 2),
+                msgEn,
+                msgHi,
+                headsRemovedCount
+            ));
+        });
+    }
+
+    [HttpGet("bulk-poor-students-roster")]
+    public async Task<ActionResult<BulkPoorStudentRosterResponseDto>> GetBulkPoorStudentsRoster(
+        [FromQuery] Guid? classId = null,
+        [FromQuery] Guid? batchId = null,
+        [FromQuery] string? scopeMode = null,
+        [FromQuery] Guid? feeHeadId = null,
+        [FromQuery] string? search = null)
+    {
+        if (User.IsInRole("Student") || User.IsInRole("Parent"))
+            return Forbid();
+
+        var tenant = await _dbContext.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == _currentUser.TenantId);
+        bool hasSchool = tenant?.HasSchoolModule ?? true;
+        bool hasCoaching = tenant?.HasCoachingModule ?? true;
+
+        var studentsQuery = _dbContext.Students
+            .AsNoTracking()
+            .Include(s => s.Class)
+            .Include(s => s.Section)
+            .Include(s => s.Batch)
+            .Include(s => s.Branch)
+            .Where(s => s.TenantId == _currentUser.TenantId && s.IsActive);
+
+        if (_currentUser.BranchId.HasValue)
+            studentsQuery = studentsQuery.Where(s => s.BranchId == _currentUser.BranchId.Value || s.BranchId == null);
+
+        string normalizedScope = (scopeMode ?? "").Trim().ToLowerInvariant();
+        if (normalizedScope == "school" || !hasCoaching)
+            studentsQuery = studentsQuery.Where(s => s.IsSchoolStudent);
+        else if (normalizedScope == "coaching" && hasCoaching)
+            studentsQuery = studentsQuery.Where(s => s.IsCoachingStudent);
+
+        if (classId.HasValue && classId.Value != Guid.Empty)
+            studentsQuery = studentsQuery.Where(s => s.ClassId == classId.Value);
+
+        if (batchId.HasValue && batchId.Value != Guid.Empty && hasCoaching)
+            studentsQuery = studentsQuery.Where(s => s.BatchId == batchId.Value);
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            string term = search.Trim().ToLowerInvariant();
+            studentsQuery = studentsQuery.Where(s =>
+                s.StudentName.ToLower().Contains(term) ||
+                s.RollNumber.ToLower().Contains(term) ||
+                (s.AdmissionNumber != null && s.AdmissionNumber.ToLower().Contains(term)) ||
+                (s.ParentName != null && s.ParentName.ToLower().Contains(term)) ||
+                (s.ParentWhatsAppPhone != null && s.ParentWhatsAppPhone.ToLower().Contains(term)));
+        }
+
+        var students = await studentsQuery
+            .OrderBy(s => s.Class != null ? s.Class.Name : "")
+            .ThenBy(s => s.StudentName)
+            .ToListAsync();
+
+        var studentIds = students.Select(s => s.Id).ToList();
+
+        var feeHeads = await _dbContext.FeeHeads
+            .AsNoTracking()
+            .Where(h => h.TenantId == _currentUser.TenantId && h.IsActive)
+            .OrderBy(h => h.Name)
+            .ToListAsync();
+
+        Guid? selectedHeadId = feeHeadId ?? feeHeads.FirstOrDefault(h => h.Code == "TUI" || h.Name.Contains("Tuition", StringComparison.OrdinalIgnoreCase))?.Id;
+
+        var pendingInvoices = studentIds.Count > 0
+            ? await _dbContext.FeeInvoices
+                .AsNoTracking()
+                .Include(i => i.Items)
+                .Where(i => i.TenantId == _currentUser.TenantId &&
+                            studentIds.Contains(i.StudentId) &&
+                            i.Status != InvoiceStatus.Cancelled &&
+                            i.InvoiceCategory != "Inventory" &&
+                            i.TotalAmount > i.PaidAmount)
+                .ToListAsync()
+            : new List<FeeInvoice>();
+
+        var pendingByStudent = pendingInvoices
+            .GroupBy(i => i.StudentId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var concessionsByStudent = studentIds.Count > 0
+            ? (await _dbContext.StudentFeeConcessions
+                .AsNoTracking()
+                .Include(c => c.FeeHead)
+                .Where(c => c.TenantId == _currentUser.TenantId &&
+                            studentIds.Contains(c.StudentId) &&
+                            (c.Status == "Active" || c.Status == "Suspended"))
+                .ToListAsync())
+                .GroupBy(c => c.StudentId)
+                .ToDictionary(g => g.Key, g => g.ToList())
+            : new Dictionary<Guid, List<StudentFeeConcession>>();
+
+        var classIds = students.Where(s => s.ClassId.HasValue).Select(s => s.ClassId!.Value).Distinct().ToList();
+        var batchIds = students.Where(s => s.BatchId.HasValue).Select(s => s.BatchId!.Value).Distinct().ToList();
+        var structures = (classIds.Count > 0 || batchIds.Count > 0)
+            ? await _dbContext.ClassFeeStructures
+                .AsNoTracking()
+                .Where(cfs => cfs.TenantId == _currentUser.TenantId && cfs.IsActive &&
+                    ((cfs.ClassId.HasValue && classIds.Contains(cfs.ClassId.Value)) ||
+                     (cfs.BatchId.HasValue && batchIds.Contains(cfs.BatchId.Value))))
+                .ToListAsync()
+            : new List<ClassFeeStructure>();
+
+        var rows = students.Select(s =>
+        {
+            pendingByStudent.TryGetValue(s.Id, out var stuInvs);
+            int pCount = stuInvs?.Count ?? 0;
+            decimal pDue = stuInvs?.Sum(x => Math.Max(0m, x.TotalAmount - x.PaidAmount)) ?? 0m;
+
+            decimal headRate = 0m;
+            if (selectedHeadId.HasValue)
+            {
+                if (stuInvs != null)
+                {
+                    foreach (var inv in stuInvs)
+                    {
+                        var matchedIt = inv.Items.FirstOrDefault(it => it.Amount > 0 && it.FeeHeadId == selectedHeadId.Value);
+                        if (matchedIt != null)
+                        {
+                            int mCount = !string.IsNullOrWhiteSpace(matchedIt.TargetMonthKey) ? 1 : Math.Max(1, EstimateMonthsInInvoice(inv, inv.Items.ToList()));
+                            headRate = mCount > 1 ? Math.Round(matchedIt.Amount / mCount, 2) : matchedIt.Amount;
+                            break;
+                        }
+                    }
+                }
+                if (headRate <= 0m)
+                {
+                    var stStruct = structures.FirstOrDefault(cfs =>
+                        cfs.FeeHeadId == selectedHeadId.Value &&
+                        ((s.ClassId.HasValue && cfs.ClassId == s.ClassId.Value) ||
+                         (s.BatchId.HasValue && cfs.BatchId == s.BatchId.Value)));
+                    if (stStruct != null) headRate = stStruct.Amount;
+                }
+            }
+
+            concessionsByStudent.TryGetValue(s.Id, out var stuConcs);
+            var summaries = stuConcs != null
+                ? stuConcs.Select(c =>
+                {
+                    string v = c.DiscountMode == "Percentage" ? $"{c.DiscountValue:0.##}%" : $"₹{c.DiscountValue:0.##}";
+                    string h = c.FeeHead?.Name ?? "Recurring";
+                    string st = c.Status == "Suspended" ? "Paused" : "Active";
+                    return $"{h}: {v} ({st})";
+                }).ToList()
+                : new List<string>();
+
+            return new BulkPoorStudentRowDto(
+                s.Id,
+                s.StudentName,
+                s.RollNumber,
+                s.AdmissionNumber,
+                s.ParentName,
+                s.ParentWhatsAppPhone,
+                s.ClassId,
+                s.Class?.Name,
+                s.Section?.Name,
+                hasCoaching ? s.BatchId : null,
+                hasCoaching ? s.Batch?.Name : null,
+                s.BranchId,
+                s.Branch?.Name,
+                pCount,
+                Math.Round(pDue, 2),
+                Math.Round(headRate, 2),
+                summaries
+            );
+        }).ToList();
+
+        var headOptions = feeHeads
+            .Select(h => new StudentDiscountHeadOptionDto(h.Id, h.Name, h.Code, 0m))
+            .ToList();
+
+        var (_, _, _, sessionEnd, sessionLabel) = await ResolveCurrentSessionWindowAsync();
+
+        return Ok(new BulkPoorStudentRosterResponseDto(rows, headOptions, sessionEnd, sessionLabel));
+    }
+
+    [HttpPost("bulk-apply-student-discount")]
+    public async Task<ActionResult<BulkApplyStudentDiscountResultDto>> BulkApplyStudentDiscount([FromBody] BulkApplyStudentDiscountRequestDto dto)
+    {
+        if (User.IsInRole("Student") || User.IsInRole("Parent"))
+            return Forbid();
+
+        if (dto.StudentIds == null || dto.StudentIds.Count == 0)
+            return BadRequest(new { message = "Please select at least one student." });
+
+        if (string.IsNullOrWhiteSpace(dto.Title))
+            return BadRequest(new { message = "Waiver / Concession title is required." });
+
+        if (dto.DiscountValue <= 0)
+            return BadRequest(new { message = "Discount value must be greater than zero." });
+
+        string mode = dto.DiscountMode == "Percentage" ? "Percentage" : "FixedAmount";
+        if (mode == "Percentage" && dto.DiscountValue > 100m)
+            return BadRequest(new { message = "Percentage discount cannot exceed 100%." });
+
+        string scope = string.IsNullOrWhiteSpace(dto.ApplicationScope) ? "PendingAndFuture" : dto.ApplicationScope.Trim();
+        bool saveFutureRule = scope is "PendingAndFuture" or "FutureOnly";
+        bool applyToPending = scope is "PendingAndFuture" or "SelectedPendingInvoices";
+
         var feeHead = dto.FeeHeadId.HasValue
-            ? await _dbContext.FeeHeads.FirstOrDefaultAsync(h => h.Id == dto.FeeHeadId.Value && h.TenantId == _currentUser.TenantId)
+            ? await _dbContext.FeeHeads.AsNoTracking().FirstOrDefaultAsync(h => h.Id == dto.FeeHeadId.Value && h.TenantId == _currentUser.TenantId)
             : null;
 
         string resolvedHeadName = feeHead?.Name ?? dto.TargetHeadName?.Trim() ?? string.Empty;
@@ -1340,73 +1776,127 @@ public class FeeConcessionsController : ControllerBase
             ? cleanTitle
             : $"{cleanTitle} ({valueSuffix})";
 
+        var targetStudentIds = dto.StudentIds.Distinct().ToList();
+        var studentsQuery = _dbContext.Students
+            .Where(s => s.TenantId == _currentUser.TenantId && s.IsActive && targetStudentIds.Contains(s.Id));
+        if (_currentUser.BranchId.HasValue)
+            studentsQuery = studentsQuery.Where(s => s.BranchId == _currentUser.BranchId.Value || s.BranchId == null);
+
+        var targetStudents = await studentsQuery.ToListAsync();
+        if (targetStudents.Count == 0)
+            return NotFound(new { message = "No eligible students found in active tenant/branch." });
+
         var executionStrategy = _dbContext.Database.CreateExecutionStrategy();
         return await executionStrategy.ExecuteAsync(async () =>
         {
             await using var transaction = await _dbContext.Database.BeginTransactionAsync();
 
-            Guid? createdConcessionId = null;
-            if (saveFutureRule)
+            var existingRules = saveFutureRule
+                ? await _dbContext.StudentFeeConcessions
+                    .Where(c => c.TenantId == _currentUser.TenantId &&
+                                targetStudentIds.Contains(c.StudentId) &&
+                                c.FeeHeadId == dto.FeeHeadId &&
+                                (c.Status == "Active" || c.Status == "Suspended"))
+                    .ToListAsync()
+                : new List<StudentFeeConcession>();
+
+            var ruleByStudent = existingRules
+                .GroupBy(c => c.StudentId)
+                .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.Status == "Active").ThenByDescending(x => x.CreatedAt).First());
+
+            int concessionsSaved = 0;
+            int totalInvoicesUpdated = 0;
+            int totalHeadsRemoved = 0;
+            decimal totalDiscountApplied = 0m;
+
+            foreach (var stu in targetStudents)
             {
-                var concession = new StudentFeeConcession
+                Guid? refRuleId = null;
+                if (saveFutureRule)
                 {
-                    Id = Guid.NewGuid(),
-                    TenantId = _currentUser.TenantId,
-                    BranchId = student.BranchId ?? _currentUser.BranchId,
-                    StudentId = student.Id,
-                    ConcessionType = !string.IsNullOrWhiteSpace(dto.ConcessionType) ? dto.ConcessionType.Trim() : "SpecialManagement",
-                    Title = cleanTitle,
-                    DiscountMode = mode,
-                    DiscountValue = dto.DiscountValue,
-                    FeeHeadId = dto.FeeHeadId,
-                    ApplicableFrom = NormalizeFromDate(dto.ApplicableFrom) ?? TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, ResolveIstTz()).Date,
-                    ApplicableTo = NormalizeToDate(dto.ApplicableTo),
-                    Status = "Active",
-                    ApprovedBy = !string.IsNullOrWhiteSpace(dto.ApprovedBy) ? dto.ApprovedBy.Trim() : (_currentUser.Username ?? "Administration"),
-                    Remarks = string.IsNullOrWhiteSpace(dto.Remarks) ? null : dto.Remarks.Trim(),
-                    CreatedAt = DateTime.UtcNow
-                };
-                _dbContext.StudentFeeConcessions.Add(concession);
-                await _dbContext.SaveChangesAsync();
-                createdConcessionId = concession.Id;
+                    if (ruleByStudent.TryGetValue(stu.Id, out var existingRule))
+                    {
+                        existingRule.ConcessionType = !string.IsNullOrWhiteSpace(dto.ConcessionType) ? dto.ConcessionType.Trim() : existingRule.ConcessionType;
+                        existingRule.Title = cleanTitle;
+                        existingRule.DiscountMode = mode;
+                        existingRule.DiscountValue = dto.DiscountValue;
+                        if (dto.ApplicableFrom.HasValue)
+                            existingRule.ApplicableFrom = NormalizeFromDate(dto.ApplicableFrom)!.Value;
+                        existingRule.ApplicableTo = NormalizeToDate(dto.ApplicableTo);
+                        existingRule.Status = "Active";
+                        if (!string.IsNullOrWhiteSpace(dto.ApprovedBy))
+                            existingRule.ApprovedBy = dto.ApprovedBy.Trim();
+                        if (dto.Remarks != null)
+                            existingRule.Remarks = string.IsNullOrWhiteSpace(dto.Remarks) ? null : dto.Remarks.Trim();
+                        refRuleId = existingRule.Id;
+                    }
+                    else
+                    {
+                        var concession = new StudentFeeConcession
+                        {
+                            Id = Guid.NewGuid(),
+                            TenantId = _currentUser.TenantId,
+                            BranchId = stu.BranchId ?? _currentUser.BranchId,
+                            StudentId = stu.Id,
+                            ConcessionType = !string.IsNullOrWhiteSpace(dto.ConcessionType) ? dto.ConcessionType.Trim() : "EWS_RTE",
+                            Title = cleanTitle,
+                            DiscountMode = mode,
+                            DiscountValue = dto.DiscountValue,
+                            FeeHeadId = dto.FeeHeadId,
+                            ApplicableFrom = NormalizeFromDate(dto.ApplicableFrom) ?? TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, ResolveIstTz()).Date,
+                            ApplicableTo = NormalizeToDate(dto.ApplicableTo),
+                            Status = "Active",
+                            ApprovedBy = !string.IsNullOrWhiteSpace(dto.ApprovedBy) ? dto.ApprovedBy.Trim() : (_currentUser.Username ?? "Administration"),
+                            Remarks = string.IsNullOrWhiteSpace(dto.Remarks) ? null : dto.Remarks.Trim(),
+                            CreatedAt = DateTime.UtcNow
+                        };
+                        _dbContext.StudentFeeConcessions.Add(concession);
+                        refRuleId = concession.Id;
+                    }
+                    concessionsSaved++;
+                }
+
+                if (applyToPending)
+                {
+                    var (upd, disc, rem) = await ApplyStudentDiscountToInvoicesAsync(
+                        stu.Id,
+                        dto.FeeHeadId,
+                        string.IsNullOrWhiteSpace(resolvedHeadName) ? null : resolvedHeadName,
+                        mode,
+                        dto.DiscountValue,
+                        fullLabel,
+                        refRuleId?.ToString() ?? "BulkFreeShip",
+                        null,
+                        null,
+                        null,
+                        dto.PendingBillMode
+                    );
+                    totalInvoicesUpdated += upd;
+                    totalDiscountApplied += disc;
+                    totalHeadsRemoved += rem;
+                }
             }
 
-            int updatedCount = 0;
-            decimal totalDiscount = 0m;
-            if (applyToPending)
-            {
-                (updatedCount, totalDiscount) = await ApplyStudentDiscountToInvoicesAsync(
-                    student.Id,
-                    dto.FeeHeadId,
-                    string.IsNullOrWhiteSpace(resolvedHeadName) ? null : resolvedHeadName,
-                    mode,
-                    dto.DiscountValue,
-                    fullLabel,
-                    createdConcessionId?.ToString() ?? "OneTime",
-                    dto.InvoiceIds,
-                    null,
-                    null
-                );
-            }
-
+            await _dbContext.SaveChangesAsync();
             await transaction.CommitAsync();
 
-            string msgEn = saveFutureRule && updatedCount > 0
-                ? $"Applied {valueSuffix} discount for {student.StudentName}: updated {updatedCount} pending invoice(s) (-₹{totalDiscount:N0}) AND saved permanent rule for future months."
-                : saveFutureRule
-                    ? $"Saved permanent {valueSuffix} concession rule for {student.StudentName} (auto-applies on upcoming invoices)."
-                    : $"Applied -₹{totalDiscount:N0} discount across {updatedCount} selected invoice(s) for {student.StudentName}.";
+            string headLabel = !string.IsNullOrWhiteSpace(resolvedHeadName) ? resolvedHeadName : "Selected Fee";
+            string msgEn = $"Applied {headLabel} ({valueSuffix} Off) for {targetStudents.Count} student(s): " +
+                (totalHeadsRemoved > 0
+                    ? $"removed {totalHeadsRemoved} head item(s) across {totalInvoicesUpdated} pending invoice(s) (-₹{totalDiscountApplied:N0})"
+                    : $"updated {totalInvoicesUpdated} pending invoice(s) (-₹{totalDiscountApplied:N0})") +
+                (concessionsSaved > 0 ? $" and saved/updated {concessionsSaved} future free-ship rule(s)." : ".");
 
-            string msgHi = saveFutureRule && updatedCount > 0
-                ? $"{student.StudentName} के लिए {valueSuffix} छूट लागू हो गई: {updatedCount} पुराने बिलों में कुल ₹{totalDiscount:N0} कम हुए और आगे के महीनों के लिए स्थायी नियम सेव हो गया।"
-                : saveFutureRule
-                    ? $"{student.StudentName} के लिए आगे के महीनों का {valueSuffix} स्थायी छूट नियम सेव हो गया।"
-                    : $"{student.StudentName} के {updatedCount} चुने गए बिलों पर कुल ₹{totalDiscount:N0} की छूट लागू हो गई।";
+            string msgHi = $"{targetStudents.Count} छात्रों के लिए {headLabel} ({valueSuffix} छूट) लागू हो गई: " +
+                $"{totalInvoicesUpdated} पुराने बिलों में ₹{totalDiscountApplied:N0} कम हुए" +
+                (concessionsSaved > 0 ? $" और {concessionsSaved} छात्रों के आगे के महीनों का स्थायी नियम सेव हो गया।" : "।");
 
-            return Ok(new ApplyStudentDiscountResultDto(
-                createdConcessionId,
-                updatedCount,
-                Math.Round(totalDiscount, 2),
+            return Ok(new BulkApplyStudentDiscountResultDto(
+                targetStudents.Count,
+                concessionsSaved,
+                totalInvoicesUpdated,
+                totalHeadsRemoved,
+                Math.Round(totalDiscountApplied, 2),
                 msgEn,
                 msgHi
             ));

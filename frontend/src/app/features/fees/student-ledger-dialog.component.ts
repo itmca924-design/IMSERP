@@ -22,6 +22,8 @@ import { ReactiveFormsModule, FormBuilder, FormControl, FormGroup } from '@angul
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
+import { MatDatepickerModule } from '@angular/material/datepicker';
+import { MatNativeDateModule, provideNativeDateAdapter, MAT_DATE_LOCALE } from '@angular/material/core';
 import { Subscription } from 'rxjs';
 import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
 
@@ -59,7 +61,13 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
     MatSlideToggleModule,
     MatFormFieldModule,
     MatInputModule,
-    MatSelectModule
+    MatSelectModule,
+    MatDatepickerModule,
+    MatNativeDateModule
+  ],
+  providers: [
+    provideNativeDateAdapter(),
+    { provide: MAT_DATE_LOCALE, useValue: 'en-IN' }
   ],
   template: `
     <div class="ledger-dialog-container">
@@ -267,12 +275,14 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
                 </span>
                 <strong class="m-value paid">₹{{ ledger.totalFeesPaid | number:'1.2-2' }}</strong>
               </div>
-              <div class="metric-box due-highlight">
+              <div class="metric-box due-highlight" [class.cleared-box]="ledger.totalOutstandingDue <= 0">
                 <span class="m-label">
                   <span class="d-only">Net Outstanding Due:</span>
                   <span class="m-only">Net Due</span>
                 </span>
-                <strong class="m-value due">₹{{ ledger.totalOutstandingDue | number:'1.2-2' }}</strong>
+                <strong class="m-value due" [class.cleared-val]="ledger.totalOutstandingDue <= 0">
+                  ₹{{ ledger.totalOutstandingDue | number:'1.2-2' }}
+                </strong>
               </div>
               @if (ledger.advanceBalance && ledger.advanceBalance > 0) {
                 <div class="metric-box">
@@ -305,17 +315,57 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
                   {{ opt.label }}
                 </button>
               }
-            </div>
-            <mat-form-field appearance="outline" class="in-ledger-search" subscriptSizing="dynamic">
-              <mat-label>Filter inside passbook</mat-label>
-              <input matInput formControlName="keyword" placeholder="Month, Invoice #, Receipt #, Fee head..." />
-              <mat-icon matPrefix>filter_list</mat-icon>
-              @if (inLedgerFilterForm.get('keyword')?.value) {
-                <button type="button" mat-icon-button matSuffix (click)="inLedgerFilterForm.get('keyword')?.setValue('')" aria-label="Clear filter">
-                  <mat-icon>close</mat-icon>
+              <span class="pill-sep"></span>
+              <button type="button"
+                      class="status-filter-pill cutoff-pill"
+                      [class.active]="isTillCurrentCutoffActive"
+                      (click)="setPassbookCutoff('tillCurrent')"
+                      [matTooltip]="'Show passbook entries due up to ' + currentIstMonthLabel">
+                Due Till {{ ledger?.effectiveCutoffLabel || currentIstMonthLabel }}
+              </button>
+              <button type="button"
+                      class="status-filter-pill future-pill"
+                      [class.active]="isAllPeriodActive"
+                      (click)="setPassbookCutoff('all')"
+                      matTooltip="Show all entries including upcoming Auto-Pilot bills">
+                All / Upcoming
+                @if ((ledger?.hiddenFutureInvoiceCount || 0) > 0) {
+                  <span class="fut-cnt">+{{ ledger?.hiddenFutureInvoiceCount }}</span>
+                }
+              </button>
+              @if ((ledger?.hiddenFutureInvoiceCount || 0) > 0 && isTillCurrentCutoffActive) {
+                <button type="button"
+                        class="status-filter-pill future-hint-pill"
+                        (click)="setPassbookCutoff('all')"
+                        matTooltip="Click to include upcoming Auto-Pilot bill(s)">
+                  {{ ledger?.hiddenFutureInvoiceCount }} Future (₹{{ ledger?.hiddenFutureDueAmount | number:'1.0-0' }}) Hidden · Show All
                 </button>
               }
-            </mat-form-field>
+            </div>
+            <div class="passbook-right-filters">
+              <mat-form-field appearance="outline" class="passbook-date-field" subscriptSizing="dynamic">
+                <mat-label>Due From</mat-label>
+                <input matInput [matDatepicker]="pbFromPicker" formControlName="dueFromDate" placeholder="DD/MM/YYYY" (click)="pbFromPicker.open()" (dateChange)="onPassbookDateRangeChange()" />
+                <mat-datepicker-toggle matIconSuffix [for]="pbFromPicker"></mat-datepicker-toggle>
+                <mat-datepicker #pbFromPicker></mat-datepicker>
+              </mat-form-field>
+              <mat-form-field appearance="outline" class="passbook-date-field" subscriptSizing="dynamic">
+                <mat-label>Due To</mat-label>
+                <input matInput [matDatepicker]="pbToPicker" formControlName="dueToDate" placeholder="DD/MM/YYYY" (click)="pbToPicker.open()" (dateChange)="onPassbookDateRangeChange()" />
+                <mat-datepicker-toggle matIconSuffix [for]="pbToPicker"></mat-datepicker-toggle>
+                <mat-datepicker #pbToPicker></mat-datepicker>
+              </mat-form-field>
+              <mat-form-field appearance="outline" class="in-ledger-search" subscriptSizing="dynamic">
+                <mat-label>Filter inside passbook</mat-label>
+                <input matInput formControlName="keyword" placeholder="Month, Invoice #, Receipt #, Fee head..." />
+                <mat-icon matPrefix>filter_list</mat-icon>
+                @if (inLedgerFilterForm.get('keyword')?.value) {
+                  <button type="button" mat-icon-button matSuffix (click)="inLedgerFilterForm.get('keyword')?.setValue('')" aria-label="Clear filter">
+                    <mat-icon>close</mat-icon>
+                  </button>
+                }
+              </mat-form-field>
+            </div>
           </div>
 
           <!-- Ledger Tabs (Invoices, Receipts, Reversals) -->
@@ -1154,16 +1204,76 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
         }
       }
       .in-ledger-search {
-        flex: 0 1 260px;
-        min-width: 200px;
+        flex: 0 1 230px;
+        min-width: 180px;
         --compact-field-height: 36px;
       }
+      .passbook-right-filters {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .passbook-date-field {
+        width: 138px;
+        min-width: 130px;
+        --compact-field-height: 36px;
+      }
+      .pill-sep {
+        width: 1px;
+        height: 16px;
+        background: #cbd5e1;
+        margin: 0 2px;
+      }
+      .cutoff-pill {
+        border-color: #99f6e4 !important;
+        background: #f0fdfa !important;
+        color: #0f766e !important;
+        &.active { background: #0d9488 !important; border-color: #0d9488 !important; color: #ffffff !important; }
+      }
+      .future-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        border-color: #c7d2fe !important;
+        background: #eef2ff !important;
+        color: #3730a3 !important;
+        .fut-cnt {
+          background: #dbeafe;
+          color: #1e40af;
+          border-radius: 999px;
+          padding: 0 6px;
+          font-size: 0.68rem;
+          font-weight: 800;
+        }
+        &.active {
+          background: #4f46e5 !important;
+          border-color: #4f46e5 !important;
+          color: #ffffff !important;
+          .fut-cnt { background: #ffffff; color: #3730a3; }
+        }
+      }
+      .future-hint-pill {
+        border: 1px dashed #60a5fa !important;
+        background: #eff6ff !important;
+        color: #1e40af !important;
+      }
       @media (max-width: 640px) {
+        .passbook-right-filters,
+        .passbook-date-field,
         .in-ledger-search {
           flex: 1 1 100%;
+          width: 100%;
           min-width: 100%;
         }
       }
+    }
+    .cleared-box {
+      background: #f0fdf4 !important;
+      border-color: #86efac !important;
+    }
+    .cleared-val {
+      color: #059669 !important;
     }
 
     .ledger-kpi-card {
@@ -2074,6 +2184,7 @@ export class StudentLedgerDialogComponent implements OnInit, OnDestroy {
 
   searchForm!: FormGroup;
   inLedgerFilterForm!: FormGroup;
+  tillCurrentMonthCutoff = true;
   readonly ledgerStatusOptions = [
     { value: 'ALL', label: 'All Entries' },
     { value: 'PENDING', label: 'Pending / Partial' },
@@ -2160,12 +2271,63 @@ export class StudentLedgerDialogComponent implements OnInit, OnDestroy {
     public authService: AuthService,
     private dialog: MatDialog,
     private dialogRef: MatDialogRef<StudentLedgerDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: { studentId: string },
+    @Inject(MAT_DIALOG_DATA) public data: { studentId: string; dueFrom?: string; dueTo?: string; tillCurrentMonth?: boolean },
     private confirmDialog: ConfirmDialogService
   ) {}
 
+  get currentIstMonthLabel(): string {
+    return new Intl.DateTimeFormat('en-IN', { month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date());
+  }
+
+  private toIsoDate(d: Date | null | undefined): string {
+    if (!d || isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  private parseIsoDate(iso?: string | null): Date | null {
+    if (!iso) return null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+    if (!m) return null;
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
+  }
+
+  get activeRangeFilter(): { dueFrom?: string; dueTo?: string; tillCurrentMonth?: boolean } {
+    const dueFrom = this.toIsoDate(this.inLedgerFilterForm?.get('dueFromDate')?.value);
+    const dueTo = this.toIsoDate(this.inLedgerFilterForm?.get('dueToDate')?.value);
+    if (dueFrom || dueTo) {
+      return { dueFrom: dueFrom || undefined, dueTo: dueTo || undefined, tillCurrentMonth: false };
+    }
+    return { tillCurrentMonth: this.tillCurrentMonthCutoff };
+  }
+
+  get isTillCurrentCutoffActive(): boolean {
+    const r = this.activeRangeFilter;
+    return !!r.tillCurrentMonth && !r.dueFrom && !r.dueTo;
+  }
+
+  get isAllPeriodActive(): boolean {
+    const r = this.activeRangeFilter;
+    return !r.tillCurrentMonth && !r.dueFrom && !r.dueTo;
+  }
+
+  setPassbookCutoff(mode: 'tillCurrent' | 'all'): void {
+    this.tillCurrentMonthCutoff = mode === 'tillCurrent';
+    this.inLedgerFilterForm.patchValue({ dueFromDate: null, dueToDate: null }, { emitEvent: false });
+    this.loadLedger();
+  }
+
+  onPassbookDateRangeChange(): void {
+    const dueFrom = this.toIsoDate(this.inLedgerFilterForm.get('dueFromDate')?.value);
+    const dueTo = this.toIsoDate(this.inLedgerFilterForm.get('dueToDate')?.value);
+    this.tillCurrentMonthCutoff = !(dueFrom || dueTo);
+    this.loadLedger();
+  }
+
   ngOnInit(): void {
     this.activeStudentId = this.data.studentId;
+    const hasExplicitRange = !!(this.data?.dueFrom || this.data?.dueTo);
+    this.tillCurrentMonthCutoff = hasExplicitRange ? false : (this.data?.tillCurrentMonth !== false);
+
     this.searchForm = this.fb.group({
       classId: [''],
       batchId: [''],
@@ -2174,7 +2336,9 @@ export class StudentLedgerDialogComponent implements OnInit, OnDestroy {
     });
     this.inLedgerFilterForm = this.fb.group({
       status: ['ALL'],
-      keyword: ['']
+      keyword: [''],
+      dueFromDate: [this.parseIsoDate(this.data?.dueFrom)],
+      dueToDate: [this.parseIsoDate(this.data?.dueTo)]
     });
 
     if (!this.isStudentOrParent) {
@@ -2302,7 +2466,7 @@ export class StudentLedgerDialogComponent implements OnInit, OnDestroy {
 
   loadLedger(): void {
     this.loading = true;
-    this.feesService.getStudentLedger(this.activeStudentId || this.data.studentId).subscribe({
+    this.feesService.getStudentLedger(this.activeStudentId || this.data.studentId, this.activeRangeFilter).subscribe({
       next: (res) => {
         this.ledger = res;
         this.loading = false;
@@ -2611,7 +2775,10 @@ export class StudentLedgerDialogComponent implements OnInit, OnDestroy {
         batchName: this.ledger.batchName,
         parentWhatsAppPhone: this.ledger.parentWhatsAppPhone,
         totalOutstandingDue: this.ledger.totalOutstandingDue,
-        branchName: this.effectiveBranchName
+        branchName: this.effectiveBranchName,
+        dueFrom: this.activeRangeFilter.dueFrom,
+        dueTo: this.activeRangeFilter.dueTo,
+        tillCurrentMonth: this.activeRangeFilter.tillCurrentMonth
       }
     });
 
@@ -2636,7 +2803,7 @@ export class StudentLedgerDialogComponent implements OnInit, OnDestroy {
   openPaymentReceipt(payment: StudentLedgerPaymentItem): void {
     if (!this.ledger) return;
 
-    this.feesService.getReceiptByNumber(payment.receiptNumber).subscribe({
+    this.feesService.getReceiptByNumber(payment.receiptNumber, this.activeRangeFilter).subscribe({
       next: (receipt) => {
         this.dialog.open(FeeReceiptDialogComponent, {
           width: '840px',
@@ -2713,7 +2880,10 @@ export class StudentLedgerDialogComponent implements OnInit, OnDestroy {
         batchName: this.ledger.batchName,
         parentWhatsAppPhone: this.ledger.parentWhatsAppPhone,
         instituteName: this.authService.getInstituteName(),
-        branchName: this.effectiveBranchName
+        branchName: this.effectiveBranchName,
+        dueFrom: this.activeRangeFilter.dueFrom,
+        dueTo: this.activeRangeFilter.dueTo,
+        tillCurrentMonth: this.activeRangeFilter.tillCurrentMonth
       }
     });
   }

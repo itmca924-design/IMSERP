@@ -193,6 +193,9 @@ export interface StudentInvoiceLedgerGroup {
   suspendedUntilDate?: string | null;
   suspensionRemarks?: string | null;
   pauseFeesDuringSuspension?: boolean;
+  hiddenFutureInvoiceCount?: number | null;
+  hiddenFutureDueAmount?: number | null;
+  effectiveCutoffLabel?: string | null;
 }
 
 export interface ClassDueSummaryItem {
@@ -234,6 +237,9 @@ export interface AllInvoicesLedgerResponse {
   totalCount: number;
   pageNumber: number;
   pageSize: number;
+  hiddenFutureInvoiceCount?: number | null;
+  hiddenFutureDueAmount?: number | null;
+  effectiveCutoffLabel?: string | null;
 }
 
 export interface StudentLedgerInvoiceItem {
@@ -300,6 +306,9 @@ export interface StudentLedger {
   suspendedUntilDate?: string | null;
   suspensionRemarks?: string | null;
   pauseFeesDuringSuspension?: boolean;
+  hiddenFutureInvoiceCount?: number | null;
+  hiddenFutureDueAmount?: number | null;
+  effectiveCutoffLabel?: string | null;
 }
 
 export interface LedgerStudentSearchItem {
@@ -337,6 +346,9 @@ export interface PagedResult<T> {
   siblingFamilyCount?: number | null;
   suspendedInvoiceCount?: number | null;
   suspendedStudentCount?: number | null;
+  hiddenFutureInvoiceCount?: number | null;
+  hiddenFutureDueAmount?: number | null;
+  effectiveCutoffLabel?: string | null;
 }
 
 export interface FeeItemPayment {
@@ -397,6 +409,9 @@ export interface CollectFifoFeePayload {
   waiveRemainingBalance?: boolean;
   waiverAmount?: number;
   waiverReason?: string;
+  dueFrom?: string;
+  dueTo?: string;
+  tillCurrentMonth?: boolean;
 }
 
 export interface StudentCycleOverridePayload {
@@ -419,6 +434,7 @@ export interface GenerateInvoicesPayload {
   branchId?: string | null;
   autoBillNewAdmissionsFromDoj?: boolean;
   divisionScope?: string | null;
+  bypassAdmissionCutoff?: boolean;
 }
 
 export interface GenerateInvoicesResult {
@@ -439,6 +455,8 @@ export interface CatchUpInvoicesRequest {
   branchId?: string | null;
   admissionYear?: number | null;
   dueDate?: string | null;
+  studentId?: string | null;
+  bypassAdmissionCutoff?: boolean;
 }
 
 export interface CatchUpYearBreakdown {
@@ -628,7 +646,10 @@ export class FeesService {
     year: number | null = null,
     studentId: string = '',
     siblingsOnly: boolean = false,
-    suspendedOnly: boolean = false
+    suspendedOnly: boolean = false,
+    dueFrom: string = '',
+    dueTo: string = '',
+    tillCurrentMonth: boolean = false
   ): Observable<PagedResult<FeeInvoicePagedItem>> {
     let params = new HttpParams()
       .set('pageNumber', pageNumber.toString())
@@ -648,12 +669,22 @@ export class FeesService {
     if (studentId) params = params.set('studentId', studentId);
     if (siblingsOnly) params = params.set('siblingsOnly', 'true');
     if (suspendedOnly) params = params.set('suspendedOnly', 'true');
+    if (dueFrom) params = params.set('dueFrom', dueFrom);
+    if (dueTo) params = params.set('dueTo', dueTo);
+    if (tillCurrentMonth) params = params.set('tillCurrentMonth', 'true');
 
     return this.http.get<PagedResult<FeeInvoicePagedItem>>(`${this.apiUrl}/invoices/paged`, { params });
   }
 
-  getStudentLedger(studentId: string): Observable<StudentLedger> {
-    return this.http.get<StudentLedger>(`${this.apiUrl}/student-ledger/${studentId}`);
+  getStudentLedger(
+    studentId: string,
+    range?: { dueFrom?: string; dueTo?: string; tillCurrentMonth?: boolean }
+  ): Observable<StudentLedger> {
+    let params = new HttpParams();
+    if (range?.dueFrom) params = params.set('dueFrom', range.dueFrom);
+    if (range?.dueTo) params = params.set('dueTo', range.dueTo);
+    if (range?.tillCurrentMonth) params = params.set('tillCurrentMonth', 'true');
+    return this.http.get<StudentLedger>(`${this.apiUrl}/student-ledger/${studentId}`, { params });
   }
 
   getClassDuesSummary(filters: {
@@ -702,6 +733,7 @@ export class FeesService {
     searchTerm?: string;
     pageNumber?: number;
     pageSize?: number;
+    tillCurrentMonth?: boolean;
   }): Observable<AllInvoicesLedgerResponse> {
     let params = new HttpParams()
       .set('pageNumber', (filters.pageNumber ?? 1).toString())
@@ -716,6 +748,7 @@ export class FeesService {
     if (filters.fromDate) params = params.set('fromDate', filters.fromDate);
     if (filters.toDate) params = params.set('toDate', filters.toDate);
     if (filters.searchTerm) params = params.set('searchTerm', filters.searchTerm);
+    if (filters.tillCurrentMonth) params = params.set('tillCurrentMonth', 'true');
 
     return this.http.get<AllInvoicesLedgerResponse>(`${this.apiUrl}/all-invoices-ledger`, { params });
   }
@@ -728,25 +761,46 @@ export class FeesService {
     return this.http.get<StudentLibraryDues>(`${this.apiUrl}/student/${studentId}/library-dues`);
   }
 
-  getStudentSiblingDues(studentId: string): Observable<SiblingPendingDue[]> {
-    return this.http.get<SiblingPendingDue[]>(`${this.apiUrl}/student/${studentId}/sibling-dues`);
+  getStudentSiblingDues(
+    studentId: string,
+    range?: { dueFrom?: string; dueTo?: string; tillCurrentMonth?: boolean }
+  ): Observable<SiblingPendingDue[]> {
+    let params = new HttpParams();
+    if (range?.dueFrom) params = params.set('dueFrom', range.dueFrom);
+    if (range?.dueTo) params = params.set('dueTo', range.dueTo);
+    if (range?.tillCurrentMonth) params = params.set('tillCurrentMonth', 'true');
+    return this.http.get<SiblingPendingDue[]>(`${this.apiUrl}/student/${studentId}/sibling-dues`, { params });
   }
 
   collectFeeFifo(payload: CollectFifoFeePayload): Observable<FeePaymentReceipt> {
     return this.http.post<FeePaymentReceipt>(`${this.apiUrl}/collect-fifo`, payload);
   }
 
-  getReceiptByNumber(receiptNumber: string): Observable<FeePaymentReceipt> {
-    return this.http.get<FeePaymentReceipt>(`${this.apiUrl}/receipt/${receiptNumber}`);
+  getReceiptByNumber(
+    receiptNumber: string,
+    range?: { dueFrom?: string; dueTo?: string; tillCurrentMonth?: boolean }
+  ): Observable<FeePaymentReceipt> {
+    let params = new HttpParams();
+    if (range?.dueFrom) params = params.set('dueFrom', range.dueFrom);
+    if (range?.dueTo) params = params.set('dueTo', range.dueTo);
+    if (range?.tillCurrentMonth) params = params.set('tillCurrentMonth', 'true');
+    return this.http.get<FeePaymentReceipt>(`${this.apiUrl}/receipt/${receiptNumber}`, { params });
   }
 
   getPublicReceiptByNumber(receiptNumber: string): Observable<FeePaymentReceipt> {
     return this.http.get<FeePaymentReceipt>(`${this.apiUrl}/public-receipt/${encodeURIComponent(receiptNumber)}`);
   }
 
-  getStudentDueSlip(studentId: string, invoiceId?: string): Observable<FeeDueSlip> {
+  getStudentDueSlip(
+    studentId: string,
+    invoiceId?: string,
+    range?: { dueFrom?: string; dueTo?: string; tillCurrentMonth?: boolean }
+  ): Observable<FeeDueSlip> {
     let params = new HttpParams();
     if (invoiceId) params = params.set('invoiceId', invoiceId);
+    if (range?.dueFrom) params = params.set('dueFrom', range.dueFrom);
+    if (range?.dueTo) params = params.set('dueTo', range.dueTo);
+    if (range?.tillCurrentMonth) params = params.set('tillCurrentMonth', 'true');
     return this.http.get<FeeDueSlip>(`${this.apiUrl}/due-slip/${studentId}`, { params });
   }
 
@@ -868,8 +922,23 @@ export class FeesService {
     return this.http.delete<any>(`${this.apiUrl}/invoices/${invoiceId}/items/${itemId}`);
   }
 
-  updateInvoiceItems(invoiceId: string, items: { feeHeadId?: string; headName: string; amount: number; targetMonthKey?: string }[]): Observable<any> {
-    return this.http.put<any>(`${this.apiUrl}/invoices/${invoiceId}/items`, { items });
+  updateInvoiceItems(
+    invoiceId: string,
+    items: { feeHeadId?: string; headName: string; amount: number; targetMonthKey?: string }[],
+    options?: {
+      targetInvoiceIds?: string[];
+      syncMode?: 'SyncChangesOnly' | 'ReplaceAll';
+      addMissingToOtherMonths?: boolean;
+      changeOps?: { opType: 'Upsert' | 'Remove'; feeHeadId?: string; headName: string; amount: number; targetMonthKey?: string }[];
+    }
+  ): Observable<any> {
+    return this.http.put<any>(`${this.apiUrl}/invoices/${invoiceId}/items`, {
+      items,
+      targetInvoiceIds: options?.targetInvoiceIds,
+      syncMode: options?.syncMode || 'SyncChangesOnly',
+      addMissingToOtherMonths: !!options?.addMissingToOtherMonths,
+      changeOps: options?.changeOps
+    });
   }
 
   getStudentFeeCard(studentId: string, sessionStartYear?: number): Observable<StudentFeeCard> {
@@ -1092,12 +1161,33 @@ export class FeesService {
     return this.http.post<{ message: string }>(`${environment.apiUrl}/fees/concessions/month-exemptions/${id}/revert`, {});
   }
 
-  getStudentDiscountContext(studentId: string): Observable<StudentDiscountContext> {
-    return this.http.get<StudentDiscountContext>(`${environment.apiUrl}/fees/concessions/student/${studentId}/discount-context`);
+  getStudentDiscountContext(
+    studentId: string,
+    range?: { dueFrom?: string; dueTo?: string; tillCurrentMonth?: boolean }
+  ): Observable<StudentDiscountContext> {
+    let params = new HttpParams();
+    if (range?.dueFrom) params = params.set('dueFrom', range.dueFrom);
+    if (range?.dueTo) params = params.set('dueTo', range.dueTo);
+    if (range?.tillCurrentMonth) params = params.set('tillCurrentMonth', 'true');
+    return this.http.get<StudentDiscountContext>(`${environment.apiUrl}/fees/concessions/student/${studentId}/discount-context`, { params });
   }
 
   applyStudentDiscount(dto: ApplyStudentDiscountRequest): Observable<ApplyStudentDiscountResult> {
     return this.http.post<ApplyStudentDiscountResult>(`${environment.apiUrl}/fees/concessions/apply-student-discount`, dto);
+  }
+
+  getBulkPoorStudentsRoster(filters?: { classId?: string; batchId?: string; scopeMode?: string; feeHeadId?: string; search?: string }): Observable<BulkPoorStudentRosterResponse> {
+    let params = new HttpParams();
+    if (filters?.classId) params = params.set('classId', filters.classId);
+    if (filters?.batchId) params = params.set('batchId', filters.batchId);
+    if (filters?.scopeMode) params = params.set('scopeMode', filters.scopeMode);
+    if (filters?.feeHeadId) params = params.set('feeHeadId', filters.feeHeadId);
+    if (filters?.search) params = params.set('search', filters.search);
+    return this.http.get<BulkPoorStudentRosterResponse>(`${environment.apiUrl}/fees/concessions/bulk-poor-students-roster`, { params });
+  }
+
+  bulkApplyStudentDiscount(dto: BulkApplyStudentDiscountRequest): Observable<BulkApplyStudentDiscountResult> {
+    return this.http.post<BulkApplyStudentDiscountResult>(`${environment.apiUrl}/fees/concessions/bulk-apply-student-discount`, dto);
   }
 }
 
@@ -1189,6 +1279,11 @@ export interface StudentDiscountContext {
   currentSessionLabel?: string | null;
 }
 
+export interface ApplyStudentDiscountTargetHead {
+  feeHeadId?: string | null;
+  targetHeadName?: string | null;
+}
+
 export interface ApplyStudentDiscountRequest {
   studentId: string;
   feeHeadId?: string | null;
@@ -1203,11 +1298,68 @@ export interface ApplyStudentDiscountRequest {
   applicableTo?: string | null;
   approvedBy?: string | null;
   remarks?: string | null;
+  replaceExistingConcessionId?: string | null;
+  pendingBillMode?: 'ConcessionItem' | 'RemoveHead';
+  targetHeads?: ApplyStudentDiscountTargetHead[] | null;
 }
 
 export interface ApplyStudentDiscountResult {
   concessionId?: string | null;
   invoicesUpdatedCount: number;
+  totalDiscountApplied: number;
+  message: string;
+  messageHi?: string | null;
+  headsRemovedCount?: number;
+}
+
+export interface BulkPoorStudentRow {
+  studentId: string;
+  studentName: string;
+  rollNumber: string;
+  admissionNumber?: string | null;
+  parentName?: string | null;
+  parentPhone?: string | null;
+  classId?: string | null;
+  className?: string | null;
+  sectionName?: string | null;
+  batchId?: string | null;
+  batchName?: string | null;
+  branchId?: string | null;
+  branchName?: string | null;
+  pendingInvoicesCount: number;
+  totalPendingDue: number;
+  activeHeadRate: number;
+  existingRuleSummaries: string[];
+}
+
+export interface BulkPoorStudentRosterResponse {
+  students: BulkPoorStudentRow[];
+  feeHeads: StudentDiscountHeadOption[];
+  currentSessionEnd: string;
+  currentSessionLabel: string;
+}
+
+export interface BulkApplyStudentDiscountRequest {
+  studentIds: string[];
+  feeHeadId?: string | null;
+  targetHeadName?: string | null;
+  concessionType: string;
+  title: string;
+  discountMode: 'FixedAmount' | 'Percentage';
+  discountValue: number;
+  applicationScope: 'PendingAndFuture' | 'SelectedPendingInvoices' | 'FutureOnly';
+  pendingBillMode: 'ConcessionItem' | 'RemoveHead';
+  applicableFrom?: string | null;
+  applicableTo?: string | null;
+  approvedBy?: string | null;
+  remarks?: string | null;
+}
+
+export interface BulkApplyStudentDiscountResult {
+  studentsProcessed: number;
+  concessionsSavedCount: number;
+  invoicesUpdatedCount: number;
+  headsRemovedCount: number;
   totalDiscountApplied: number;
   message: string;
   messageHi?: string | null;

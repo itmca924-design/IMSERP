@@ -22,7 +22,10 @@ import {
   FeeHead,
   FeeMonthExemption,
   MonthExemptionPreview,
-  FeeSessionInfo
+  FeeSessionInfo,
+  BulkPoorStudentRow,
+  StudentDiscountHeadOption,
+  BulkApplyStudentDiscountRequest
 } from '../../core/services/fees.service';
 import { CoachingService, StudentDetail360 } from '../../core/services/coaching.service';
 import { SchoolService, SchoolClassDto } from '../../core/services/school.service';
@@ -68,13 +71,13 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
             </div>
           </div>
           <div class="header-actions">
-            <button (click)="loadData()" [disabled]="loading" class="action-btn" matButton="filled">
+            <button type="button" color="primary" (click)="loadData()" [disabled]="loading" class="action-btn" matButton="filled">
               <mat-icon>refresh</mat-icon> Refresh
             </button>
             <button type="button" color="primary" (click)="switchSection('month-waiver')" class="action-btn" matButton="filled" matTooltip="Emergency / Flood Class-Wise Month Fee Waiver & Exemption Lock">
               <mat-icon>shield_moon</mat-icon> Emergency Month Waiver
             </button>
-            <button color="primary" (click)="openAddModal()" class="action-btn" matButton="filled">
+            <button type="button" color="primary" (click)="openAddModal()" class="action-btn" matButton="filled">
               <mat-icon>add</mat-icon> Grant Concession
             </button>
           </div>
@@ -103,6 +106,14 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
           (click)="switchSection('month-waiver')">
           <mat-icon>emergency</mat-icon>
           <span>Emergency / Class-Wise Month Waiver ({{ activeExemptionCount }})</span>
+        </button>
+        <button
+          type="button"
+          class="section-pill freeship"
+          [class.active]="activeSection === 'bulk-poor-waiver'"
+          (click)="switchSection('bulk-poor-waiver')">
+          <mat-icon>volunteer_activism</mat-icon>
+          <span>Bulk Poor / Free-Ship Waiver ({{ bulkSelectedCount }} Selected)</span>
         </button>
       </div>
 
@@ -210,22 +221,20 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
       <mat-card class="table-card">
         <div class="table-responsive">
           @if (concessions.length > 0) {
-            <table class="custom-table">
+            <table class="custom-table concessions-table">
               <thead>
                 <tr>
-                  <th>Student</th>
-                  <th>Concession Policy</th>
-                  <th>Category</th>
-                  <th>Discount Benefit</th>
-                  <th>Scope / Applicable Head</th>
-                  <th>Validity Window</th>
-                  <th>Status</th>
-                  <th>Approved By</th>
-                  <th style="text-align: right;">Actions</th>
+                  <th style="min-width: 220px;">Student</th>
+                  <th style="min-width: 210px;">Concession Policy &amp; Category</th>
+                  <th style="min-width: 185px;">Discount &amp; Fee Head</th>
+                  <th style="min-width: 175px;">Validity Window</th>
+                  <th style="min-width: 105px;">Status</th>
+                  <th style="min-width: 145px;">Approved By</th>
+                  <th class="sticky-actions-col" style="text-align: right; min-width: 132px;">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                @for (c of concessions; track c) {
+                @for (c of concessions; track c.id) {
                   <tr>
                     <td>
                       <div class="student-cell">
@@ -235,45 +244,47 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
                         <div class="student-meta">
                           <span class="st-name">{{ c.studentName }}</span>
                           <span class="st-sub">
-                            Roll: <strong>{{ c.rollNumber }}</strong>
-                            @if (c.admissionNumber) {
-                              <span> &bull; Adm: <strong>{{ c.admissionNumber }}</strong></span>
+                            @if (c.classOrBatchName) {
+                              <span class="st-class-pill">{{ c.classOrBatchName }}</span>
                             }
+                            <span class="st-id-line">
+                              Roll: <strong>{{ c.rollNumber }}</strong>
+                              @if (c.admissionNumber) {
+                                <span> &bull; {{ c.admissionNumber }}</span>
+                              }
+                            </span>
                           </span>
-                          @if (c.classOrBatchName) {
-                            <span class="st-class">{{ c.classOrBatchName }}</span>
-                          }
                         </div>
                       </div>
                     </td>
                     <td>
-                      <span class="concession-title font-bold">{{ c.title }}</span>
-                      @if (c.remarks) {
-                        <div class="concession-remarks">{{ c.remarks }}</div>
-                      }
+                      <div class="policy-cell">
+                        <span class="concession-title font-bold">{{ c.title }}</span>
+                        <span class="badge-cat" [ngClass]="getCategoryBadgeClass(c.concessionType)">
+                          {{ getCategoryLabel(c.concessionType) }}
+                        </span>
+                        @if (c.remarks) {
+                          <div class="concession-remarks">{{ c.remarks }}</div>
+                        }
+                      </div>
                     </td>
                     <td>
-                      <span class="badge-cat" [ngClass]="getCategoryBadgeClass(c.concessionType)">
-                        {{ getCategoryLabel(c.concessionType) }}
-                      </span>
-                    </td>
-                    <td>
-                      <div class="discount-val-pill">
-                        <span class="val font-bold">
-                          {{ c.discountMode === 'Percentage' ? (c.discountValue + '% Off') : ('₹' + (c.discountValue | number:'1.2-2') + ' Flat') }}
+                      <div class="benefit-stack">
+                        <div class="discount-val-pill">
+                          <span class="val font-bold">
+                            {{ c.discountMode === 'Percentage' ? (c.discountValue + '% Off') : ('₹' + (c.discountValue | number:'1.2-2') + ' Flat') }}
+                          </span>
+                        </div>
+                        <span class="head-pill" [class.all-heads]="!c.feeHeadName">
+                          {{ c.feeHeadName ? c.feeHeadName : 'All Recurring Tuition Heads' }}
                         </span>
                       </div>
                     </td>
                     <td>
-                      <span class="head-pill" [class.all-heads]="!c.feeHeadName">
-                        {{ c.feeHeadName ? c.feeHeadName : 'All Tuition & Applicable Heads' }}
-                      </span>
-                    </td>
-                    <td>
                       <div class="validity-wrap">
-                        <span class="valid-from">From: {{ c.applicableFrom | date:'dd MMM yyyy':'Asia/Kolkata' }}</span>
+                        <span class="valid-from">From: <strong>{{ c.applicableFrom | date:'dd MMM yyyy':'Asia/Kolkata' }}</strong></span>
                         @if (c.applicableTo) {
-                          <span class="valid-to">To: {{ c.applicableTo | date:'dd MMM yyyy':'Asia/Kolkata' }}</span>
+                          <span class="valid-to">Until: <strong>{{ c.applicableTo | date:'dd MMM yyyy':'Asia/Kolkata' }}</strong></span>
                         }
                         @if (!c.applicableTo) {
                           <span class="valid-ongoing">Ongoing (Indefinite)</span>
@@ -281,29 +292,31 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
                       </div>
                     </td>
                     <td>
-                  <span class="status-chip" [ngClass]="{
-                    'status-active': c.status === 'Active',
-                    'status-suspended': c.status === 'Suspended',
-                    'status-expired': c.status === 'Expired'
-                  }">
-                        {{ c.status }}
+                      <span class="status-chip" [ngClass]="{
+                        'status-active': c.status === 'Active',
+                        'status-suspended': c.status === 'Suspended',
+                        'status-expired': c.status === 'Expired'
+                      }">
+                        <span class="chip-dot"></span>
+                        {{ c.status === 'Suspended' ? 'Paused' : c.status }}
                       </span>
                     </td>
                     <td>
-                      <span class="approved-by text-muted">{{ c.approvedBy || 'Administration' }}</span>
+                      <div class="approved-wrap">
+                        <span class="approved-by">{{ c.approvedBy || 'Administration' }}</span>
+                        <span class="created-sub" [appIstDatetime]="c.createdAt" format="date"></span>
+                      </div>
                     </td>
-                    <td style="text-align: right;">
+                    <td class="sticky-actions-col" style="text-align: right;">
                       <div class="row-actions">
-                        <button color="primary" (click)="openEditModal(c)" matTooltip="Edit Rule / Restrict End Date" mat-icon-button>
+                        <button type="button" class="grid-icon-btn edit" (click)="openEditModal(c)" matTooltip="Edit Rule / Restrict End Date" aria-label="Edit concession">
                           <mat-icon>edit_calendar</mat-icon>
                         </button>
-                        <button (click)="toggleConcessionStatus(c)" [matTooltip]="c.status === 'Active' ? 'Pause / Restrict Future' : 'Resume Future Bills'" mat-icon-button>
-                          <mat-icon [color]="c.status === 'Active' ? 'warn' : 'primary'">
-                            {{ c.status === 'Active' ? 'pause_circle_outline' : 'play_circle_outline' }}
-                          </mat-icon>
+                        <button type="button" class="grid-icon-btn" [class.pause]="c.status === 'Active'" [class.resume]="c.status !== 'Active'" (click)="toggleConcessionStatus(c)" [matTooltip]="c.status === 'Active' ? 'Pause / Restrict Future' : 'Resume Future Bills'" aria-label="Toggle status">
+                          <mat-icon>{{ c.status === 'Active' ? 'pause_circle_outline' : 'play_circle_outline' }}</mat-icon>
                         </button>
-                        <button color="warn" (click)="deleteConcession(c)" matTooltip="Delete Concession" mat-icon-button>
-                          <mat-icon>delete</mat-icon>
+                        <button type="button" class="grid-icon-btn delete" (click)="deleteConcession(c)" matTooltip="Delete Concession" aria-label="Delete concession">
+                          <mat-icon>delete_outline</mat-icon>
                         </button>
                       </div>
                     </td>
@@ -567,6 +580,300 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
           </div>
         </mat-card>
       }
+
+      @if (activeSection === 'bulk-poor-waiver') {
+        <mat-card class="exemption-builder-card">
+          <div class="exemption-header-strip bulk-freeship-strip">
+            <div class="ex-ic-box bulk-ic">
+              <mat-icon>volunteer_activism</mat-icon>
+            </div>
+            <div>
+              <h2 class="ex-title">Bulk Poor / Free-Ship Student Fee Waiver</h2>
+              <p class="ex-sub">
+                Select multiple poor or scholarship students across a Class / Batch and waive or remove a specific Fee Head (e.g. School Tuition Fee)
+                for all pending Apr–Dec bills and upcoming months in 1 click. Fee Heads Master remains 100% unchanged for other students!
+              </p>
+            </div>
+          </div>
+
+          <!-- Roster Filter Bar -->
+          <form [formGroup]="bulkFilterForm" class="exemption-form-grid">
+            @if (authService.hasSchoolModule() && authService.hasCoachingModule()) {
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Division Scope</mat-label>
+                <mat-select formControlName="scopeMode">
+                  <mat-option value="all">All Divisions (Hybrid)</mat-option>
+                  <mat-option value="school">School Division Only</mat-option>
+                  <mat-option value="coaching">Coaching Division Only</mat-option>
+                </mat-select>
+              </mat-form-field>
+            }
+
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>Class (कक्षा)</mat-label>
+              <mat-select formControlName="classId">
+                <mat-option value="">All Classes</mat-option>
+                @for (cls of schoolClasses; track cls.id) {
+                  <mat-option [value]="cls.id">{{ cls.name }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
+            @if (authService.hasCoachingModule()) {
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Coaching Batch</mat-label>
+                <mat-select formControlName="batchId">
+                  <mat-option value="">All Batches</mat-option>
+                  @for (b of filteredBulkBatches; track b.id) {
+                    <mat-option [value]="b.id">{{ b.name }}{{ b.className ? ' [' + b.className + ']' : '' }}</mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+            }
+
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>Target Fee Head to Waive</mat-label>
+              <mat-select formControlName="feeHeadId">
+                <mat-option value="">All Recurring Heads (General)</mat-option>
+                @for (h of bulkFeeHeads; track h.feeHeadId || h.headName) {
+                  <mat-option [value]="h.feeHeadId || ''">
+                    {{ h.headName }}
+                    @if (h.currentAmount > 0) { (Master ₹{{ h.currentAmount | number:'1.0-0' }}/mo) }
+                  </mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full-span">
+              <mat-label>Search Student (Name, Roll, Admission No, Parent / Mobile)</mat-label>
+              <input matInput formControlName="search" placeholder="Type student name, SR/Adm No, or parent mobile..." />
+              <mat-icon matPrefix>search</mat-icon>
+            </mat-form-field>
+          </form>
+
+          <!-- Waiver Configuration Deck -->
+          <form [formGroup]="bulkActionForm" class="bulk-config-panel" (ngSubmit)="applyBulkPoorWaiver()">
+            <div class="bulk-preset-row">
+              <span class="bulk-lbl">Waiver Type:</span>
+              <div class="bulk-pills">
+                <button
+                  type="button"
+                  class="bulk-pill"
+                  [class.active]="bulkActionForm.value.waiverPreset === 'FullFree'"
+                  (click)="setBulkPreset('FullFree')">
+                  <mat-icon>volunteer_activism</mat-icon>
+                  <span>100% Free (Poor / EWS)</span>
+                </button>
+                <button
+                  type="button"
+                  class="bulk-pill"
+                  [class.active]="bulkActionForm.value.waiverPreset === 'FlatAmount'"
+                  (click)="setBulkPreset('FlatAmount')">
+                  <mat-icon>currency_rupee</mat-icon>
+                  <span>Flat Discount (₹ Off / mo)</span>
+                </button>
+                <button
+                  type="button"
+                  class="bulk-pill"
+                  [class.active]="bulkActionForm.value.waiverPreset === 'Percent'"
+                  (click)="setBulkPreset('Percent')">
+                  <mat-icon>percent</mat-icon>
+                  <span>Percentage (% Off)</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="exemption-form-grid">
+              @if (bulkActionForm.value.waiverPreset !== 'FullFree') {
+                <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                  <mat-label>{{ bulkActionForm.value.waiverPreset === 'Percent' ? 'Discount Percentage (%)' : 'Flat Discount Amount (₹/mo)' }}</mat-label>
+                  <input matInput type="number" min="1" formControlName="discountValue" />
+                </mat-form-field>
+              }
+
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Concession Category</mat-label>
+                <mat-select formControlName="concessionType">
+                  <mat-option value="EWS_RTE">EWS / Financial Relief (Poor Student)</mat-option>
+                  <mat-option value="SpecialManagement">Management Fee Concession</mat-option>
+                  <mat-option value="MeritScholarship">Merit Scholarship</mat-option>
+                  <mat-option value="StaffWard">Staff Ward / Teacher Child</mat-option>
+                  <mat-option value="SiblingDiscount">Sibling Discount</mat-option>
+                </mat-select>
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Concession Policy Title</mat-label>
+                <input matInput formControlName="title" placeholder="e.g. Poor / Free-Ship Tuition Waiver" />
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Unpaid Pending Bills (Apr–Dec) Mode</mat-label>
+                <mat-select formControlName="pendingBillMode">
+                  <mat-option value="RemoveHead" [disabled]="!canBulkRemoveHead">Remove Fee Head Completely (Only for 100% Free)</mat-option>
+                  <mat-option value="ConcessionItem">Keep Fee Head &amp; Show Concession (-₹)</mat-option>
+                </mat-select>
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Application Scope</mat-label>
+                <mat-select formControlName="applicationScope">
+                  <mat-option value="PendingAndFuture">Pending Unpaid Bills + All Future Months</mat-option>
+                  <mat-option value="SelectedPendingInvoices">Pending Unpaid Bills Only (One-Time)</mat-option>
+                  <mat-option value="FutureOnly">Future Months Only</mat-option>
+                </mat-select>
+              </mat-form-field>
+
+              @if (bulkActionForm.value.applicationScope !== 'SelectedPendingInvoices') {
+                <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                  <mat-label>Future Billing Validity</mat-label>
+                  <mat-select formControlName="validityMode">
+                    <mat-option value="ongoing">Ongoing (Jan, Feb, Mar... Auto)</mat-option>
+                    @if (bulkCurrentSessionEnd) {
+                      <mat-option value="sessionEnd">Till Session End ({{ bulkSessionLabel }})</mat-option>
+                    }
+                    <mat-option value="custom">Restrict Until Custom Date</mat-option>
+                  </mat-select>
+                </mat-form-field>
+
+                @if (bulkActionForm.value.validityMode === 'custom') {
+                  <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                    <mat-label>Valid From</mat-label>
+                    <input matInput type="date" formControlName="applicableFrom" />
+                  </mat-form-field>
+                  <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                    <mat-label>Restrict / Stop After</mat-label>
+                    <input matInput type="date" formControlName="applicableTo" />
+                  </mat-form-field>
+                }
+              }
+
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Approved By</mat-label>
+                <input matInput formControlName="approvedBy" />
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Remarks / Notes</mat-label>
+                <input matInput formControlName="remarks" placeholder="e.g. Approved for poor student free-ship" />
+              </mat-form-field>
+            </div>
+
+            <div class="bulk-submit-bar">
+              <div class="bulk-sel-summary">
+                <strong>{{ bulkSelectedCount }}</strong> of {{ bulkStudents.length }} student(s) checked
+                @if (bulkSelectedPendingDue > 0) {
+                  &bull; Pending Dues across checked: <strong>₹{{ bulkSelectedPendingDue | number:'1.0-0' }}</strong>
+                }
+              </div>
+              <button
+                type="submit"
+                color="primary"
+                matButton="filled"
+                class="action-btn"
+                [disabled]="saving || loading || bulkSelectedCount === 0 || bulkActionForm.invalid || (bulkActionForm.value.waiverPreset !== 'FullFree' && !(bulkActionForm.value.discountValue > 0))">
+                <mat-icon>check_circle</mat-icon>
+                <span>{{ saving ? 'Applying Bulk Waiver...' : ('Apply Waiver to ' + bulkSelectedCount + ' Student(s)') }}</span>
+              </button>
+            </div>
+          </form>
+        </mat-card>
+
+        <!-- Selectable Students Roster Table -->
+        <mat-card class="table-card">
+          <div class="ex-history-header">
+            <h3>Students Roster ({{ bulkStudents.length }} Found)</h3>
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <button type="button" color="primary" matButton="filled" class="action-btn" (click)="toggleSelectAllBulkStudents(true)" [disabled]="bulkStudents.length === 0">
+                <mat-icon>select_all</mat-icon> Select All
+              </button>
+              <button type="button" color="primary" matButton="filled" class="action-btn" (click)="toggleSelectAllBulkStudents(false)" [disabled]="bulkSelectedCount === 0">
+                <mat-icon>clear_all</mat-icon> Clear
+              </button>
+            </div>
+          </div>
+
+          <div class="table-responsive">
+            @if (bulkStudents.length > 0) {
+              <table class="custom-table">
+                <thead>
+                  <tr>
+                    <th style="width: 48px;">
+                      <mat-checkbox
+                        color="primary"
+                        [checked]="isAllBulkSelected"
+                        [indeterminate]="isSomeBulkSelected"
+                        (change)="toggleSelectAllBulkStudents($event.checked)">
+                      </mat-checkbox>
+                    </th>
+                    <th>Student</th>
+                    <th>Class / Division</th>
+                    <th>Guardian &amp; Mobile</th>
+                    <th>Selected Head Rate</th>
+                    <th>Unpaid Bills &amp; Due</th>
+                    <th>Active Concessions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (st of bulkStudents; track st.studentId) {
+                    <tr [class.bulk-row-selected]="isBulkStudentSelected(st.studentId)" (click)="toggleBulkStudent(st.studentId, !isBulkStudentSelected(st.studentId))" style="cursor: pointer;">
+                      <td (click)="$event.stopPropagation()">
+                        <mat-checkbox
+                          color="primary"
+                          [checked]="isBulkStudentSelected(st.studentId)"
+                          (change)="toggleBulkStudent(st.studentId, $event.checked)">
+                        </mat-checkbox>
+                      </td>
+                      <td>
+                        <div class="student-name">{{ st.studentName }}</div>
+                        <div class="student-meta">Roll: {{ st.rollNumber }} @if (st.admissionNumber) { &bull; Adm: {{ st.admissionNumber }} }</div>
+                      </td>
+                      <td>
+                        <div class="student-name">{{ st.className || 'N/A' }} @if (st.sectionName) { ({{ st.sectionName }}) }</div>
+                        @if (st.batchName) {
+                          <div class="student-meta">{{ st.batchName }}</div>
+                        }
+                      </td>
+                      <td>
+                        <div class="student-name">{{ st.parentName || '—' }}</div>
+                        <div class="student-meta">{{ st.parentPhone || '—' }}</div>
+                      </td>
+                      <td>
+                        @if (st.activeHeadRate > 0) {
+                          <span class="discount-badge">₹{{ st.activeHeadRate | number:'1.0-0' }}/mo</span>
+                        } @else {
+                          <span class="text-muted">All / Var</span>
+                        }
+                      </td>
+                      <td>
+                        <div class="student-name">{{ st.pendingInvoicesCount }} Pending</div>
+                        <div class="student-meta">Due: ₹{{ st.totalPendingDue | number:'1.0-0' }}</div>
+                      </td>
+                      <td>
+                        @if (st.existingRuleSummaries.length > 0) {
+                          <div style="display: flex; flex-direction: column; gap: 3px;">
+                            @for (r of st.existingRuleSummaries; track r) {
+                              <span class="status-pill active"><span class="dot"></span>{{ r }}</span>
+                            }
+                          </div>
+                        } @else {
+                          <span class="text-muted">None</span>
+                        }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            } @else {
+              <div class="empty-state-box">
+                <mat-icon class="empty-icon">person_search</mat-icon>
+                <h3>No Students Match Filters</h3>
+                <p>Select a Class, Batch, or clear the search box to view students.</p>
+              </div>
+            }
+          </div>
+        </mat-card>
+      }
     
       <!-- Grant Concession Modal Dialog -->
       @if (showAddModal) {
@@ -714,21 +1021,19 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
 
       <!-- Edit / Restrict Validity Modal (Light-Blue Header) -->
       @if (showEditModal && editingConcession) {
-        <div class="modal-backdrop">
-          <div class="modal-dialog-box" style="max-width: 680px;">
-            <div class="modal-header">
-              <div class="modal-title-wrap">
-                <div class="header-icon-box" style="width: 38px; height: 38px;">
-                  <mat-icon style="font-size: 20px; width: 20px; height: 20px;">edit_calendar</mat-icon>
-                </div>
-                <div>
-                  <h2 style="margin: 0;">Edit / Restrict Student Concession</h2>
-                  <p class="modal-sub" style="margin: 2px 0 0; font-size: 0.8rem; color: #3b82f6;">
-                    <strong>{{ editingConcession.studentName }}</strong> ({{ editingConcession.rollNumber }}) &bull; {{ editingConcession.classOrBatchName }}
-                  </p>
-                </div>
+        <div class="custom-modal-backdrop" (click)="closeEditModal()">
+          <div class="custom-modal-box" (click)="$event.stopPropagation()">
+            <div class="dialog-header">
+              <div class="header-icon-wrap">
+                <mat-icon>edit_calendar</mat-icon>
               </div>
-              <button (click)="closeEditModal()" [disabled]="saving" mat-icon-button>
+              <div class="header-titles">
+                <h2 class="main-title">Edit / Restrict Student Concession</h2>
+                <p class="subtitle">
+                  <strong>{{ editingConcession.studentName }}</strong> (Roll: {{ editingConcession.rollNumber }}) &bull; {{ editingConcession.classOrBatchName }}
+                </p>
+              </div>
+              <button type="button" class="close-btn" (click)="closeEditModal()" [disabled]="saving" mat-icon-button>
                 <mat-icon>close</mat-icon>
               </button>
             </div>
@@ -1064,43 +1369,79 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
       .student-meta {
         display: flex;
         flex-direction: column;
+        gap: 3px;
+        min-width: 0;
 
         .st-name {
           font-weight: 700;
-          color: #1e293b;
+          color: #0f172a;
+          font-size: 0.92rem;
+          white-space: nowrap;
         }
 
         .st-sub {
-          font-size: 0.78rem;
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 5px;
+          font-size: 0.76rem;
           color: #64748b;
         }
 
-        .st-class {
-          font-size: 0.75rem;
-          font-weight: 600;
-          color: #2563eb;
+        .st-class-pill {
+          display: inline-block;
+          padding: 1px 7px;
+          border-radius: 6px;
+          background: #eff6ff;
+          border: 1px solid #bfdbfe;
+          color: #1e40af;
+          font-weight: 700;
+          font-size: 0.72rem;
+          white-space: nowrap;
+        }
+
+        .st-id-line {
+          white-space: nowrap;
         }
       }
     }
 
+    .policy-cell {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+    }
+
+    .benefit-stack {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 5px;
+    }
+
     .concession-title {
-      font-size: 0.92rem;
-      color: #1e293b;
+      font-size: 0.9rem;
+      color: #0f172a;
+      line-height: 1.3;
     }
 
     .concession-remarks {
-      font-size: 0.75rem;
+      font-size: 0.74rem;
       color: #64748b;
       font-style: italic;
-      margin-top: 2px;
+      margin-top: 1px;
     }
 
     .badge-cat {
-      display: inline-block;
-      padding: 3px 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 9px;
       border-radius: 9999px;
-      font-size: 0.75rem;
+      font-size: 0.73rem;
       font-weight: 600;
+      white-space: nowrap;
 
       &.cat-sibling { background: #f3e8ff; color: #7e22ce; border: 1px solid #d8b4fe; }
       &.cat-merit { background: #fef3c7; color: #b45309; border: 1px solid #fde68a; }
@@ -1111,22 +1452,25 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
     }
 
     .discount-val-pill {
-      display: inline-block;
-      padding: 4px 10px;
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 10px;
       background: #f0fdf4;
-      border: 1px solid #bbf7d0;
+      border: 1px solid #86efac;
       border-radius: 8px;
       color: #15803d;
-      font-size: 0.92rem;
+      font-size: 0.88rem;
+      white-space: nowrap;
     }
 
     .head-pill {
-      font-size: 0.8rem;
-      padding: 3px 8px;
+      font-size: 0.76rem;
+      padding: 2px 8px;
       background: #f8fafc;
       border: 1px solid #e2e8f0;
       border-radius: 6px;
       color: #334155;
+      white-space: nowrap;
 
       &.all-heads {
         background: #eff6ff;
@@ -1139,22 +1483,93 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
     .validity-wrap {
       display: flex;
       flex-direction: column;
-      font-size: 0.75rem;
+      gap: 3px;
+      font-size: 0.76rem;
       color: #475569;
+      white-space: nowrap;
 
       .valid-ongoing {
-        color: #16a34a;
+        color: #059669;
+        font-weight: 700;
+      }
+
+      .valid-to {
+        color: #b45309;
         font-weight: 600;
       }
+    }
+
+    .approved-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      .approved-by { font-size: 0.82rem; font-weight: 600; color: #334155; }
+      .created-sub { font-size: 0.73rem; color: #64748b; }
+    }
+
+    .sticky-actions-col {
+      position: sticky !important;
+      right: 0 !important;
+      background: #ffffff !important;
+      border-left: 1px solid #f1f5f9;
+      z-index: 5;
+    }
+
+    thead th.sticky-actions-col {
+      background: #f8fafc !important;
+      z-index: 6;
+    }
+
+    tbody tr:hover .sticky-actions-col {
+      background: #f8fafc !important;
+    }
+
+    .row-actions {
+      display: inline-flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      white-space: nowrap;
+    }
+
+    .grid-icon-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+      color: #475569;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      transition: all 0.15s ease;
+
+      mat-icon { font-size: 18px; width: 18px; height: 18px; }
+
+      &.edit { color: #2563eb; background: #eff6ff; border-color: #bfdbfe; &:hover { background: #2563eb; color: #ffffff; } }
+      &.pause { color: #d97706; background: #fffbeb; border-color: #fde68a; &:hover { background: #d97706; color: #ffffff; } }
+      &.resume { color: #059669; background: #ecfdf5; border-color: #a7f3d0; &:hover { background: #059669; color: #ffffff; } }
+      &.delete { color: #dc2626; background: #fef2f2; border-color: #fecaca; &:hover { background: #dc2626; color: #ffffff; } }
     }
 
     .status-chip {
       display: inline-flex;
       align-items: center;
-      padding: 2px 8px;
+      gap: 5px;
+      padding: 3px 10px;
       border-radius: 9999px;
-      font-size: 0.72rem;
-      font-weight: 600;
+      font-size: 0.74rem;
+      font-weight: 700;
+      white-space: nowrap;
+
+      .chip-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+      }
 
       &.status-active { background: #dcfce7; color: #166534; }
       &.status-suspended { background: #fef3c7; color: #92400e; }
@@ -1435,6 +1850,69 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
         background: linear-gradient(135deg, #0f766e 0%, #0d9488 100%);
         border-color: #0f766e;
       }
+      &.freeship.active {
+        background: linear-gradient(135deg, #15803d 0%, #16a34a 100%);
+        border-color: #15803d;
+      }
+    }
+
+    .bulk-freeship-strip {
+      background: linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%) !important;
+      border-color: #86efac !important;
+      .bulk-ic { background: #16a34a !important; }
+      .ex-title { color: #14532d !important; }
+      .ex-sub { color: #166534 !important; }
+    }
+
+    .bulk-config-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+    }
+
+    .bulk-preset-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      .bulk-lbl { font-size: 0.78rem; font-weight: 700; color: #334155; text-transform: uppercase; }
+      .bulk-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+    }
+
+    .bulk-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      border: 1.5px solid #cbd5e1;
+      background: #ffffff;
+      color: #334155;
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.16s ease;
+      mat-icon { font-size: 16px; width: 16px; height: 16px; }
+      &.active { background: #16a34a; border-color: #16a34a; color: #ffffff; }
+    }
+
+    .bulk-submit-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding-top: 10px;
+      border-top: 1px dashed #cbd5e1;
+      .bulk-sel-summary { font-size: 0.88rem; color: #1e293b; }
+    }
+
+    .bulk-row-selected {
+      background: #f0fdf4 !important;
     }
 
     .exemption-builder-card {
@@ -1535,7 +2013,16 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
   loading = false;
   saving = false;
   searchingStudents = false;
-  activeSection: 'concessions' | 'month-waiver' = 'concessions';
+  activeSection: 'concessions' | 'month-waiver' | 'bulk-poor-waiver' = 'concessions';
+
+  // Bulk Poor / Free-Ship Student Waiver state
+  bulkFilterForm: FormGroup;
+  bulkActionForm: FormGroup;
+  bulkStudents: BulkPoorStudentRow[] = [];
+  bulkFeeHeads: StudentDiscountHeadOption[] = [];
+  bulkCurrentSessionEnd: string | null = null;
+  bulkSessionLabel = '';
+  selectedBulkStudentIds = new Set<string>();
 
   concessions: StudentFeeConcession[] = [];
   stats: FeeConcessionStats | null = null;
@@ -1630,6 +2117,32 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
       approvedBy: [''],
       remarks: ['']
     });
+
+    const bulkDefaultScope = authService.hasSchoolModule() && !authService.hasCoachingModule()
+      ? 'school'
+      : (authService.hasCoachingModule() && !authService.hasSchoolModule() ? 'coaching' : 'all');
+
+    this.bulkFilterForm = this.fb.group({
+      scopeMode: [bulkDefaultScope],
+      classId: [''],
+      batchId: [''],
+      feeHeadId: [''],
+      search: ['']
+    });
+
+    this.bulkActionForm = this.fb.group({
+      waiverPreset: ['FullFree', Validators.required],
+      discountValue: [100],
+      concessionType: ['EWS_RTE', Validators.required],
+      title: ['Poor / Free-Ship Tuition Waiver', Validators.required],
+      pendingBillMode: ['RemoveHead', Validators.required],
+      applicationScope: ['PendingAndFuture', Validators.required],
+      validityMode: ['ongoing', Validators.required],
+      applicableFrom: [this.toIstDateStr(nowIst)],
+      applicableTo: [null],
+      approvedBy: [authService.currentUser()?.fullName || 'Administration'],
+      remarks: ['Poor / EWS Free-Ship 100% Waiver']
+    });
   }
 
   private toIstDateStr(val?: string | Date | null): string {
@@ -1662,7 +2175,22 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
           if (this.activeSection === 'month-waiver') {
             this.loadExemptionPreview();
           }
-        })
+        }),
+      this.bulkFilterForm.valueChanges
+        .pipe(debounceTime(280))
+        .subscribe(() => {
+          if (this.activeSection === 'bulk-poor-waiver') {
+            this.loadBulkPoorRoster();
+          }
+        }),
+      this.bulkFilterForm.get('classId')!.valueChanges.subscribe((cid) => {
+        if (!this.authService.hasCoachingModule()) return;
+        const curBatchId = this.bulkFilterForm.value.batchId;
+        if (curBatchId) {
+          const valid = this.batches.some(b => b.id === curBatchId && (!cid || b.classId === cid));
+          if (!valid) this.bulkFilterForm.patchValue({ batchId: '' }, { emitEvent: false });
+        }
+      })
     );
 
     // Auto-search for student candidates in modal
@@ -1694,12 +2222,211 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
     return (this.batches || []).filter(b => !b.classId || selClasses.includes(b.classId));
   }
 
-  switchSection(section: 'concessions' | 'month-waiver'): void {
+  get filteredBulkBatches(): BatchDto[] {
+    if (!this.authService.hasCoachingModule()) return [];
+    const cid: string = this.bulkFilterForm?.value?.classId || '';
+    if (!cid) return this.batches;
+    return (this.batches || []).filter(b => !b.classId || b.classId === cid);
+  }
+
+  get bulkSelectedCount(): number {
+    return this.selectedBulkStudentIds.size;
+  }
+
+  get bulkSelectedPendingDue(): number {
+    return this.bulkStudents
+      .filter(s => this.selectedBulkStudentIds.has(s.studentId))
+      .reduce((sum, s) => sum + (s.totalPendingDue || 0), 0);
+  }
+
+  get isAllBulkSelected(): boolean {
+    return this.bulkStudents.length > 0 && this.bulkStudents.every(s => this.selectedBulkStudentIds.has(s.studentId));
+  }
+
+  get isSomeBulkSelected(): boolean {
+    const c = this.bulkStudents.filter(s => this.selectedBulkStudentIds.has(s.studentId)).length;
+    return c > 0 && c < this.bulkStudents.length;
+  }
+
+  get canBulkRemoveHead(): boolean {
+    const preset = this.bulkActionForm?.value?.waiverPreset;
+    const feeHeadId = this.bulkFilterForm?.value?.feeHeadId;
+    if (!feeHeadId) return false;
+    if (preset === 'FullFree') return true;
+    if (preset === 'Percent') return Number(this.bulkActionForm?.value?.discountValue || 0) >= 100;
+    return false;
+  }
+
+  switchSection(section: 'concessions' | 'month-waiver' | 'bulk-poor-waiver'): void {
     this.activeSection = section;
     if (section === 'month-waiver') {
       this.loadMonthExemptions();
       this.loadExemptionPreview();
+    } else if (section === 'bulk-poor-waiver') {
+      this.loadBulkPoorRoster(this.bulkFeeHeads.length === 0);
     }
+  }
+
+  loadBulkPoorRoster(autoPickTuition: boolean = false): void {
+    this.loading = true;
+    const f = this.bulkFilterForm.value;
+    this.feesService.getBulkPoorStudentsRoster({
+      classId: f.classId || undefined,
+      batchId: f.batchId || undefined,
+      scopeMode: f.scopeMode || undefined,
+      feeHeadId: f.feeHeadId || undefined,
+      search: f.search?.trim() || undefined
+    }).subscribe({
+      next: (res) => {
+        this.loading = false;
+        this.bulkFeeHeads = res?.feeHeads || [];
+        this.bulkCurrentSessionEnd = res?.currentSessionEnd || null;
+        this.bulkSessionLabel = res?.currentSessionLabel || '';
+
+        if (autoPickTuition && !f.feeHeadId && this.bulkFeeHeads.length > 0) {
+          const tuition = this.bulkFeeHeads.find(h => /tuition/i.test(h.headName) && h.feeHeadId)
+            || this.bulkFeeHeads.find(h => h.feeHeadId);
+          if (tuition?.feeHeadId) {
+            this.bulkFilterForm.patchValue({ feeHeadId: tuition.feeHeadId }, { emitEvent: false });
+            this.bulkActionForm.patchValue({ title: `Poor / Free-Ship ${tuition.headName} Waiver` }, { emitEvent: false });
+            this.loadBulkPoorRoster(false);
+            return;
+          }
+        }
+
+        this.bulkStudents = res?.students || [];
+        const visibleIds = new Set(this.bulkStudents.map(s => s.studentId));
+        for (const id of Array.from(this.selectedBulkStudentIds)) {
+          if (!visibleIds.has(id)) this.selectedBulkStudentIds.delete(id);
+        }
+      },
+      error: (err) => {
+        this.loading = false;
+        this.confirmDialog.alert('Load Failed', err?.error?.message || 'Failed to load student roster.', 'danger');
+      }
+    });
+  }
+
+  isBulkStudentSelected(studentId: string): boolean {
+    return this.selectedBulkStudentIds.has(studentId);
+  }
+
+  toggleBulkStudent(studentId: string, checked: boolean): void {
+    if (checked) this.selectedBulkStudentIds.add(studentId);
+    else this.selectedBulkStudentIds.delete(studentId);
+  }
+
+  toggleSelectAllBulkStudents(select: boolean): void {
+    this.selectedBulkStudentIds.clear();
+    if (select) {
+      for (const st of this.bulkStudents) {
+        this.selectedBulkStudentIds.add(st.studentId);
+      }
+    }
+  }
+
+  setBulkPreset(preset: 'FullFree' | 'FlatAmount' | 'Percent'): void {
+    const selectedHead = this.bulkFeeHeads.find(h => h.feeHeadId && h.feeHeadId === this.bulkFilterForm.value.feeHeadId);
+    const headLabel = selectedHead?.headName || 'Tuition Fee';
+    if (preset === 'FullFree') {
+      this.bulkActionForm.patchValue({
+        waiverPreset: 'FullFree',
+        discountValue: 100,
+        concessionType: 'EWS_RTE',
+        title: `Poor / Free-Ship ${headLabel} Waiver`,
+        pendingBillMode: this.bulkFilterForm.value.feeHeadId ? 'RemoveHead' : 'ConcessionItem'
+      });
+    } else if (preset === 'FlatAmount') {
+      this.bulkActionForm.patchValue({
+        waiverPreset: 'FlatAmount',
+        discountValue: selectedHead?.currentAmount ? Math.round(selectedHead.currentAmount / 2) : 100,
+        pendingBillMode: 'ConcessionItem',
+        title: `${headLabel} Concession`
+      });
+    } else {
+      this.bulkActionForm.patchValue({
+        waiverPreset: 'Percent',
+        discountValue: 50,
+        pendingBillMode: 'ConcessionItem',
+        title: `${headLabel} % Concession`
+      });
+    }
+  }
+
+  applyBulkPoorWaiver(): void {
+    if (this.bulkSelectedCount === 0 || this.bulkActionForm.invalid) return;
+    const fv = this.bulkActionForm.value;
+    const ff = this.bulkFilterForm.value;
+    const selectedHead = this.bulkFeeHeads.find(h => h.feeHeadId && h.feeHeadId === ff.feeHeadId) || null;
+    const isFullFree = fv.waiverPreset === 'FullFree';
+    const discountMode: 'FixedAmount' | 'Percentage' = (isFullFree || fv.waiverPreset === 'Percent') ? 'Percentage' : 'FixedAmount';
+    const discountValue = isFullFree ? 100 : Number(fv.discountValue || 0);
+    if (discountValue <= 0) return;
+
+    const pendingBillMode: 'RemoveHead' | 'ConcessionItem' = (fv.pendingBillMode === 'RemoveHead' && this.canBulkRemoveHead)
+      ? 'RemoveHead'
+      : 'ConcessionItem';
+
+    let applicableFrom: string | null = null;
+    let applicableTo: string | null = null;
+    if (fv.applicationScope !== 'SelectedPendingInvoices') {
+      if (fv.validityMode === 'sessionEnd') {
+        const endSrc = this.bulkCurrentSessionEnd;
+        applicableTo = endSrc ? this.toIstDateStr(endSrc) : null;
+      } else if (fv.validityMode === 'custom') {
+        applicableFrom = this.toIstDateStr(fv.applicableFrom) || null;
+        applicableTo = this.toIstDateStr(fv.applicableTo) || null;
+      }
+    }
+
+    const headDesc = selectedHead?.headName || 'All Recurring Heads';
+    const discDesc = discountMode === 'Percentage' ? `${discountValue}% Off` : `₹${discountValue}/mo Off`;
+    const billDesc = pendingBillMode === 'RemoveHead' ? 'REMOVE Head completely from unpaid bills' : 'Apply -₹ Concession on unpaid bills';
+
+    this.confirmDialog.confirm(
+      'Confirm Bulk Poor / Free-Ship Waiver',
+      `Apply "${discDesc}" on "${headDesc}" for ${this.bulkSelectedCount} selected student(s)?\n\nPending Bills Action: ${billDesc}\nFee Heads Master stays untouched for all other students.`,
+      `Apply to ${this.bulkSelectedCount} Student(s)`,
+      'Cancel',
+      'success'
+    ).subscribe(confirmed => {
+      if (!confirmed) return;
+
+      const payload: BulkApplyStudentDiscountRequest = {
+        studentIds: Array.from(this.selectedBulkStudentIds),
+        feeHeadId: selectedHead?.feeHeadId || null,
+        targetHeadName: selectedHead?.headName || null,
+        concessionType: fv.concessionType || 'EWS_RTE',
+        title: (fv.title || 'Poor / Free-Ship Fee Waiver').trim(),
+        discountMode,
+        discountValue,
+        applicationScope: fv.applicationScope || 'PendingAndFuture',
+        pendingBillMode,
+        applicableFrom,
+        applicableTo,
+        approvedBy: fv.approvedBy?.trim() || null,
+        remarks: fv.remarks?.trim() || null
+      };
+
+      this.saving = true;
+      this.feesService.bulkApplyStudentDiscount(payload).subscribe({
+        next: (res) => {
+          this.saving = false;
+          this.selectedBulkStudentIds.clear();
+          this.loadBulkPoorRoster(false);
+          this.loadData();
+          this.confirmDialog.alert(
+            'Bulk Waiver Applied',
+            res.message + (res.messageHi ? `\n\n${res.messageHi}` : ''),
+            'success'
+          );
+        },
+        error: (err) => {
+          this.saving = false;
+          this.confirmDialog.alert('Bulk Waiver Failed', err?.error?.message || 'Failed to apply bulk waiver.', 'danger');
+        }
+      });
+    });
   }
 
   loadClassesAndBatches(): void {

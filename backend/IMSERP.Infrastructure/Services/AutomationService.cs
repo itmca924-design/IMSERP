@@ -1146,12 +1146,15 @@ public class AutomationService : IAutomationService
 
         string periodLabel = periodStart.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
 
-        // Fetch active enrolled students for tenant (exclude suspended students with fee-pause active)
+        // Fetch active enrolled students for tenant (exclude active fee-paused suspensions; expired SuspendedUntilDate auto-resumes billing)
         var students = await _db.Students
+            .IgnoreQueryFilters()
             .Include(s => s.Batch)
             .Include(s => s.Class)
             .Include(s => s.Section)
-            .Where(s => s.TenantId == tenantId && s.IsActive && !(s.IsSuspended && s.PauseFeesDuringSuspension))
+            .Where(s => s.TenantId == tenantId &&
+                        s.IsActive &&
+                        !(s.IsSuspended && s.PauseFeesDuringSuspension && (s.SuspendedUntilDate == null || s.SuspendedUntilDate >= periodStart)))
             .ToListAsync();
 
         if (students.Count == 0)
@@ -1170,6 +1173,7 @@ public class AutomationService : IAutomationService
         var windowStart = periodStart.AddMonths(-12);
         var windowEnd = periodEnd.AddMonths(1);
         var candidateInvoices = await _db.FeeInvoices
+            .IgnoreQueryFilters()
             .AsNoTracking()
             .Where(i => i.TenantId == tenantId && i.Status != InvoiceStatus.Cancelled &&
                         i.InvoiceCategory != "Inventory" &&
@@ -1188,6 +1192,7 @@ public class AutomationService : IAutomationService
         var batchIds = students.Where(s => s.BatchId.HasValue).Select(s => s.BatchId!.Value).Distinct().ToList();
 
         var feeStructures = await _db.ClassFeeStructures
+            .IgnoreQueryFilters()
             .AsNoTracking()
             .Include(cfs => cfs.FeeHead)
             .Where(cfs => cfs.TenantId == tenantId && cfs.IsActive &&
@@ -1207,8 +1212,10 @@ public class AutomationService : IAutomationService
 
         // Pre-load all FeeHeadIds previously billed in the current academic session (prevents Annual double-billing)
         var billedHeadsInSession = await _db.FeeInvoiceItems
+            .IgnoreQueryFilters()
             .AsNoTracking()
-            .Where(it => studentIds.Contains(it.Invoice!.StudentId) &&
+            .Where(it => it.TenantId == tenantId &&
+                         studentIds.Contains(it.Invoice!.StudentId) &&
                          it.Invoice!.Status != InvoiceStatus.Cancelled &&
                          it.Invoice.InvoiceCategory != "Inventory" &&
                          it.Invoice.DueDate >= sessionStartDate && it.Invoice.DueDate <= sessionEndDate &&
@@ -1222,8 +1229,10 @@ public class AutomationService : IAutomationService
 
         // Pre-load lifetime OneTime fee items previously billed (prevents OneTime repeat billing)
         var lifetimeOneTimeBilled = await _db.FeeInvoiceItems
+            .IgnoreQueryFilters()
             .AsNoTracking()
-            .Where(it => studentIds.Contains(it.Invoice!.StudentId) &&
+            .Where(it => it.TenantId == tenantId &&
+                         studentIds.Contains(it.Invoice!.StudentId) &&
                          it.Invoice!.Status != InvoiceStatus.Cancelled &&
                          it.Invoice.InvoiceCategory != "Inventory" &&
                          it.FeeHeadId.HasValue &&
@@ -1248,8 +1257,10 @@ public class AutomationService : IAutomationService
             .ToDictionary(g => g.Key, g => g.Select(x => x.Value).ToHashSet());
 
         var studentsWithPriorInvoiceSet = (await _db.FeeInvoices
+            .IgnoreQueryFilters()
             .AsNoTracking()
-            .Where(i => studentIds.Contains(i.StudentId) &&
+            .Where(i => i.TenantId == tenantId &&
+                        studentIds.Contains(i.StudentId) &&
                         i.Status != InvoiceStatus.Cancelled &&
                         i.InvoiceCategory != "Inventory" &&
                         i.DueDate >= sessionStartDate && i.DueDate <= sessionEndDate)
@@ -1259,6 +1270,7 @@ public class AutomationService : IAutomationService
 
         // Active hostel allocations
         var activeAllocations = await _db.HostelAllocations
+            .IgnoreQueryFilters()
             .AsNoTracking()
             .Include(a => a.Bed)
                 .ThenInclude(b => b!.Room)
@@ -1273,6 +1285,7 @@ public class AutomationService : IAutomationService
 
         // Standard fee heads
         var standardHeads = await _db.FeeHeads
+            .IgnoreQueryFilters()
             .AsNoTracking()
             .Where(h => h.TenantId == tenantId && h.IsActive && (h.Code == "HOSTEL" || h.Code == "MESS" || h.Code == "COACH" || h.Code == "TUI" || h.Code == "LIB" || h.Code == "TRANS"))
             .ToListAsync();
@@ -1286,6 +1299,7 @@ public class AutomationService : IAutomationService
 
         // Transport allocations
         var activeTransportAllocations = await _db.TransportAllocations
+            .IgnoreQueryFilters()
             .AsNoTracking()
             .Include(a => a.Stop)
             .Where(a => a.TenantId == tenantId && a.Status == "Active" && a.MemberType == "Student" && a.StudentId.HasValue && studentIds.Contains(a.StudentId!.Value))
@@ -1336,22 +1350,43 @@ public class AutomationService : IAutomationService
             .Select(h => h.Id)
             .ToHashSetAsync();
 
-        var autoTenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId);
+        var autoTenant = await _db.Tenants.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId);
         bool autoHasCoaching = autoTenant?.HasCoachingModule ?? true;
+        bool autoHasSchool = autoTenant?.HasSchoolModule ?? true;
         var autoMonthExemptions = await _db.FeeMonthExemptions
             .IgnoreQueryFilters()
             .AsNoTracking()
             .Where(r => r.TenantId == tenantId && r.IsActive && r.Year == targetYear && r.Month == targetMonth)
             .ToListAsync();
 
+        // Pre-load latest advance deposit receipt reference for students with AdvanceBalance > 0 (FIFO wallet auto-adjustment)
+        var studentsWithAdvanceIds = students.Where(st => st.AdvanceBalance > 0).Select(st => st.Id).ToList();
+        var latestAdvReceiptByStudent = new Dictionary<Guid, (string ReceiptNo, PaymentMode Mode)>();
+        if (studentsWithAdvanceIds.Count > 0)
+        {
+            var advPayments = await _db.FeePayments
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Include(p => p.Invoice)
+                .Where(p => p.TenantId == tenantId && !p.IsReversed && p.AdvanceDepositAmount > 0 && p.Invoice != null && studentsWithAdvanceIds.Contains(p.Invoice.StudentId))
+                .OrderByDescending(p => p.PaymentDate)
+                .ToListAsync();
+            foreach (var ap in advPayments)
+            {
+                if (ap.Invoice != null && !latestAdvReceiptByStudent.ContainsKey(ap.Invoice.StudentId))
+                    latestAdvReceiptByStudent[ap.Invoice.StudentId] = (ap.ReceiptNumber, ap.Mode);
+            }
+        }
+        var newAdvancePayments = new List<FeePayment>();
+
         foreach (var s in students)
         {
             // Enforce dynamic Admission Cutoff & Past-Month Shield
             var effectiveSchoolDate = s.JoiningDate;
             var effectiveCoachingDate = s.CoachingJoiningDate ?? s.JoiningDate;
-            var effectiveEarliestDate = (s.IsSchoolStudent && s.IsCoachingStudent)
+            var effectiveEarliestDate = (autoHasSchool && autoHasCoaching && s.IsSchoolStudent && s.IsCoachingStudent)
                 ? (effectiveSchoolDate < effectiveCoachingDate ? effectiveSchoolDate : effectiveCoachingDate)
-                : (s.IsCoachingStudent ? effectiveCoachingDate : effectiveSchoolDate);
+                : ((autoHasCoaching && s.IsCoachingStudent && !s.IsSchoolStudent) ? effectiveCoachingDate : effectiveSchoolDate);
 
             if (effectiveEarliestDate > DateTime.MinValue)
             {
@@ -1380,27 +1415,43 @@ public class AutomationService : IAutomationService
             }
 
             List<ClassFeeStructure> studentStructures;
-            bool isCoachingOnly = !s.IsSchoolStudent && s.IsCoachingStudent;
+            bool effectiveCoachingStudent = autoHasCoaching && s.IsCoachingStudent;
+            bool effectiveSchoolStudent = autoHasSchool && s.IsSchoolStudent;
+            bool isCoachingOnly = !effectiveSchoolStudent && effectiveCoachingStudent;
 
-            if (s.IsSchoolStudent && !s.IsCoachingStudent)
+            if (effectiveSchoolStudent && !effectiveCoachingStudent)
             {
-                // Pure School Student:
+                // Pure School Student (or School-Only Tenant):
                 studentStructures = feeStructures
                     .Where(cfs => s.ClassId.HasValue && cfs.ClassId == s.ClassId.Value &&
                                   (cfs.FeeHead == null || cfs.FeeHead.ApplicableTo == "School" || cfs.FeeHead.ApplicableTo == "Both"))
                     .ToList();
             }
-            else if (s.IsSchoolStudent && s.IsCoachingStudent)
+            else if (effectiveSchoolStudent && effectiveCoachingStudent)
             {
-                // Case 1: School + Coaching Hybrid:
+                // School + Coaching Hybrid:
                 studentStructures = feeStructures
                     .Where(cfs => s.ClassId.HasValue && cfs.ClassId == s.ClassId.Value &&
                                   (cfs.FeeHead == null || cfs.FeeHead.ApplicableTo == "School" || cfs.FeeHead.ApplicableTo == "Both"))
                     .ToList();
+                if (effectiveCoachingDate.Date <= periodEnd.Date)
+                {
+                    var coachHeads = feeStructures
+                        .Where(cfs =>
+                            ((s.BatchId.HasValue && cfs.BatchId == s.BatchId.Value) ||
+                             (s.ClassId.HasValue && cfs.ClassId == s.ClassId.Value)) &&
+                            cfs.FeeHead != null && (cfs.FeeHead.ApplicableTo == "Coaching" || cfs.FeeHead.ApplicableTo == "Both"))
+                        .ToList();
+                    foreach (var ch in coachHeads)
+                    {
+                        if (!studentStructures.Any(x => x.FeeHeadId == ch.FeeHeadId))
+                            studentStructures.Add(ch);
+                    }
+                }
             }
-            else
+            else if (isCoachingOnly)
             {
-                // Case 2: External Student / Coaching Only:
+                // External Student / Coaching Only:
                 studentStructures = feeStructures
                     .Where(cfs =>
                         (s.BatchId.HasValue && cfs.BatchId == s.BatchId.Value) ||
@@ -1412,6 +1463,10 @@ public class AutomationService : IAutomationService
                     .GroupBy(cfs => cfs.FeeHeadId)
                     .Select(g => g.OrderByDescending(cfs => cfs.BatchId.HasValue ? 1 : 0).First())
                     .ToList();
+            }
+            else
+            {
+                studentStructures = new List<ClassFeeStructure>();
             }
 
             var alreadyBilledHeadIds = billedHeadsLookup.GetValueOrDefault(s.Id) ?? new HashSet<Guid>();
@@ -1492,57 +1547,30 @@ public class AutomationService : IAutomationService
                     });
                 }
             }
-            else
+            else if (effectiveCoachingStudent && !effectiveSchoolStudent && (s.Batch?.StandardMonthlyFee ?? 0) > 0 && effectiveCoachingDate.Date <= periodEnd.Date)
             {
-                if (s.IsSchoolStudent && s.IsCoachingStudent)
+                var fallbackHeadName = coachFeeHead?.Name ?? $"{s.Batch?.Name ?? "Coaching"} Tuition Fee";
+                var fallbackHeadId = coachFeeHead?.Id;
+                var monthlyRate = s.Batch!.StandardMonthlyFee;
+                totalAmount = monthlyRate;
+                invoiceItems.Add(new FeeInvoiceItem
                 {
-                    var schoolRate = 2500m;
-                    totalAmount += schoolRate;
-                    invoiceItems.Add(new FeeInvoiceItem
-                    {
-                        TenantId = tenantId,
-                        FeeHeadId = tuiFeeHead?.Id,
-                        HeadName = tuiFeeHead?.Name ?? "School Tuition Fee",
-                        Amount = schoolRate,
-                        PaidAmount = 0
-                    });
-
-                    var coachingRate = s.Batch?.StandardMonthlyFee ?? 1500m;
-                    totalAmount += coachingRate;
-                    invoiceItems.Add(new FeeInvoiceItem
-                    {
-                        TenantId = tenantId,
-                        FeeHeadId = coachFeeHead?.Id,
-                        HeadName = coachFeeHead?.Name ?? "Coaching Fee",
-                        Amount = coachingRate,
-                        PaidAmount = 0
-                    });
-                }
-                else
-                {
-                    var isCoaching = !s.IsSchoolStudent && (s.IsCoachingStudent || s.BatchId.HasValue);
-                    var fallbackHeadName = isCoaching ? (coachFeeHead?.Name ?? "Coaching Fee") : (tuiFeeHead?.Name ?? "School Tuition Fee");
-                    var fallbackHeadId = isCoaching ? coachFeeHead?.Id : tuiFeeHead?.Id;
-                    var monthlyRate = s.Batch?.StandardMonthlyFee ?? 3500m;
-                    totalAmount = monthlyRate;
-                    invoiceItems.Add(new FeeInvoiceItem
-                    {
-                        TenantId = tenantId,
-                        FeeHeadId = fallbackHeadId,
-                        HeadName = fallbackHeadName,
-                        Amount = totalAmount,
-                        PaidAmount = 0
-                    });
-                }
+                    TenantId = tenantId,
+                    FeeHeadId = fallbackHeadId,
+                    HeadName = fallbackHeadName,
+                    Amount = totalAmount,
+                    PaidAmount = 0,
+                    Description = $"Coaching:{fallbackHeadId}"
+                });
             }
 
-            // Dual enrollment check: coaching fee
-            bool hasCoachingHead = invoiceItems.Any(i => 
+            // Dual enrollment safeguard: coaching fee (only if tenant has Coaching module licensed & coaching DOJ reached)
+            bool hasCoachingHead = invoiceItems.Any(i =>
                 (i.Description != null && i.Description.StartsWith("Coaching:")) ||
                 (coachFeeHead != null && i.FeeHeadId == coachFeeHead.Id));
-            if (s.BatchId.HasValue && !hasCoachingHead && (s.Batch?.StandardMonthlyFee ?? 0) > 0)
+            if (effectiveCoachingStudent && s.BatchId.HasValue && !hasCoachingHead && (s.Batch?.StandardMonthlyFee ?? 0) > 0 && effectiveCoachingDate.Date <= periodEnd.Date)
             {
-                var coachingRate = s.Batch?.StandardMonthlyFee ?? 0;
+                var coachingRate = s.Batch!.StandardMonthlyFee;
                 if (coachingRate > 0)
                 {
                     totalAmount += coachingRate;
@@ -1556,25 +1584,6 @@ public class AutomationService : IAutomationService
                         Description = $"Coaching:{coachFeeHead?.Id}"
                     });
                 }
-            }
-
-            // Dual enrollment check: school tuition
-            bool hasSchoolHead = invoiceItems.Any(i => 
-                (i.Description != null && i.Description.StartsWith("School:")) ||
-                (tuiFeeHead != null && i.FeeHeadId == tuiFeeHead.Id));
-            if (s.IsSchoolStudent && s.ClassId.HasValue && !hasSchoolHead)
-            {
-                var schoolRate = 2500m;
-                totalAmount += schoolRate;
-                invoiceItems.Add(new FeeInvoiceItem
-                {
-                    TenantId = tenantId,
-                    FeeHeadId = tuiFeeHead?.Id,
-                    HeadName = tuiFeeHead?.Name ?? "School Tuition Fee",
-                    Amount = schoolRate,
-                    PaidAmount = 0,
-                    Description = $"School:{tuiFeeHead?.Id}"
-                });
             }
 
             // Hostel charges
@@ -1653,6 +1662,13 @@ public class AutomationService : IAutomationService
                 });
             }
 
+            // Guard: If student has NO fee heads configured (e.g. unmapped Fee Matrix), skip safely instead of billing fake amounts
+            if (invoiceItems.Count == 0 || totalAmount <= 0)
+            {
+                skippedCount++;
+                continue;
+            }
+
             // Apply Explicit Student Concessions & Automatic Sibling Discount (> 0%) — 100% parity with Manual Generation
             decimal totalConcessionAmount = 0m;
             var concessionReasons = new List<string>();
@@ -1668,13 +1684,13 @@ public class AutomationService : IAutomationService
 
             if (autoConcessionsByStudent.TryGetValue(s.Id, out var stuConcs))
             {
-                foreach (var conc in stuConcs)
+                foreach (var conc in stuConcs.Where(c => c.BranchId == null || s.BranchId == null || c.BranchId == s.BranchId))
                 {
                     decimal discount = 0m;
                     if (conc.DiscountMode == "Percentage")
                     {
                         var baseAmt = conc.FeeHeadId.HasValue
-                            ? invoiceItems.Where(it => it.FeeHeadId == conc.FeeHeadId.Value).Sum(it => it.Amount)
+                            ? invoiceItems.Where(it => it.FeeHeadId == conc.FeeHeadId.Value && it.Amount > 0).Sum(it => it.Amount)
                             : GetAcademicBaseAmount();
                         discount = Math.Round(baseAmt * (conc.DiscountValue / 100m), 2);
                     }
@@ -1686,6 +1702,7 @@ public class AutomationService : IAutomationService
                         discount = Math.Min(conc.DiscountValue, Math.Max(0m, maxBase));
                     }
 
+                    discount = Math.Min(discount, Math.Max(0m, totalAmount - totalConcessionAmount));
                     if (discount > 0)
                     {
                         if (string.Equals(conc.ConcessionType, "SiblingDiscount", StringComparison.OrdinalIgnoreCase))
@@ -1712,6 +1729,7 @@ public class AutomationService : IAutomationService
                 {
                     var baseAmt = GetAcademicBaseAmount();
                     var sibDiscount = Math.Round(baseAmt * (bestSibLink.DiscountPercent / 100m), 2);
+                    sibDiscount = Math.Min(sibDiscount, Math.Max(0m, totalAmount - totalConcessionAmount));
                     if (sibDiscount > 0)
                     {
                         totalConcessionAmount += sibDiscount;
@@ -1762,12 +1780,13 @@ public class AutomationService : IAutomationService
                 SectionName = s.Section?.Name,
                 InvoiceNumber = $"INV-{targetYear}{targetMonth:D2}-{random.Next(100, 999)}",
                 Title = $"{periodLabel} Fee (Auto-Pilot)",
-                InvoiceCategory = (s.IsSchoolStudent && s.IsCoachingStudent) ? "Integrated" :
-                                  (s.IsSchoolStudent) ? "School" :
-                                  (s.IsCoachingStudent || s.BatchId.HasValue) ? "Coaching" : "General",
+                InvoiceCategory = (effectiveSchoolStudent && effectiveCoachingStudent) ? "Integrated" :
+                                  (effectiveSchoolStudent) ? "School" :
+                                  (effectiveCoachingStudent) ? "Coaching" : "General",
                 TotalAmount = netTotalAmount,
                 ConcessionAmount = totalConcessionAmount,
                 ConcessionReason = concessionReasons.Any() ? string.Join("; ", concessionReasons) : null,
+                CreatedByName = "Auto-Pilot Scheduler",
                 PaidAmount = 0,
                 DueDate = dueDate,
                 Status = netTotalAmount <= 0 ? InvoiceStatus.Paid : InvoiceStatus.Pending,
@@ -1775,10 +1794,60 @@ public class AutomationService : IAutomationService
                 CreatedAt = DateTime.UtcNow
             };
 
+            // Automatic FIFO Advance Wallet Adjustment (matches Manual Monthly & Catch-Up Generation)
+            if (s.AdvanceBalance > 0 && netTotalAmount > 0)
+            {
+                decimal advanceToApply = Math.Min(s.AdvanceBalance, netTotalAmount);
+                s.AdvanceBalance -= advanceToApply;
+
+                string srcReceipt = latestAdvReceiptByStudent.TryGetValue(s.Id, out var advInfo)
+                    ? advInfo.ReceiptNo
+                    : "ADVANCE-WALLET";
+                PaymentMode srcMode = latestAdvReceiptByStudent.TryGetValue(s.Id, out var advModeInfo)
+                    ? advModeInfo.Mode
+                    : PaymentMode.Cash;
+
+                invoice.PaidAmount = advanceToApply;
+                invoice.AdvanceAdjustedAmount = advanceToApply;
+                invoice.AdvanceAdjustedFromReceipt = srcReceipt;
+                invoice.Status = invoice.PaidAmount >= invoice.TotalAmount ? InvoiceStatus.Paid : InvoiceStatus.Partial;
+
+                decimal remAdvItem = advanceToApply;
+                foreach (var it in invoiceItems.Where(x => x.Amount > 0))
+                {
+                    if (remAdvItem <= 0) break;
+                    decimal itemDue = it.Amount - it.PaidAmount;
+                    if (itemDue <= 0) continue;
+                    decimal alloc = Math.Min(remAdvItem, itemDue);
+                    it.PaidAmount += alloc;
+                    remAdvItem -= alloc;
+                }
+
+                newAdvancePayments.Add(new FeePayment
+                {
+                    TenantId = tenantId,
+                    BranchId = invoice.BranchId,
+                    InvoiceId = invoice.Id,
+                    ReceiptNumber = $"ADV-{DateTime.UtcNow:yyyyMMddHHmmss}-{random.Next(100, 999)}",
+                    AmountPaid = advanceToApply,
+                    AdvanceDepositAmount = 0m,
+                    IsAdvanceAdjustment = true,
+                    Mode = srcMode,
+                    TransactionRef = srcReceipt,
+                    Remarks = $"Advance Paid (FIFO Auto-Adjusted from Receipt #{srcReceipt})",
+                    PaymentDate = DateTime.UtcNow
+                });
+            }
+
             _db.FeeInvoices.Add(invoice);
             generatedCount++;
             totalBilledNow += netTotalAmount;
             details.Add($"{s.StudentName} ({s.RollNumber}): ₹{netTotalAmount:N0} [#{invoice.InvoiceNumber}]");
+        }
+
+        if (newAdvancePayments.Count > 0)
+        {
+            _db.FeePayments.AddRange(newAdvancePayments);
         }
 
         settings.LastAutoPilotInvoicingRun = DateTime.UtcNow;

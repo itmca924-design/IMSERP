@@ -14,9 +14,11 @@ export interface FeeInvoiceBreakdownDialogData {
 }
 
 export interface BreakdownDialogResult {
-  action: 'collect' | 'upi' | 'receipt' | 'due-slip' | 'ledger' | 'whatsapp';
+  action: 'collect' | 'upi' | 'receipt' | 'due-slip' | 'ledger' | 'whatsapp' | 'student-discount';
   invoice?: FeeInvoicePagedItem;
   studentId?: string;
+  initialFeeHeadId?: string | null;
+  initialHeadName?: string | null;
 }
 
 interface CategorizedHeadItem extends FeeInvoiceItem {
@@ -223,7 +225,19 @@ interface CategorizedHeadItem extends FeeInvoiceItem {
                       </div>
                     </td>
                     <td class="td-amt text-right">
-                      <strong class="amt-val">₹{{ (it.amount || 0) | number:'1.2-2' }}</strong>
+                      <div class="amt-action-wrap">
+                        <strong class="amt-val">₹{{ (it.amount || 0) | number:'1.2-2' }}</strong>
+                        @if (canWaiveHead(it)) {
+                          <button
+                            type="button"
+                            class="head-waive-pill"
+                            (click)="onOpenHeadDiscount(it)"
+                            matTooltip="Waive 100% Free or Remove this Fee Head across pending &amp; future invoices (Master unchanged)">
+                            <mat-icon>volunteer_activism</mat-icon>
+                            <span>Waive / Free</span>
+                          </button>
+                        }
+                      </div>
                     </td>
                   </tr>
                 }
@@ -1035,6 +1049,41 @@ interface CategorizedHeadItem extends FeeInvoiceItem {
           font-weight: 700;
           white-space: nowrap;
         }
+
+        .amt-action-wrap {
+          display: flex;
+          flex-direction: column;
+          align-items: flex-end;
+          gap: 4px;
+        }
+
+        .head-waive-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 2px 8px;
+          border-radius: 999px;
+          border: 1px solid #86efac;
+          background: #f0fdf4;
+          color: #15803d;
+          font-size: 0.68rem;
+          font-weight: 700;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: all 0.15s ease;
+
+          mat-icon {
+            font-size: 13px;
+            width: 13px;
+            height: 13px;
+          }
+
+          &:hover {
+            background: #dcfce7;
+            border-color: #22c55e;
+            color: #166534;
+          }
+        }
       }
 
       .empty-heads-notice {
@@ -1743,6 +1792,23 @@ export class FeeInvoiceBreakdownDialogComponent implements OnInit {
 
   onSendWhatsApp(): void {
     this.dialogRef.close({ action: 'whatsapp', invoice: this.inv });
+  }
+
+  canWaiveHead(it: CategorizedHeadItem): boolean {
+    if (!it || (it.amount || 0) <= 0 || (it.paidAmount || 0) > 0) return false;
+    if (it.description === 'InventoryKit' || it.description === 'LateFeeFine') return false;
+    const st = (this.inv.status || '').toLowerCase();
+    return st !== 'paid' && st !== 'cancelled' && st !== 'void';
+  }
+
+  onOpenHeadDiscount(it: CategorizedHeadItem): void {
+    this.dialogRef.close({
+      action: 'student-discount',
+      invoice: this.inv,
+      studentId: this.inv.studentId,
+      initialFeeHeadId: it.feeHeadId || null,
+      initialHeadName: this.cleanHeadName(it.headName) || it.headName || null
+    });
   }
 
   onClose(): void {

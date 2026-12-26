@@ -246,6 +246,32 @@ interface PaymentDateGroup {
             </button>
           </div>
         </form>
+
+        <div class="ledger-cutoff-bar">
+          <span class="lcb-label">Period View:</span>
+          <button
+            type="button"
+            class="lcb-pill cutoff"
+            [class.active]="isTillCurrentMonthActive"
+            (click)="setTillCurrentMode(true)">
+            Due Till {{ effectiveCutoffLabel || currentIstMonthLabel }}
+          </button>
+          <button
+            type="button"
+            class="lcb-pill future"
+            [class.active]="!isTillCurrentMonthActive && !hasCustomDateRange"
+            (click)="setTillCurrentMode(false)">
+            All / Upcoming
+            @if (hiddenFutureCount > 0) {
+              <span class="lcb-cnt">+{{ hiddenFutureCount }}</span>
+            }
+          </button>
+          @if (hiddenFutureCount > 0 && isTillCurrentMonthActive) {
+            <button type="button" class="lcb-hint" (click)="setTillCurrentMode(false)">
+              {{ hiddenFutureCount }} Future (₹{{ hiddenFutureDue | number:'1.0-0' }}) Hidden · Show All
+            </button>
+          }
+        </div>
       </mat-card>
 
       <!-- Expansion Ledger Card -->
@@ -688,6 +714,57 @@ interface PaymentDateGroup {
       grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
       gap: 12px;
       align-items: center;
+    }
+    .ledger-cutoff-bar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px dashed #e2e8f0;
+      .lcb-label { font-size: 0.76rem; font-weight: 700; color: #475569; text-transform: uppercase; }
+      .lcb-pill {
+        height: 30px;
+        padding: 0 12px;
+        border-radius: 999px;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        font-size: 0.76rem;
+        font-weight: 700;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        &.cutoff {
+          border-color: #99f6e4;
+          color: #0f766e;
+          background: #f0fdfa;
+          &.active { background: #0d9488; border-color: #0d9488; color: #ffffff; }
+        }
+        &.future {
+          border-color: #c7d2fe;
+          color: #3730a3;
+          background: #eef2ff;
+          .lcb-cnt { background: #dbeafe; color: #1e40af; padding: 0 6px; border-radius: 999px; font-size: 0.7rem; font-weight: 800; }
+          &.active {
+            background: #4f46e5;
+            border-color: #4f46e5;
+            color: #ffffff;
+            .lcb-cnt { background: #ffffff; color: #3730a3; }
+          }
+        }
+      }
+      .lcb-hint {
+        padding: 3px 11px;
+        border-radius: 999px;
+        border: 1px dashed #60a5fa;
+        background: #eff6ff;
+        color: #1e40af;
+        font-size: 0.75rem;
+        font-weight: 700;
+        cursor: pointer;
+      }
     }
     .search-field {
       grid-column: span 2;
@@ -1224,6 +1301,10 @@ export class AllInvoicesLedgerComponent implements OnInit, OnDestroy {
   branches: Array<{ id: string; name: string }> = [];
 
   expandedStudentId: string | null = null;
+  tillCurrentMonthCutoff = true;
+  hiddenFutureCount = 0;
+  hiddenFutureDue = 0;
+  effectiveCutoffLabel = '';
 
   lockDivision = false;
   showScopeSelector = false;
@@ -1495,6 +1576,9 @@ export class AllInvoicesLedgerComponent implements OnInit, OnDestroy {
       return `${year}-${month}-${day}`;
     };
 
+    const hasCustomRange = !!(v.fromDate || v.toDate);
+    if (hasCustomRange) this.tillCurrentMonthCutoff = false;
+
     this.subs.add(
       this.feesService.getAllInvoicesLedger({
         divisionScope: this.currentScope,
@@ -1507,12 +1591,16 @@ export class AllInvoicesLedgerComponent implements OnInit, OnDestroy {
         toDate: formatDateParam(v.toDate),
         searchTerm: v.searchTerm?.trim() || undefined,
         pageNumber: this.pageNumber,
-        pageSize: this.pageSize
+        pageSize: this.pageSize,
+        tillCurrentMonth: !hasCustomRange && this.tillCurrentMonthCutoff
       }).subscribe({
         next: (res) => {
           this.kpis = res.kpis;
           this.students = res.items || [];
           this.totalStudents = res.totalCount || 0;
+          this.hiddenFutureCount = res.hiddenFutureInvoiceCount ?? 0;
+          this.hiddenFutureDue = res.hiddenFutureDueAmount ?? 0;
+          this.effectiveCutoffLabel = res.effectiveCutoffLabel ?? '';
           this.loading = false;
           this.cdr.markForCheck();
         },
@@ -1525,10 +1613,33 @@ export class AllInvoicesLedgerComponent implements OnInit, OnDestroy {
     );
   }
 
+  get currentIstMonthLabel(): string {
+    return new Intl.DateTimeFormat('en-IN', { month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date());
+  }
+
+  get hasCustomDateRange(): boolean {
+    const v = this.filterForm?.value;
+    return !!(v?.fromDate || v?.toDate);
+  }
+
+  get isTillCurrentMonthActive(): boolean {
+    return this.tillCurrentMonthCutoff && !this.hasCustomDateRange;
+  }
+
+  setTillCurrentMode(enable: boolean): void {
+    this.tillCurrentMonthCutoff = enable;
+    if (this.hasCustomDateRange) {
+      this.filterForm.patchValue({ fromDate: null, toDate: null }, { emitEvent: false });
+    }
+    this.pageNumber = 1;
+    this.loadLedger();
+  }
+
   resetFilters(): void {
     const activeBranchId = this.authService.selectedBranchId() || '';
     const defaultScope = this.lockDivision ? this.currentScope : 'school';
     this.currentScope = defaultScope;
+    this.tillCurrentMonthCutoff = true;
     this.filterForm.patchValue({
       searchTerm: '',
       divisionScope: defaultScope,
@@ -1741,7 +1852,8 @@ export class AllInvoicesLedgerComponent implements OnInit, OnDestroy {
         initialCombinedFamilyMode: combinedFamily,
         instituteName: this.authService.getInstituteName(),
         branchName: stu.branchName || this.authService.getCurrentBranchName(),
-        autoShareWhatsApp: false
+        autoShareWhatsApp: false,
+        tillCurrentMonth: this.isTillCurrentMonthActive
       }
     });
 
@@ -1777,7 +1889,8 @@ export class AllInvoicesLedgerComponent implements OnInit, OnDestroy {
         },
         instituteName: this.authService.getInstituteName(),
         branchName: stu.branchName || this.authService.getCurrentBranchName(),
-        autoShareWhatsApp: false
+        autoShareWhatsApp: false,
+        tillCurrentMonth: this.isTillCurrentMonthActive
       }
     });
 
@@ -1806,7 +1919,8 @@ export class AllInvoicesLedgerComponent implements OnInit, OnDestroy {
         initialAmount: dueAmount,
         selectedInvoicesCount: specificInvoice ? 1 : stu.invoices.filter(i => i.dueAmount > 0 && i.status !== 'Cancelled').length,
         selectedInvoicesDetails: specificInvoice ? specificInvoice.title : 'Outstanding Invoices',
-        branchName: stu.branchName || this.authService.getCurrentBranchName()
+        branchName: stu.branchName || this.authService.getCurrentBranchName(),
+        tillCurrentMonth: this.isTillCurrentMonthActive
       }
     });
 

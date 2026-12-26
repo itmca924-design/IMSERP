@@ -1882,7 +1882,10 @@ public record PagedResultDto<T>(
     int? SiblingStudentCount = null,
     int? SiblingFamilyCount = null,
     int? SuspendedInvoiceCount = null,
-    int? SuspendedStudentCount = null
+    int? SuspendedStudentCount = null,
+    int? HiddenFutureInvoiceCount = null,
+    decimal? HiddenFutureDueAmount = null,
+    string? EffectiveCutoffLabel = null
 );
 
 public record SiblingFeeSummaryDto(
@@ -2007,7 +2010,10 @@ public record AllInvoicesLedgerResponseDto(
     List<StudentInvoiceLedgerGroupDto> Items,
     int TotalCount,
     int PageNumber,
-    int PageSize
+    int PageSize,
+    int? HiddenFutureInvoiceCount = null,
+    decimal? HiddenFutureDueAmount = null,
+    string? EffectiveCutoffLabel = null
 );
 
 public record StudentLedgerInvoiceItemDto(
@@ -2073,7 +2079,10 @@ public record StudentLedgerDto(
     DateTime? SuspendedFromDate = null,
     DateTime? SuspendedUntilDate = null,
     string? SuspensionRemarks = null,
-    bool PauseFeesDuringSuspension = false
+    bool PauseFeesDuringSuspension = false,
+    int? HiddenFutureInvoiceCount = null,
+    decimal? HiddenFutureDueAmount = null,
+    string? EffectiveCutoffLabel = null
 );
 
 public record LedgerStudentSearchItemDto(
@@ -2183,7 +2192,10 @@ public record StudentFeeCardDto(
     DateTime? SuspendedFromDate = null,
     DateTime? SuspendedUntilDate = null,
     string? SuspensionRemarks = null,
-    bool PauseFeesDuringSuspension = false
+    bool PauseFeesDuringSuspension = false,
+    int? HiddenFutureInvoiceCount = null,
+    decimal? HiddenFutureDueAmount = null,
+    string? EffectiveCutoffLabel = null
 );
 
 public record FeeItemPaymentDto(
@@ -2228,7 +2240,10 @@ public record CollectFifoFeeDto(
     List<SiblingFeeCollectionItemDto>? SiblingPayments = null,
     bool WaiveRemainingBalance = false,
     string? WaiverReason = null,
-    decimal? WaiverAmount = null
+    decimal? WaiverAmount = null,
+    string? DueFrom = null,
+    string? DueTo = null,
+    bool TillCurrentMonth = false
 );
 
 public record UpiIntentResponseDto(
@@ -2473,7 +2488,8 @@ public record GenerateMonthlyInvoicesRequestDto(
     Guid? BranchId = null,
     bool AutoBillNewAdmissionsFromDoj = false,
     List<Guid>? ClassIds = null,
-    string? DivisionScope = null
+    string? DivisionScope = null,
+    bool BypassAdmissionCutoff = false
 );
 
 public record GenerateMonthlyInvoicesResultDto(
@@ -2493,7 +2509,9 @@ public record CatchUpInvoicesRequestDto(
     Guid? BatchId = null,
     Guid? BranchId = null,
     int? AdmissionYear = null,
-    DateTime? DueDate = null
+    DateTime? DueDate = null,
+    Guid? StudentId = null,
+    bool BypassAdmissionCutoff = false
 );
 
 public record CatchUpYearBreakdownDto(
@@ -2554,8 +2572,20 @@ public record AddFeeInvoiceItemDto(
     string? TargetMonthKey = null
 );
 
+public record UpdateInvoiceHeadChangeOpDto(
+    string OpType, // "Upsert" | "Remove"
+    Guid? FeeHeadId,
+    string HeadName,
+    decimal Amount,
+    string? TargetMonthKey = null
+);
+
 public record UpdateInvoiceHeadsRequestDto(
-    List<AddFeeInvoiceItemDto> Items
+    List<AddFeeInvoiceItemDto> Items,
+    List<Guid>? TargetInvoiceIds = null,
+    string SyncMode = "SyncChangesOnly", // "SyncChangesOnly" | "ReplaceAll"
+    bool AddMissingToOtherMonths = false,
+    List<UpdateInvoiceHeadChangeOpDto>? ChangeOps = null
 );
 
 // ─── Teacher Module DTOs ──────────────────────────────────────
@@ -7505,6 +7535,11 @@ public record UpdateFeeConcessionDto(
     string? Remarks = null
 );
 
+public record ApplyStudentDiscountTargetHeadDto(
+    Guid? FeeHeadId = null,
+    string? TargetHeadName = null
+);
+
 public record ApplyStudentDiscountRequestDto(
     Guid StudentId,
     Guid? FeeHeadId,
@@ -7518,12 +7553,69 @@ public record ApplyStudentDiscountRequestDto(
     DateTime? ApplicableFrom = null,
     DateTime? ApplicableTo = null,
     string? ApprovedBy = null,
-    string? Remarks = null
+    string? Remarks = null,
+    Guid? ReplaceExistingConcessionId = null,
+    string PendingBillMode = "ConcessionItem", // "ConcessionItem" | "RemoveHead"
+    List<ApplyStudentDiscountTargetHeadDto>? TargetHeads = null
 );
 
 public record ApplyStudentDiscountResultDto(
     Guid? ConcessionId,
     int InvoicesUpdatedCount,
+    decimal TotalDiscountApplied,
+    string Message,
+    string? MessageHi = null,
+    int HeadsRemovedCount = 0
+);
+
+public record BulkPoorStudentRowDto(
+    Guid StudentId,
+    string StudentName,
+    string RollNumber,
+    string? AdmissionNumber,
+    string? ParentName,
+    string? ParentPhone,
+    Guid? ClassId,
+    string? ClassName,
+    string? SectionName,
+    Guid? BatchId,
+    string? BatchName,
+    Guid? BranchId,
+    string? BranchName,
+    int PendingInvoicesCount,
+    decimal TotalPendingDue,
+    decimal ActiveHeadRate,
+    List<string> ExistingRuleSummaries
+);
+
+public record BulkPoorStudentRosterResponseDto(
+    List<BulkPoorStudentRowDto> Students,
+    List<StudentDiscountHeadOptionDto> FeeHeads,
+    DateTime CurrentSessionEnd,
+    string CurrentSessionLabel
+);
+
+public record BulkApplyStudentDiscountRequestDto(
+    List<Guid> StudentIds,
+    Guid? FeeHeadId,
+    string? TargetHeadName,
+    string ConcessionType,
+    string Title,
+    string DiscountMode,
+    decimal DiscountValue,
+    string ApplicationScope, // "PendingAndFuture" | "SelectedPendingInvoices" | "FutureOnly"
+    string PendingBillMode = "ConcessionItem", // "ConcessionItem" | "RemoveHead"
+    DateTime? ApplicableFrom = null,
+    DateTime? ApplicableTo = null,
+    string? ApprovedBy = null,
+    string? Remarks = null
+);
+
+public record BulkApplyStudentDiscountResultDto(
+    int StudentsProcessed,
+    int ConcessionsSavedCount,
+    int InvoicesUpdatedCount,
+    int HeadsRemovedCount,
     decimal TotalDiscountApplied,
     string Message,
     string? MessageHi = null

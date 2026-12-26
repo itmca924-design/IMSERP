@@ -42,6 +42,9 @@ export interface FeeDueReceiptDialogData {
   isCoachingStudent?: boolean;
   initialCombinedFamilyMode?: boolean;
   includeAllStudentInvoices?: boolean;
+  dueFrom?: string;
+  dueTo?: string;
+  tillCurrentMonth?: boolean;
 }
 
 @Component({
@@ -1759,13 +1762,14 @@ export class FeeDueReceiptDialogComponent implements OnInit {
     const pStat = this.familyLedgerStats[pSlip.studentId];
     const pUnpaidBilled = (pSlip.dueItems || []).reduce((s, d) => s + (Number(d.totalAmount) || 0), 0);
     const pUnpaidPaid = (pSlip.dueItems || []).reduce((s, d) => s + (Number(d.paidAmount) || 0), 0);
+    const pStatMatches = !!pStat && Math.abs((pStat.totalCharged - pStat.totalPaid) - (pSlip.totalOutstandingDue || 0)) <= 1;
     rows.push({
       studentId: pSlip.studentId,
       studentName: pSlip.studentName,
       classOrBatch: this.formatClassLabel(this.effectiveClassName, this.effectiveSectionName, this.effectiveBatchName),
       rollNumber: pSlip.rollNumber || 'N/A',
-      totalCharged: pStat ? pStat.totalCharged : pUnpaidBilled,
-      totalPaid: pStat ? pStat.totalPaid : pUnpaidPaid,
+      totalCharged: pStatMatches ? pStat!.totalCharged : pUnpaidBilled,
+      totalPaid: pStatMatches ? pStat!.totalPaid : pUnpaidPaid,
       netDue: pSlip.totalOutstandingDue || 0
     });
 
@@ -1773,13 +1777,14 @@ export class FeeDueReceiptDialogComponent implements OnInit {
       const sStat = this.familyLedgerStats[sib.studentId];
       const sUnpaidBilled = (sib.dueItems || []).reduce((s, d) => s + (Number(d.totalAmount) || 0), 0);
       const sUnpaidPaid = (sib.dueItems || []).reduce((s, d) => s + (Number(d.paidAmount) || 0), 0);
+      const sStatMatches = !!sStat && Math.abs((sStat.totalCharged - sStat.totalPaid) - (sib.totalOutstandingDue || 0)) <= 1;
       rows.push({
         studentId: sib.studentId,
         studentName: sib.studentName,
         classOrBatch: this.formatClassLabel(sib.className, sib.sectionName, sib.batchName),
         rollNumber: sib.rollNumber || 'N/A',
-        totalCharged: sStat ? sStat.totalCharged : sUnpaidBilled,
-        totalPaid: sStat ? sStat.totalPaid : sUnpaidPaid,
+        totalCharged: sStatMatches ? sStat!.totalCharged : (sib.totalFeesCharged ?? sUnpaidBilled),
+        totalPaid: sStatMatches ? sStat!.totalPaid : (sib.totalFeesPaid ?? sUnpaidPaid),
         netDue: sib.totalOutstandingDue || 0
       });
     }
@@ -1796,7 +1801,12 @@ export class FeeDueReceiptDialogComponent implements OnInit {
 
   private loadStudentLedgerStat(studentId: string): void {
     if (!studentId || this.familyLedgerStats[studentId]) return;
-    this.feesService.getStudentLedger(studentId).subscribe({
+    const rangeFilter = {
+      dueFrom: this.data?.dueFrom,
+      dueTo: this.data?.dueTo,
+      tillCurrentMonth: this.data?.tillCurrentMonth
+    };
+    this.feesService.getStudentLedger(studentId, rangeFilter).subscribe({
       next: (ledger) => {
         if (!ledger) return;
         this.familyLedgerStats = {
@@ -2140,9 +2150,14 @@ export class FeeDueReceiptDialogComponent implements OnInit {
 
     if (this.data?.studentId) {
       this.loadStudentLedgerStat(this.data.studentId);
+      const rangeFilter = {
+        dueFrom: this.data?.dueFrom,
+        dueTo: this.data?.dueTo,
+        tillCurrentMonth: this.data?.tillCurrentMonth
+      };
 
-      // Load student's COMPLETE unpaid due slip (all pending/partial months)
-      this.feesService.getStudentDueSlip(this.data.studentId).subscribe({
+      // Load student's unpaid due slip respecting active billing cutoff / date range
+      this.feesService.getStudentDueSlip(this.data.studentId, undefined, rangeFilter).subscribe({
         next: (fullSlip) => {
           this.primaryFullDueSlip = fullSlip;
           if (this.dueScopeMode !== 'single_invoice' || !this.singleInvoiceDueSlip) {
@@ -2165,7 +2180,7 @@ export class FeeDueReceiptDialogComponent implements OnInit {
         }
       });
 
-      this.feesService.getStudentSiblingDues(this.data.studentId).subscribe({
+      this.feesService.getStudentSiblingDues(this.data.studentId, rangeFilter).subscribe({
         next: (sibs) => {
           this.siblingDuesList = (sibs || []).filter(s => s.totalOutstandingDue > 0);
           for (const sib of this.siblingDuesList) {

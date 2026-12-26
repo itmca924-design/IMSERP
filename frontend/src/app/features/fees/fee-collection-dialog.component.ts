@@ -36,6 +36,9 @@ export interface FeeDialogData {
   invoiceDueDate?: string;
   invoiceTitle?: string;
   isHybrid?: boolean;
+  dueFrom?: string;
+  dueTo?: string;
+  tillCurrentMonth?: boolean;
 }
 
 export interface FeeCollectionItemRow {
@@ -3788,7 +3791,11 @@ export class FeeCollectionDialogComponent implements OnInit {
 
   loadStudentSiblingDues(): void {
     if (!this.data?.studentId) return;
-    this.feesService.getStudentSiblingDues(this.data.studentId).subscribe({
+    this.feesService.getStudentSiblingDues(this.data.studentId, {
+      dueFrom: this.data?.dueFrom,
+      dueTo: this.data?.dueTo,
+      tillCurrentMonth: this.data?.tillCurrentMonth
+    }).subscribe({
       next: (siblings) => {
         this.siblingEntries = (siblings || []).map(sib => {
           const rows: FeeCollectionItemRow[] = [];
@@ -3835,7 +3842,11 @@ export class FeeCollectionDialogComponent implements OnInit {
     if (!this.data?.studentId) return;
 
     this.loadingDues = true;
-    this.feesService.getStudentDueSlip(this.data.studentId).subscribe({
+    this.feesService.getStudentDueSlip(this.data.studentId, undefined, {
+      dueFrom: this.data?.dueFrom,
+      dueTo: this.data?.dueTo,
+      tillCurrentMonth: this.data?.tillCurrentMonth
+    }).subscribe({
       next: (dueSlip) => {
         this.loadingDues = false;
         if (!dueSlip || !dueSlip.dueItems || dueSlip.dueItems.length === 0) return;
@@ -4032,7 +4043,10 @@ export class FeeCollectionDialogComponent implements OnInit {
       siblingPayments: siblingPayments,
       waiveRemainingBalance: shouldWaive && waiverAmountToApply >= this.remainingDueAfterPay,
       waiverAmount: shouldWaive && waiverAmountToApply > 0 ? waiverAmountToApply : undefined,
-      waiverReason: shouldWaive && waiverAmountToApply > 0 ? cleanWaiverReason : undefined
+      waiverReason: shouldWaive && waiverAmountToApply > 0 ? cleanWaiverReason : undefined,
+      dueFrom: this.data?.dueFrom || undefined,
+      dueTo: this.data?.dueTo || undefined,
+      tillCurrentMonth: !!this.data?.tillCurrentMonth
     };
 
     this.feesService.collectFeeFifo(payload).subscribe({
