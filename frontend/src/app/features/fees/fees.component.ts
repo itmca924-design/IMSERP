@@ -3085,7 +3085,7 @@ export interface UpcomingBillingCycleInfo {
 
     .mat-column-status {
       position: sticky !important;
-      right: 114px !important;
+      right: 136px !important;
       z-index: 11 !important;
       background: #ffffff !important;
       box-shadow: -4px 0 10px -2px rgba(15, 23, 42, 0.10) !important;
@@ -3106,7 +3106,7 @@ export interface UpcomingBillingCycleInfo {
 
     th.mat-column-status {
       position: sticky !important;
-      right: 114px !important;
+      right: 136px !important;
       top: 0 !important;
       z-index: 120 !important;
       background: #f1f5f9 !important;
@@ -3350,12 +3350,12 @@ export interface UpcomingBillingCycleInfo {
       z-index: 12 !important;
       box-sizing: border-box !important;
       border-left: 1px solid #f1f5f9;
-      width: 114px !important;
-      min-width: 114px !important;
-      max-width: 114px !important;
+      width: 136px !important;
+      min-width: 136px !important;
+      max-width: 136px !important;
       white-space: nowrap !important;
       text-align: center !important;
-      padding: 0 6px !important;
+      padding: 0 12px 0 8px !important;
     }
 
     th.col-actions,

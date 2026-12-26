@@ -4914,36 +4914,139 @@ button.utr-copy-btn {
   }
 }
 
-/* ── Modern Angular Material Date Range Picker Polish ── */
+/* ── Modern Angular Material Date Picker & Calendar Sharp Enterprise Polish ── */
+.cdk-overlay-pane:has(.mat-datepicker-content),
+.mat-datepicker-popup {
+  z-index: 2500 !important;
+}
+
 .mat-datepicker-content {
-  border-radius: 14px !important;
-  box-shadow: 0 12px 32px -4px rgba(15, 23, 42, 0.15), 0 4px 12px -2px rgba(15, 23, 42, 0.08) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 20px 44px -8px rgba(15, 23, 42, 0.24), 0 4px 14px -2px rgba(37, 99, 235, 0.12) !important;
   border: 1px solid #bfdbfe !important;
   overflow: hidden !important;
   background: #ffffff !important;
-}
 
-.mat-calendar-header {
-  background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%) !important;
-  padding: 10px 14px 6px !important;
-  border-bottom: 1px solid #bfdbfe !important;
-}
+  .mat-calendar {
+    width: 306px !important;
+    height: auto !important;
+    font-family: inherit !important;
+  }
 
-.mat-calendar-body-in-range::before {
-  background: #dbeafe !important;
-}
+  .mat-calendar-header {
+    background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%) !important;
+    padding: 10px 12px 8px !important;
+    border-bottom: 1px solid #bfdbfe !important;
 
-.mat-calendar-body-range-start:not(.mat-calendar-body-in-comparison-range),
-.mat-calendar-body-range-end:not(.mat-calendar-body-in-comparison-range) {
-  background-color: #2563eb !important;
-  color: #ffffff !important;
-  border-radius: 50% !important;
-  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.4) !important;
-}
+    .mat-calendar-controls {
+      margin: 0 !important;
+    }
 
-.mat-calendar-body-today:not(.mat-calendar-body-selected):not(.mat-calendar-body-comparison-identical) {
-  border-color: #3b82f6 !important;
-  font-weight: 700 !important;
+    .mat-calendar-period-button {
+      font-weight: 800 !important;
+      font-size: 0.88rem !important;
+      color: #1e3a8a !important;
+      letter-spacing: 0.02em !important;
+      border-radius: 8px !important;
+      padding: 0 10px !important;
+
+      &:hover {
+        background: rgba(37, 99, 235, 0.1) !important;
+      }
+
+      .mat-calendar-arrow {
+        fill: #1e3a8a !important;
+      }
+    }
+
+    .mat-calendar-previous-button,
+    .mat-calendar-next-button {
+      color: #1e40af !important;
+      border-radius: 8px !important;
+
+      &:hover:not(:disabled) {
+        background: rgba(37, 99, 235, 0.12) !important;
+      }
+    }
+  }
+
+  .mat-calendar-content {
+    padding: 6px 12px 12px !important;
+  }
+
+  .mat-calendar-table-header {
+    th {
+      font-size: 0.72rem !important;
+      font-weight: 800 !important;
+      color: #475569 !important;
+      padding: 6px 0 4px !important;
+      letter-spacing: 0.04em !important;
+
+      &:first-child {
+        color: #dc2626 !important;
+      }
+    }
+  }
+
+  .mat-calendar-table-header-divider::after {
+    background: #e2e8f0 !important;
+    left: 0 !important;
+    right: 0 !important;
+  }
+
+  .mat-calendar-body-label {
+    font-size: 0.74rem !important;
+    font-weight: 800 !important;
+    color: #2563eb !important;
+    letter-spacing: 0.06em !important;
+    text-transform: uppercase !important;
+    padding-top: 8px !important;
+    padding-bottom: 4px !important;
+  }
+
+  .mat-calendar-body-cell-content {
+    font-size: 0.82rem !important;
+    font-weight: 600 !important;
+    color: #0f172a !important;
+    border-radius: 10px !important;
+    transition: background-color 0.14s ease, color 0.14s ease, transform 0.12s ease !important;
+  }
+
+  .mat-calendar-body-cell:not(.mat-calendar-body-disabled):hover > .mat-calendar-body-cell-content:not(.mat-calendar-body-selected) {
+    background-color: #eff6ff !important;
+    color: #1d4ed8 !important;
+    font-weight: 700 !important;
+  }
+
+  tr[role="row"] > td.mat-calendar-body-cell:first-child:not(.mat-calendar-body-disabled) .mat-calendar-body-cell-content:not(.mat-calendar-body-selected) {
+    color: #dc2626 !important;
+  }
+
+  .mat-calendar-body-today:not(.mat-calendar-body-selected):not(.mat-calendar-body-comparison-identical) {
+    border: 2px solid #2563eb !important;
+    background-color: #eff6ff !important;
+    color: #1e3a8a !important;
+    font-weight: 800 !important;
+  }
+
+  .mat-calendar-body-selected {
+    background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%) !important;
+    color: #ffffff !important;
+    font-weight: 800 !important;
+    box-shadow: 0 4px 10px -2px rgba(37, 99, 235, 0.45) !important;
+  }
+
+  .mat-calendar-body-in-range::before {
+    background: #dbeafe !important;
+  }
+
+  .mat-calendar-body-range-start:not(.mat-calendar-body-in-comparison-range),
+  .mat-calendar-body-range-end:not(.mat-calendar-body-in-comparison-range) {
+    background-color: #2563eb !important;
+    color: #ffffff !important;
+    border-radius: 10px !important;
+    box-shadow: 0 2px 6px rgba(37, 99, 235, 0.4) !important;
+  }
 }
 
 /* ── Student Academic & Live Transit 360 GPS Dialog Panel ── */

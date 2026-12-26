@@ -7486,7 +7486,23 @@ public record StudentDiscountContextDto(
     string? BranchName,
     List<StudentDiscountInvoiceOptionDto> PendingInvoices,
     List<StudentFeeConcessionDto> ActiveConcessions,
-    List<StudentDiscountHeadOptionDto> AvailableFeeHeads
+    List<StudentDiscountHeadOptionDto> AvailableFeeHeads,
+    DateTime? CurrentSessionEnd = null,
+    string? CurrentSessionLabel = null
+);
+
+public record UpdateFeeConcessionDto(
+    string? Title = null,
+    string? DiscountMode = null,
+    decimal? DiscountValue = null,
+    Guid? FeeHeadId = null,
+    bool UpdateFeeHead = false,
+    DateTime? ApplicableFrom = null,
+    DateTime? ApplicableTo = null,
+    bool ClearApplicableTo = false,
+    string? Status = null,
+    string? ApprovedBy = null,
+    string? Remarks = null
 );
 
 public record ApplyStudentDiscountRequestDto(

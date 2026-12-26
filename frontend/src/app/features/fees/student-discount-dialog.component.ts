@@ -10,12 +10,15 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { MatDatepickerModule } from '@angular/material/datepicker';
+import { MatNativeDateModule, MAT_DATE_LOCALE, provideNativeDateAdapter } from '@angular/material/core';
 import {
   FeesService,
   StudentDiscountContext,
   StudentDiscountHeadOption,
   StudentDiscountInvoiceOption,
-  ApplyStudentDiscountRequest
+  ApplyStudentDiscountRequest,
+  StudentFeeConcession
 } from '../../core/services/fees.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
@@ -42,7 +45,13 @@ export interface StudentDiscountDialogData {
     MatCheckboxModule,
     MatProgressBarModule,
     MatTooltipModule,
+    MatDatepickerModule,
+    MatNativeDateModule,
     IstDatetimeDirective
+  ],
+  providers: [
+    provideNativeDateAdapter(),
+    { provide: MAT_DATE_LOCALE, useValue: 'en-IN' }
   ],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
@@ -82,17 +91,99 @@ export interface StudentDiscountDialogData {
 
       <mat-dialog-content class="dialog-body">
         @if (!loading && context) {
-          <!-- Existing Concessions Warning (Prevents Double Discounting) -->
+          <!-- Existing Concessions Interactive Control Panel -->
           @if (context.activeConcessions.length > 0) {
-            <div class="active-rules-banner">
-              <mat-icon>verified</mat-icon>
-              <div class="arb-text">
-                <strong>Existing Active Concession(s) on Student:</strong>
-                @for (ac of context.activeConcessions; track ac.id; let last = $last) {
-                  <span>
-                    {{ ac.title }} ({{ ac.discountMode === 'Percentage' ? ac.discountValue + '%' : '₹' + ac.discountValue }}
-                    {{ ac.feeHeadName ? 'on ' + ac.feeHeadName : 'on Recurring Tuition' }})@if (!last) {, }
-                  </span>
+            <div class="active-rules-panel">
+              <div class="arp-head">
+                <mat-icon>tune</mat-icon>
+                <strong>Existing Future Discount Rules on {{ context.studentName }} ({{ context.activeConcessions.length }}) — Control / Restrict Anytime</strong>
+              </div>
+              <div class="arp-list">
+                @for (ac of context.activeConcessions; track ac.id) {
+                  <div class="arp-item" [class.paused]="ac.status === 'Suspended'">
+                    <div class="arp-main">
+                      <div class="arp-info">
+                        <div class="arp-title-row">
+                          <strong>{{ ac.title }}</strong>
+                          <span class="arp-val-chip">
+                            {{ ac.discountMode === 'Percentage' ? ac.discountValue + '% Off' : '₹' + ac.discountValue + ' Off/mo' }}
+                          </span>
+                          <span class="arp-head-chip">
+                            {{ ac.feeHeadName || 'All Recurring Tuition Heads' }}
+                          </span>
+                          <span class="arp-status-chip" [class.paused]="ac.status === 'Suspended'">
+                            {{ ac.status === 'Active' ? 'Active (Auto-Applies Future)' : 'Paused (Future Stopped)' }}
+                          </span>
+                        </div>
+                        <div class="arp-meta">
+                          <span>From: {{ ac.applicableFrom | date:'dd MMM yyyy':'Asia/Kolkata' }}</span>
+                          <span>&bull;</span>
+                          @if (ac.applicableTo) {
+                            <span class="limit-txt">Valid Until: <strong>{{ ac.applicableTo | date:'dd MMM yyyy':'Asia/Kolkata' }}</strong> (Auto-stops after)</span>
+                          } @else {
+                            <span class="ongoing-txt">Ongoing (Jan, Feb, Mar... continuous)</span>
+                          }
+                        </div>
+                      </div>
+                      <div class="arp-actions">
+                        <button
+                          type="button"
+                          class="arp-btn"
+                          [class.warn]="ac.status === 'Active'"
+                          [class.resume]="ac.status === 'Suspended'"
+                          [disabled]="saving"
+                          (click)="toggleExistingRuleStatus(ac)">
+                          <mat-icon>{{ ac.status === 'Active' ? 'pause_circle_outline' : 'play_circle_outline' }}</mat-icon>
+                          <span>{{ ac.status === 'Active' ? 'Pause Future' : 'Resume Future' }}</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="arp-btn"
+                          [disabled]="saving"
+                          (click)="startEditRuleValidity(ac)">
+                          <mat-icon>edit_calendar</mat-icon>
+                          <span>{{ editingRuleId === ac.id ? 'Close' : 'Restrict / Edit Date' }}</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="arp-btn danger"
+                          [disabled]="saving"
+                          (click)="deleteExistingRule(ac)">
+                          <mat-icon>delete_outline</mat-icon>
+                          <span>Remove</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    @if (editingRuleId === ac.id) {
+                      <form [formGroup]="ruleEditForm" (ngSubmit)="saveExistingRuleValidity(ac)" class="arp-edit-row">
+                        <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                          <mat-label>Future Duration Control</mat-label>
+                          <mat-select formControlName="validityMode">
+                            <mat-option value="ongoing">Ongoing (No End Date)</mat-option>
+                            @if (context.currentSessionEnd) {
+                              <mat-option value="sessionEnd">Till Session End ({{ context.currentSessionLabel }}: {{ context.currentSessionEnd | date:'dd MMM yyyy':'Asia/Kolkata' }})</mat-option>
+                            }
+                            <mat-option value="custom">Restrict Until Custom Date</mat-option>
+                          </mat-select>
+                        </mat-form-field>
+
+                        @if (ruleEditForm.value.validityMode === 'custom') {
+                          <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                            <mat-label>Valid Until Date</mat-label>
+                            <input matInput [matDatepicker]="editRuleToPicker" formControlName="applicableToDate" placeholder="DD/MM/YYYY" (click)="editRuleToPicker.open()" />
+                            <mat-datepicker-toggle matIconSuffix [for]="editRuleToPicker"></mat-datepicker-toggle>
+                            <mat-datepicker #editRuleToPicker></mat-datepicker>
+                          </mat-form-field>
+                        }
+
+                        <button type="submit" color="primary" matButton="filled" [disabled]="saving || (ruleEditForm.value.validityMode === 'custom' && !ruleEditForm.value.applicableToDate)">
+                          <mat-icon>save</mat-icon>
+                          <span>Save Restriction</span>
+                        </button>
+                      </form>
+                    }
+                  </div>
                 }
               </div>
             </div>
@@ -239,6 +330,71 @@ export interface StudentDiscountDialogData {
               </div>
             </div>
 
+            <!-- 5b. Dynamic Future Validity Control (Applies to PendingAndFuture & FutureOnly) -->
+            @if (discountForm.value.applicationScope !== 'SelectedPendingInvoices') {
+              <div class="full-span validity-control-box">
+                <span class="em-label">Future Billing Validity &amp; Restriction Control</span>
+                <div class="em-pills">
+                  <button
+                    type="button"
+                    class="em-pill"
+                    [class.active]="discountForm.value.validityMode === 'ongoing'"
+                    (click)="setValidityMode('ongoing')">
+                    <mat-icon>all_inclusive</mat-icon>
+                    <span>Ongoing (Jan, Feb, Mar... Auto)</span>
+                  </button>
+                  @if (context.currentSessionEnd) {
+                    <button
+                      type="button"
+                      class="em-pill"
+                      [class.active]="discountForm.value.validityMode === 'sessionEnd'"
+                      (click)="setValidityMode('sessionEnd')">
+                      <mat-icon>school</mat-icon>
+                      <span>Till Session End ({{ context.currentSessionLabel }}: {{ context.currentSessionEnd | date:'dd MMM yyyy':'Asia/Kolkata' }})</span>
+                    </button>
+                  }
+                  <button
+                    type="button"
+                    class="em-pill"
+                    [class.active]="discountForm.value.validityMode === 'custom'"
+                    (click)="setValidityMode('custom')">
+                    <mat-icon>event_busy</mat-icon>
+                    <span>Restrict Until Custom Date</span>
+                  </button>
+                </div>
+
+                @if (discountForm.value.validityMode === 'custom') {
+                  <div class="custom-validity-dates">
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                      <mat-label>Rule Starts From</mat-label>
+                      <input matInput [matDatepicker]="fromRulePicker" formControlName="applicableFromDate" placeholder="DD/MM/YYYY" (click)="fromRulePicker.open()" />
+                      <mat-datepicker-toggle matIconSuffix [for]="fromRulePicker"></mat-datepicker-toggle>
+                      <mat-datepicker #fromRulePicker></mat-datepicker>
+                      <mat-hint>Discount active starting from this date</mat-hint>
+                    </mat-form-field>
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                      <mat-label>Restrict / Stop After Date</mat-label>
+                      <input matInput [matDatepicker]="toRulePicker" formControlName="applicableToDate" placeholder="DD/MM/YYYY" (click)="toRulePicker.open()" />
+                      <mat-datepicker-toggle matIconSuffix [for]="toRulePicker"></mat-datepicker-toggle>
+                      <mat-datepicker #toRulePicker></mat-datepicker>
+                      <mat-hint>Invoices after this date bill normal fee automatically</mat-hint>
+                    </mat-form-field>
+                  </div>
+                }
+
+                <div class="validity-note">
+                  <mat-icon>info_outline</mat-icon>
+                  @if (discountForm.value.validityMode === 'ongoing') {
+                    <span>Upcoming months (Jan, Feb, Mar...) will automatically receive this concession until you Pause, Restrict Date, or Remove the rule above.</span>
+                  } @else if (discountForm.value.validityMode === 'sessionEnd') {
+                    <span>Applies automatically through <strong>{{ context.currentSessionEnd | date:'dd MMM yyyy':'Asia/Kolkata' }}</strong> ({{ context.currentSessionLabel }}); new session bills will revert to normal fee.</span>
+                  } @else {
+                    <span>Applies only through <strong>{{ discountForm.value.applicableToDate ? (discountForm.value.applicableToDate | date:'dd MMM yyyy':'Asia/Kolkata') : 'selected end date' }}</strong>; bills after that automatically revert to normal fee.</span>
+                  }
+                </div>
+              </div>
+            }
+
             <!-- 6. Approved By & Remarks -->
             <mat-form-field appearance="outline" subscriptSizing="dynamic">
               <mat-label>Approved By</mat-label>
@@ -257,7 +413,7 @@ export interface StudentDiscountDialogData {
               <div class="ips-header">
                 <div class="ips-title">
                   <mat-icon>fact_check</mat-icon>
-                  <span>Select Existing Pending Invoices to Adjust ({{ selectedInvoiceIds.size }} / {{ context.pendingInvoices.length }})</span>
+                  <span>Select Existing Pending Invoices to Adjust ({{ selectedEligibleInvoices.length }} / {{ context.pendingInvoices.length }})</span>
                 </div>
                 <div class="ips-actions">
                   <button type="button" class="mini-link-btn" (click)="selectAllInvoices(true)">Select All</button>
@@ -270,7 +426,17 @@ export interface StudentDiscountDialogData {
                   <table class="inv-preview-table">
                     <thead>
                       <tr>
-                        <th style="width: 42px;">Pick</th>
+                        <th style="width: 46px;">
+                          <mat-checkbox
+                            color="primary"
+                            [checked]="isAllEligibleSelected"
+                            [indeterminate]="isSomeEligibleSelected"
+                            [disabled]="eligiblePendingInvoices.length === 0"
+                            (change)="selectAllInvoices($event.checked)"
+                            matTooltip="Select / Deselect All Eligible Invoices"
+                            aria-label="Select all invoices">
+                          </mat-checkbox>
+                        </th>
                         <th>Invoice &amp; Period</th>
                         <th>Fee Heads Breakdown</th>
                         <th>Current Due</th>
@@ -444,17 +610,157 @@ export interface StudentDiscountDialogData {
       > * { flex-shrink: 0; }
     }
 
-    .active-rules-banner {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 10px 14px;
+    .active-rules-panel {
       border-radius: 10px;
       background: #fffbeb;
       border: 1px solid #fde68a;
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .arp-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
       color: #92400e;
+      font-size: 0.83rem;
+      mat-icon { color: #d97706; font-size: 18px; width: 18px; height: 18px; }
+    }
+
+    .arp-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .arp-item {
+      background: #ffffff;
+      border: 1px solid #fde68a;
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      &.paused { border-color: #cbd5e1; background: #f8fafc; }
+    }
+
+    .arp-main {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .arp-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .arp-title-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
       font-size: 0.82rem;
-      mat-icon { color: #d97706; flex-shrink: 0; }
+      color: #0f172a;
+    }
+    .arp-val-chip {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: #dcfce7;
+      color: #166534;
+    }
+    .arp-head-chip {
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: #eff6ff;
+      color: #1e40af;
+    }
+    .arp-status-chip {
+      font-size: 0.71rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #dbeafe;
+      color: #1d4ed8;
+      &.paused { background: #fef3c7; color: #b45309; }
+    }
+    .arp-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 0.74rem;
+      color: #475569;
+      .limit-txt { color: #b45309; }
+      .ongoing-txt { color: #047857; font-weight: 600; }
+    }
+
+    .arp-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .arp-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #1e3a8a;
+      font-size: 0.74rem;
+      font-weight: 700;
+      cursor: pointer;
+      mat-icon { font-size: 15px; width: 15px; height: 15px; }
+      &:hover:not(:disabled) { background: #eff6ff; border-color: #93c5fd; }
+      &.warn { color: #b45309; border-color: #fcd34d; &:hover:not(:disabled) { background: #fffbeb; } }
+      &.resume { color: #047857; border-color: #6ee7b7; &:hover:not(:disabled) { background: #ecfdf5; } }
+      &.danger { color: #b91c1c; border-color: #fca5a5; &:hover:not(:disabled) { background: #fef2f2; } }
+      &:disabled { opacity: 0.5; cursor: not-allowed; }
+    }
+
+    .arp-edit-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 10px;
+      align-items: center;
+      padding-top: 8px;
+      border-top: 1px dashed #cbd5e1;
+      > mat-form-field { width: 100%; min-width: 0; }
+    }
+
+    .validity-control-box {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .custom-validity-dates {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      align-items: start;
+      > mat-form-field { width: 100%; min-width: 0; }
+    }
+
+    .validity-note {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 0.77rem;
+      color: #1e40af;
+      mat-icon { font-size: 16px; width: 16px; height: 16px; color: #2563eb; flex-shrink: 0; }
     }
 
     .discount-form-grid {
@@ -707,16 +1013,20 @@ export interface StudentDiscountDialogData {
     @media (max-width: 780px) {
       .discount-form-grid { grid-template-columns: minmax(0, 1fr); }
       .scope-cards-grid { grid-template-columns: minmax(0, 1fr); }
+      .custom-validity-dates { grid-template-columns: minmax(0, 1fr); }
     }
   `]
 })
 export class StudentDiscountDialogComponent implements OnInit {
   loading = true;
   saving = false;
+  hasRuleChanged = false;
+  editingRuleId: string | null = null;
   context: StudentDiscountContext | null = null;
   entryMode: 'TargetPayable' | 'FixedDiscount' | 'PercentDiscount' = 'TargetPayable';
   selectedInvoiceIds = new Set<string>();
   discountForm: FormGroup;
+  ruleEditForm: FormGroup;
 
   constructor(
     private fb: FormBuilder,
@@ -728,6 +1038,8 @@ export class StudentDiscountDialogComponent implements OnInit {
     @Inject(MAT_DIALOG_DATA) public data: StudentDiscountDialogData
   ) {
     const approver = this.authService.currentUser()?.fullName || 'Administration';
+    const todayIstStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    const todayDate = this.toPickerDate(todayIstStr);
     this.discountForm = this.fb.group({
       headKey: ['ALL_RECURRING', Validators.required],
       concessionType: ['SpecialManagement', Validators.required],
@@ -736,50 +1048,193 @@ export class StudentDiscountDialogComponent implements OnInit {
       percentDiscountValue: [null],
       title: ['Tuition Fee Concession', Validators.required],
       applicationScope: ['PendingAndFuture', Validators.required],
+      validityMode: ['ongoing', Validators.required],
+      applicableFromDate: [todayDate],
+      applicableToDate: [null],
       approvedBy: [approver],
       remarks: ['']
     });
+    this.ruleEditForm = this.fb.group({
+      validityMode: ['ongoing', Validators.required],
+      applicableToDate: [null]
+    });
+  }
+
+  private toIstDateString(val?: string | Date | null): string {
+    if (!val) return '';
+    if (val instanceof Date) {
+      if (isNaN(val.getTime())) return '';
+      const y = val.getFullYear();
+      const m = String(val.getMonth() + 1).padStart(2, '0');
+      const d = String(val.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+    const isoDatePrefix = /^\d{4}-\d{2}-\d{2}/.exec(String(val));
+    if (isoDatePrefix && !String(val).includes('T')) {
+      return isoDatePrefix[0];
+    }
+    const parsed = new Date(val);
+    if (isNaN(parsed.getTime())) return '';
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(parsed);
+  }
+
+  private toPickerDate(val?: string | Date | null): Date | null {
+    const str = this.toIstDateString(val);
+    if (!str) return null;
+    const parts = str.split('-').map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return null;
+    return new Date(parts[0], parts[1] - 1, parts[2]);
   }
 
   ngOnInit(): void {
+    this.reloadContext(true);
+  }
+
+  private reloadContext(initialLoad: boolean = false): void {
+    if (initialLoad) this.loading = true;
     this.feesService.getStudentDiscountContext(this.data.studentId).subscribe({
       next: ctx => {
         this.context = ctx;
-        // Default select Tuition Fee head if present on student's bills so 400 -> 300 flow is 1-step
-        const tuitionOpt = ctx.availableFeeHeads.find(h => /tuition/i.test(h.headName) && h.currentAmount > 0)
-          || ctx.availableFeeHeads.find(h => h.currentAmount > 0);
-        if (tuitionOpt) {
-          this.discountForm.patchValue({
-            headKey: this.getHeadOptionKey(tuitionOpt),
-            title: `${tuitionOpt.headName} Concession`
-          }, { emitEvent: false });
-          this.entryMode = 'TargetPayable';
-        } else {
-          this.entryMode = 'FixedDiscount';
-        }
-
-        // Pre-check pending invoices (if user has pending bills; if none, default to FutureOnly)
-        if (ctx.pendingInvoices.length > 0) {
-          for (const inv of ctx.pendingInvoices) {
-            this.selectedInvoiceIds.add(inv.invoiceId);
+        if (initialLoad) {
+          const tuitionOpt = ctx.availableFeeHeads.find(h => /tuition/i.test(h.headName) && h.currentAmount > 0)
+            || ctx.availableFeeHeads.find(h => h.currentAmount > 0);
+          if (tuitionOpt) {
+            this.discountForm.patchValue({
+              headKey: this.getHeadOptionKey(tuitionOpt),
+              title: `${tuitionOpt.headName} Concession`
+            }, { emitEvent: false });
+            this.entryMode = 'TargetPayable';
+          } else {
+            this.entryMode = 'FixedDiscount';
           }
-        } else {
-          this.discountForm.patchValue({ applicationScope: 'FutureOnly' }, { emitEvent: false });
+
+          if (ctx.pendingInvoices.length > 0) {
+            for (const inv of ctx.pendingInvoices) {
+              this.selectedInvoiceIds.add(inv.invoiceId);
+            }
+          } else {
+            this.discountForm.patchValue({ applicationScope: 'FutureOnly' }, { emitEvent: false });
+          }
         }
 
         this.loading = false;
+        this.saving = false;
         this.cdr.detectChanges();
       },
       error: err => {
         this.loading = false;
+        this.saving = false;
         this.cdr.detectChanges();
         this.confirmDialog.alert(
           'Unable to Load Discount Details',
           err?.error?.message || 'Could not load student invoices and fee heads.',
           'danger'
         );
-        this.dialogRef.close();
+        if (initialLoad) this.dialogRef.close();
       }
+    });
+  }
+
+  setValidityMode(mode: 'ongoing' | 'sessionEnd' | 'custom'): void {
+    this.discountForm.patchValue({
+      validityMode: mode,
+      applicableToDate: mode === 'custom'
+        ? (this.toPickerDate(this.discountForm.value.applicableToDate) || this.toPickerDate(this.context?.currentSessionEnd))
+        : null
+    });
+  }
+
+  toggleExistingRuleStatus(ac: StudentFeeConcession): void {
+    const newStatus = ac.status === 'Active' ? 'Suspended' : 'Active';
+    const verb = newStatus === 'Suspended' ? 'Pause (Restrict Future Bills)' : 'Resume (Allow Future Bills)';
+    this.confirmDialog.confirm(
+      verb,
+      newStatus === 'Suspended'
+        ? `Pausing "${ac.title}" stops this discount on upcoming invoices (next bills will charge full fee). Existing bills remain untouched. Continue?`
+        : `Resuming "${ac.title}" re-enables automatic discount on upcoming invoices. Continue?`,
+      newStatus === 'Suspended' ? 'Yes, Pause Future' : 'Yes, Resume',
+      'Cancel',
+      newStatus === 'Suspended' ? 'warning' : 'success'
+    ).subscribe(ok => {
+      if (!ok) return;
+      this.saving = true;
+      this.feesService.updateConcessionStatus(ac.id, { status: newStatus }).subscribe({
+        next: () => {
+          this.hasRuleChanged = true;
+          this.reloadContext(false);
+        },
+        error: err => {
+          this.saving = false;
+          this.cdr.detectChanges();
+          this.confirmDialog.alert('Update Failed', err?.error?.message || 'Could not update concession status.', 'danger');
+        }
+      });
+    });
+  }
+
+  startEditRuleValidity(ac: StudentFeeConcession): void {
+    if (this.editingRuleId === ac.id) {
+      this.editingRuleId = null;
+      return;
+    }
+    this.editingRuleId = ac.id;
+    const sessionEndStr = this.toIstDateString(this.context?.currentSessionEnd);
+    const curToStr = this.toIstDateString(ac.applicableTo);
+    const mode = !curToStr ? 'ongoing' : (sessionEndStr && curToStr === sessionEndStr ? 'sessionEnd' : 'custom');
+    this.ruleEditForm.reset({
+      validityMode: mode,
+      applicableToDate: this.toPickerDate(curToStr || sessionEndStr || this.toIstDateString(new Date()))
+    });
+  }
+
+  saveExistingRuleValidity(ac: StudentFeeConcession): void {
+    const vMode = this.ruleEditForm.value.validityMode as 'ongoing' | 'sessionEnd' | 'custom';
+    const clearTo = vMode === 'ongoing';
+    const endDateStr = vMode === 'sessionEnd'
+      ? this.toIstDateString(this.context?.currentSessionEnd)
+      : (vMode === 'custom' ? (this.toIstDateString(this.ruleEditForm.value.applicableToDate) || null) : null);
+
+    if (!clearTo && !endDateStr) return;
+
+    this.saving = true;
+    this.feesService.updateConcession(ac.id, {
+      clearApplicableTo: clearTo,
+      applicableTo: endDateStr
+    }).subscribe({
+      next: () => {
+        this.editingRuleId = null;
+        this.hasRuleChanged = true;
+        this.reloadContext(false);
+      },
+      error: err => {
+        this.saving = false;
+        this.cdr.detectChanges();
+        this.confirmDialog.alert('Failed to Update Limit', err?.error?.message || 'Could not update rule restriction.', 'danger');
+      }
+    });
+  }
+
+  deleteExistingRule(ac: StudentFeeConcession): void {
+    this.confirmDialog.confirm(
+      'Remove Concession Rule',
+      `Remove "${ac.title}" from ${this.context?.studentName}? Existing bills stay as-is, and upcoming bills will charge full fee.`,
+      'Yes, Remove Rule',
+      'Cancel',
+      'danger'
+    ).subscribe(ok => {
+      if (!ok) return;
+      this.saving = true;
+      this.feesService.deleteConcession(ac.id).subscribe({
+        next: () => {
+          this.hasRuleChanged = true;
+          this.reloadContext(false);
+        },
+        error: err => {
+          this.saving = false;
+          this.cdr.detectChanges();
+          this.confirmDialog.alert('Delete Failed', err?.error?.message || 'Could not delete concession rule.', 'danger');
+        }
+      });
     });
   }
 
@@ -882,6 +1337,22 @@ export class StudentDiscountDialogComponent implements OnInit {
     else this.selectedInvoiceIds.delete(invoiceId);
   }
 
+  get eligiblePendingInvoices(): StudentDiscountInvoiceOption[] {
+    if (!this.context) return [];
+    return this.context.pendingInvoices.filter(inv => this.getInvoicePreview(inv).eligible);
+  }
+
+  get isAllEligibleSelected(): boolean {
+    const eligible = this.eligiblePendingInvoices;
+    return eligible.length > 0 && eligible.every(inv => this.selectedInvoiceIds.has(inv.invoiceId));
+  }
+
+  get isSomeEligibleSelected(): boolean {
+    const eligible = this.eligiblePendingInvoices;
+    const count = eligible.filter(inv => this.selectedInvoiceIds.has(inv.invoiceId)).length;
+    return count > 0 && count < eligible.length;
+  }
+
   selectAllInvoices(select: boolean): void {
     this.selectedInvoiceIds.clear();
     if (select && this.context) {
@@ -916,6 +1387,7 @@ export class StudentDiscountDialogComponent implements OnInit {
     if (!this.context || this.discountForm.invalid || this.computedDiscountValue <= 0) return false;
     const scope = this.discountForm.value.applicationScope;
     if (scope !== 'FutureOnly' && this.selectedEligibleInvoices.length === 0) return false;
+    if (scope !== 'SelectedPendingInvoices' && this.discountForm.value.validityMode === 'custom' && !this.discountForm.value.applicableToDate) return false;
     return true;
   }
 
@@ -935,6 +1407,18 @@ export class StudentDiscountDialogComponent implements OnInit {
     const scope = fv.applicationScope as 'PendingAndFuture' | 'SelectedPendingInvoices' | 'FutureOnly';
     const selectedIds = scope === 'FutureOnly' ? [] : this.selectedEligibleInvoices.map(x => x.invoiceId);
 
+    let resolvedApplicableFrom: string | null = null;
+    let resolvedApplicableTo: string | null = null;
+    if (scope !== 'SelectedPendingInvoices') {
+      const vMode = fv.validityMode as 'ongoing' | 'sessionEnd' | 'custom';
+      if (vMode === 'sessionEnd' && this.context.currentSessionEnd) {
+        resolvedApplicableTo = this.toIstDateString(this.context.currentSessionEnd);
+      } else if (vMode === 'custom') {
+        resolvedApplicableFrom = this.toIstDateString(fv.applicableFromDate) || null;
+        resolvedApplicableTo = this.toIstDateString(fv.applicableToDate) || null;
+      }
+    }
+
     const payload: ApplyStudentDiscountRequest = {
       studentId: this.context.studentId,
       feeHeadId: sel?.feeHeadId || null,
@@ -945,6 +1429,8 @@ export class StudentDiscountDialogComponent implements OnInit {
       discountValue: this.computedDiscountValue,
       applicationScope: scope,
       invoiceIds: selectedIds,
+      applicableFrom: resolvedApplicableFrom,
+      applicableTo: resolvedApplicableTo,
       approvedBy: fv.approvedBy?.trim() || null,
       remarks: fv.remarks?.trim() || null
     };
@@ -973,6 +1459,6 @@ export class StudentDiscountDialogComponent implements OnInit {
   }
 
   close(): void {
-    this.dialogRef.close();
+    this.dialogRef.close(this.hasRuleChanged ? { updated: true } : undefined);
   }
 }

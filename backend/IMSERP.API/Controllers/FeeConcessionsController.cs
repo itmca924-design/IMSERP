@@ -179,8 +179,8 @@ public class FeeConcessionsController : ControllerBase
                 DiscountMode = dto.DiscountMode == "FixedAmount" ? "FixedAmount" : "Percentage",
                 DiscountValue = dto.DiscountValue,
                 FeeHeadId = dto.FeeHeadId,
-                ApplicableFrom = dto.ApplicableFrom ?? DateTime.UtcNow,
-                ApplicableTo = dto.ApplicableTo,
+                ApplicableFrom = NormalizeFromDate(dto.ApplicableFrom) ?? TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, ResolveIstTz()).Date,
+                ApplicableTo = NormalizeToDate(dto.ApplicableTo),
                 Status = "Active",
                 ApprovedBy = !string.IsNullOrWhiteSpace(dto.ApprovedBy) ? dto.ApprovedBy.Trim() : "Administration",
                 Remarks = dto.Remarks?.Trim(),
@@ -240,6 +240,106 @@ public class FeeConcessionsController : ControllerBase
 
             return Ok(resultDto);
         });
+    }
+
+    [HttpGet("session-info")]
+    public async Task<IActionResult> GetFeeSessionInfo()
+    {
+        var (_, fyStartMonth, sessionStart, sessionEnd, sessionLabel) = await ResolveCurrentSessionWindowAsync();
+        return Ok(new
+        {
+            fyStartMonth,
+            sessionStartDate = sessionStart.ToString("yyyy-MM-dd"),
+            sessionEndDate = sessionEnd.ToString("yyyy-MM-dd"),
+            sessionLabel
+        });
+    }
+
+    [HttpPut("{id}")]
+    public async Task<ActionResult<StudentFeeConcessionDto>> UpdateConcession(Guid id, [FromBody] UpdateFeeConcessionDto dto)
+    {
+        if (User.IsInRole("Student") || User.IsInRole("Parent"))
+            return Forbid();
+
+        var concession = await _dbContext.StudentFeeConcessions
+            .Include(c => c.Student).ThenInclude(s => s!.Class)
+            .Include(c => c.Student).ThenInclude(s => s!.Section)
+            .Include(c => c.Student).ThenInclude(s => s!.Batch)
+            .Include(c => c.Branch)
+            .FirstOrDefaultAsync(c => c.Id == id && c.TenantId == _currentUser.TenantId);
+
+        if (concession == null)
+            return NotFound("Concession not found.");
+
+        if (_currentUser.BranchId.HasValue && concession.BranchId.HasValue && concession.BranchId != _currentUser.BranchId.Value)
+            return Forbid();
+
+        if (!string.IsNullOrWhiteSpace(dto.Title))
+            concession.Title = dto.Title.Trim();
+
+        if (!string.IsNullOrWhiteSpace(dto.DiscountMode))
+            concession.DiscountMode = dto.DiscountMode == "FixedAmount" ? "FixedAmount" : "Percentage";
+
+        if (dto.DiscountValue.HasValue)
+        {
+            if (dto.DiscountValue.Value <= 0)
+                return BadRequest(new { message = "Discount value must be greater than zero." });
+            if (concession.DiscountMode == "Percentage" && dto.DiscountValue.Value > 100m)
+                return BadRequest(new { message = "Percentage discount cannot exceed 100%." });
+            concession.DiscountValue = dto.DiscountValue.Value;
+        }
+
+        if (dto.UpdateFeeHead)
+            concession.FeeHeadId = dto.FeeHeadId;
+
+        if (dto.ApplicableFrom.HasValue)
+            concession.ApplicableFrom = NormalizeFromDate(dto.ApplicableFrom)!.Value;
+
+        if (dto.ClearApplicableTo)
+            concession.ApplicableTo = null;
+        else if (dto.ApplicableTo.HasValue)
+            concession.ApplicableTo = NormalizeToDate(dto.ApplicableTo);
+
+        if (!string.IsNullOrWhiteSpace(dto.Status) && (dto.Status == "Active" || dto.Status == "Suspended" || dto.Status == "Expired"))
+            concession.Status = dto.Status;
+
+        if (dto.ApprovedBy != null)
+            concession.ApprovedBy = string.IsNullOrWhiteSpace(dto.ApprovedBy) ? concession.ApprovedBy : dto.ApprovedBy.Trim();
+
+        if (dto.Remarks != null)
+            concession.Remarks = string.IsNullOrWhiteSpace(dto.Remarks) ? null : dto.Remarks.Trim();
+
+        await _dbContext.SaveChangesAsync();
+
+        var feeHead = concession.FeeHeadId.HasValue
+            ? await _dbContext.FeeHeads.AsNoTracking().FirstOrDefaultAsync(h => h.Id == concession.FeeHeadId.Value && h.TenantId == _currentUser.TenantId)
+            : null;
+
+        var s = concession.Student;
+        return Ok(new StudentFeeConcessionDto(
+            concession.Id,
+            concession.StudentId,
+            s?.StudentName ?? "Student",
+            s?.RollNumber ?? "",
+            s?.AdmissionNumber,
+            s?.Class != null
+                ? $"{s.Class.Name}{(s.Section != null ? " - " + s.Section.Name : "")}"
+                : (s?.Batch != null ? s.Batch.Name : "N/A"),
+            concession.BranchId,
+            concession.Branch?.Name,
+            concession.ConcessionType,
+            concession.Title,
+            concession.DiscountMode,
+            concession.DiscountValue,
+            concession.FeeHeadId,
+            feeHead?.Name,
+            concession.ApplicableFrom,
+            concession.ApplicableTo,
+            concession.Status,
+            concession.ApprovedBy,
+            concession.Remarks,
+            concession.CreatedAt
+        ));
     }
 
     [HttpPut("{id}/status")]
@@ -1088,8 +1188,9 @@ public class FeeConcessionsController : ControllerBase
             .AsNoTracking()
             .Include(c => c.FeeHead)
             .Include(c => c.Branch)
-            .Where(c => c.TenantId == _currentUser.TenantId && c.StudentId == studentId && c.Status == "Active")
-            .OrderByDescending(c => c.CreatedAt)
+            .Where(c => c.TenantId == _currentUser.TenantId && c.StudentId == studentId && (c.Status == "Active" || c.Status == "Suspended"))
+            .OrderByDescending(c => c.Status == "Active")
+            .ThenByDescending(c => c.CreatedAt)
             .Select(c => new StudentFeeConcessionDto(
                 c.Id,
                 student.Id,
@@ -1153,6 +1254,8 @@ public class FeeConcessionsController : ControllerBase
             headOptions.Add(new StudentDiscountHeadOptionDto(fh.Id, fh.Name, fh.Code, 0m));
         }
 
+        var (_, _, _, currentSessionEnd, currentSessionLabel) = await ResolveCurrentSessionWindowAsync();
+
         return Ok(new StudentDiscountContextDto(
             student.Id,
             student.StudentName,
@@ -1165,8 +1268,29 @@ public class FeeConcessionsController : ControllerBase
             student.Branch?.Name,
             pendingDtos,
             activeConcessions,
-            headOptions
+            headOptions,
+            currentSessionEnd,
+            currentSessionLabel
         ));
+    }
+
+    private static DateTime? NormalizeFromDate(DateTime? dt) =>
+        dt.HasValue ? dt.Value.Date : null;
+
+    private static DateTime? NormalizeToDate(DateTime? dt) =>
+        dt.HasValue ? dt.Value.Date.AddHours(23).AddMinutes(59).AddSeconds(59) : null;
+
+    private async Task<(DateTime NowIst, int FyStartMonth, DateTime SessionStart, DateTime SessionEnd, string SessionLabel)> ResolveCurrentSessionWindowAsync()
+    {
+        var nowIst = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, ResolveIstTz());
+        var settings = await _dbContext.AutomationSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.TenantId == _currentUser.TenantId);
+        int fyStartMonth = settings?.FinancialYearStartMonth ?? 4;
+        int startYear = nowIst.Month >= fyStartMonth ? nowIst.Year : nowIst.Year - 1;
+        var sessionStart = new DateTime(startYear, fyStartMonth, 1);
+        var sessionEnd = sessionStart.AddYears(1).AddDays(-1);
+        return (nowIst, fyStartMonth, sessionStart, sessionEnd, $"{startYear}-{startYear + 1}");
     }
 
     [HttpPost("apply-student-discount")]
@@ -1235,8 +1359,8 @@ public class FeeConcessionsController : ControllerBase
                     DiscountMode = mode,
                     DiscountValue = dto.DiscountValue,
                     FeeHeadId = dto.FeeHeadId,
-                    ApplicableFrom = dto.ApplicableFrom ?? DateTime.UtcNow,
-                    ApplicableTo = dto.ApplicableTo,
+                    ApplicableFrom = NormalizeFromDate(dto.ApplicableFrom) ?? TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, ResolveIstTz()).Date,
+                    ApplicableTo = NormalizeToDate(dto.ApplicableTo),
                     Status = "Active",
                     ApprovedBy = !string.IsNullOrWhiteSpace(dto.ApprovedBy) ? dto.ApprovedBy.Trim() : (_currentUser.Username ?? "Administration"),
                     Remarks = string.IsNullOrWhiteSpace(dto.Remarks) ? null : dto.Remarks.Trim(),

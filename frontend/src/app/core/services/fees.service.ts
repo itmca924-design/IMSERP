@@ -1057,6 +1057,14 @@ export class FeesService {
     return this.http.post<StudentFeeConcession>(`${environment.apiUrl}/fees/concessions`, dto);
   }
 
+  getFeeSessionInfo(): Observable<FeeSessionInfo> {
+    return this.http.get<FeeSessionInfo>(`${environment.apiUrl}/fees/concessions/session-info`);
+  }
+
+  updateConcession(id: string, dto: UpdateFeeConcessionDto): Observable<StudentFeeConcession> {
+    return this.http.put<StudentFeeConcession>(`${environment.apiUrl}/fees/concessions/${id}`, dto);
+  }
+
   updateConcessionStatus(id: string, dto: UpdateFeeConcessionStatusDto): Observable<{ message: string }> {
     return this.http.put<{ message: string }>(`${environment.apiUrl}/fees/concessions/${id}/status`, dto);
   }
@@ -1177,6 +1185,8 @@ export interface StudentDiscountContext {
   pendingInvoices: StudentDiscountInvoiceOption[];
   activeConcessions: StudentFeeConcession[];
   availableFeeHeads: StudentDiscountHeadOption[];
+  currentSessionEnd?: string | null;
+  currentSessionLabel?: string | null;
 }
 
 export interface ApplyStudentDiscountRequest {
@@ -1201,6 +1211,27 @@ export interface ApplyStudentDiscountResult {
   totalDiscountApplied: number;
   message: string;
   messageHi?: string | null;
+}
+
+export interface UpdateFeeConcessionDto {
+  title?: string | null;
+  discountMode?: string | null;
+  discountValue?: number | null;
+  feeHeadId?: string | null;
+  updateFeeHead?: boolean;
+  applicableFrom?: string | null;
+  applicableTo?: string | null;
+  clearApplicableTo?: boolean;
+  status?: string | null;
+  approvedBy?: string | null;
+  remarks?: string | null;
+}
+
+export interface FeeSessionInfo {
+  fyStartMonth: number;
+  sessionStartDate: string;
+  sessionEndDate: string;
+  sessionLabel: string;
 }
 
 export interface UpdateFeeConcessionStatusDto {

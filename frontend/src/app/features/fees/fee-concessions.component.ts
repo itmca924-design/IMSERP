@@ -21,7 +21,8 @@ import {
   CreateFeeConcessionDto,
   FeeHead,
   FeeMonthExemption,
-  MonthExemptionPreview
+  MonthExemptionPreview,
+  FeeSessionInfo
 } from '../../core/services/fees.service';
 import { CoachingService, StudentDetail360 } from '../../core/services/coaching.service';
 import { SchoolService, SchoolClassDto } from '../../core/services/school.service';
@@ -293,7 +294,10 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
                     </td>
                     <td style="text-align: right;">
                       <div class="row-actions">
-                        <button (click)="toggleConcessionStatus(c)" [matTooltip]="c.status === 'Active' ? 'Suspend Concession' : 'Activate Concession'" mat-icon-button>
+                        <button color="primary" (click)="openEditModal(c)" matTooltip="Edit Rule / Restrict End Date" mat-icon-button>
+                          <mat-icon>edit_calendar</mat-icon>
+                        </button>
+                        <button (click)="toggleConcessionStatus(c)" [matTooltip]="c.status === 'Active' ? 'Pause / Restrict Future' : 'Resume Future Bills'" mat-icon-button>
                           <mat-icon [color]="c.status === 'Active' ? 'warn' : 'primary'">
                             {{ c.status === 'Active' ? 'pause_circle_outline' : 'play_circle_outline' }}
                           </mat-icon>
@@ -674,7 +678,14 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
                   <mat-form-field appearance="outline">
                     <mat-label>Valid To Date (Optional)</mat-label>
                     <input matInput type="date" formControlName="applicableTo" />
-                    <mat-hint>Leave blank for continuous ongoing concession</mat-hint>
+                    <mat-hint>
+                      Leave blank for continuous ongoing concession
+                      @if (sessionInfo) {
+                        <span>
+                          &bull; <a href="javascript:void(0)" (click)="applySessionEndToCreate()">Set Till Session End ({{ sessionInfo.sessionLabel }})</a>
+                        </span>
+                      }
+                    </mat-hint>
                   </mat-form-field>
                 </div>
                 <mat-form-field appearance="outline" class="full-width" style="margin-top: 8px;">
@@ -694,6 +705,102 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
                 <button type="button" (click)="closeAddModal()" [disabled]="saving" matButton="filled" class="app-button-cancel">Cancel</button>
                 <button color="primary" type="submit" [disabled]="concessionForm.invalid || !selectedStudent || saving" matButton="filled">
                   <mat-icon>check</mat-icon> {{ saving ? 'Granting...' : 'Grant Concession' }}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      }
+
+      <!-- Edit / Restrict Validity Modal (Light-Blue Header) -->
+      @if (showEditModal && editingConcession) {
+        <div class="modal-backdrop">
+          <div class="modal-dialog-box" style="max-width: 680px;">
+            <div class="modal-header">
+              <div class="modal-title-wrap">
+                <div class="header-icon-box" style="width: 38px; height: 38px;">
+                  <mat-icon style="font-size: 20px; width: 20px; height: 20px;">edit_calendar</mat-icon>
+                </div>
+                <div>
+                  <h2 style="margin: 0;">Edit / Restrict Student Concession</h2>
+                  <p class="modal-sub" style="margin: 2px 0 0; font-size: 0.8rem; color: #3b82f6;">
+                    <strong>{{ editingConcession.studentName }}</strong> ({{ editingConcession.rollNumber }}) &bull; {{ editingConcession.classOrBatchName }}
+                  </p>
+                </div>
+              </div>
+              <button (click)="closeEditModal()" [disabled]="saving" mat-icon-button>
+                <mat-icon>close</mat-icon>
+              </button>
+            </div>
+
+            <form [formGroup]="editConcessionForm" (ngSubmit)="submitEditConcession()" class="modal-form">
+              <div class="modal-body-scroll">
+                <div class="form-grid-2">
+                  <mat-form-field appearance="outline">
+                    <mat-label>Concession Title</mat-label>
+                    <input matInput formControlName="title" />
+                  </mat-form-field>
+                  <mat-form-field appearance="outline">
+                    <mat-label>Status (Future Billing)</mat-label>
+                    <mat-select formControlName="status">
+                      <mat-option value="Active">Active (Auto-Applies Future Months)</mat-option>
+                      <mat-option value="Suspended">Paused / Restricted (Stops Future Months)</mat-option>
+                    </mat-select>
+                  </mat-form-field>
+                  <mat-form-field appearance="outline">
+                    <mat-label>Discount Mode</mat-label>
+                    <mat-select formControlName="discountMode">
+                      <mat-option value="FixedAmount">Fixed Amount (₹ Flat Deduction)</mat-option>
+                      <mat-option value="Percentage">Percentage (% Off)</mat-option>
+                    </mat-select>
+                  </mat-form-field>
+                  <mat-form-field appearance="outline">
+                    <mat-label>Discount Value</mat-label>
+                    <input matInput type="number" min="0.01" formControlName="discountValue" />
+                  </mat-form-field>
+                  <mat-form-field appearance="outline">
+                    <mat-label>Target Fee Head</mat-label>
+                    <mat-select formControlName="feeHeadId">
+                      <mat-option [value]="null">All Tuition &amp; Recurring Heads</mat-option>
+                      @for (h of feeHeadsList; track h) {
+                        <mat-option [value]="h.id">{{ h.name }} ({{ h.code }})</mat-option>
+                      }
+                    </mat-select>
+                  </mat-form-field>
+                  <mat-form-field appearance="outline">
+                    <mat-label>Valid From Date</mat-label>
+                    <input matInput type="date" formControlName="applicableFrom" />
+                  </mat-form-field>
+                  <mat-form-field appearance="outline">
+                    <mat-label>Future Validity Restriction</mat-label>
+                    <mat-select formControlName="validityMode">
+                      <mat-option value="ongoing">Ongoing (Unlimited — Jan, Feb, Mar... Auto)</mat-option>
+                      @if (sessionInfo) {
+                        <mat-option value="sessionEnd">Till Session End ({{ sessionInfo.sessionLabel }}: {{ sessionInfo.sessionEndDate }})</mat-option>
+                      }
+                      <mat-option value="custom">Restrict Until Custom Date</mat-option>
+                    </mat-select>
+                  </mat-form-field>
+                  @if (editConcessionForm.value.validityMode === 'custom') {
+                    <mat-form-field appearance="outline">
+                      <mat-label>Valid Until Date</mat-label>
+                      <input matInput type="date" formControlName="applicableTo" />
+                    </mat-form-field>
+                  }
+                  <mat-form-field appearance="outline">
+                    <mat-label>Approved By</mat-label>
+                    <input matInput formControlName="approvedBy" />
+                  </mat-form-field>
+                </div>
+                <mat-form-field appearance="outline" class="full-width" style="margin-top: 8px;">
+                  <mat-label>Remarks</mat-label>
+                  <textarea matInput formControlName="remarks" rows="2"></textarea>
+                </mat-form-field>
+              </div>
+              <div class="modal-footer">
+                <button type="button" (click)="closeEditModal()" [disabled]="saving" matButton="filled" class="app-button-cancel">Cancel</button>
+                <button color="primary" type="submit" [disabled]="editConcessionForm.invalid || saving" matButton="filled">
+                  <mat-icon>save</mat-icon> {{ saving ? 'Saving...' : 'Save Changes' }}
                 </button>
               </div>
             </form>
@@ -1438,6 +1545,11 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
   monthExemptions: FeeMonthExemption[] = [];
   exemptionPreview: MonthExemptionPreview | null = null;
   exemptionYears: number[] = [];
+  sessionInfo: FeeSessionInfo | null = null;
+
+  showEditModal = false;
+  editingConcession: StudentFeeConcession | null = null;
+  editConcessionForm: FormGroup;
 
   monthsList = [
     { value: 1, name: 'January' }, { value: 2, name: 'February' }, { value: 3, name: 'March' },
@@ -1505,6 +1617,26 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
       remarks: [''],
       applyToExistingPendingInvoices: [true]
     });
+
+    this.editConcessionForm = this.fb.group({
+      title: ['', Validators.required],
+      status: ['Active', Validators.required],
+      discountMode: ['FixedAmount', Validators.required],
+      discountValue: [0, [Validators.required, Validators.min(0.01)]],
+      feeHeadId: [null],
+      applicableFrom: ['', Validators.required],
+      validityMode: ['ongoing', Validators.required],
+      applicableTo: [null],
+      approvedBy: [''],
+      remarks: ['']
+    });
+  }
+
+  private toIstDateStr(val?: string | Date | null): string {
+    if (!val) return '';
+    const d = val instanceof Date ? val : new Date(val);
+    if (isNaN(d.getTime())) return '';
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
   }
 
   ngOnInit(): void {
@@ -1512,6 +1644,10 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
     this.loadFeeHeads();
     this.loadClassesAndBatches();
     this.loadMonthExemptions();
+    this.feesService.getFeeSessionInfo().subscribe({
+      next: info => { this.sessionInfo = info; },
+      error: () => {}
+    });
 
     // Auto-search on filter changes
     this.subs.push(
@@ -1799,16 +1935,87 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
       discountMode: 'Percentage',
       discountValue: 20,
       feeHeadId: null,
-      applicableFrom: new Date().toISOString().substring(0, 10),
+      applicableFrom: this.toIstDateStr(new Date()),
       applicableTo: null,
-      approvedBy: 'Administration',
-      remarks: ''
+      approvedBy: this.authService.currentUser()?.fullName || 'Administration',
+      remarks: '',
+      applyToExistingPendingInvoices: true
     });
     this.showAddModal = true;
   }
 
+  applySessionEndToCreate(): void {
+    if (this.sessionInfo?.sessionEndDate) {
+      this.concessionForm.patchValue({ applicableTo: this.sessionInfo.sessionEndDate });
+    }
+  }
+
   closeAddModal(): void {
     this.showAddModal = false;
+  }
+
+  openEditModal(c: StudentFeeConcession): void {
+    this.editingConcession = c;
+    const toStr = this.toIstDateStr(c.applicableTo);
+    const vMode = !toStr ? 'ongoing' : (this.sessionInfo?.sessionEndDate === toStr ? 'sessionEnd' : 'custom');
+    this.editConcessionForm.reset({
+      title: c.title,
+      status: c.status === 'Suspended' ? 'Suspended' : 'Active',
+      discountMode: c.discountMode,
+      discountValue: c.discountValue,
+      feeHeadId: c.feeHeadId || null,
+      applicableFrom: this.toIstDateStr(c.applicableFrom),
+      validityMode: vMode,
+      applicableTo: toStr || this.sessionInfo?.sessionEndDate || this.toIstDateStr(new Date()),
+      approvedBy: c.approvedBy || '',
+      remarks: c.remarks || ''
+    });
+    this.showEditModal = true;
+  }
+
+  closeEditModal(): void {
+    this.showEditModal = false;
+    this.editingConcession = null;
+  }
+
+  submitEditConcession(): void {
+    if (this.editConcessionForm.invalid || !this.editingConcession || this.saving) return;
+    const fv = this.editConcessionForm.value;
+    const clearTo = fv.validityMode === 'ongoing';
+    const endDate = fv.validityMode === 'sessionEnd'
+      ? (this.sessionInfo?.sessionEndDate || null)
+      : (fv.validityMode === 'custom' ? (fv.applicableTo || null) : null);
+
+    if (!clearTo && !endDate) {
+      this.confirmDialog.alert('Missing End Date', 'Please select a Valid Until date.', 'warning');
+      return;
+    }
+
+    this.saving = true;
+    this.feesService.updateConcession(this.editingConcession.id, {
+      title: fv.title?.trim(),
+      status: fv.status,
+      discountMode: fv.discountMode,
+      discountValue: Number(fv.discountValue),
+      feeHeadId: fv.feeHeadId || null,
+      updateFeeHead: true,
+      applicableFrom: fv.applicableFrom || null,
+      applicableTo: endDate,
+      clearApplicableTo: clearTo,
+      approvedBy: fv.approvedBy?.trim() || null,
+      remarks: fv.remarks?.trim() || null
+    }).subscribe({
+      next: () => {
+        this.saving = false;
+        this.closeEditModal();
+        this.loadData();
+        this.confirmDialog.alert('Concession Updated', 'Validity restriction and rule settings updated successfully.', 'success');
+      },
+      error: err => {
+        this.saving = false;
+        this.confirmDialog.alert('Update Failed', err?.error?.message || 'Could not update concession rule.', 'danger');
+      }
+    });
   }
 
   onCategoryChanged(cat: string): void {
