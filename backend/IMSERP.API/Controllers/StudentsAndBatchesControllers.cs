@@ -4867,6 +4867,82 @@ public class StudentsController : ControllerBase
         });
     }
 
+    [HttpPost("{id}/exam-fee-override")]
+    [SkipMenuPermission]
+    public async Task<IActionResult> GrantExamFeeOverride(Guid id, [FromBody] GrantExamFeeOverrideDto? dto = null)
+    {
+        var permService = HttpContext.RequestServices.GetService<IMenuPermissionService>();
+        var canApproveFees = permService == null
+            || await permService.HasPermissionAsync("/fees", MenuPermissionOperation.Edit)
+            || await permService.HasPermissionAsync("/school/exams", MenuPermissionOperation.Edit)
+            || await permService.HasPermissionAsync("/students", MenuPermissionOperation.Edit);
+        if (!canApproveFees)
+        {
+            return Forbid();
+        }
+
+        var student = await _dbContext.Students
+            .FirstOrDefaultAsync(s => s.Id == id && !s.IsDeleted);
+        if (student == null) return NotFound(new { message = "Student not found" });
+        if (!student.IsActive) return BadRequest(new { message = "Inactive / Left students cannot receive an exam undertaking override." });
+
+        TimeZoneInfo istZone;
+        try { istZone = TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "India Standard Time" : "Asia/Kolkata"); }
+        catch { istZone = TimeZoneInfo.CreateCustomTimeZone("IST", TimeSpan.FromHours(5.5), "India Standard Time", "IST"); }
+        var todayIst = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istZone).Date;
+
+        var untilDate = dto?.UntilDate?.Date ?? todayIst.AddDays(3);
+        if (untilDate < todayIst)
+        {
+            return BadRequest(new { message = "Override validity date cannot be in the past." });
+        }
+
+        student.ExamFeeOverrideUntilDate = DateTime.SpecifyKind(untilDate, DateTimeKind.Utc);
+        student.ExamFeeOverrideRemarks = string.IsNullOrWhiteSpace(dto?.Remarks)
+            ? "Principal / Admin Fee Undertaking"
+            : dto!.Remarks!.Trim();
+        student.ExamFeeOverrideByUserId = _currentUser.UserId;
+
+        await _dbContext.SaveChangesAsync();
+        return Ok(new
+        {
+            message = $"Temporary Admit Card fee undertaking granted for '{student.StudentName}' until {untilDate:dd MMM yyyy}.",
+            hasFeeOverride = true,
+            feeOverrideUntilDate = student.ExamFeeOverrideUntilDate,
+            feeOverrideRemarks = student.ExamFeeOverrideRemarks
+        });
+    }
+
+    [HttpPost("{id}/revoke-exam-fee-override")]
+    [SkipMenuPermission]
+    public async Task<IActionResult> RevokeExamFeeOverride(Guid id)
+    {
+        var permService = HttpContext.RequestServices.GetService<IMenuPermissionService>();
+        var canApproveFees = permService == null
+            || await permService.HasPermissionAsync("/fees", MenuPermissionOperation.Edit)
+            || await permService.HasPermissionAsync("/school/exams", MenuPermissionOperation.Edit)
+            || await permService.HasPermissionAsync("/students", MenuPermissionOperation.Edit);
+        if (!canApproveFees)
+        {
+            return Forbid();
+        }
+
+        var student = await _dbContext.Students
+            .FirstOrDefaultAsync(s => s.Id == id && !s.IsDeleted);
+        if (student == null) return NotFound(new { message = "Student not found" });
+
+        student.ExamFeeOverrideUntilDate = null;
+        student.ExamFeeOverrideRemarks = null;
+        student.ExamFeeOverrideByUserId = null;
+
+        await _dbContext.SaveChangesAsync();
+        return Ok(new
+        {
+            message = $"Exam fee undertaking override revoked for '{student.StudentName}'. Standard fee clearance rules now apply.",
+            hasFeeOverride = false
+        });
+    }
+
     // =========================================================================
     // BULK CLASS-WISE TRANSPORT MAPPING (ROSTER + CUSTOM FARE)
     // =========================================================================

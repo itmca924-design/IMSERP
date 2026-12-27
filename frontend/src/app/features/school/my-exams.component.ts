@@ -512,6 +512,27 @@ import { SchoolReportCardDialogComponent } from './school-report-card-dialog.com
                   <span>Admit Card &amp; Hall Ticket</span>
                 </ng-template>
                 <div class="tab-body-wrap">
+                  @if (isStudentAdmitCardHeld) {
+                    <div class="admit-hold-gate-card">
+                      <mat-icon class="hold-gate-icon">lock_clock</mat-icon>
+                      <h3>{{ myData.student.isSuspended ? 'Admit Card On Hold (Temporary Suspension)' : 'Admit Card On Hold (Pending Fee Dues)' }}</h3>
+                      @if (myData.student.isSuspended) {
+                        <p>
+                          Your enrollment is currently under temporary suspension ({{ myData.student.suspensionReason || 'Administrative / Fee Hold' }}).
+                          Please contact the school office to resume status before downloading your Admit Card.
+                        </p>
+                      } @else {
+                        <p>
+                          Outstanding Fee Due: <strong>₹{{ (myData.student.outstandingDue ?? 0) | number:'1.2-2' }}</strong>.<br>
+                          As per school examination policy, clear your pending fee dues at the Accounts Office (or obtain Principal Undertaking approval) to unlock and print your official Admit Card.
+                        </p>
+                      }
+                      <button color="warn" class="print-admit-btn" (click)="openAdmitCardDialog()" matButton="filled">
+                        <mat-icon>info</mat-icon>
+                        <span>View Hold Details (Eng / हिन्दी)</span>
+                      </button>
+                    </div>
+                  } @else {
                   <div class="admit-card-preview-shell" id="admitCardPrintSection">
                     <div class="admit-card-paper">
                       <!-- Institute Header -->
@@ -644,6 +665,7 @@ import { SchoolReportCardDialogComponent } from './school-report-card-dialog.com
                 <span>Print Official Admit Card</span>
               </button>
             </div>
+                  }
           </div>
         </mat-tab>
       </mat-tab-group>
@@ -1918,6 +1940,40 @@ import { SchoolReportCardDialogComponent } from './school-report-card-dialog.com
       }
     }
 
+    .admit-hold-gate-card {
+      text-align: center;
+      background: #fff1f2;
+      border: 1.5px solid #fecdd3;
+      border-radius: 14px;
+      padding: 36px 24px;
+      max-width: 640px;
+      margin: 16px auto;
+      color: #9f1239;
+
+      .hold-gate-icon {
+        font-size: 48px;
+        width: 48px;
+        height: 48px;
+        color: #e11d48;
+        margin-bottom: 10px;
+      }
+
+      h3 {
+        margin: 0 0 8px 0;
+        font-size: 1.15rem;
+        font-weight: 800;
+        color: #881337;
+      }
+
+      p {
+        margin: 0 auto 18px auto;
+        font-size: 0.9rem;
+        line-height: 1.55;
+        color: #9f1239;
+        max-width: 500px;
+      }
+    }
+
     .empty-state-card, .empty-profile-box {
       text-align: center;
       padding: 48px 24px;
@@ -2093,17 +2149,51 @@ export class MyExamsComponent implements OnInit {
     return `In ${ex.daysRemaining} days`;
   }
 
+  get isStudentAdmitCardHeld(): boolean {
+    const st = this.myData?.student;
+    if (!st) return false;
+    if (st.isSuspended) return true;
+    const policy = st.admitCardFeePolicy || 'StrictBlock';
+    return policy === 'StrictBlock' && st.isFeeCleared === false;
+  }
+
   openAdmitCardDialog(): void {
     if (!this.myData || this.filteredExams.length === 0) {
-      this.confirmDialog.alert(
-        'Admit Card Not Available',
-        'There are currently no scheduled examination papers found for this session.',
-        'info'
-      );
+      this.confirmDialog.bilingualAlert({
+        titleEn: 'Admit Card Not Available',
+        titleHi: 'प्रवेश पत्र उपलब्ध नहीं है',
+        messageEn: 'There are currently no scheduled examination papers found for this session.',
+        messageHi: 'इस शैक्षणिक सत्र के लिए अभी कोई निर्धारित परीक्षा समय-सारणी उपलब्ध नहीं है।',
+        type: 'info'
+      });
       return;
     }
 
     const studentInfo = this.myData.student;
+    if (studentInfo.isSuspended) {
+      this.confirmDialog.bilingualAlert({
+        titleEn: 'Admit Card Held (Temporary Suspension)',
+        titleHi: 'प्रवेश पत्र रोका गया है (अस्थायी निलंबन)',
+        messageEn: `Your enrollment is currently under Temporary Suspension (${studentInfo.suspensionReason || 'Hold'}). Please contact the School Office to resume admission before downloading your Admit Card.`,
+        messageHi: `आपका नामांकन अभी अस्थायी रूप से निलंबित (${studentInfo.suspensionReason || 'होल्ड'}) है। प्रवेश पत्र प्राप्त करने के लिए कृपया विद्यालय कार्यालय से संपर्क कर निलंबन समाप्त करवाएँ।`,
+        type: 'warning'
+      });
+      return;
+    }
+
+    const policy = studentInfo.admitCardFeePolicy || 'StrictBlock';
+    if (policy === 'StrictBlock' && studentInfo.isFeeCleared === false) {
+      const dueAmt = Number(studentInfo.outstandingDue ?? 0).toFixed(2);
+      this.confirmDialog.bilingualAlert({
+        titleEn: 'Admit Card On Hold — Fee Dues Pending',
+        titleHi: 'बकाया शुल्क के कारण प्रवेश पत्र रोका गया है',
+        messageEn: `Overdue Fee Balance: ₹${dueAmt}. As per examination rules, please clear your pending dues at the Fee Counter / Accounts Office to unlock your Admit Card.`,
+        messageHi: `आपका बकाया शुल्क ₹${dueAmt} लंबित है। विद्यालय परीक्षा नियम के अनुसार, प्रवेश पत्र डाउनलोड व प्रिंट करने के लिए कृपया शुल्क जमा करें या प्रधानाचार्य की अनुमति प्राप्त करें।`,
+        type: 'warning'
+      });
+      return;
+    }
+
     const studentResult: ConsolidatedStudentResultDto = this.myData.consolidatedResult
       ? {
           ...this.myData.consolidatedResult,
@@ -2111,7 +2201,14 @@ export class MyExamsComponent implements OnInit {
           fatherName: this.myData.consolidatedResult.fatherName || studentInfo.fatherName || studentInfo.parentName || undefined,
           motherName: this.myData.consolidatedResult.motherName || studentInfo.motherName || undefined,
           sectionName: this.myData.consolidatedResult.sectionName || studentInfo.sectionName || undefined,
-          dateOfBirth: this.myData.consolidatedResult.dateOfBirth || (studentInfo.dateOfBirth ? new Date(studentInfo.dateOfBirth).toLocaleDateString('en-GB') : undefined)
+          dateOfBirth: this.myData.consolidatedResult.dateOfBirth || (studentInfo.dateOfBirth ? new Date(studentInfo.dateOfBirth).toLocaleDateString('en-GB') : undefined),
+          isSuspended: studentInfo.isSuspended,
+          suspensionReason: studentInfo.suspensionReason,
+          outstandingDue: studentInfo.outstandingDue,
+          isFeeCleared: studentInfo.isFeeCleared,
+          hasFeeOverride: studentInfo.hasFeeOverride,
+          feeOverrideUntilDate: studentInfo.feeOverrideUntilDate,
+          feeOverrideRemarks: studentInfo.feeOverrideRemarks
         }
       : {
           studentId: studentInfo.studentId,
@@ -2137,7 +2234,14 @@ export class MyExamsComponent implements OnInit {
           parentWhatsAppPhone: studentInfo.parentWhatsAppPhone || undefined,
           sectionName: studentInfo.sectionName || undefined,
           subjectDetails: [],
-          photoUrl: studentInfo.profilePhoto || null
+          photoUrl: studentInfo.profilePhoto || null,
+          isSuspended: studentInfo.isSuspended,
+          suspensionReason: studentInfo.suspensionReason,
+          outstandingDue: studentInfo.outstandingDue,
+          isFeeCleared: studentInfo.isFeeCleared,
+          hasFeeOverride: studentInfo.hasFeeOverride,
+          feeOverrideUntilDate: studentInfo.feeOverrideUntilDate,
+          feeOverrideRemarks: studentInfo.feeOverrideRemarks
         };
 
     this.dialog.open(SchoolReportCardDialogComponent, {
@@ -2149,10 +2253,14 @@ export class MyExamsComponent implements OnInit {
       data: {
         mode: 'single',
         initialView: 'admit_card',
+        isStudentPortal: true,
         className: studentInfo.className,
         academicYear: this.selectedSession,
         examType: this.selectedExamType !== 'All' ? this.selectedExamType : 'Annual Exam',
         student: studentResult,
+        settings: this.myData.student.admitCardFeePolicy
+          ? ({ admitCardFeePolicy: this.myData.student.admitCardFeePolicy, admitCardMaxAllowedDue: this.myData.student.admitCardMaxAllowedDue } as any)
+          : undefined,
         subjects: this.myData.exams.map(e => e.subject),
         exams: this.convertToSchoolExamDtos(this.myData.exams)
       }

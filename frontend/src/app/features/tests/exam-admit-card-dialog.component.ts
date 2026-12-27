@@ -1,4 +1,5 @@
-import { Component, Inject, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, Inject, OnInit, ChangeDetectionStrategy, inject } from '@angular/core';
+import { Router } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MatDialogRef, MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
@@ -165,13 +166,18 @@ export interface ExamAdmitCardDialogData {
               <ng-container *ngTemplateOutlet="admitCardCardTpl; context: { student: activeStudent }"></ng-container>
             </div>
           }
-          <!-- When in Batch Mode: Render eligible non-suspended filtered students with page-break-after -->
+          <!-- When in Batch Mode: Render eligible non-suspended (and fee-cleared under Strict mode) filtered students with page-break-after -->
           @if (printAllBatchMode) {
             <div class="batch-print-wrapper" id="hall-ticket-paper">
-              @if (suspendedBatchCount > 0) {
+              @if (suspendedBatchCount > 0 || feeHeldBatchCount > 0) {
                 <div class="suspended-bulk-skip-note no-print">
-                  <mat-icon>pause_circle</mat-icon>
-                  <span>{{ suspendedBatchCount }} temporarily suspended student(s) excluded from Batch Admit Card printing until resumed.</span>
+                  <mat-icon>info</mat-icon>
+                  <span>
+                    Excluded from Batch Print:
+                    @if (suspendedBatchCount > 0) { <strong>{{ suspendedBatchCount }} Suspended</strong> }
+                    @if (suspendedBatchCount > 0 && feeHeldBatchCount > 0) { &bull; }
+                    @if (feeHeldBatchCount > 0) { <strong>{{ feeHeldBatchCount }} Pending Fee Dues (Strict Check)</strong> }
+                  </span>
                 </div>
               }
               @for (st of printableBatchStudents; track st; let last = $last) {
@@ -282,6 +288,22 @@ export interface ExamAdmitCardDialogData {
                     <span>{{ student.suspensionReason || 'Administrative / Fee Hold' }} &bull; Resume student from Students Master or clear pending dues first.</span>
                   </div>
                 </div>
+              } @else if (!allowAllStudents && !student.isFeeCleared) {
+                <div class="suspended-admit-banner">
+                  <mat-icon>lock_clock</mat-icon>
+                  <div style="flex:1;">
+                    <strong>ADMIT CARD HELD — FEE DUES PENDING (₹{{ student.outstandingDue | number:'1.2-2' }})</strong>
+                    <span>Clear overdue fee dues at Fee Counter or grant Principal Undertaking Override before exam appearance.</span>
+                  </div>
+                  <div class="banner-hold-actions no-print" style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button type="button" mat-stroked-button color="primary" (click)="openFeeCollectionForStudent(student)" style="height:28px;font-size:0.72rem;background:#fff;">
+                      <mat-icon style="font-size:15px;width:15px;height:15px;">payments</mat-icon> Collect Fee
+                    </button>
+                    <button type="button" mat-flat-button color="primary" (click)="grantUndertakingOverride(student)" style="height:28px;font-size:0.72rem;">
+                      <mat-icon style="font-size:15px;width:15px;height:15px;">verified_user</mat-icon> Allow Undertaking
+                    </button>
+                  </div>
+                </div>
               }
               <div class="info-row fee-status-row">
                 <span class="k">Fee Status:</span>
@@ -291,24 +313,29 @@ export interface ExamAdmitCardDialogData {
                       <mat-icon>pause_circle</mat-icon> SUSPENDED &bull; EXAM ACCESS HELD
                     </span>
                   }
-                  @if (!student.isSuspended && student.isFeeCleared) {
+                  @if (!student.isSuspended && student.hasFeeOverride) {
+                    <span class="fee-pill undertaking-override">
+                      <mat-icon>verified_user</mat-icon> UNDERTAKING OVERRIDE (Due: ₹{{ student.outstandingDue | number:'1.2-2' }} &bull; Till {{ formatToIST(student.feeOverrideUntilDate || '') }})
+                    </span>
+                  }
+                  @if (!student.isSuspended && !student.hasFeeOverride && student.isFeeCleared) {
                     <span class="fee-pill cleared">
                       <mat-icon>verified</mat-icon> CLEARED &bull; VERIFIED
                     </span>
                   }
-                  @if (!student.isFeeCleared && allowAllStudents && showDueNoticeOnPrint) {
+                  @if (!student.isSuspended && !student.isFeeCleared && allowAllStudents && showDueNoticeOnPrint) {
                     <span class="fee-pill dues">
                       <mat-icon>info</mat-icon> PROVISIONAL (Due: ₹{{ student.outstandingDue | number:'1.2-2' }} &bull; Clear before Result)
                     </span>
                   }
-                  @if (!student.isFeeCleared && allowAllStudents && !showDueNoticeOnPrint) {
+                  @if (!student.isSuspended && !student.isFeeCleared && allowAllStudents && !showDueNoticeOnPrint) {
                     <span class="fee-pill cleared">
                       <mat-icon>verified</mat-icon> ELIGIBLE &bull; EXAM PASS
                     </span>
                   }
-                  @if (!student.isFeeCleared && !allowAllStudents) {
+                  @if (!student.isSuspended && !student.isFeeCleared && !allowAllStudents) {
                     <span class="fee-pill dues-blocked">
-                      <mat-icon>warning</mat-icon> PROVISIONAL ENTRY (Due: ₹{{ student.outstandingDue | number:'1.2-2' }} &bull; Clear before Result)
+                      <mat-icon>warning</mat-icon> HELD &bull; FEE PENDING (Due: ₹{{ student.outstandingDue | number:'1.2-2' }})
                     </span>
                   }
                 </span>
@@ -972,6 +999,11 @@ export interface ExamAdmitCardDialogData {
           color: #be123c;
           border: 1px solid #fecdd3;
         }
+        &.undertaking-override {
+          background: #eff6ff;
+          color: #1d4ed8;
+          border: 1px solid #bfdbfe;
+        }
       }
 
       .suspended-bulk-skip-note {
@@ -1254,6 +1286,8 @@ export class ExamAdmitCardDialogComponent implements OnInit {
   showDueNoticeOnPrint = true;
   printAllBatchMode = false;
 
+  private router = inject(Router);
+
   constructor(
     public dialogRef: MatDialogRef<ExamAdmitCardDialogComponent>,
     @Inject(MAT_DIALOG_DATA) public data: ExamAdmitCardDialogData,
@@ -1263,11 +1297,16 @@ export class ExamAdmitCardDialogComponent implements OnInit {
   ) {}
 
   get printableBatchStudents(): StudentAdmitCardItemDto[] {
-    return this.filteredStudents.filter(s => !s.isSuspended);
+    return this.filteredStudents.filter(s => !s.isSuspended && (this.allowAllStudents || s.isFeeCleared));
   }
 
   get suspendedBatchCount(): number {
     return this.filteredStudents.filter(s => s.isSuspended).length;
+  }
+
+  get feeHeldBatchCount(): number {
+    if (this.allowAllStudents) return 0;
+    return this.filteredStudents.filter(s => !s.isSuspended && !s.isFeeCleared).length;
   }
 
   ngOnInit(): void {
@@ -1313,6 +1352,17 @@ export class ExamAdmitCardDialogComponent implements OnInit {
     this.coachingService.getTestAdmitCards(this.data.testId).subscribe({
       next: (res) => {
         this.admitCardData = res;
+        const policy = res.admitCardFeePolicy || 'StrictBlock';
+        if (policy === 'AllowAll') {
+          this.allowAllStudents = true;
+          this.showDueNoticeOnPrint = false;
+        } else if (policy === 'ProvisionalWithNotice') {
+          this.allowAllStudents = true;
+          this.showDueNoticeOnPrint = true;
+        } else {
+          this.allowAllStudents = false;
+          this.showDueNoticeOnPrint = true;
+        }
         this.applyFilter();
         if (this.filteredStudents.length > 0) {
           this.selectedStudentId = this.filteredStudents[0].studentId;
@@ -1426,22 +1476,87 @@ export class ExamAdmitCardDialogComponent implements OnInit {
     }).format(d).toUpperCase();
   }
 
+  openFeeCollectionForStudent(student: StudentAdmitCardItemDto): void {
+    this.dialogRef.close();
+    this.router.navigate(['/fees'], {
+      queryParams: {
+        studentId: student.studentId,
+        studentName: student.studentName
+      }
+    });
+  }
+
+  grantUndertakingOverride(student: StudentAdmitCardItemDto): void {
+    this.confirmDialog.bilingualConfirm({
+      titleEn: 'Grant Principal Fee Undertaking?',
+      titleHi: 'क्या शुल्क अंडरटेकिंग अनुमति (Override) देनी है?',
+      messageEn: `${student.studentName} has ₹${Number(student.outstandingDue ?? 0).toFixed(2)} pending fee dues. Granting Principal Undertaking will unlock Admit Card issuance for 3 days while keeping dues active in Fee Ledger.`,
+      messageHi: `${student.studentName} का ₹${Number(student.outstandingDue ?? 0).toFixed(2)} शुल्क बकाया है। प्रधानाचार्य अंडरटेकिंग देने पर केवल 3 दिनों के लिए प्रवेश पत्र प्रिंट की अनुमति मिल जाएगी, और बकाया राशि शुल्क खाते में पहले की तरह दिखती रहेगी।`,
+      confirmTextEn: 'Allow for 3 Days',
+      confirmTextHi: '3 दिन की अनुमति दें',
+      cancelTextEn: 'Cancel',
+      cancelTextHi: 'रद्द करें',
+      type: 'warning'
+    }).subscribe(ok => {
+      if (!ok) return;
+      this.coachingService.grantExamFeeOverride(student.studentId, {
+        remarks: `Principal Undertaking approved for ${this.admitCardData?.examTitle || 'Exam'}`
+      }).subscribe({
+        next: (res) => {
+          this.loadAdmitCards();
+          this.confirmDialog.bilingualAlert({
+            titleEn: 'Undertaking Approved',
+            titleHi: 'अंडरटेकिंग अनुमति स्वीकृत',
+            messageEn: res?.message || `Admit Card unlocked for ${student.studentName} for 3 days.`,
+            messageHi: `${student.studentName} के लिए 3 दिनों की अस्थायी प्रवेश पत्र अनुमति सक्रिय हो गई है।`,
+            type: 'success'
+          });
+        },
+        error: (err) => {
+          this.confirmDialog.bilingualAlert({
+            titleEn: 'Approval Failed',
+            titleHi: 'अनुमति असफल रही',
+            messageEn: err?.error?.message || 'Unable to grant undertaking override. Check edit permissions.',
+            messageHi: err?.error?.message || 'अंडरटेकिंग अनुमति देने में समस्या आई। कृपया अनुमति जांचें।',
+            type: 'danger'
+          });
+        }
+      });
+    });
+  }
+
   printAdmitCard(): void {
     if (!this.printAllBatchMode && this.activeStudent?.isSuspended) {
-      this.confirmDialog.alert(
-        'Admit Card Held (Student Suspended)',
-        `${this.activeStudent.studentName} is currently under Temporary Suspension (${this.activeStudent.suspensionReason || 'Hold'}). Exam access and admit card issuance are held until the student is resumed.`,
-        'warning'
-      );
+      this.confirmDialog.bilingualAlert({
+        titleEn: 'Admit Card Held (Student Suspended)',
+        titleHi: 'प्रवेश पत्र रोका गया (अस्थायी निलंबन)',
+        messageEn: `${this.activeStudent.studentName} is currently under Temporary Suspension (${this.activeStudent.suspensionReason || 'Hold'}). Exam access and admit card issuance are held until the student is resumed.`,
+        messageHi: `${this.activeStudent.studentName} अभी अस्थायी निलंबन (${this.activeStudent.suspensionReason || 'होल्ड'}) में हैं। छात्र को सक्रिय (Resume) किए बिना प्रवेश पत्र जारी नहीं किया जा सकता।`,
+        type: 'warning'
+      });
+      return;
+    }
+
+    if (!this.printAllBatchMode && !this.allowAllStudents && this.activeStudent && !this.activeStudent.isFeeCleared) {
+      const dueStr = Number(this.activeStudent.outstandingDue ?? 0).toFixed(2);
+      this.confirmDialog.bilingualAlert({
+        titleEn: 'Admit Card Blocked — Pending Fee Dues',
+        titleHi: 'प्रवेश पत्र रोका गया — बकाया शुल्क लंबित',
+        messageEn: `${this.activeStudent.studentName} has ₹${dueStr} overdue fee balance. Under Strict Fee Check policy, clear the fee dues or click "Allow Undertaking" before printing this Admit Card.`,
+        messageHi: `${this.activeStudent.studentName} पर ₹${dueStr} शुल्क बकाया है। सख्त शुल्क नीति (Strict Fee Check) के तहत प्रवेश पत्र प्रिंट करने से पहले बकाया शुल्क जमा करें या प्रधानाचार्य अंडरटेकिंग अनुमति दें।`,
+        type: 'warning'
+      });
       return;
     }
 
     if (this.printAllBatchMode && this.printableBatchStudents.length === 0) {
-      this.confirmDialog.alert(
-        'No Eligible Admit Cards',
-        'All filtered candidates are currently suspended. Resume students before printing batch hall tickets.',
-        'warning'
-      );
+      this.confirmDialog.bilingualAlert({
+        titleEn: 'No Eligible Admit Cards',
+        titleHi: 'कोई योग्य प्रवेश पत्र उपलब्ध नहीं',
+        messageEn: 'All filtered candidates are currently suspended or have pending fee dues under Strict Fee Check.',
+        messageHi: 'फ़िल्टर किए गए सभी छात्र अभी निलंबित हैं या सख्त शुल्क जांच के कारण उनका प्रवेश पत्र रुका हुआ है।',
+        type: 'warning'
+      });
       return;
     }
 
@@ -1518,6 +1633,7 @@ export class ExamAdmitCardDialogComponent implements OnInit {
             .fee-pill.dues { background: #fef3c7; color: #b45309; }
             .fee-pill.dues-blocked { background: #fee2e2; color: #b91c1c; }
             .fee-pill.suspended-hold { background: #fff1f2; color: #be123c; border: 1px solid #fecdd3; }
+            .fee-pill.undertaking-override { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
             .page-break { page-break-after: always; break-after: page; }
             @page { margin: 6mm 8mm; size: A4 portrait; }
           </style>
@@ -1537,7 +1653,41 @@ export class ExamAdmitCardDialogComponent implements OnInit {
 
   shareWhatsApp(): void {
     const st = this.activeStudent;
-    if (!st || !st.parentWhatsAppPhone) return;
+    if (!st) return;
+
+    if (st.isSuspended) {
+      this.confirmDialog.bilingualAlert({
+        titleEn: 'WhatsApp Share Held (Suspended)',
+        titleHi: 'व्हाट्सएप भेजना रोका गया (निलंबित छात्र)',
+        messageEn: `${st.studentName} is temporarily suspended. Resume the student before sending the Admit Card on WhatsApp.`,
+        messageHi: `${st.studentName} अस्थायी रूप से निलंबित हैं। व्हाट्सएप पर प्रवेश पत्र भेजने से पहले छात्र को सक्रिय (Resume) करें।`,
+        type: 'warning'
+      });
+      return;
+    }
+
+    if (!this.allowAllStudents && !st.isFeeCleared) {
+      const dueStr = Number(st.outstandingDue ?? 0).toFixed(2);
+      this.confirmDialog.bilingualAlert({
+        titleEn: 'WhatsApp Share Blocked — Fee Due',
+        titleHi: 'व्हाट्सएप भेजना रोका गया — शुल्क बकाया',
+        messageEn: `Cannot send Admit Card on WhatsApp because ₹${dueStr} fee is pending under Strict Fee Check.`,
+        messageHi: `सख्त शुल्क जांच के कारण ₹${dueStr} बकाया शुल्क जमा होने तक व्हाट्सएप पर प्रवेश पत्र नहीं भेजा जा सकता।`,
+        type: 'warning'
+      });
+      return;
+    }
+
+    if (!st.parentWhatsAppPhone) {
+      this.confirmDialog.bilingualAlert({
+        titleEn: 'WhatsApp Number Missing',
+        titleHi: 'व्हाट्सएप नंबर उपलब्ध नहीं है',
+        messageEn: `Parent WhatsApp phone number is not recorded for ${st.studentName}.`,
+        messageHi: `${st.studentName} के अभिभावक का व्हाट्सएप मोबाइल नंबर प्रोफ़ाइल में दर्ज नहीं है।`,
+        type: 'warning'
+      });
+      return;
+    }
 
     const rawPhone = st.parentWhatsAppPhone.replace(/\D/g, '');
     const formattedPhone = rawPhone.length === 10 ? '91' + rawPhone : rawPhone;

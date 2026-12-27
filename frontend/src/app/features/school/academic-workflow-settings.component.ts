@@ -1,6 +1,6 @@
 import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
 
-import { FormsModule } from '@angular/forms';
+import { FormsModule, ReactiveFormsModule, FormGroup, FormControl } from '@angular/forms';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -19,6 +19,7 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
   standalone: true,
   imports: [
     FormsModule,
+    ReactiveFormsModule,
     MatCardModule,
     MatButtonModule,
     MatIconModule,
@@ -258,6 +259,44 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
                         </mat-form-field>
                       </div>
                     }
+                  </div>
+                </div>
+              </mat-card>
+              <!-- CARD 3B: Admit Card & Hall Ticket Fee Clearance Policy -->
+              <mat-card class="setting-card">
+                <div class="card-header-strip">
+                  <div class="card-title-group">
+                    <mat-icon class="card-icon rules-icon">confirmation_number</mat-icon>
+                    <div>
+                      <h3 class="card-title">Admit Card &amp; Fee Clearance Policy (प्रवेश पत्र एवं शुल्क नियम)</h3>
+                      <p class="card-desc">Control whether students with overdue fees can generate, print, or download exam admit cards.</p>
+                    </div>
+                  </div>
+                </div>
+                <div class="card-content" [formGroup]="admitCardPolicyForm">
+                  <div class="form-row-three">
+                    <mat-form-field appearance="outline">
+                      <mat-label>Admit Card Fee Enforcement</mat-label>
+                      <mat-select formControlName="admitCardFeePolicy">
+                        <mat-option value="StrictBlock">Strict Block (Hold Admit Card if Dues Pending)</mat-option>
+                        <mat-option value="ProvisionalWithNotice">Provisional Entry (Allow with Due Stamp)</mat-option>
+                        <mat-option value="AllowAll">Allow All (No Fee Check)</mat-option>
+                      </mat-select>
+                      <mat-hint>Applies across School Exams, Tests &amp; Student Portal</mat-hint>
+                    </mat-form-field>
+                    <mat-form-field appearance="outline">
+                      <mat-label>Max Allowed Due Tolerance (₹)</mat-label>
+                      <input matInput type="number" formControlName="admitCardMaxAllowedDue" min="0">
+                      <mat-hint>Dues up to this amount are treated as cleared (Default: ₹0)</mat-hint>
+                    </mat-form-field>
+                    <div class="grace-marks-box" style="margin-top:0;align-items:center;">
+                      <div class="grace-left">
+                        <mat-slide-toggle color="primary" formControlName="includeFutureInvoicesInAdmitCardDue">
+                          <strong>Include Future Advance Month Dues</strong>
+                        </mat-slide-toggle>
+                        <p class="grace-desc">Keep OFF so pre-generated next-month invoices do not block current exams.</p>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </mat-card>
@@ -1067,6 +1106,13 @@ export class AcademicWorkflowSettingsComponent implements OnInit {
   classTeacherSignTitle = 'Class Teacher';
   resultDeclarationNote = 'Continuous and Comprehensive Evaluation Scheme';
 
+  // Reactive Admit Card Fee Policy Form
+  admitCardPolicyForm = new FormGroup({
+    admitCardFeePolicy: new FormControl<string>('StrictBlock', { nonNullable: true }),
+    admitCardMaxAllowedDue: new FormControl<number>(0, { nonNullable: true }),
+    includeFutureInvoicesInAdmitCardDue: new FormControl<boolean>(false, { nonNullable: true })
+  });
+
   constructor(
     private schoolService: SchoolService,
     private confirmDialog: ConfirmDialogService
@@ -1140,6 +1186,11 @@ export class AcademicWorkflowSettingsComponent implements OnInit {
           this.principalSignTitle = setting.principalSignTitle || 'Principal / Headmaster';
           this.classTeacherSignTitle = setting.classTeacherSignTitle || 'Class Teacher';
           this.resultDeclarationNote = setting.resultDeclarationNote || 'Continuous and Comprehensive Evaluation Scheme';
+          this.admitCardPolicyForm.patchValue({
+            admitCardFeePolicy: setting.admitCardFeePolicy || 'StrictBlock',
+            admitCardMaxAllowedDue: Number(setting.admitCardMaxAllowedDue ?? 0),
+            includeFutureInvoicesInAdmitCardDue: !!setting.includeFutureInvoicesInAdmitCardDue
+          });
         }
       },
       error: () => {
@@ -1212,6 +1263,7 @@ export class AcademicWorkflowSettingsComponent implements OnInit {
     this.saving = true;
     const combinedExamTypes = Array.from(new Set([...this.examTypesList, ...this.coachingExamTypesList])).join(',');
 
+    const policyVal = this.admitCardPolicyForm.getRawValue();
     const payload: UpdateExamSettingDto = {
       activeAcademicYear: this.activeAcademicYear,
       nextAcademicYear: this.nextAcademicYear,
@@ -1225,7 +1277,10 @@ export class AcademicWorkflowSettingsComponent implements OnInit {
       schoolAffiliationNumber: this.schoolAffiliationNumber,
       principalSignTitle: this.principalSignTitle,
       classTeacherSignTitle: this.classTeacherSignTitle,
-      resultDeclarationNote: this.resultDeclarationNote
+      resultDeclarationNote: this.resultDeclarationNote,
+      admitCardFeePolicy: policyVal.admitCardFeePolicy,
+      admitCardMaxAllowedDue: Number(policyVal.admitCardMaxAllowedDue ?? 0),
+      includeFutureInvoicesInAdmitCardDue: !!policyVal.includeFutureInvoicesInAdmitCardDue
     };
 
     // Store coaching-specific parameters locally for instantaneous recall
@@ -1245,11 +1300,13 @@ export class AcademicWorkflowSettingsComponent implements OnInit {
     this.schoolService.updateExamSettings(payload).subscribe({
       next: () => {
         this.saving = false;
-        this.confirmDialog.alert(
-          'Configurations Saved! ✅',
-          `Academic session [${this.activeAcademicYear}], school exam types, coaching test workflows, and evaluation rules have been successfully applied across the entire ERP.`,
-          'success'
-        );
+        this.confirmDialog.bilingualAlert({
+          titleEn: 'Configurations Saved',
+          titleHi: 'परीक्षा व प्रवेश पत्र नियम सेव हो गए',
+          messageEn: `Academic session [${this.activeAcademicYear}], school/coaching exam rules, and Admit Card fee clearance policy (${policyVal.admitCardFeePolicy}) have been saved across the ERP.`,
+          messageHi: `शैक्षणिक सत्र [${this.activeAcademicYear}], परीक्षा नियम तथा प्रवेश पत्र शुल्क नीति (${policyVal.admitCardFeePolicy}) पूरे सिस्टम में सफलतापूर्वक लागू कर दिए गए हैं।`,
+          type: 'success'
+        });
       },
       error: (err) => {
         this.saving = false;

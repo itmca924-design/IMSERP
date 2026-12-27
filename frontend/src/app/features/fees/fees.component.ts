@@ -6485,8 +6485,9 @@ export class FeesComponent implements OnInit, OnDestroy {
   openEditInvoiceModal(inv: FeeInvoicePagedItem): void {
     const studentBatch = this.batches.find(b => b.name === inv.batchName);
     const dialogRef = this.dialog.open(EditInvoiceDialogComponent, {
-      width: '900px',
-      maxWidth: '96vw',
+      width: '920px',
+      maxWidth: '95vw',
+      panelClass: 'edit-invoice-dialog-panel',
       data: {
         invoice: inv,
         standardMonthlyFee: studentBatch?.standardMonthlyFee,

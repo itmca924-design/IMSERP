@@ -339,6 +339,11 @@ export interface SchoolExamMarksItemDto {
   isPassed: boolean;
   isSuspended?: boolean;
   suspensionReason?: string | null;
+  outstandingDue?: number;
+  isFeeCleared?: boolean;
+  hasFeeOverride?: boolean;
+  feeOverrideUntilDate?: string | null;
+  feeOverrideRemarks?: string | null;
 }
 
 export interface SaveSchoolExamMarkItemDto {
@@ -420,6 +425,9 @@ export interface ExamSettingDto {
   evaluationDueDays?: number;
   officialSealUrl?: string | null;
   principalSignatureUrl?: string | null;
+  admitCardFeePolicy?: string;
+  admitCardMaxAllowedDue?: number;
+  includeFutureInvoicesInAdmitCardDue?: boolean;
 }
 
 export interface UpdateExamSettingDto {
@@ -438,6 +446,9 @@ export interface UpdateExamSettingDto {
   evaluationDueDays?: number;
   officialSealUrl?: string | null;
   principalSignatureUrl?: string | null;
+  admitCardFeePolicy?: string;
+  admitCardMaxAllowedDue?: number;
+  includeFutureInvoicesInAdmitCardDue?: boolean;
 }
 
 export interface AcademicConfigDto {
@@ -490,6 +501,11 @@ export interface ConsolidatedStudentResultDto {
   coScholasticGrades?: Array<{ areaName: string; grade: string; remarks?: string | null }> | null;
   isSuspended?: boolean;
   suspensionReason?: string | null;
+  outstandingDue?: number;
+  isFeeCleared?: boolean;
+  hasFeeOverride?: boolean;
+  feeOverrideUntilDate?: string | null;
+  feeOverrideRemarks?: string | null;
 }
 
 export interface ConsolidatedClassResultDto {
@@ -1100,6 +1116,15 @@ export interface StudentMyInfoSummaryDto {
   isSchoolStudent?: boolean;
   isCoachingStudent?: boolean;
   profilePhoto?: string | null;
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
+  outstandingDue?: number;
+  isFeeCleared?: boolean;
+  hasFeeOverride?: boolean;
+  feeOverrideUntilDate?: string | null;
+  feeOverrideRemarks?: string | null;
+  admitCardFeePolicy?: string;
+  admitCardMaxAllowedDue?: number;
 }
 
 export interface StudentMyExamsDto {

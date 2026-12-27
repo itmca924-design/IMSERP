@@ -432,6 +432,10 @@ public class Student
     public bool PauseFeesDuringSuspension { get; set; } = false;
     public Guid? SuspendedByUserId { get; set; }
     public DateTime? ResumedAt { get; set; }
+    // Principal / Admin Emergency Fee Undertaking Override for Exam Admit Cards
+    public DateTime? ExamFeeOverrideUntilDate { get; set; }
+    public string? ExamFeeOverrideRemarks { get; set; }
+    public Guid? ExamFeeOverrideByUserId { get; set; }
     public string? BiometricUserId { get; set; }
     public Guid? UserId { get; set; }
     public Guid? ParentUserId { get; set; }
@@ -552,6 +556,10 @@ public class ExamSetting
     public string ResultDeclarationNote { get; set; } = "Continuous and Comprehensive Evaluation Scheme";
     public string? OfficialSealUrl { get; set; }
     public string? PrincipalSignatureUrl { get; set; }
+    // Standard Admit Card Fee Clearance Policy (StrictBlock | ProvisionalWithNotice | AllowAll)
+    public string AdmitCardFeePolicy { get; set; } = "StrictBlock";
+    public decimal AdmitCardMaxAllowedDue { get; set; } = 0m;
+    public bool IncludeFutureInvoicesInAdmitCardDue { get; set; } = false;
 
     // Dynamic session defaults based on current date (Indian Academic Session: April to March)
     public string? ActiveAcademicYear { get; set; } = CalculateCurrentSession();

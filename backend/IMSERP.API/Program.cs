@@ -5264,7 +5264,19 @@ if (!string.IsNullOrEmpty(connectionString))
         IF COL_LENGTH(N'dbo.Tests', N'ExamConductedAt') IS NULL
             ALTER TABLE dbo.Tests ADD ExamConductedAt DATETIMEOFFSET NULL;
         IF COL_LENGTH(N'dbo.Tests', N'ExamConductedByUserId') IS NULL
-            ALTER TABLE dbo.Tests ADD ExamConductedByUserId UNIQUEIDENTIFIER NULL;");
+            ALTER TABLE dbo.Tests ADD ExamConductedByUserId UNIQUEIDENTIFIER NULL;
+        IF COL_LENGTH(N'dbo.ExamSettings', N'AdmitCardFeePolicy') IS NULL
+            ALTER TABLE dbo.ExamSettings ADD AdmitCardFeePolicy NVARCHAR(40) NOT NULL CONSTRAINT DF_ExamSettings_AdmitCardFeePolicy DEFAULT 'StrictBlock';
+        IF COL_LENGTH(N'dbo.ExamSettings', N'AdmitCardMaxAllowedDue') IS NULL
+            ALTER TABLE dbo.ExamSettings ADD AdmitCardMaxAllowedDue DECIMAL(18,2) NOT NULL CONSTRAINT DF_ExamSettings_AdmitCardMaxAllowedDue DEFAULT 0;
+        IF COL_LENGTH(N'dbo.ExamSettings', N'IncludeFutureInvoicesInAdmitCardDue') IS NULL
+            ALTER TABLE dbo.ExamSettings ADD IncludeFutureInvoicesInAdmitCardDue BIT NOT NULL CONSTRAINT DF_ExamSettings_IncludeFutureInvoicesInAdmitCardDue DEFAULT 0;
+        IF COL_LENGTH(N'dbo.Students', N'ExamFeeOverrideUntilDate') IS NULL
+            ALTER TABLE dbo.Students ADD ExamFeeOverrideUntilDate DATETIME2 NULL;
+        IF COL_LENGTH(N'dbo.Students', N'ExamFeeOverrideRemarks') IS NULL
+            ALTER TABLE dbo.Students ADD ExamFeeOverrideRemarks NVARCHAR(300) NULL;
+        IF COL_LENGTH(N'dbo.Students', N'ExamFeeOverrideByUserId') IS NULL
+            ALTER TABLE dbo.Students ADD ExamFeeOverrideByUserId UNIQUEIDENTIFIER NULL;");
     examSchemaContext.Database.ExecuteSqlRaw(@"
         UPDATE dbo.Tests
         SET ExamConductedAt = TODATETIMEOFFSET(

@@ -908,6 +908,7 @@
   .admit-suspended-hold-banner {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
     background: #fff1f2;
     border: 1.5px solid #fda4af;
@@ -918,6 +919,36 @@
     font-size: 0.78rem;
     font-weight: 600;
     mat-icon { font-size: 18px; width: 18px; height: 18px; color: #e11d48; flex-shrink: 0; }
+  }
+
+  .admit-undertaking-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #eff6ff;
+    border: 1.5px solid #93c5fd;
+    border-radius: 6px;
+    color: #1e40af;
+    padding: 8px 12px;
+    margin-bottom: 10px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    mat-icon { font-size: 18px; width: 18px; height: 18px; color: #2563eb; flex-shrink: 0; }
+  }
+
+  .admit-provisional-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #fffbeb;
+    border: 1.5px solid #fde68a;
+    border-radius: 6px;
+    color: #b45309;
+    padding: 8px 12px;
+    margin-bottom: 10px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    mat-icon { font-size: 18px; width: 18px; height: 18px; color: #d97706; flex-shrink: 0; }
   }
 
   .admit-bio-section {

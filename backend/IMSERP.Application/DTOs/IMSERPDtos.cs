@@ -1642,7 +1642,10 @@ public record ExamAdmitCardDto(
     decimal MaxMarks,
     string BatchName,
     string BranchName,
-    List<StudentAdmitCardItemDto> Students
+    List<StudentAdmitCardItemDto> Students,
+    string AdmitCardFeePolicy = "StrictBlock",
+    decimal AdmitCardMaxAllowedDue = 0m,
+    bool IncludeFutureInvoicesInAdmitCardDue = false
 );
 
 public record StudentAdmitCardItemDto(
@@ -1662,7 +1665,15 @@ public record StudentAdmitCardItemDto(
     string? HallName = null,
     string? SeatNumber = null,
     bool IsSuspended = false,
-    string? SuspensionReason = null
+    string? SuspensionReason = null,
+    bool HasFeeOverride = false,
+    DateTime? FeeOverrideUntilDate = null,
+    string? FeeOverrideRemarks = null
+);
+
+public record GrantExamFeeOverrideDto(
+    DateTime? UntilDate = null,
+    string? Remarks = null
 );
 
 public record MonthlyRevenueTrendItemDto(
@@ -4206,7 +4217,10 @@ public record ExamSettingDto(
     string? AvailableExamTypes = null,
     int EvaluationDueDays = 7,
     string? OfficialSealUrl = null,
-    string? PrincipalSignatureUrl = null
+    string? PrincipalSignatureUrl = null,
+    string AdmitCardFeePolicy = "StrictBlock",
+    decimal AdmitCardMaxAllowedDue = 0m,
+    bool IncludeFutureInvoicesInAdmitCardDue = false
 );
 
 public record UpdateExamSettingDto(
@@ -4224,7 +4238,10 @@ public record UpdateExamSettingDto(
     string? AvailableExamTypes = null,
     int EvaluationDueDays = 7,
     string? OfficialSealUrl = null,
-    string? PrincipalSignatureUrl = null
+    string? PrincipalSignatureUrl = null,
+    string? AdmitCardFeePolicy = null,
+    decimal? AdmitCardMaxAllowedDue = null,
+    bool? IncludeFutureInvoicesInAdmitCardDue = null
 );
 
 public record ConsolidatedSubjectDetailDto(
@@ -4267,7 +4284,12 @@ public record ConsolidatedStudentResultDto(
     string? HouseColorHex = null,
     List<ReportCardCoScholasticItemDto>? CoScholasticGrades = null,
     bool IsSuspended = false,
-    string? SuspensionReason = null
+    string? SuspensionReason = null,
+    decimal OutstandingDue = 0m,
+    bool IsFeeCleared = true,
+    bool HasFeeOverride = false,
+    DateTime? FeeOverrideUntilDate = null,
+    string? FeeOverrideRemarks = null
 );
 
 public record ConsolidatedClassResultDto(
@@ -7471,7 +7493,14 @@ public record StudentMyInfoSummaryDto(
     string? BatchSubject = null,
     string? ProfilePhoto = null,
     bool IsSuspended = false,
-    string? SuspensionReason = null
+    string? SuspensionReason = null,
+    decimal OutstandingDue = 0m,
+    bool IsFeeCleared = true,
+    bool HasFeeOverride = false,
+    DateTime? FeeOverrideUntilDate = null,
+    string? FeeOverrideRemarks = null,
+    string AdmitCardFeePolicy = "StrictBlock",
+    decimal AdmitCardMaxAllowedDue = 0m
 );
 
 public record StudentMyExamsDto(

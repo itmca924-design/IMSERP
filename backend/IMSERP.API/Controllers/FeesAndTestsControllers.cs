@@ -11060,20 +11060,6 @@ public class TestsController : ControllerBase
 
         var studentIds = students.Select(s => s.Id).ToList();
 
-        var duesMap = await _dbContext.FeeInvoices
-            .AsNoTracking()
-            .Where(i => studentIds.Contains(i.StudentId) && i.Status != InvoiceStatus.Cancelled)
-            .GroupBy(i => i.StudentId)
-            .Select(g => new
-            {
-                StudentId = g.Key,
-                TotalDue = g.Sum(i => i.TotalAmount - i.PaidAmount)
-            })
-            .ToDictionaryAsync(x => x.StudentId, x => x.TotalDue);
-
-        var examDateUtc = DateTime.SpecifyKind(test.TestDate, DateTimeKind.Utc);
-        var branchName = test.Branch?.Name ?? "Main Campus";
-
         TimeZoneInfo istZone;
         try
         {
@@ -11083,6 +11069,42 @@ public class TestsController : ControllerBase
         {
             istZone = TimeZoneInfo.CreateCustomTimeZone("IST", TimeSpan.FromHours(5.5), "India Standard Time", "IST");
         }
+
+        var nowIst = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istZone);
+        var currentMonthEndUtc = new DateTime(nowIst.Year, nowIst.Month, DateTime.DaysInMonth(nowIst.Year, nowIst.Month), 23, 59, 59, DateTimeKind.Utc);
+
+        var examSetting = await _dbContext.ExamSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.TenantId == test.TenantId);
+        var admitFeePolicy = !string.IsNullOrWhiteSpace(examSetting?.AdmitCardFeePolicy)
+            ? examSetting!.AdmitCardFeePolicy
+            : "StrictBlock";
+        decimal maxAllowedDue = examSetting?.AdmitCardMaxAllowedDue ?? 0m;
+        bool includeFutureDue = examSetting?.IncludeFutureInvoicesInAdmitCardDue ?? false;
+
+        var duesQuery = _dbContext.FeeInvoices
+            .AsNoTracking()
+            .Where(i => i.TenantId == test.TenantId &&
+                        studentIds.Contains(i.StudentId) &&
+                        i.Status != InvoiceStatus.Cancelled &&
+                        i.InvoiceCategory != "Inventory");
+
+        if (!includeFutureDue)
+        {
+            duesQuery = duesQuery.Where(i => i.DueDate <= currentMonthEndUtc);
+        }
+
+        var duesMap = await duesQuery
+            .GroupBy(i => i.StudentId)
+            .Select(g => new
+            {
+                StudentId = g.Key,
+                TotalDue = g.Sum(i => i.TotalAmount - i.PaidAmount)
+            })
+            .ToDictionaryAsync(x => x.StudentId, x => Math.Max(0m, x.TotalDue));
+
+        var examDateUtc = DateTime.SpecifyKind(test.TestDate, DateTimeKind.Utc);
+        var branchName = test.Branch?.Name ?? "Main Campus";
 
         var examDateIst = TimeZoneInfo.ConvertTimeFromUtc(examDateUtc, istZone);
         var reportingTime = examDateIst.AddMinutes(-15).ToString("hh:mm tt");
@@ -11100,7 +11122,8 @@ public class TestsController : ControllerBase
         var studentCards = students.Select(s =>
         {
             var due = duesMap.TryGetValue(s.Id, out var d) ? d : 0m;
-            var isFeeCleared = due <= 0;
+            bool hasFeeOverride = s.ExamFeeOverrideUntilDate.HasValue && s.ExamFeeOverrideUntilDate.Value.Date >= nowIst.Date;
+            var isFeeCleared = due <= maxAllowedDue || hasFeeOverride;
             bool isCoachingBatchTest = test.BatchId.HasValue && test.BatchId.Value != Guid.Empty;
             var displayRoll = isCoachingBatchTest && !string.IsNullOrWhiteSpace(s.CoachingRollNumber)
                 ? s.CoachingRollNumber
@@ -11138,7 +11161,10 @@ public class TestsController : ControllerBase
                 seat?.RoomName,
                 seat?.SeatNumber,
                 s.IsSuspended,
-                s.SuspensionReason
+                s.SuspensionReason,
+                hasFeeOverride,
+                hasFeeOverride ? s.ExamFeeOverrideUntilDate : null,
+                hasFeeOverride ? s.ExamFeeOverrideRemarks : null
             );
         }).ToList();
 
@@ -11150,7 +11176,10 @@ public class TestsController : ControllerBase
             test.MaxMarks,
             targetGroupName,
             branchName,
-            studentCards
+            studentCards,
+            admitFeePolicy,
+            maxAllowedDue,
+            includeFutureDue
         ));
     }
 

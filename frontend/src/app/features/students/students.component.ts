@@ -47,6 +47,7 @@ import { StudentPortalLoginDialogComponent } from './student-portal-login-dialog
 import { StudentTransitGpsDialogComponent } from './student-transit-gps-dialog.component';
 import { QuickAddTransportStopDialogComponent } from './quick-add-transport-stop-dialog.component';
 import { QuickAddTransportRouteDialogComponent } from './quick-add-transport-route-dialog.component';
+import { QuickClassSectionCrudDialogComponent, QuickClassSectionCrudDialogResult } from './quick-class-section-crud-dialog.component';
 import { BulkTransportMappingDialogComponent } from './bulk-transport-mapping-dialog.component';
 import { BulkDojUpdateDialogComponent } from './bulk-doj-update-dialog.component';
 import { AuthService } from '../../core/services/auth.service';
@@ -514,6 +515,15 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                       </mat-option>
                     }
                   </mat-select>
+                  <button
+                    type="button"
+                    mat-icon-button
+                    matSuffix
+                    class="inline-quick-crud-btn"
+                    (click)="$event.stopPropagation(); openQuickClassSectionCrud('class')"
+                    matTooltip="Quick Add / Manage School Classes & Sections">
+                    <mat-icon>add_circle</mat-icon>
+                  </button>
                   @if (studentForm.get('classId')?.hasError('required')) {
                     <mat-error>School Class is required</mat-error>
                   }
@@ -528,6 +538,15 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                       </mat-option>
                     }
                   </mat-select>
+                  <button
+                    type="button"
+                    mat-icon-button
+                    matSuffix
+                    class="inline-quick-crud-btn"
+                    (click)="$event.stopPropagation(); openQuickClassSectionCrud('section')"
+                    matTooltip="Quick Add / Manage Sections">
+                    <mat-icon>add_circle</mat-icon>
+                  </button>
                   @if (formSections.length === 0 && studentForm.value.classId) {
                     <mat-hint>No sections configured for this class</mat-hint>
                   }
@@ -595,6 +614,15 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                         </mat-option>
                       }
                     </mat-select>
+                    <button
+                      type="button"
+                      mat-icon-button
+                      matSuffix
+                      class="inline-quick-crud-btn"
+                      (click)="$event.stopPropagation(); openQuickClassSectionCrud('class')"
+                      matTooltip="Quick Add / Manage Academic Classes">
+                      <mat-icon>add_circle</mat-icon>
+                    </button>
                     @if (studentForm.get('classId')?.hasError('required')) {
                       <mat-error>Academic Class is required</mat-error>
                     }
@@ -2104,6 +2132,34 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
     `,
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [`
+    .inline-quick-crud-btn {
+      width: 32px !important;
+      height: 32px !important;
+      padding: 0 !important;
+      margin-right: 2px;
+      color: #2563eb !important;
+      background: #eff6ff !important;
+      border-radius: 50% !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.18s ease, box-shadow 0.18s ease;
+
+      mat-icon {
+        font-size: 20px;
+        width: 20px;
+        height: 20px;
+        line-height: 20px;
+      }
+
+      &:hover {
+        background: #2563eb !important;
+        color: #ffffff !important;
+        transform: scale(1.1);
+        box-shadow: 0 4px 10px rgba(37, 99, 235, 0.3);
+      }
+    }
+
     .single-line-hint,
     mat-hint {
       white-space: nowrap !important;
@@ -6519,6 +6575,43 @@ export class StudentsComponent implements OnInit, OnDestroy {
       });
       this.cdr.markForCheck();
       this.scrollToFormActions();
+    });
+  }
+
+  openQuickClassSectionCrud(initialTab: 'class' | 'section'): void {
+    const currentClassId = this.studentForm.get('classId')?.value || '';
+    const currentSectionId = this.studentForm.get('sectionId')?.value || '';
+
+    const dialogRef = this.dialog.open(QuickClassSectionCrudDialogComponent, {
+      width: '780px',
+      maxWidth: '96vw',
+      maxHeight: '90vh',
+      panelClass: 'animated-master-crud-panel',
+      autoFocus: false,
+      data: {
+        initialTab,
+        selectedClassId: currentClassId,
+        selectedSectionId: currentSectionId
+      }
+    });
+
+    dialogRef.afterClosed().subscribe((result: QuickClassSectionCrudDialogResult | undefined) => {
+      if (!result) return;
+      if (Array.isArray(result.updatedClasses)) {
+        this.schoolClasses = result.updatedClasses;
+      }
+      const nextClassId = result.selectedClassId || currentClassId;
+      if (nextClassId) {
+        this.studentForm.get('classId')?.setValue(nextClassId);
+        this.onClassSelectionChange(nextClassId);
+        if (result.selectedSectionId && this.formSections.some(s => s.id === result.selectedSectionId)) {
+          this.studentForm.get('sectionId')?.setValue(result.selectedSectionId);
+        }
+      } else {
+        this.studentForm.patchValue({ classId: '', sectionId: '' });
+        this.formSections = [];
+      }
+      this.cdr.markForCheck();
     });
   }
 

@@ -1434,7 +1434,10 @@ export class SchoolExamsComponent implements OnInit {
       schoolAffiliationNumber: this.examSettings?.schoolAffiliationNumber,
       principalSignTitle: this.examSettings?.principalSignTitle,
       classTeacherSignTitle: this.examSettings?.classTeacherSignTitle,
-      resultDeclarationNote: this.examSettings?.resultDeclarationNote
+      resultDeclarationNote: this.examSettings?.resultDeclarationNote,
+      admitCardFeePolicy: this.examSettings?.admitCardFeePolicy,
+      admitCardMaxAllowedDue: this.examSettings?.admitCardMaxAllowedDue,
+      includeFutureInvoicesInAdmitCardDue: this.examSettings?.includeFutureInvoicesInAdmitCardDue
     };
 
     this.schoolService.updateExamSettings(payload).subscribe({

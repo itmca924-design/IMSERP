@@ -19,6 +19,9 @@ export interface StudentAdmitCardItemDto {
   examDuration: string;
   isSuspended?: boolean;
   suspensionReason?: string | null;
+  hasFeeOverride?: boolean;
+  feeOverrideUntilDate?: string | null;
+  feeOverrideRemarks?: string | null;
 }
 
 export interface ExamAdmitCardDto {
@@ -30,6 +33,9 @@ export interface ExamAdmitCardDto {
   batchName: string;
   branchName: string;
   students: StudentAdmitCardItemDto[];
+  admitCardFeePolicy?: 'StrictBlock' | 'ProvisionalWithNotice' | 'AllowAll' | string;
+  admitCardMaxAllowedDue?: number;
+  includeFutureInvoicesInAdmitCardDue?: boolean;
 }
 
 @Injectable({
@@ -140,6 +146,14 @@ export class CoachingService {
 
   resumeStudent(id: string, payload?: { remarks?: string }): Observable<any> {
     return this.http.post<any>(`${this.BASE_URL}/students/${id}/resume`, payload || {});
+  }
+
+  grantExamFeeOverride(id: string, payload?: { untilDate?: string | null; remarks?: string }): Observable<any> {
+    return this.http.post<any>(`${this.BASE_URL}/students/${id}/exam-fee-override`, payload || {});
+  }
+
+  revokeExamFeeOverride(id: string): Observable<any> {
+    return this.http.post<any>(`${this.BASE_URL}/students/${id}/revoke-exam-fee-override`, {});
   }
 
   getNextRollNumber(batchId: string): Observable<{ rollNumber: string }> {

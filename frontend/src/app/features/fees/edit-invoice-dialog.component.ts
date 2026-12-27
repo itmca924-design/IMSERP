@@ -1103,6 +1103,8 @@ interface MonthlyBreakdownRow {
   styles: [`
     .edit-dialog-wrapper {
       padding: 0;
+      width: 100%;
+      max-width: 100%;
       box-sizing: border-box;
     }
 
@@ -1227,6 +1229,9 @@ interface MonthlyBreakdownRow {
         display: flex;
         flex-direction: column;
         align-items: flex-end;
+        flex-shrink: 0;
+        white-space: nowrap;
+        text-align: right;
 
         .due-label {
           font-size: 0.72rem;
@@ -1487,16 +1492,18 @@ interface MonthlyBreakdownRow {
         flex-wrap: wrap;
 
         .head-select-field {
-          flex: 3;
-          min-width: 380px;
+          flex: 1 1 320px;
+          min-width: 0;
+          max-width: 100%;
         }
 
         .head-name-field {
-          flex: 2;
-          min-width: 180px;
+          flex: 1 1 180px;
+          min-width: 0;
         }
 
         .amount-field {
+          flex: 0 0 140px;
           width: 140px;
           min-width: 130px;
         }
@@ -1518,16 +1525,16 @@ interface MonthlyBreakdownRow {
       }
     }
 
-    ::ng-deep .cdk-overlay-pane:has(.wide-fee-head-select-panel) {
-      width: auto !important;
-      min-width: min(680px, 94vw) !important;
-      max-width: 94vw !important;
+    ::ng-deep .cdk-overlay-pane:not(.mat-mdc-dialog-panel):has(> .wide-fee-head-select-panel) {
+      width: min(620px, 88vw) !important;
+      min-width: min(520px, 88vw) !important;
+      max-width: min(640px, 90vw) !important;
     }
 
     ::ng-deep .wide-fee-head-select-panel {
       width: 100% !important;
-      min-width: min(680px, 94vw) !important;
-      max-width: 94vw !important;
+      min-width: 100% !important;
+      max-width: 100% !important;
       max-height: 420px !important;
 
       .mat-mdc-option {
@@ -1650,6 +1657,11 @@ interface MonthlyBreakdownRow {
     }
 
     .selected-head-trigger-text {
+      display: block;
+      width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
       font-weight: 600;
       color: #0f172a;
     }

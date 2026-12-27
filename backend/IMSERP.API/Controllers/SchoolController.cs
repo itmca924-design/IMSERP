@@ -2454,6 +2454,29 @@ public class SchoolController : ControllerBase
 
         string displayClassName = student.Class?.Name ?? (student.IsCoachingStudent && !student.IsSchoolStudent ? (student.Batch?.Name ?? "Coaching Batch") : "General");
 
+        TimeZoneInfo myIstZone;
+        try { myIstZone = TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "India Standard Time" : "Asia/Kolkata"); }
+        catch { myIstZone = TimeZoneInfo.CreateCustomTimeZone("IST", TimeSpan.FromHours(5.5), "India Standard Time", "IST"); }
+        var myNowIst = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, myIstZone);
+        var myMonthEndUtc = new DateTime(myNowIst.Year, myNowIst.Month, DateTime.DaysInMonth(myNowIst.Year, myNowIst.Month), 23, 59, 59, DateTimeKind.Utc);
+        var myAdmitPolicy = !string.IsNullOrWhiteSpace(examSetting?.AdmitCardFeePolicy) ? examSetting!.AdmitCardFeePolicy : "StrictBlock";
+        decimal myMaxAllowedDue = examSetting?.AdmitCardMaxAllowedDue ?? 0m;
+        bool myIncludeFutureDue = examSetting?.IncludeFutureInvoicesInAdmitCardDue ?? false;
+
+        var myDuesQuery = _db.FeeInvoices
+            .AsNoTracking()
+            .Where(i => i.TenantId == student.TenantId &&
+                        i.StudentId == student.Id &&
+                        i.Status != InvoiceStatus.Cancelled &&
+                        i.InvoiceCategory != "Inventory");
+        if (!myIncludeFutureDue)
+        {
+            myDuesQuery = myDuesQuery.Where(i => i.DueDate <= myMonthEndUtc);
+        }
+        decimal myOutstandingDue = Math.Max(0m, await myDuesQuery.SumAsync(i => (decimal?)(i.TotalAmount - i.PaidAmount)) ?? 0m);
+        bool myHasFeeOverride = student.ExamFeeOverrideUntilDate.HasValue && student.ExamFeeOverrideUntilDate.Value.Date >= myNowIst.Date;
+        bool myIsFeeCleared = myOutstandingDue <= myMaxAllowedDue || myHasFeeOverride;
+
         var studentInfo = new StudentMyInfoSummaryDto(
             student.Id,
             student.StudentName,
@@ -2480,7 +2503,14 @@ public class SchoolController : ControllerBase
             student.Batch?.Subject,
             student.ProfilePhoto,
             student.IsSuspended,
-            student.SuspensionReason
+            student.SuspensionReason,
+            myOutstandingDue,
+            myIsFeeCleared,
+            myHasFeeOverride,
+            myHasFeeOverride ? student.ExamFeeOverrideUntilDate : null,
+            myHasFeeOverride ? student.ExamFeeOverrideRemarks : null,
+            myAdmitPolicy,
+            myMaxAllowedDue
         );
 
         // Also build consolidated student result if school class is present and student is school student
@@ -3245,7 +3275,10 @@ public class SchoolController : ControllerBase
             !string.IsNullOrWhiteSpace(setting.AvailableExamTypes) ? setting.AvailableExamTypes : DefaultStandardExamTypes,
             setting.EvaluationDueDays > 0 ? setting.EvaluationDueDays : 7,
             effectiveSeal,
-            effectiveSign
+            effectiveSign,
+            !string.IsNullOrWhiteSpace(setting.AdmitCardFeePolicy) ? setting.AdmitCardFeePolicy : "StrictBlock",
+            setting.AdmitCardMaxAllowedDue,
+            setting.IncludeFutureInvoicesInAdmitCardDue
         ));
     }
 
@@ -3294,6 +3327,23 @@ public class SchoolController : ControllerBase
             setting.PrincipalSignatureUrl = savedSign ?? dto.PrincipalSignatureUrl;
         }
 
+        if (!string.IsNullOrWhiteSpace(dto.AdmitCardFeePolicy))
+        {
+            var normPolicy = dto.AdmitCardFeePolicy.Trim();
+            if (normPolicy == "StrictBlock" || normPolicy == "ProvisionalWithNotice" || normPolicy == "AllowAll")
+            {
+                setting.AdmitCardFeePolicy = normPolicy;
+            }
+        }
+        if (dto.AdmitCardMaxAllowedDue.HasValue && dto.AdmitCardMaxAllowedDue.Value >= 0)
+        {
+            setting.AdmitCardMaxAllowedDue = dto.AdmitCardMaxAllowedDue.Value;
+        }
+        if (dto.IncludeFutureInvoicesInAdmitCardDue.HasValue)
+        {
+            setting.IncludeFutureInvoicesInAdmitCardDue = dto.IncludeFutureInvoicesInAdmitCardDue.Value;
+        }
+
         // Synchronize with tenant record
         var currentTenant = await _db.Tenants.FirstOrDefaultAsync(t => t.Id == _currentUser.TenantId);
         if (currentTenant != null)
@@ -3322,7 +3372,10 @@ public class SchoolController : ControllerBase
             setting.AvailableExamTypes,
             setting.EvaluationDueDays,
             setting.OfficialSealUrl ?? currentTenant?.OfficialSeal,
-            setting.PrincipalSignatureUrl ?? currentTenant?.DigitalSignature
+            setting.PrincipalSignatureUrl ?? currentTenant?.DigitalSignature,
+            !string.IsNullOrWhiteSpace(setting.AdmitCardFeePolicy) ? setting.AdmitCardFeePolicy : "StrictBlock",
+            setting.AdmitCardMaxAllowedDue,
+            setting.IncludeFutureInvoicesInAdmitCardDue
         ));
     }
 
@@ -3488,6 +3541,33 @@ public class SchoolController : ControllerBase
             .OrderBy(s => s.SchoolRollNumber != null && s.SchoolRollNumber != "" ? s.SchoolRollNumber : s.RollNumber)
             .ThenBy(s => s.StudentName)
             .ToListAsync();
+
+        TimeZoneInfo consIstZone;
+        try { consIstZone = TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "India Standard Time" : "Asia/Kolkata"); }
+        catch { consIstZone = TimeZoneInfo.CreateCustomTimeZone("IST", TimeSpan.FromHours(5.5), "India Standard Time", "IST"); }
+        var consNowIst = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, consIstZone);
+        var consMonthEndUtc = new DateTime(consNowIst.Year, consNowIst.Month, DateTime.DaysInMonth(consNowIst.Year, consNowIst.Month), 23, 59, 59, DateTimeKind.Utc);
+        var consAdmitPolicy = !string.IsNullOrWhiteSpace(setting.AdmitCardFeePolicy) ? setting.AdmitCardFeePolicy : "StrictBlock";
+        decimal consMaxAllowedDue = setting.AdmitCardMaxAllowedDue;
+        bool consIncludeFutureDue = setting.IncludeFutureInvoicesInAdmitCardDue;
+        var consStudentIds = students.Select(s => s.Id).ToList();
+
+        var consDuesQuery = _db.FeeInvoices
+            .AsNoTracking()
+            .Where(i => i.TenantId == setting.TenantId &&
+                        consStudentIds.Contains(i.StudentId) &&
+                        i.Status != InvoiceStatus.Cancelled &&
+                        i.InvoiceCategory != "Inventory");
+        if (!consIncludeFutureDue)
+        {
+            consDuesQuery = consDuesQuery.Where(i => i.DueDate <= consMonthEndUtc);
+        }
+        var consDuesMap = consStudentIds.Count == 0
+            ? new Dictionary<Guid, decimal>()
+            : await consDuesQuery
+                .GroupBy(i => i.StudentId)
+                .Select(g => new { StudentId = g.Key, TotalDue = g.Sum(i => i.TotalAmount - i.PaidAmount) })
+                .ToDictionaryAsync(x => x.StudentId, x => Math.Max(0m, x.TotalDue));
 
         decimal totalMaxMarksAll = tests.Sum(t => t.MaxMarks);
         int passedCount = 0;
@@ -3705,7 +3785,13 @@ public class SchoolController : ControllerBase
                 item.Student.House?.ColorHex,
                 studentCoScholastic,
                 item.Student.IsSuspended,
-                item.Student.SuspensionReason
+                item.Student.SuspensionReason,
+                consDuesMap.TryGetValue(item.Student.Id, out var stDue) ? stDue : 0m,
+                (consDuesMap.TryGetValue(item.Student.Id, out var stDueCheck) ? stDueCheck : 0m) <= consMaxAllowedDue
+                    || (item.Student.ExamFeeOverrideUntilDate.HasValue && item.Student.ExamFeeOverrideUntilDate.Value.Date >= consNowIst.Date),
+                item.Student.ExamFeeOverrideUntilDate.HasValue && item.Student.ExamFeeOverrideUntilDate.Value.Date >= consNowIst.Date,
+                (item.Student.ExamFeeOverrideUntilDate.HasValue && item.Student.ExamFeeOverrideUntilDate.Value.Date >= consNowIst.Date) ? item.Student.ExamFeeOverrideUntilDate : null,
+                (item.Student.ExamFeeOverrideUntilDate.HasValue && item.Student.ExamFeeOverrideUntilDate.Value.Date >= consNowIst.Date) ? item.Student.ExamFeeOverrideRemarks : null
             );
         }).ToList();
 
@@ -3729,7 +3815,10 @@ public class SchoolController : ControllerBase
             setting.AvailableExamTypes,
             setting.EvaluationDueDays > 0 ? setting.EvaluationDueDays : 7,
             effectiveSealCons,
-            effectiveSignCons
+            effectiveSignCons,
+            consAdmitPolicy,
+            consMaxAllowedDue,
+            consIncludeFutureDue
         );
 
         return Ok(new ConsolidatedClassResultDto(

@@ -1,6 +1,6 @@
 import { Subscription } from 'rxjs';
 import { filter } from 'rxjs/operators';
-import { Component, OnInit, OnDestroy, signal, effect, ViewChild, ElementRef, inject, ChangeDetectionStrategy, ChangeDetectorRef, HostListener, NgZone } from '@angular/core';
+import { Component, OnInit, AfterViewInit, OnDestroy, signal, effect, ViewChild, ElementRef, inject, ChangeDetectionStrategy, ChangeDetectorRef, HostListener, NgZone } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule, Router, NavigationEnd } from '@angular/router';
 import { BreakpointObserver, Breakpoints } from '@angular/cdk/layout';
@@ -856,7 +856,7 @@ export interface BreadcrumbItem {
           </mat-menu>
         </mat-toolbar>
     
-        <main class="main-content">
+        <main class="main-content" #mainContentEl (scroll)="scheduleScrollDockCheck()">
           <!-- Dynamic Enterprise Breadcrumb Strip -->
           @if (breadcrumbs().length > 0) {
             <nav class="enterprise-breadcrumb-bar" aria-label="Breadcrumb">
@@ -924,6 +924,29 @@ export interface BreadcrumbItem {
     
         <!-- Global ERP Footer Component -->
         <app-footer></app-footer>
+
+        <!-- Global Animated Quick Scroll Up / Down Dock (Every Scrollable ERP Page) -->
+        @if (shouldShowGlobalScrollDock()) {
+          <div class="scroll-fab-dock global-scroll-dock" aria-label="Quick page scroll controls">
+            <button
+              type="button"
+              class="scroll-fab-btn up-btn"
+              [class.active-dir]="canScrollUp()"
+              (click)="scrollMainToTop()"
+              matTooltip="Scroll Up to Top">
+              <mat-icon>keyboard_double_arrow_up</mat-icon>
+            </button>
+            <span class="scroll-fab-divider"></span>
+            <button
+              type="button"
+              class="scroll-fab-btn down-btn"
+              [class.active-dir]="canScrollDown()"
+              (click)="scrollMainToBottom()"
+              matTooltip="Scroll Down to Bottom">
+              <mat-icon>keyboard_double_arrow_down</mat-icon>
+            </button>
+          </div>
+        }
       </mat-sidenav-content>
     </mat-sidenav-container>
     
@@ -3572,6 +3595,7 @@ export interface BreadcrumbItem {
       .quick-settings-drawer,
       .app-quick-settings-drawer,
       .sidebar-pwa-strip,
+      .scroll-fab-dock,
       .mat-sidenav-backdrop,
       .mat-drawer-inner-container,
       .mat-drawer-side {
@@ -3613,6 +3637,99 @@ export interface BreadcrumbItem {
     app-footer {
       flex-shrink: 0;
       z-index: 10;
+    }
+
+    @keyframes globalScrollNudgeUp {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-2.5px); }
+    }
+
+    @keyframes globalScrollNudgeDown {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(2.5px); }
+    }
+
+    .scroll-fab-dock.global-scroll-dock {
+      position: fixed;
+      right: 6px;
+      bottom: 56px;
+      z-index: 90;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      padding: 3px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(8px);
+      border: 1.5px solid #bfdbfe;
+      box-shadow: 0 8px 24px -4px rgba(30, 64, 175, 0.22), 0 2px 6px rgba(15, 23, 42, 0.08);
+      transition: bottom 0.25s ease, transform 0.2s ease, box-shadow 0.2s ease;
+
+      .scroll-fab-divider {
+        width: 20px;
+        height: 1px;
+        background: #dbeafe;
+      }
+
+      .scroll-fab-btn {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        border: none;
+        background: #eff6ff;
+        color: #1d4ed8;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+
+        mat-icon {
+          font-size: 20px;
+          width: 20px;
+          height: 20px;
+        }
+
+        &:not(.active-dir) {
+          background: #f8fafc;
+          color: #94a3b8;
+        }
+
+        &.up-btn.active-dir mat-icon {
+          animation: globalScrollNudgeUp 1.8s ease-in-out infinite;
+        }
+
+        &.down-btn.active-dir mat-icon {
+          animation: globalScrollNudgeDown 1.8s ease-in-out infinite;
+        }
+
+        &:hover {
+          background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+          color: #ffffff;
+          transform: scale(1.08);
+          box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+
+          mat-icon {
+            animation: none;
+          }
+        }
+
+        &:active {
+          transform: scale(0.95);
+        }
+      }
+
+      @media (max-width: 768px) {
+        right: 4px;
+        bottom: 60px;
+        padding: 3px;
+        .scroll-fab-btn {
+          width: 30px;
+          height: 30px;
+          mat-icon { font-size: 19px; width: 19px; height: 19px; }
+        }
+      }
     }
 
     .rail-nav-list {
@@ -3858,7 +3975,7 @@ export interface BreadcrumbItem {
     }
   `],
 })
-export class LayoutComponent implements OnInit {
+export class LayoutComponent implements OnInit, AfterViewInit, OnDestroy {
 
   readonly router = inject(Router);
   @ViewChild('assistantDrawer') assistantDrawer!: MatSidenav;
@@ -4697,7 +4814,10 @@ export class LayoutComponent implements OnInit {
       this.headerSearch = '';
       this.headerSearchResults = [];
       this.headerSearchInput?.nativeElement?.blur();
+      this.currentRouteUrl.set(url);
+      this.scheduleScrollDockCheck(120);
     });
+    this.currentRouteUrl.set(this.router.url);
     this.loadCurrentTenant();
     this.loadUserProfile();
     this.loadHeaderBranches();
@@ -4856,7 +4976,84 @@ export class LayoutComponent implements OnInit {
     }
   }
 
+  @ViewChild('mainContentEl') mainContentEl?: ElementRef<HTMLElement>;
+  canScrollUp = signal<boolean>(false);
+  canScrollDown = signal<boolean>(false);
+  private currentRouteUrl = signal<string>('');
+  private scrollCheckTimer: any;
+  private mainMutationObserver?: MutationObserver;
+
+  @HostListener('window:resize')
+  onWindowResizeForScrollDock(): void {
+    this.scheduleScrollDockCheck(80);
+  }
+
+  shouldShowGlobalScrollDock(): boolean {
+    const url = this.currentRouteUrl() || this.router.url || '';
+    if (url.startsWith('/fees') || url.startsWith('/students')) {
+      return false;
+    }
+    return this.canScrollUp() || this.canScrollDown();
+  }
+
+  ngAfterViewInit(): void {
+    if (typeof MutationObserver !== 'undefined' && this.mainContentEl?.nativeElement) {
+      this.mainMutationObserver = new MutationObserver(() => this.scheduleScrollDockCheck(120));
+      this.mainMutationObserver.observe(this.mainContentEl.nativeElement, {
+        childList: true,
+        subtree: true
+      });
+    }
+    this.scheduleScrollDockCheck(150);
+  }
+
+  scheduleScrollDockCheck(delayMs = 0): void {
+    if (delayMs > 0) {
+      if (this.scrollCheckTimer) clearTimeout(this.scrollCheckTimer);
+      this.scrollCheckTimer = setTimeout(() => this.updateGlobalScrollIndicators(), delayMs);
+    } else {
+      this.updateGlobalScrollIndicators();
+    }
+  }
+
+  private updateGlobalScrollIndicators(): void {
+    const el = this.mainContentEl?.nativeElement || (document.querySelector('main.main-content') as HTMLElement | null);
+    if (!el) return;
+    const scrollTop = el.scrollTop;
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    const nextUp = scrollTop > 60;
+    const nextDown = maxScroll > 60 && scrollTop < (maxScroll - 40);
+    if (this.canScrollUp() !== nextUp || this.canScrollDown() !== nextDown) {
+      this.ngZone.run(() => {
+        this.canScrollUp.set(nextUp);
+        this.canScrollDown.set(nextDown);
+        this.cdr.markForCheck();
+      });
+    }
+  }
+
+  scrollMainToTop(): void {
+    const el = this.mainContentEl?.nativeElement || (document.querySelector('main.main-content') as HTMLElement | null);
+    if (el) {
+      el.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  scrollMainToBottom(): void {
+    const el = this.mainContentEl?.nativeElement || (document.querySelector('main.main-content') as HTMLElement | null);
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+  }
+
   ngOnDestroy(): void {
+    if (this.scrollCheckTimer) {
+      clearTimeout(this.scrollCheckTimer);
+      this.scrollCheckTimer = undefined;
+    }
+    this.mainMutationObserver?.disconnect();
     if (this.clockTimer) {
       clearInterval(this.clockTimer);
       this.clockTimer = undefined;

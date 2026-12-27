@@ -1,4 +1,5 @@
-import { Component, Inject, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
+import { Component, Inject, OnInit, OnDestroy, ChangeDetectionStrategy, inject } from '@angular/core';
+import { Router } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
@@ -21,6 +22,7 @@ import {
   SchoolExamDto
 } from '../../core/services/school.service';
 import { AuthService } from '../../core/services/auth.service';
+import { CoachingService } from '../../core/services/coaching.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 
 export interface SchoolReportCardDialogData {
@@ -34,6 +36,7 @@ export interface SchoolReportCardDialogData {
   subjects: string[];
   exams?: SchoolExamDto[];
   initialView?: 'bseb_marksheet' | 'marksheet' | 'admit_card' | 'result_card' | 'certificate';
+  isStudentPortal?: boolean;
 }
 
 export interface ExamRoutineItem {
@@ -79,6 +82,17 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
   sendingWhatsApp = false;
   logoImgFailed = false;
   suspendedExcludedFromBulkCount = 0;
+  feeBlockedExcludedFromBulkCount = 0;
+  private coachingService = inject(CoachingService);
+  private router = inject(Router);
+
+  get isStrictFeeMode(): boolean {
+    return (this.data.settings?.admitCardFeePolicy || 'StrictBlock') === 'StrictBlock';
+  }
+
+  get isProvisionalFeeMode(): boolean {
+    return (this.data.settings?.admitCardFeePolicy || 'StrictBlock') === 'ProvisionalWithNotice';
+  }
 
   // Auto-synced Hall & Seating lookup + User Manual Override controls
   seatLookupMap = new Map<string, { roomName: string; seatNumber: string; examStartTime?: string; examEndTime?: string }>();
@@ -137,9 +151,16 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
       const all = this.data.allStudents || [];
       if (this.currentView === 'admit_card') {
         this.suspendedExcludedFromBulkCount = all.filter(s => s.isSuspended).length;
-        this.studentsToRender = all.filter(s => !s.isSuspended);
+        if (this.isStrictFeeMode) {
+          this.feeBlockedExcludedFromBulkCount = all.filter(s => !s.isSuspended && s.isFeeCleared === false).length;
+          this.studentsToRender = all.filter(s => !s.isSuspended && s.isFeeCleared !== false);
+        } else {
+          this.feeBlockedExcludedFromBulkCount = 0;
+          this.studentsToRender = all.filter(s => !s.isSuspended);
+        }
       } else {
         this.suspendedExcludedFromBulkCount = 0;
+        this.feeBlockedExcludedFromBulkCount = 0;
         this.studentsToRender = all;
       }
       if (this.studentsToRender.length > 0) {
@@ -264,22 +285,86 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
     }
   }
 
+  openFeeCounter(st: ConsolidatedStudentResultDto): void {
+    this.dialogRef.close();
+    this.router.navigate(['/fees'], {
+      queryParams: { studentId: st.studentId, studentName: st.studentName }
+    });
+  }
+
+  grantUndertakingOverride(st: ConsolidatedStudentResultDto): void {
+    this.confirmDialog.bilingualConfirm({
+      titleEn: 'Grant Principal Fee Undertaking?',
+      titleHi: 'क्या शुल्क अंडरटेकिंग अनुमति (Override) देनी है?',
+      messageEn: `${st.studentName} has ₹${Number(st.outstandingDue ?? 0).toFixed(2)} pending dues. Granting Principal Undertaking unlocks Admit Card printing for 3 days while dues stay active in Fee Ledger.`,
+      messageHi: `${st.studentName} का ₹${Number(st.outstandingDue ?? 0).toFixed(2)} शुल्क बकाया है। प्रधानाचार्य अंडरटेकिंग देने पर 3 दिनों के लिए प्रवेश पत्र प्रिंट की अनुमति मिल जाएगी।`,
+      confirmTextEn: 'Allow for 3 Days',
+      confirmTextHi: '3 दिन की अनुमति दें',
+      cancelTextEn: 'Cancel',
+      cancelTextHi: 'रद्द करें',
+      type: 'warning'
+    }).subscribe(ok => {
+      if (!ok) return;
+      this.coachingService.grantExamFeeOverride(st.studentId, {
+        remarks: `Principal Undertaking for ${this.data.examType || 'School Exam'}`
+      }).subscribe({
+        next: (res) => {
+          st.isFeeCleared = true;
+          st.hasFeeOverride = true;
+          st.feeOverrideUntilDate = res?.feeOverrideUntilDate || null;
+          st.feeOverrideRemarks = res?.feeOverrideRemarks || 'Principal Undertaking';
+          this.confirmDialog.bilingualAlert({
+            titleEn: 'Undertaking Approved',
+            titleHi: 'अंडरटेकिंग अनुमति स्वीकृत',
+            messageEn: res?.message || `Admit Card unlocked for ${st.studentName} for 3 days.`,
+            messageHi: `${st.studentName} के लिए 3 दिनों की अस्थायी प्रवेश पत्र अनुमति सक्रिय हो गई है।`,
+            type: 'success'
+          });
+        },
+        error: (err) => {
+          this.confirmDialog.bilingualAlert({
+            titleEn: 'Approval Failed',
+            titleHi: 'अनुमति असफल रही',
+            messageEn: err?.error?.message || 'Unable to grant undertaking override.',
+            messageHi: err?.error?.message || 'अंडरटेकिंग अनुमति देने में त्रुटि आई।',
+            type: 'danger'
+          });
+        }
+      });
+    });
+  }
+
   printDocument(): void {
     if (this.currentView === 'admit_card') {
       if (!this.isBulkMode && this.activeStudent?.isSuspended) {
-        this.confirmDialog.alert(
-          'Admit Card Held (Student Suspended)',
-          `${this.activeStudent.studentName} is currently under Temporary Suspension (${this.activeStudent.suspensionReason || 'Hold'}). Exam access and admit card printing are held until the student is resumed.`,
-          'warning'
-        );
+        this.confirmDialog.bilingualAlert({
+          titleEn: 'Admit Card Held (Student Suspended)',
+          titleHi: 'प्रवेश पत्र रोका गया (अस्थायी निलंबन)',
+          messageEn: `${this.activeStudent.studentName} is currently under Temporary Suspension (${this.activeStudent.suspensionReason || 'Hold'}). Exam access and admit card printing are held until the student is resumed.`,
+          messageHi: `${this.activeStudent.studentName} अभी अस्थायी निलंबन (${this.activeStudent.suspensionReason || 'होल्ड'}) में हैं। छात्र को सक्रिय (Resume) किए बिना प्रवेश पत्र प्रिंट नहीं किया जा सकता।`,
+          type: 'warning'
+        });
+        return;
+      }
+      if (!this.isBulkMode && this.isStrictFeeMode && this.activeStudent && this.activeStudent.isFeeCleared === false) {
+        const dueAmt = Number(this.activeStudent.outstandingDue ?? 0).toFixed(2);
+        this.confirmDialog.bilingualAlert({
+          titleEn: 'Admit Card Blocked — Pending Fee Dues',
+          titleHi: 'प्रवेश पत्र रोका गया — बकाया शुल्क लंबित',
+          messageEn: `${this.activeStudent.studentName} has ₹${dueAmt} pending fee dues. Under Strict Fee Clearance policy, please collect pending dues or grant Principal Undertaking Override before printing Admit Card.`,
+          messageHi: `${this.activeStudent.studentName} पर ₹${dueAmt} शुल्क बकाया है। सख्त शुल्क नीति (Strict Block) के अनुसार प्रवेश पत्र प्रिंट करने से पहले बकाया शुल्क जमा कराएं या प्रधानाचार्य अंडरटेकिंग दें।`,
+          type: 'warning'
+        });
         return;
       }
       if (this.isBulkMode && this.studentsToRender.length === 0) {
-        this.confirmDialog.alert(
-          'No Eligible Admit Cards',
-          'All students in this list are currently under Temporary Suspension. Resume students before printing admit cards.',
-          'warning'
-        );
+        this.confirmDialog.bilingualAlert({
+          titleEn: 'No Eligible Admit Cards',
+          titleHi: 'कोई योग्य प्रवेश पत्र उपलब्ध नहीं',
+          messageEn: 'All students in this class are currently under Temporary Suspension or have Pending Fee Dues under Strict policy.',
+          messageHi: 'इस कक्षा के सभी छात्र अभी निलंबित हैं या सख्त शुल्क नीति के तहत बकाया शुल्क के कारण उनका प्रवेश पत्र रुका हुआ है।',
+          type: 'warning'
+        });
         return;
       }
     }

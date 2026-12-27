@@ -393,10 +393,15 @@
         }
       </div>
 
-      @if (suspendedExcludedFromBulkCount > 0) {
+      @if (suspendedExcludedFromBulkCount > 0 || feeBlockedExcludedFromBulkCount > 0) {
         <div class="admit-suspended-hold-banner no-print" style="max-width:860px;margin:0 auto 12px;">
-          <mat-icon>pause_circle</mat-icon>
-          <span>{{ suspendedExcludedFromBulkCount }} temporarily suspended student(s) excluded from Bulk Admit Card printing until resumed.</span>
+          <mat-icon>info</mat-icon>
+          <span>
+            Excluded from Bulk Class Admit Card Printing:
+            @if (suspendedExcludedFromBulkCount > 0) { <strong>{{ suspendedExcludedFromBulkCount }} Suspended</strong> }
+            @if (suspendedExcludedFromBulkCount > 0 && feeBlockedExcludedFromBulkCount > 0) { &bull; }
+            @if (feeBlockedExcludedFromBulkCount > 0) { <strong>{{ feeBlockedExcludedFromBulkCount }} Pending Fee Dues (Strict Check)</strong> }
+          </span>
         </div>
       }
 
@@ -430,6 +435,27 @@
             <div class="admit-suspended-hold-banner">
               <mat-icon>pause_circle</mat-icon>
               <span><strong>ADMIT CARD HELD — TEMPORARY SUSPENSION:</strong> {{ st.suspensionReason || 'Administrative / Fee Hold' }}. Resume student before issuing exam entry.</span>
+            </div>
+          } @else if (st.hasFeeOverride) {
+            <div class="admit-undertaking-banner">
+              <mat-icon>verified_user</mat-icon>
+              <span><strong>PRINCIPAL UNDERTAKING OVERRIDE:</strong> Fee Pending (₹{{ (st.outstandingDue ?? 0) | number:'1.2-2' }}) &bull; Exam Permitted{{ st.feeOverrideUntilDate ? ' till ' + (st.feeOverrideUntilDate | date:'dd MMM yyyy':'Asia/Kolkata') : '' }}.</span>
+            </div>
+          } @else if (st.isFeeCleared === false && isStrictFeeMode) {
+            <div class="admit-suspended-hold-banner">
+              <mat-icon>lock_clock</mat-icon>
+              <span style="flex:1;"><strong>ADMIT CARD HELD — FEE DUES PENDING (₹{{ (st.outstandingDue ?? 0) | number:'1.2-2' }}):</strong> Clear overdue fees before exam appearance.</span>
+              @if (!data.isStudentPortal && !isBulkMode) {
+                <span class="hold-inline-btns no-print" style="display:inline-flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" mat-stroked-button color="primary" (click)="openFeeCounter(st)" style="height:28px;font-size:0.72rem;background:#fff;">Collect Fee</button>
+                  <button type="button" mat-flat-button color="primary" (click)="grantUndertakingOverride(st)" style="height:28px;font-size:0.72rem;">Allow Undertaking</button>
+                </span>
+              }
+            </div>
+          } @else if (st.isFeeCleared === false && isProvisionalFeeMode) {
+            <div class="admit-provisional-banner">
+              <mat-icon>warning</mat-icon>
+              <span><strong>PROVISIONAL ADMIT CARD (Fee Due: ₹{{ (st.outstandingDue ?? 0) | number:'1.2-2' }}):</strong> Allowed provisionally; clear dues before result declaration.</span>
             </div>
           }
           <!-- Student Profile & Photo Box Grid -->

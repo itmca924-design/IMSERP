@@ -1937,8 +1937,8 @@ interface BillingCycleOption {
       }
     }
 
-    ::ng-deep .cdk-overlay-pane.invoice-dialog-select-panel,
-    ::ng-deep .cdk-overlay-pane:has(.invoice-dialog-select-panel) {
+    ::ng-deep .cdk-overlay-pane.invoice-dialog-select-panel:not(.mat-mdc-dialog-panel),
+    ::ng-deep .cdk-overlay-pane:not(.mat-mdc-dialog-panel):has(> .invoice-dialog-select-panel) {
       min-width: 0 !important;
       max-width: calc(100vw - 32px) !important;
     }
