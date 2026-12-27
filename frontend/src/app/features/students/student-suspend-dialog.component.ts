@@ -146,13 +146,43 @@ export interface StudentSuspendDialogData {
             <textarea matInput rows="2" formControlName="suspensionRemarks" placeholder="e.g. 3 months tuition fee overdue since Oct 2026 — resume after dues clearance"></textarea>
           </mat-form-field>
 
-          <div class="pause-fee-box">
-            <mat-checkbox formControlName="pauseFeesDuringSuspension" color="primary">
-              <strong>Pause Monthly Fee Generation while suspended</strong>
-            </mat-checkbox>
-            <p class="pause-hint">
-              Standard school policy keeps billing active while suspended (leave unchecked for Fee Hold / Discipline). Tick only for approved special/medical exemption.
-            </p>
+          <div class="pause-fee-box" [class.pause-active]="suspendForm.get('pauseFeesDuringSuspension')?.value">
+            <div class="pause-header-row">
+              <mat-checkbox formControlName="pauseFeesDuringSuspension" color="primary">
+                <strong>Pause Monthly Fee Generation while suspended</strong>
+              </mat-checkbox>
+              <span class="pause-state-pill" [class.is-paused]="suspendForm.get('pauseFeesDuringSuspension')?.value">
+                {{ suspendForm.get('pauseFeesDuringSuspension')?.value ? 'Fees Paused (Checked)' : 'Billing Active (Unchecked)' }}
+              </span>
+            </div>
+
+            <div class="pause-compare-grid">
+              <div class="pause-mode-card" [class.selected]="!suspendForm.get('pauseFeesDuringSuspension')?.value">
+                <div class="pmc-head">
+                  <mat-icon>check_box_outline_blank</mat-icon>
+                  <strong>Unchecked (Default — Fee Hold / Discipline)</strong>
+                </div>
+                <p class="pmc-text">
+                  Only Attendance, Live Classes &amp; Exams stay on hold. <strong>Monthly fee invoices continue generating normally.</strong>
+                </p>
+                <p class="pmc-hi">
+                  हाजिरी/क्लास रुकेगी, लेकिन हर महीने की फीस नियमित बनती रहेगी।
+                </p>
+              </div>
+
+              <div class="pause-mode-card paused-card" [class.selected]="suspendForm.get('pauseFeesDuringSuspension')?.value">
+                <div class="pmc-head">
+                  <mat-icon>check_box</mat-icon>
+                  <strong>Checked (Medical / Special Leave Freeze)</strong>
+                </div>
+                <p class="pmc-text">
+                  <strong>No new monthly invoices</strong> generate (Auto-Pilot &amp; manual billing skip student) until resumed. Old dues remain intact.
+                </p>
+                <p class="pmc-hi">
+                  सस्पेंड रहने तक नए माह की फीस नहीं बनेगी (Resume करते ही फिर शुरू होगी)।
+                </p>
+              </div>
+            </div>
           </div>
         </form>
       </div>
@@ -384,15 +414,104 @@ export interface StudentSuspendDialogData {
 
     .pause-fee-box {
       background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
       padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: all 0.15s ease;
 
-      .pause-hint {
-        margin: 4px 0 0 28px;
-        font-size: 0.74rem;
-        color: #64748b;
-        line-height: 1.35;
+      &.pause-active {
+        background: #fffbeb;
+        border-color: #fcd34d;
+      }
+
+      .pause-header-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .pause-state-pill {
+        font-size: 0.7rem;
+        font-weight: 700;
+        padding: 2px 9px;
+        border-radius: 999px;
+        background: #eff6ff;
+        color: #1d4ed8;
+        border: 1px solid #bfdbfe;
+
+        &.is-paused {
+          background: #fef3c7;
+          color: #92400e;
+          border-color: #f59e0b;
+        }
+      }
+
+      .pause-compare-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+
+      .pause-mode-card {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 8px 10px;
+        opacity: 0.75;
+        transition: all 0.15s ease;
+
+        &.selected {
+          opacity: 1;
+          border-color: #2563eb;
+          box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.18);
+          background: #eff6ff;
+        }
+
+        &.paused-card.selected {
+          border-color: #d97706;
+          box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.18);
+          background: #fefce8;
+        }
+
+        .pmc-head {
+          display: flex;
+          align-items: center;
+          gap: 5px;
+          font-size: 0.75rem;
+          color: #0f172a;
+          margin-bottom: 3px;
+          mat-icon {
+            font-size: 15px;
+            width: 15px;
+            height: 15px;
+            color: #475569;
+          }
+        }
+
+        .pmc-text {
+          margin: 0;
+          font-size: 0.72rem;
+          color: #334155;
+          line-height: 1.35;
+        }
+
+        .pmc-hi {
+          margin: 3px 0 0;
+          font-size: 0.71rem;
+          color: #475569;
+          line-height: 1.3;
+        }
+      }
+
+      @media (max-width: 640px) {
+        .pause-compare-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
       }
     }
 
