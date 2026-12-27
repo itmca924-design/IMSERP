@@ -54,13 +54,20 @@ if (typeof window !== 'undefined' && typeof console !== 'undefined') {
   };
 }
 
+const __isLocalDevHost = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '[::1]'].includes((window.location.hostname || '').toLowerCase());
+if (__isLocalDevHost && typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.getRegistrations().then((regs) => {
+    regs.forEach((r) => r.unregister());
+  }).catch(() => {});
+}
+
 bootstrapApplication(AppComponent, {
   ...appConfig,
   providers: [provideZoneChangeDetection(), ...appConfig.providers]
 })
   .then(() => {
     // ── Progressive Web App (PWA) Service Worker Registration ──
-    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+    if (typeof window !== 'undefined' && 'serviceWorker' in navigator && !__isLocalDevHost) {
       const registerSW = () => {
         let refreshing = false;
         // Only trigger reload if page was ALREADY controlled by an older worker

@@ -64,6 +64,8 @@ public class FeeConcessionsController : ControllerBase
                 c.Title.ToLower().Contains(s) ||
                 (c.Student != null && (
                     c.Student.StudentName.ToLower().Contains(s) ||
+                    (c.Student.ParentName != null && c.Student.ParentName.ToLower().Contains(s)) ||
+                    (c.Student.ParentWhatsAppPhone != null && c.Student.ParentWhatsAppPhone.ToLower().Contains(s)) ||
                     (c.Student.RollNumber != null && c.Student.RollNumber.ToLower().Contains(s)) ||
                     (c.Student.AdmissionNumber != null && c.Student.AdmissionNumber.ToLower().Contains(s))
                 ))
@@ -96,11 +98,135 @@ public class FeeConcessionsController : ControllerBase
                 c.Status,
                 c.ApprovedBy,
                 c.Remarks,
-                c.CreatedAt
+                c.CreatedAt,
+                0,
+                0m,
+                c.Student != null ? c.Student.ParentName : null,
+                c.Student != null ? c.Student.ParentWhatsAppPhone : null
             ))
             .ToListAsync();
 
         return Ok(list);
+    }
+
+    [HttpGet("paged")]
+    public async Task<ActionResult<PagedResultDto<StudentFeeConcessionDto>>> GetConcessionsPaged(
+        [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 10,
+        [FromQuery] string? search = null,
+        [FromQuery] string? concessionType = null,
+        [FromQuery] string? status = null,
+        [FromQuery] Guid? branchId = null,
+        [FromQuery] Guid? classId = null,
+        [FromQuery] string? sortBy = "createdAt",
+        [FromQuery] bool sortDescending = true)
+    {
+        if (pageNumber < 1) pageNumber = 1;
+        pageSize = Math.Clamp(pageSize, 1, 500);
+
+        var targetBranchId = branchId ?? _currentUser.BranchId;
+        var query = _dbContext.StudentFeeConcessions
+            .AsNoTracking()
+            .Include(c => c.Student).ThenInclude(s => s!.Class)
+            .Include(c => c.Student).ThenInclude(s => s!.Section)
+            .Include(c => c.Student).ThenInclude(s => s!.Batch)
+            .Include(c => c.Branch)
+            .Include(c => c.FeeHead)
+            .Where(c => c.TenantId == _currentUser.TenantId)
+            .AsQueryable();
+
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+            query = query.Where(c => c.BranchId == null || c.BranchId == targetBranchId.Value);
+
+        if (classId.HasValue && classId.Value != Guid.Empty)
+            query = query.Where(c => c.Student != null && c.Student.ClassId == classId.Value);
+
+        if (!string.IsNullOrWhiteSpace(concessionType) && concessionType != "all")
+            query = query.Where(c => c.ConcessionType == concessionType);
+
+        if (!string.IsNullOrWhiteSpace(status) && status != "all")
+            query = query.Where(c => c.Status == status);
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var s = search.Trim().ToLower();
+            query = query.Where(c =>
+                c.Title.ToLower().Contains(s) ||
+                (c.Remarks != null && c.Remarks.ToLower().Contains(s)) ||
+                (c.ApprovedBy != null && c.ApprovedBy.ToLower().Contains(s)) ||
+                (c.FeeHead != null && c.FeeHead.Name.ToLower().Contains(s)) ||
+                (c.Student != null && (
+                    c.Student.StudentName.ToLower().Contains(s) ||
+                    (c.Student.ParentName != null && c.Student.ParentName.ToLower().Contains(s)) ||
+                    (c.Student.ParentWhatsAppPhone != null && c.Student.ParentWhatsAppPhone.ToLower().Contains(s)) ||
+                    (c.Student.RollNumber != null && c.Student.RollNumber.ToLower().Contains(s)) ||
+                    (c.Student.AdmissionNumber != null && c.Student.AdmissionNumber.ToLower().Contains(s))
+                ))
+            );
+        }
+
+        IOrderedQueryable<StudentFeeConcession> ordered = (sortBy ?? "createdAt").Trim().ToLowerInvariant() switch
+        {
+            "student" or "studentname" => sortDescending
+                ? query.OrderByDescending(c => c.Student != null ? c.Student.StudentName : "")
+                : query.OrderBy(c => c.Student != null ? c.Student.StudentName : ""),
+            "title" or "concessiontype" => sortDescending
+                ? query.OrderByDescending(c => c.Title)
+                : query.OrderBy(c => c.Title),
+            "discountvalue" or "discount" => sortDescending
+                ? query.OrderByDescending(c => c.DiscountValue)
+                : query.OrderBy(c => c.DiscountValue),
+            "applicablefrom" or "validity" => sortDescending
+                ? query.OrderByDescending(c => c.ApplicableFrom)
+                : query.OrderBy(c => c.ApplicableFrom),
+            "status" => sortDescending
+                ? query.OrderByDescending(c => c.Status)
+                : query.OrderBy(c => c.Status),
+            "approvedby" => sortDescending
+                ? query.OrderByDescending(c => c.ApprovedBy ?? "")
+                : query.OrderBy(c => c.ApprovedBy ?? ""),
+            _ => sortDescending
+                ? query.OrderByDescending(c => c.CreatedAt)
+                : query.OrderBy(c => c.CreatedAt)
+        };
+
+        var totalCount = await ordered.CountAsync();
+        var items = await ordered
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .Select(c => new StudentFeeConcessionDto(
+                c.Id,
+                c.StudentId,
+                c.Student != null ? c.Student.StudentName : "Unknown",
+                c.Student != null ? c.Student.RollNumber : "N/A",
+                c.Student != null ? c.Student.AdmissionNumber : null,
+                c.Student != null
+                    ? (c.Student.Class != null
+                        ? $"{c.Student.Class.Name}{(c.Student.Section != null ? " - " + c.Student.Section.Name : "")}"
+                        : (c.Student.Batch != null ? c.Student.Batch.Name : "N/A"))
+                    : "N/A",
+                c.BranchId,
+                c.Branch != null ? c.Branch.Name : null,
+                c.ConcessionType,
+                c.Title,
+                c.DiscountMode,
+                c.DiscountValue,
+                c.FeeHeadId,
+                c.FeeHead != null ? c.FeeHead.Name : null,
+                c.ApplicableFrom,
+                c.ApplicableTo,
+                c.Status,
+                c.ApprovedBy,
+                c.Remarks,
+                c.CreatedAt,
+                0,
+                0m,
+                c.Student != null ? c.Student.ParentName : null,
+                c.Student != null ? c.Student.ParentWhatsAppPhone : null
+            ))
+            .ToListAsync();
+
+        return Ok(new PagedResultDto<StudentFeeConcessionDto>(items, totalCount, pageNumber, pageSize));
     }
 
     [HttpGet("stats")]
@@ -637,6 +763,139 @@ public class FeeConcessionsController : ControllerBase
         )).ToList();
 
         return Ok(result);
+    }
+
+    [HttpGet("month-exemptions/paged")]
+    public async Task<ActionResult<FeeMonthExemptionsPagedResponseDto>> GetMonthExemptionsPaged(
+        [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 10,
+        [FromQuery] Guid? branchId = null,
+        [FromQuery] int? year = null,
+        [FromQuery] string? status = null,
+        [FromQuery] string? waiverScope = null,
+        [FromQuery] string? search = null,
+        [FromQuery] string? sortBy = "createdAt",
+        [FromQuery] bool sortDescending = true)
+    {
+        if (pageNumber < 1) pageNumber = 1;
+        pageSize = Math.Clamp(pageSize, 1, 500);
+
+        var targetBranchId = branchId ?? _currentUser.BranchId;
+        var baseQuery = _dbContext.FeeMonthExemptions
+            .AsNoTracking()
+            .Include(x => x.Branch)
+            .Include(x => x.Class)
+            .Include(x => x.Batch)
+            .Where(x => x.TenantId == _currentUser.TenantId)
+            .AsQueryable();
+
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+            baseQuery = baseQuery.Where(x => x.BranchId == null || x.BranchId == targetBranchId.Value);
+
+        var activeCount = await baseQuery.CountAsync(x => x.IsActive);
+        var availableYears = await baseQuery
+            .Select(x => x.Year)
+            .Distinct()
+            .OrderByDescending(y => y)
+            .ToListAsync();
+
+        var query = baseQuery;
+
+        if (year.HasValue)
+            query = query.Where(x => x.Year == year.Value);
+
+        if (!string.IsNullOrWhiteSpace(status) && status != "all")
+        {
+            if (status.Equals("Active", StringComparison.OrdinalIgnoreCase))
+                query = query.Where(x => x.IsActive);
+            else if (status.Equals("Reverted", StringComparison.OrdinalIgnoreCase))
+                query = query.Where(x => !x.IsActive);
+        }
+
+        if (!string.IsNullOrWhiteSpace(waiverScope) && waiverScope != "all")
+            query = query.Where(x => x.WaiverScope == waiverScope);
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var s = search.Trim().ToLower();
+            query = query.Where(x =>
+                x.Reason.ToLower().Contains(s) ||
+                x.WaiverScope.ToLower().Contains(s) ||
+                (x.Class != null && x.Class.Name.ToLower().Contains(s)) ||
+                (x.Batch != null && x.Batch.Name.ToLower().Contains(s)) ||
+                (x.Branch != null && x.Branch.Name.ToLower().Contains(s)) ||
+                (x.CreatedBy != null && x.CreatedBy.ToLower().Contains(s)) ||
+                x.Year.ToString().Contains(s)
+            );
+        }
+
+        IOrderedQueryable<FeeMonthExemption> ordered = (sortBy ?? "createdAt").Trim().ToLowerInvariant() switch
+        {
+            "period" or "year" => sortDescending
+                ? query.OrderByDescending(x => x.Year).ThenByDescending(x => x.Month)
+                : query.OrderBy(x => x.Year).ThenBy(x => x.Month),
+            "classname" or "scope" => sortDescending
+                ? query.OrderByDescending(x => x.Class != null ? x.Class.Name : "")
+                : query.OrderBy(x => x.Class != null ? x.Class.Name : ""),
+            "discountpercent" or "waiverscope" => sortDescending
+                ? query.OrderByDescending(x => x.DiscountPercent).ThenByDescending(x => x.CreatedAt)
+                : query.OrderBy(x => x.DiscountPercent).ThenByDescending(x => x.CreatedAt),
+            "reason" => sortDescending
+                ? query.OrderByDescending(x => x.Reason)
+                : query.OrderBy(x => x.Reason),
+            "totalwaivedamount" or "impact" => sortDescending
+                ? query.OrderByDescending(x => x.TotalWaivedAmount)
+                : query.OrderBy(x => x.TotalWaivedAmount),
+            "isactive" or "status" => sortDescending
+                ? query.OrderByDescending(x => x.IsActive).ThenByDescending(x => x.CreatedAt)
+                : query.OrderBy(x => x.IsActive).ThenByDescending(x => x.CreatedAt),
+            _ => sortDescending
+                ? query.OrderByDescending(x => x.CreatedAt)
+                : query.OrderBy(x => x.CreatedAt)
+        };
+
+        var totalCount = await ordered.CountAsync();
+        var rows = await ordered
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync();
+
+        var items = rows.Select(r => new FeeMonthExemptionDto(
+            r.Id,
+            r.BranchId,
+            r.Branch?.Name,
+            r.ClassId,
+            r.Class?.Name,
+            r.BatchId,
+            r.Batch?.Name,
+            r.ScopeMode,
+            r.Year,
+            r.Month,
+            FormatPeriodLabel(r.Year, r.Month),
+            r.WaiverScope,
+            r.DiscountPercent,
+            r.GetExemptedHeadIds().ToList(),
+            r.InvoiceAction,
+            r.CreditPaidToAdvance,
+            r.Reason,
+            r.AffectedInvoicesCount,
+            r.TotalWaivedAmount,
+            r.AdvanceCreditedStudentsCount,
+            r.IsActive,
+            r.CreatedBy,
+            r.CreatedAt,
+            r.RevertedAt,
+            r.RevertedBy
+        )).ToList();
+
+        return Ok(new FeeMonthExemptionsPagedResponseDto(
+            items,
+            totalCount,
+            pageNumber,
+            pageSize,
+            activeCount,
+            availableYears
+        ));
     }
 
     [HttpPost("month-exemptions/preview")]
@@ -1572,8 +1831,15 @@ public class FeeConcessionsController : ControllerBase
         [FromQuery] Guid? batchId = null,
         [FromQuery] string? scopeMode = null,
         [FromQuery] Guid? feeHeadId = null,
-        [FromQuery] string? search = null)
+        [FromQuery] string? search = null,
+        [FromQuery] string? ruleStatus = null,
+        [FromQuery] string? sortBy = "studentName",
+        [FromQuery] bool sortDescending = false,
+        [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 20)
     {
+        if (pageNumber < 1) pageNumber = 1;
+        pageSize = Math.Clamp(pageSize, 1, 500);
         if (User.IsInRole("Student") || User.IsInRole("Parent"))
             return Forbid();
 
@@ -1733,13 +1999,56 @@ public class FeeConcessionsController : ControllerBase
             );
         }).ToList();
 
+        string normalizedRuleFilter = (ruleStatus ?? "").Trim().ToLowerInvariant();
+        if (normalizedRuleFilter == "withdues")
+            rows = rows.Where(r => r.TotalPendingDue > 0m).ToList();
+        else if (normalizedRuleFilter == "withrules")
+            rows = rows.Where(r => r.ExistingRuleSummaries.Count > 0).ToList();
+        else if (normalizedRuleFilter == "norules")
+            rows = rows.Where(r => r.ExistingRuleSummaries.Count == 0).ToList();
+
+        rows = (sortBy ?? "studentName").Trim().ToLowerInvariant() switch
+        {
+            "classname" or "class" => (sortDescending
+                ? rows.OrderByDescending(r => r.ClassName ?? "").ThenByDescending(r => r.StudentName)
+                : rows.OrderBy(r => r.ClassName ?? "").ThenBy(r => r.StudentName)).ToList(),
+            "parentname" or "guardian" => (sortDescending
+                ? rows.OrderByDescending(r => r.ParentName ?? "").ThenByDescending(r => r.StudentName)
+                : rows.OrderBy(r => r.ParentName ?? "").ThenBy(r => r.StudentName)).ToList(),
+            "activeheadrate" or "headrate" => (sortDescending
+                ? rows.OrderByDescending(r => r.ActiveHeadRate).ThenBy(r => r.StudentName)
+                : rows.OrderBy(r => r.ActiveHeadRate).ThenBy(r => r.StudentName)).ToList(),
+            "totalpendingdue" or "pendingdue" => (sortDescending
+                ? rows.OrderByDescending(r => r.TotalPendingDue).ThenBy(r => r.StudentName)
+                : rows.OrderBy(r => r.TotalPendingDue).ThenBy(r => r.StudentName)).ToList(),
+            _ => (sortDescending
+                ? rows.OrderByDescending(r => r.StudentName)
+                : rows.OrderBy(r => r.StudentName)).ToList()
+        };
+
+        int totalCount = rows.Count;
+        decimal totalPendingDueAll = Math.Round(rows.Sum(r => r.TotalPendingDue), 2);
+        var pagedRows = rows
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .ToList();
+
         var headOptions = feeHeads
             .Select(h => new StudentDiscountHeadOptionDto(h.Id, h.Name, h.Code, 0m))
             .ToList();
 
         var (_, _, _, sessionEnd, sessionLabel) = await ResolveCurrentSessionWindowAsync();
 
-        return Ok(new BulkPoorStudentRosterResponseDto(rows, headOptions, sessionEnd, sessionLabel));
+        return Ok(new BulkPoorStudentRosterResponseDto(
+            pagedRows,
+            headOptions,
+            sessionEnd,
+            sessionLabel,
+            totalCount,
+            pageNumber,
+            pageSize,
+            totalPendingDueAll
+        ));
     }
 
     [HttpPost("bulk-apply-student-discount")]

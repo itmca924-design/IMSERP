@@ -924,12 +924,12 @@ export class FeesService {
 
   updateInvoiceItems(
     invoiceId: string,
-    items: { feeHeadId?: string; headName: string; amount: number; targetMonthKey?: string }[],
+    items: { feeHeadId?: string; headName: string; amount: number; targetMonthKey?: string; description?: string }[],
     options?: {
       targetInvoiceIds?: string[];
       syncMode?: 'SyncChangesOnly' | 'ReplaceAll';
       addMissingToOtherMonths?: boolean;
-      changeOps?: { opType: 'Upsert' | 'Remove'; feeHeadId?: string; headName: string; amount: number; targetMonthKey?: string }[];
+      changeOps?: { opType: 'Upsert' | 'Remove'; feeHeadId?: string; headName: string; amount: number; targetMonthKey?: string; description?: string }[];
     }
   ): Observable<any> {
     return this.http.put<any>(`${this.apiUrl}/invoices/${invoiceId}/items`, {
@@ -939,6 +939,15 @@ export class FeesService {
       addMissingToOtherMonths: !!options?.addMissingToOtherMonths,
       changeOps: options?.changeOps
     });
+  }
+
+  batchUpdateInvoiceItems(
+    entries: Array<{
+      invoiceId: string;
+      items: Array<{ feeHeadId?: string; headName: string; amount: number; targetMonthKey?: string; description?: string }>;
+    }>
+  ): Observable<any> {
+    return this.http.put<any>(`${this.apiUrl}/invoices/batch-update-items`, { entries });
   }
 
   getStudentFeeCard(studentId: string, sessionStartYear?: number): Observable<StudentFeeCard> {
@@ -1116,6 +1125,30 @@ export class FeesService {
     return this.http.get<StudentFeeConcession[]>(`${environment.apiUrl}/fees/concessions`, { params });
   }
 
+  getConcessionsPaged(filters?: {
+    pageNumber?: number;
+    pageSize?: number;
+    search?: string;
+    concessionType?: string;
+    status?: string;
+    branchId?: string;
+    classId?: string;
+    sortBy?: string;
+    sortDescending?: boolean;
+  }): Observable<PagedResult<StudentFeeConcession>> {
+    let params = new HttpParams()
+      .set('pageNumber', String(filters?.pageNumber || 1))
+      .set('pageSize', String(filters?.pageSize || 10));
+    if (filters?.search) params = params.set('search', filters.search.trim());
+    if (filters?.concessionType) params = params.set('concessionType', filters.concessionType);
+    if (filters?.status) params = params.set('status', filters.status);
+    if (filters?.branchId) params = params.set('branchId', filters.branchId);
+    if (filters?.classId) params = params.set('classId', filters.classId);
+    if (filters?.sortBy) params = params.set('sortBy', filters.sortBy);
+    if (filters?.sortDescending !== undefined) params = params.set('sortDescending', String(filters.sortDescending));
+    return this.http.get<PagedResult<StudentFeeConcession>>(`${environment.apiUrl}/fees/concessions/paged`, { params });
+  }
+
   getConcessionStats(branchId?: string): Observable<FeeConcessionStats> {
     let params = new HttpParams();
     if (branchId) params = params.set('branchId', branchId);
@@ -1149,6 +1182,30 @@ export class FeesService {
     return this.http.get<FeeMonthExemption[]>(`${environment.apiUrl}/fees/concessions/month-exemptions`, { params });
   }
 
+  getMonthExemptionsPaged(filters?: {
+    pageNumber?: number;
+    pageSize?: number;
+    branchId?: string;
+    year?: number | null;
+    status?: string;
+    waiverScope?: string;
+    search?: string;
+    sortBy?: string;
+    sortDescending?: boolean;
+  }): Observable<FeeMonthExemptionsPagedResponse> {
+    let params = new HttpParams()
+      .set('pageNumber', String(filters?.pageNumber || 1))
+      .set('pageSize', String(filters?.pageSize || 10));
+    if (filters?.branchId) params = params.set('branchId', filters.branchId);
+    if (filters?.year) params = params.set('year', String(filters.year));
+    if (filters?.status && filters.status !== 'all') params = params.set('status', filters.status);
+    if (filters?.waiverScope && filters.waiverScope !== 'all') params = params.set('waiverScope', filters.waiverScope);
+    if (filters?.search) params = params.set('search', filters.search.trim());
+    if (filters?.sortBy) params = params.set('sortBy', filters.sortBy);
+    if (filters?.sortDescending !== undefined) params = params.set('sortDescending', String(filters.sortDescending));
+    return this.http.get<FeeMonthExemptionsPagedResponse>(`${environment.apiUrl}/fees/concessions/month-exemptions/paged`, { params });
+  }
+
   previewMonthExemption(dto: CreateMonthExemptionRequest): Observable<MonthExemptionPreview> {
     return this.http.post<MonthExemptionPreview>(`${environment.apiUrl}/fees/concessions/month-exemptions/preview`, dto);
   }
@@ -1176,13 +1233,29 @@ export class FeesService {
     return this.http.post<ApplyStudentDiscountResult>(`${environment.apiUrl}/fees/concessions/apply-student-discount`, dto);
   }
 
-  getBulkPoorStudentsRoster(filters?: { classId?: string; batchId?: string; scopeMode?: string; feeHeadId?: string; search?: string }): Observable<BulkPoorStudentRosterResponse> {
+  getBulkPoorStudentsRoster(filters?: {
+    classId?: string;
+    batchId?: string;
+    scopeMode?: string;
+    feeHeadId?: string;
+    search?: string;
+    ruleStatus?: string;
+    sortBy?: string;
+    sortDescending?: boolean;
+    pageNumber?: number;
+    pageSize?: number;
+  }): Observable<BulkPoorStudentRosterResponse> {
     let params = new HttpParams();
     if (filters?.classId) params = params.set('classId', filters.classId);
     if (filters?.batchId) params = params.set('batchId', filters.batchId);
     if (filters?.scopeMode) params = params.set('scopeMode', filters.scopeMode);
     if (filters?.feeHeadId) params = params.set('feeHeadId', filters.feeHeadId);
-    if (filters?.search) params = params.set('search', filters.search);
+    if (filters?.search) params = params.set('search', filters.search.trim());
+    if (filters?.ruleStatus && filters.ruleStatus !== 'all') params = params.set('ruleStatus', filters.ruleStatus);
+    if (filters?.sortBy) params = params.set('sortBy', filters.sortBy);
+    if (filters?.sortDescending !== undefined) params = params.set('sortDescending', String(filters.sortDescending));
+    if (filters?.pageNumber) params = params.set('pageNumber', String(filters.pageNumber));
+    if (filters?.pageSize) params = params.set('pageSize', String(filters.pageSize));
     return this.http.get<BulkPoorStudentRosterResponse>(`${environment.apiUrl}/fees/concessions/bulk-poor-students-roster`, { params });
   }
 
@@ -1195,6 +1268,8 @@ export interface StudentFeeConcession {
   id: string;
   studentId: string;
   studentName: string;
+  parentName?: string | null;
+  parentPhone?: string | null;
   rollNumber: string;
   admissionNumber?: string | null;
   classOrBatchName?: string | null;
@@ -1337,6 +1412,19 @@ export interface BulkPoorStudentRosterResponse {
   feeHeads: StudentDiscountHeadOption[];
   currentSessionEnd: string;
   currentSessionLabel: string;
+  totalCount?: number;
+  pageNumber?: number;
+  pageSize?: number;
+  totalPendingDueAll?: number;
+}
+
+export interface FeeMonthExemptionsPagedResponse {
+  items: FeeMonthExemption[];
+  totalCount: number;
+  pageNumber: number;
+  pageSize: number;
+  activeCount: number;
+  availableYears: number[];
 }
 
 export interface BulkApplyStudentDiscountRequest {

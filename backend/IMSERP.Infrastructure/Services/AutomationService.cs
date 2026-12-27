@@ -928,6 +928,17 @@ public class AutomationService : IAutomationService
         );
     }
 
+    public static bool IsAutoLateFineHeadName(string? headName) =>
+        !string.IsNullOrWhiteSpace(headName) &&
+        (headName.Trim().StartsWith("Late Fine /", StringComparison.OrdinalIgnoreCase) ||
+         headName.Trim().StartsWith("Late Fine (", StringComparison.OrdinalIgnoreCase) ||
+         headName.Trim().Equals("Late Fine", StringComparison.OrdinalIgnoreCase) ||
+         headName.Contains("विलंब शुल्क", StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsAutoLateFineItem(FeeInvoiceItem it) =>
+        string.Equals(it.Description, "LateFeeFine", StringComparison.OrdinalIgnoreCase) ||
+        (!it.FeeHeadId.HasValue && IsAutoLateFineHeadName(it.HeadName));
+
     public async Task<RunAutomationJobResultDto> ExecuteLateFeeComputationAsync(Guid tenantId, decimal? dailyRate = null, int? graceDays = null)
     {
         var settings = await _db.AutomationSettings.AsNoTracking().FirstOrDefaultAsync(s => s.TenantId == tenantId);
@@ -939,22 +950,28 @@ public class AutomationService : IAutomationService
                 .Where(i => i.TenantId == tenantId &&
                             i.Status != InvoiceStatus.Paid &&
                             i.Status != InvoiceStatus.Cancelled &&
-                            i.Items.Any(it => it.Description == "LateFeeFine"))
+                            i.Items.Any(it => it.Description == "LateFeeFine" ||
+                                              (!it.FeeHeadId.HasValue && (it.HeadName.StartsWith("Late Fine") || it.HeadName.Contains("विलंब शुल्क")))))
                 .ToListAsync();
 
             int removedCount = 0;
             foreach (var inv in invoicesWithLateFee)
             {
-                var lateItems = inv.Items.Where(it => it.Description == "LateFeeFine").ToList();
+                var lateItems = inv.Items.Where(IsAutoLateFineItem).ToList();
+                bool changed = false;
                 foreach (var li in lateItems)
                 {
                     if (li.PaidAmount <= 0)
                     {
-                        inv.TotalAmount = Math.Max(0, inv.TotalAmount - li.Amount);
                         inv.Items.Remove(li);
                         _db.FeeInvoiceItems.Remove(li);
                         removedCount++;
+                        changed = true;
                     }
+                }
+                if (changed)
+                {
+                    inv.TotalAmount = Math.Max(0, inv.Items.Sum(x => x.Amount));
                 }
             }
             if (removedCount > 0)
@@ -1028,11 +1045,12 @@ public class AutomationService : IAutomationService
 
             if (computedFine <= 0) continue;
 
-            var lateItem = inv.Items.FirstOrDefault(it => it.Description == "LateFeeFine");
+            // Match by Description OR known Late Fine HeadName so manual edits never cause duplicate rows
+            var matchedLateItems = inv.Items.Where(IsAutoLateFineItem).ToList();
 
-            if (lateItem == null)
+            if (matchedLateItems.Count == 0)
             {
-                lateItem = new FeeInvoiceItem
+                var lateItem = new FeeInvoiceItem
                 {
                     Id = Guid.NewGuid(),
                     TenantId = tenantId,
@@ -1045,18 +1063,50 @@ public class AutomationService : IAutomationService
                 };
                 inv.Items.Add(lateItem);
                 _db.FeeInvoiceItems.Add(lateItem);
-                inv.TotalAmount += computedFine;
+                inv.TotalAmount = Math.Max(0, inv.Items.Sum(x => x.Amount));
                 appliedCount++;
                 details.Add($"Invoice #{inv.InvoiceNumber} ({inv.Student?.StudentName}): Added ₹{computedFine:N0} late fine ({headName})");
             }
-            else if (lateItem.Amount != computedFine)
+            else
             {
-                var diff = computedFine - lateItem.Amount;
-                lateItem.Amount = computedFine;
-                lateItem.HeadName = headName;
-                inv.TotalAmount += diff;
-                appliedCount++;
-                details.Add($"Invoice #{inv.InvoiceNumber} ({inv.Student?.StudentName}): Updated late fine to ₹{computedFine:N0} ({headName})");
+                var primary = matchedLateItems.FirstOrDefault(x => x.PaidAmount > 0)
+                              ?? matchedLateItems.FirstOrDefault(x => string.Equals(x.Description, "LateFeeFine", StringComparison.OrdinalIgnoreCase))
+                              ?? matchedLateItems[0];
+
+                bool invoiceModified = false;
+
+                if (!string.Equals(primary.Description, "LateFeeFine", StringComparison.OrdinalIgnoreCase))
+                {
+                    primary.Description = "LateFeeFine";
+                    invoiceModified = true;
+                }
+
+                // Auto-clean any duplicate unpaid late fine lines on the same invoice
+                var duplicates = matchedLateItems.Where(x => x.Id != primary.Id && x.PaidAmount <= 0).ToList();
+                foreach (var dup in duplicates)
+                {
+                    inv.Items.Remove(dup);
+                    _db.FeeInvoiceItems.Remove(dup);
+                    invoiceModified = true;
+                }
+
+                if (primary.PaidAmount <= 0 && primary.Amount != computedFine)
+                {
+                    primary.Amount = computedFine;
+                    primary.HeadName = headName;
+                    invoiceModified = true;
+                    details.Add($"Invoice #{inv.InvoiceNumber} ({inv.Student?.StudentName}): Updated late fine to ₹{computedFine:N0} ({headName})");
+                }
+                else if (duplicates.Count > 0)
+                {
+                    details.Add($"Invoice #{inv.InvoiceNumber} ({inv.Student?.StudentName}): Removed {duplicates.Count} duplicate late fine row(s).");
+                }
+
+                if (invoiceModified)
+                {
+                    inv.TotalAmount = Math.Max(0, inv.Items.Sum(x => x.Amount));
+                    appliedCount++;
+                }
             }
         }
 

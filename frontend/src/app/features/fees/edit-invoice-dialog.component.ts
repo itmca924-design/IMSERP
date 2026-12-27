@@ -13,6 +13,7 @@ import { MatExpansionModule } from '@angular/material/expansion';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { forkJoin, Observable } from 'rxjs';
 import { FeesService, FeeInvoicePagedItem, FeeHead, ClassFeeStructureItem, StudentDiscountInvoiceOption } from '../../core/services/fees.service';
+import { TransportService, TransportRouteDto, TransportRouteStopDto } from '../../core/services/transport.service';
 import { CoachingService } from '../../core/services/coaching.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
@@ -33,6 +34,7 @@ interface EditableInvoiceItem {
   paidAmount: number;
   isNew?: boolean;
   targetMonthKey?: string;
+  description?: string;
 }
 
 interface InvoiceMonthSlot {
@@ -48,6 +50,18 @@ interface InvoiceStudentScope {
   batchId?: string | null;
   isSchoolStudent?: boolean;
   isCoachingStudent?: boolean;
+}
+
+interface SheetMonthEntry {
+  invoiceId: string;
+  invoiceNumber: string;
+  shortLabel: string;
+  title: string;
+  dueDate: string;
+  paidAmount: number;
+  expanded: boolean;
+  items: EditableInvoiceItem[];
+  initialItems: EditableInvoiceItem[];
 }
 
 interface MonthlyBreakdownRow {
@@ -84,7 +98,7 @@ interface MonthlyBreakdownRow {
         </div>
         <div class="header-titles">
           <h2 mat-dialog-title class="main-title">Manage Invoice Fee Heads</h2>
-          <p class="subtitle">Add, adjust, or remove line items on {{ data.invoice.invoiceNumber }}</p>
+          <p class="subtitle">Add, adjust, or remove line items on <strong>{{ activeInvoiceNumber }}</strong> • Master Fee Matrix stays untouched</p>
         </div>
         <button type="button" class="close-btn" (click)="onClose()" [disabled]="saving" mat-icon-button>
           <mat-icon>close</mat-icon>
@@ -123,21 +137,396 @@ interface MonthlyBreakdownRow {
           </div>
         </div>
         <div class="banner-right">
-          <span class="due-label">Total Fee Amount:</span>
-          <strong class="total-due-val">₹{{ totalComputedAmount | number:'1.2-2' }}</strong>
+          <span class="due-label">
+            {{ sheetMode === 'AllMonths' ? ('Grand Total (' + sheetMonths.length + ' Months):') : 'Total Fee Amount:' }}
+          </span>
+          <strong class="total-due-val">
+            ₹{{ (sheetMode === 'AllMonths' ? sheetGrandTotal : totalComputedAmount) | number:'1.2-2' }}
+          </strong>
         </div>
       </div>
-    
+
+      <!-- Mode Switcher (All Unpaid Months DataTable vs Single Invoice Editor) -->
+      @if (editableSiblingInvoices.length > 1) {
+        <div class="editor-mode-bar">
+          <div class="emb-tabs">
+            <button
+              type="button"
+              class="emb-tab"
+              [class.active]="sheetMode === 'AllMonths'"
+              [disabled]="saving"
+              (click)="setEditorMode('AllMonths')">
+              <mat-icon>table_view</mat-icon>
+              <span>All Unpaid Months Sheet ({{ sheetMonths.length }})</span>
+              @if (dirtySheetMonths.length > 0) {
+                <span class="emb-dirty-badge">{{ dirtySheetMonths.length }} Edited</span>
+              }
+            </button>
+            <button
+              type="button"
+              class="emb-tab"
+              [class.active]="sheetMode === 'Single'"
+              [disabled]="saving"
+              (click)="setEditorMode('Single')">
+              <mat-icon>receipt_long</mat-icon>
+              <span>Single Invoice ({{ activeShortMonthLabel || activeInvoiceNumber }})</span>
+            </button>
+          </div>
+          <span class="msw-safe-pill">🔒 Master Fee Matrix Safe</span>
+        </div>
+      }
+
+      <!-- ══════════════════════════════════════════════════════════════════ -->
+      <!-- VIEW 1: ALL UNPAID MONTHS DYNAMIC DATATABLE (APR – DEC SPREADSHEET) -->
+      <!-- ══════════════════════════════════════════════════════════════════ -->
+      @if (sheetMode === 'AllMonths' && sheetMonths.length > 1) {
+        <div class="all-months-sheet-wrap">
+          <!-- Reactive 1-Click Quick-Apply Bar -->
+          <form [formGroup]="sheetBulkForm" (ngSubmit)="applySheetBulkAction()" class="sheet-bulk-card">
+            <div class="sb-top-row">
+              <div class="sb-title">
+                <mat-icon>bolt</mat-icon>
+                <span>Quick Fill / Update Across Checked Months (Zero Impact on Fee Matrix)</span>
+              </div>
+              <div class="sb-view-btns">
+                <button type="button" mat-stroked-button color="primary" class="sb-pill-btn" (click)="selectAllSheetMonths(true)">
+                  <mat-icon>check_circle_outline</mat-icon>
+                  <span>Check All ({{ sheetMonths.length }})</span>
+                </button>
+                <button type="button" mat-stroked-button class="sb-pill-btn neutral" (click)="selectAllSheetMonths(false)">
+                  <mat-icon>highlight_off</mat-icon>
+                  <span>Uncheck All</span>
+                </button>
+                <button type="button" mat-stroked-button color="primary" class="sb-pill-btn" (click)="toggleAllSheetExpand(true)">
+                  <mat-icon>unfold_more</mat-icon>
+                  <span>Expand All</span>
+                </button>
+                <button type="button" mat-stroked-button class="sb-pill-btn neutral" (click)="toggleAllSheetExpand(false)">
+                  <mat-icon>unfold_less</mat-icon>
+                  <span>Collapse All</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="sb-controls-row">
+              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="sb-head-field">
+                <mat-label>Select Fee Head (Search / Choose)</mat-label>
+                <mat-select
+                  formControlName="feeHeadId"
+                  panelClass="wide-fee-head-select-panel"
+                  (openedChange)="onSheetFeeHeadDropdownOpened($event)"
+                  (selectionChange)="onSheetFeeHeadSelected($event.value)">
+                  <mat-select-trigger>
+                    @if (getSelectedSheetFeeHeadName()) {
+                      <span class="selected-head-trigger-text">{{ getSelectedSheetFeeHeadName() }}</span>
+                    }
+                  </mat-select-trigger>
+
+                  <mat-option disabled class="select-search-option">
+                    <div class="select-search-wrap" (click)="$event.stopPropagation()" (mousedown)="$event.stopPropagation()">
+                      <mat-icon class="search-box-icon">search</mat-icon>
+                      <input
+                        #sheetFeeHeadSearchInput
+                        type="text"
+                        class="select-search-input"
+                        placeholder="Search fee heads (Transport, Tuition, Exam...)"
+                        [formControl]="sheetFeeHeadSearchCtrl"
+                        (click)="$event.stopPropagation()"
+                        (mousedown)="$event.stopPropagation()"
+                        (keydown)="$event.stopPropagation()"
+                        (keyup)="$event.stopPropagation()" />
+                      @if (sheetFeeHeadSearchCtrl.value) {
+                        <button
+                          type="button"
+                          class="clear-search-btn"
+                          mat-icon-button
+                          matTooltip="Clear search"
+                          (click)="clearSheetFeeHeadSearch($event)"
+                          (mousedown)="$event.stopPropagation()">
+                          <mat-icon>close</mat-icon>
+                        </button>
+                      }
+                    </div>
+                  </mat-option>
+
+                  @for (fh of filteredSheetFeeHeads; track fh.id) {
+                    <mat-option [value]="fh.id">
+                      <div class="fh-option-row">
+                        <div class="fh-left-col">
+                          <div class="fh-name-block">
+                            <div class="fh-title-line">
+                              <strong class="fh-main-name">{{ fh.name }}</strong>
+                              @if (fh.code) {
+                                <span class="fh-code-chip">{{ fh.code }}</span>
+                              }
+                            </div>
+                          </div>
+                        </div>
+                        <div class="fh-chips">
+                          <span class="fh-cat-chip">{{ fh.category }}</span>
+                          <span class="fh-freq-chip">{{ fh.frequency }}</span>
+                        </div>
+                      </div>
+                    </mat-option>
+                  }
+
+                  @if (filteredSheetFeeHeads.length === 0) {
+                    <mat-option disabled class="no-heads-option">
+                      <div class="no-heads-wrap">
+                        <mat-icon>search_off</mat-icon>
+                        <span>No fee head matching "{{ sheetFeeHeadSearchCtrl.value }}"</span>
+                      </div>
+                    </mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="sb-amt-field">
+                <mat-label>Amount (₹)</mat-label>
+                <span matPrefix class="currency-prefix">₹&nbsp;</span>
+                <input matInput type="number" min="1" formControlName="amount" />
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="sb-target-field">
+                <mat-label>Target Month(s)</mat-label>
+                <mat-select formControlName="targetScope">
+                  <mat-option value="__CHECKED__">All Checked Months ({{ checkedSheetInvoiceIds.size }})</mat-option>
+                  @for (sm of sheetMonths; track sm.invoiceId) {
+                    <mat-option [value]="sm.invoiceId">{{ sm.shortLabel }} Only</mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+
+              <button
+                type="submit"
+                color="primary"
+                matButton="filled"
+                class="sb-apply-btn"
+                [disabled]="sheetBulkForm.invalid || saving || (sheetBulkForm.value.targetScope === '__CHECKED__' && checkedSheetInvoiceIds.size === 0)">
+                <mat-icon>done_all</mat-icon>
+                <span>Apply to Sheet</span>
+              </button>
+            </div>
+
+            @if (isTransportFeeHead(sheetBulkForm.value.feeHeadId)) {
+              <div class="transport-cascade-bar">
+                <div class="tcb-badge">
+                  <mat-icon>directions_bus</mat-icon>
+                  <span>Route &amp; Pickup Location (Auto-Fare):</span>
+                </div>
+                <div class="tcb-fields">
+                  <mat-form-field appearance="outline" subscriptSizing="dynamic" class="tcb-route-field">
+                    <mat-label>Bus / Van Route</mat-label>
+                    <mat-select
+                      formControlName="transportRouteId"
+                      (selectionChange)="onTransportRouteChanged('sheet', $event.value)">
+                      <mat-option value="">Custom Amount (No Route Linked)</mat-option>
+                      @for (r of transportRoutes; track r.id) {
+                        <mat-option [value]="r.id">
+                          {{ r.routeCode ? (r.routeCode + ' • ') : '' }}{{ r.routeName }}
+                          @if (r.startPoint || r.endPoint) {
+                            <span> ({{ r.startPoint || '...' }} &rarr; {{ r.endPoint || '...' }})</span>
+                          }
+                        </mat-option>
+                      }
+                    </mat-select>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline" subscriptSizing="dynamic" class="tcb-stop-field">
+                    <mat-label>Location / Pickup Stop</mat-label>
+                    <mat-select
+                      formControlName="transportStopId"
+                      [disabled]="!sheetBulkForm.value.transportRouteId"
+                      (selectionChange)="onTransportStopChanged('sheet', $event.value)">
+                      <mat-option value="">Select Location / Stop...</mat-option>
+                      @for (st of getTransportStopsForRoute(sheetBulkForm.value.transportRouteId); track st.id) {
+                        <mat-option [value]="st.id">
+                          {{ st.stopName }}@if (st.landmark) { ({{ st.landmark }}) } — ₹{{ getStopFareForHead(st, sheetBulkForm.value.feeHeadId) | number:'1.0-0' }}
+                        </mat-option>
+                      }
+                    </mat-select>
+                  </mat-form-field>
+                </div>
+                @if (transportRoutesLoading) {
+                  <span class="tcb-status">Loading routes &amp; stops...</span>
+                } @else if (transportRoutesLoaded && transportRoutes.length === 0) {
+                  <span class="tcb-status">No active transport routes configured in Transport Master — enter manual fare above.</span>
+                }
+              </div>
+            }
+
+            <div class="sb-opt-row">
+              <mat-checkbox formControlName="addIfMissing" color="primary">
+                Add this fee head automatically if missing on a checked month (uncheck to update only months that already have this head)
+              </mat-checkbox>
+            </div>
+          </form>
+
+          <!-- Dynamic Month-by-Month DataTable -->
+          <div class="sheet-months-list">
+            @for (sm of sheetMonths; track sm.invoiceId) {
+              @let dirty = isSheetMonthDirty(sm);
+              @let origTotal = getSheetMonthInitialTotal(sm);
+              @let curTotal = getSheetMonthTotal(sm);
+              <div class="sm-card" [class.sm-dirty]="dirty">
+                <div class="sm-card-header">
+                  <div class="sm-hdr-left">
+                    <mat-checkbox
+                      [checked]="checkedSheetInvoiceIds.has(sm.invoiceId)"
+                      (change)="toggleSheetMonthChecked(sm.invoiceId, $event.checked)"
+                      color="primary"
+                      (click)="$event.stopPropagation()">
+                    </mat-checkbox>
+                    <button type="button" class="sm-expand-btn" (click)="sm.expanded = !sm.expanded">
+                      <mat-icon>{{ sm.expanded ? 'expand_more' : 'chevron_right' }}</mat-icon>
+                      <strong class="sm-month-title">{{ sm.shortLabel }}</strong>
+                      <span class="sm-inv-no">{{ sm.invoiceNumber }}</span>
+                      <span class="sm-heads-cnt">{{ sm.items.length }} head(s)</span>
+                    </button>
+                    @if (dirty) {
+                      <span class="sm-dirty-pill">Modified: ₹{{ origTotal | number:'1.0-0' }} &rarr; ₹{{ curTotal | number:'1.0-0' }}</span>
+                    }
+                  </div>
+
+                  <div class="sm-hdr-right">
+                    <strong class="sm-subtotal" [class.changed]="dirty">₹{{ curTotal | number:'1.2-2' }}</strong>
+                    @if (dirty) {
+                      <button
+                        type="button"
+                        mat-icon-button
+                        class="sm-reset-btn"
+                        matTooltip="Revert changes on this month"
+                        (click)="revertSheetMonth(sm)">
+                        <mat-icon>undo</mat-icon>
+                      </button>
+                    }
+                  </div>
+                </div>
+
+                @if (sm.expanded) {
+                  <div class="sm-table-wrap">
+                    <table class="items-table sm-table">
+                      <thead>
+                        <tr>
+                          <th style="width: 36px;">#</th>
+                          <th>Fee Head Particulars</th>
+                          <th class="text-right" style="width: 135px;">Amount (₹)</th>
+                          <th class="text-center" style="width: 96px;">Quick Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (it of sm.items; track $index; let idx = $index) {
+                          <tr [class.is-new-row]="it.isNew">
+                            <td class="idx-col">{{ idx + 1 }}</td>
+                            <td>
+                              <div class="head-particulars">
+                                <strong>{{ it.headName }}</strong>
+                                @if (it.paidAmount > 0) {
+                                  <span class="mini-paid-tag">Paid</span>
+                                }
+                                @if (it.isNew) {
+                                  <span class="mini-new-tag">New</span>
+                                }
+                              </div>
+                              @if (it.description && !isInternalItemTag(it.description)) {
+                                <div class="item-route-sub">📍 {{ it.description }}</div>
+                              }
+                            </td>
+                            <td class="text-right">
+                              <mat-form-field
+                                appearance="outline"
+                                subscriptSizing="dynamic"
+                                class="sm-mat-amt-field"
+                                [class.sm-field-changed]="isSheetItemEdited(sm, it, idx)">
+                                <span matTextPrefix class="sm-rupee-prefix">₹&nbsp;</span>
+                                <input
+                                  matInput
+                                  type="number"
+                                  class="sm-mat-amt-input"
+                                  [value]="it.amount"
+                                  (input)="onSheetItemAmountInput(sm, idx, $event)"
+                                  [disabled]="it.paidAmount > 0 || saving"
+                                  step="any" />
+                              </mat-form-field>
+                            </td>
+                            <td class="text-center action-col">
+                              <div class="row-actions-flex">
+                                @if (it.amount > 0) {
+                                  <button
+                                    type="button"
+                                    class="calc-row-btn"
+                                    [disabled]="saving || checkedSheetInvoiceIds.size === 0"
+                                    (click)="propagateRowToCheckedMonths(it)"
+                                    matTooltip="Apply this exact head & amount (₹{{ it.amount }}) across all checked months"
+                                    mat-icon-button>
+                                    <mat-icon>content_copy</mat-icon>
+                                  </button>
+                                }
+                                <button
+                                  type="button"
+                                  class="delete-item-btn"
+                                  [disabled]="it.paidAmount > 0 || saving || sm.items.length <= 1"
+                                  (click)="removeSheetItem(sm, idx)"
+                                  [matTooltip]="sm.items.length <= 1 ? 'Keep at least 1 head on month' : 'Remove head from ' + sm.shortLabel"
+                                  mat-icon-button>
+                                  <mat-icon>delete_outline</mat-icon>
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                }
+              </div>
+            }
+          </div>
+        </div>
+      }
+
+      <!-- ══════════════════════════════════════════════════════════════════ -->
+      <!-- VIEW 2: SINGLE INVOICE EDITOR (EXISTING DETAILED VIEW)             -->
+      <!-- ══════════════════════════════════════════════════════════════════ -->
+      @if (sheetMode === 'Single' || sheetMonths.length <= 1) {
+      <!-- Interactive Month-Switcher Bar (Click any month to view/edit its heads) -->
+      @if (editableSiblingInvoices.length > 1) {
+        <div class="month-switcher-card">
+          <div class="msw-top-row">
+            <div class="msw-title-wrap">
+              <mat-icon>calendar_month</mat-icon>
+              <span>Switch Month to View / Edit Exact Fee Heads ({{ editableSiblingInvoices.length }} Unpaid Months):</span>
+            </div>
+            <span class="msw-safe-pill">🔒 Master Fee Matrix Safe</span>
+          </div>
+          <div class="msw-pills-row">
+            @for (m of editableSiblingInvoices; track m.invoiceId) {
+              @let isViewing = m.invoiceId === activeInvoiceId;
+              <button
+                type="button"
+                class="msw-pill"
+                [class.active]="isViewing"
+                [disabled]="saving"
+                (click)="switchActiveEditableMonth(m)"
+                [matTooltip]="'Click to view & edit fee heads of ' + getEditableMonthShortLabel(m) + ' (' + m.invoiceNumber + ')'">
+                <span class="msw-mo">{{ getEditableMonthShortLabel(m) }}</span>
+                <span class="msw-amt">₹{{ (isViewing ? totalComputedAmount : m.totalAmount) | number:'1.0-0' }}</span>
+              </button>
+            }
+          </div>
+        </div>
+      }
+
       <!-- Current Line Items -->
       <div class="section-title-row">
         <div class="title-with-icon">
           <mat-icon class="section-icon">format_list_bulleted</mat-icon>
-          <span class="section-title">Invoice Fee Heads ({{ items.length }})</span>
+          <span class="section-title">{{ activeShortMonthLabel ? (activeShortMonthLabel + ' — ') : '' }}Invoice Fee Heads ({{ items.length }})</span>
         </div>
         <div class="section-right-actions">
-          @if (data.invoice.paidAmount > 0) {
+          @if (activeInvoicePaidAmount > 0) {
             <span class="paid-badge">
-              Already Paid: ₹{{ data.invoice.paidAmount | number:'1.2-2' }}
+              Already Paid: ₹{{ activeInvoicePaidAmount | number:'1.2-2' }}
             </span>
           }
           <button
@@ -184,6 +573,9 @@ interface MonthlyBreakdownRow {
                           <mat-icon class="period-mini-ic">calendar_month</mat-icon>
                           <span>{{ getItemPeriodSubtext(it) }}</span>
                         </div>
+                      }
+                      @if (it.description && !isInternalItemTag(it.description)) {
+                        <div class="item-route-sub">📍 {{ it.description }}</div>
                       }
                     </div>
                   </td>
@@ -578,6 +970,48 @@ interface MonthlyBreakdownRow {
             <mat-icon>add</mat-icon>
             <span>Add Head</span>
           </button>
+
+          @if (isTransportFeeHead(addForm.value.feeHeadId)) {
+            <div class="transport-cascade-bar single-tcb">
+              <div class="tcb-badge">
+                <mat-icon>directions_bus</mat-icon>
+                <span>Route &amp; Pickup Location (Auto-Fare):</span>
+              </div>
+              <div class="tcb-fields">
+                <mat-form-field appearance="outline" subscriptSizing="dynamic" class="tcb-route-field">
+                  <mat-label>Bus / Van Route</mat-label>
+                  <mat-select
+                    formControlName="transportRouteId"
+                    (selectionChange)="onTransportRouteChanged('single', $event.value)">
+                    <mat-option value="">Custom Amount (No Route Linked)</mat-option>
+                    @for (r of transportRoutes; track r.id) {
+                      <mat-option [value]="r.id">
+                        {{ r.routeCode ? (r.routeCode + ' • ') : '' }}{{ r.routeName }}
+                        @if (r.startPoint || r.endPoint) {
+                          <span> ({{ r.startPoint || '...' }} &rarr; {{ r.endPoint || '...' }})</span>
+                        }
+                      </mat-option>
+                    }
+                  </mat-select>
+                </mat-form-field>
+
+                <mat-form-field appearance="outline" subscriptSizing="dynamic" class="tcb-stop-field">
+                  <mat-label>Location / Pickup Stop</mat-label>
+                  <mat-select
+                    formControlName="transportStopId"
+                    [disabled]="!addForm.value.transportRouteId"
+                    (selectionChange)="onTransportStopChanged('single', $event.value)">
+                    <mat-option value="">Select Location / Stop...</mat-option>
+                    @for (st of getTransportStopsForRoute(addForm.value.transportRouteId); track st.id) {
+                      <mat-option [value]="st.id">
+                        {{ st.stopName }}@if (st.landmark) { ({{ st.landmark }}) } — ₹{{ getStopFareForHead(st, addForm.value.feeHeadId) | number:'1.0-0' }}
+                      </mat-option>
+                    }
+                  </mat-select>
+                </mat-form-field>
+              </div>
+            </div>
+          }
         </form>
         }
 
@@ -669,119 +1103,6 @@ interface MonthlyBreakdownRow {
           </form>
         }
       </div>
-
-      <!-- Dynamic Multi-Month Sync Panel (Zero Hardcoding) -->
-      @if (editableSiblingInvoices.length > 1) {
-        <div class="multi-month-sync-card" [formGroup]="multiMonthForm">
-          <div class="mms-header">
-            <div class="title-with-icon">
-              <mat-icon class="section-icon" style="color: #0f766e;">date_range</mat-icon>
-              <div>
-                <span class="section-title">Apply Changes to Other Unpaid Months?</span>
-                <div class="mms-sub">{{ editableSiblingInvoices.length }} unpaid editable bills (₹0 paid) found for this student</div>
-              </div>
-            </div>
-            <div class="mms-scope-pills">
-              <button
-                type="button"
-                class="mms-pill"
-                [class.active]="multiMonthForm.value.applyScope === 'Single'"
-                (click)="setMultiScope('Single')">
-                This Month Only
-              </button>
-              <button
-                type="button"
-                class="mms-pill multi"
-                [class.active]="multiMonthForm.value.applyScope === 'Multiple'"
-                (click)="setMultiScope('Multiple')">
-                Multiple Unpaid Months ({{ selectedMultiInvoiceIds.size }})
-              </button>
-            </div>
-          </div>
-
-          @if (multiMonthForm.value.applyScope === 'Multiple') {
-            <div class="mms-body">
-              <div class="mms-strategy-row">
-                <span class="mms-lbl">How to update other months:</span>
-                <div class="mms-strategy-pills">
-                  <button
-                    type="button"
-                    class="mms-strat-btn"
-                    [class.active]="multiMonthForm.value.syncMode === 'SyncChangesOnly'"
-                    (click)="multiMonthForm.patchValue({ syncMode: 'SyncChangesOnly' })"
-                    matTooltip="Updates only the fee heads you edited, added, or deleted above — keeps Admission/other unique heads intact on other months">
-                    <mat-icon>sync_alt</mat-icon>
-                    <span>Sync Edited/Added/Removed Heads Only (Safe)</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="mms-strat-btn"
-                    [class.active]="multiMonthForm.value.syncMode === 'ReplaceAll'"
-                    (click)="multiMonthForm.patchValue({ syncMode: 'ReplaceAll' })"
-                    matTooltip="Copies this exact fee head list to every selected unpaid month">
-                    <mat-icon>content_copy</mat-icon>
-                    <span>Copy Exact List to Selected Months</span>
-                  </button>
-                </div>
-              </div>
-
-              @if (multiMonthForm.value.syncMode === 'SyncChangesOnly') {
-                <div class="mms-add-missing-row">
-                  <mat-checkbox formControlName="addMissingToOtherMonths" color="primary">
-                    Also <strong>add edited head</strong> to selected months if missing (already-added new heads always apply to selected months)
-                  </mat-checkbox>
-                </div>
-              }
-
-              <div class="mms-range-row">
-                <span class="mms-lbl">Month Range:</span>
-                <mat-form-field appearance="outline" subscriptSizing="dynamic" class="mms-sel-field">
-                  <mat-label>From Month</mat-label>
-                  <mat-select formControlName="rangeFromId" (selectionChange)="onMultiRangeChange()">
-                    @for (m of editableSiblingInvoices; track m.invoiceId) {
-                      <mat-option [value]="m.invoiceId">{{ getEditableMonthOptionLabel(m) }}</mat-option>
-                    }
-                  </mat-select>
-                </mat-form-field>
-                <span class="mms-arrow">&rarr;</span>
-                <mat-form-field appearance="outline" subscriptSizing="dynamic" class="mms-sel-field">
-                  <mat-label>To Month</mat-label>
-                  <mat-select formControlName="rangeToId" (selectionChange)="onMultiRangeChange()">
-                    @for (m of editableSiblingInvoices; track m.invoiceId) {
-                      <mat-option [value]="m.invoiceId">{{ getEditableMonthOptionLabel(m) }}</mat-option>
-                    }
-                  </mat-select>
-                </mat-form-field>
-                <div class="mms-quick-btns">
-                  <button type="button" class="mms-mini-btn" (click)="selectAllEditableMonths(true)">All ({{ editableSiblingInvoices.length }})</button>
-                  <button type="button" class="mms-mini-btn" (click)="selectThisAndFollowingMonths()">This &amp; Onward</button>
-                  <button type="button" class="mms-mini-btn" (click)="selectAllEditableMonths(false)">Current Only</button>
-                </div>
-              </div>
-
-              <div class="mms-chips-grid">
-                @for (m of editableSiblingInvoices; track m.invoiceId) {
-                  @let isCur = m.invoiceId === data.invoice.id;
-                  @let isSel = isEditableMonthSelected(m.invoiceId);
-                  <button
-                    type="button"
-                    class="mms-month-chip"
-                    [class.selected]="isSel"
-                    [class.current]="isCur"
-                    (click)="toggleEditableMonth(m.invoiceId)"
-                    [matTooltip]="isCur ? 'Current opened invoice (always included)' : (m.title + ' • ₹' + m.totalAmount)">
-                    <mat-icon>{{ isSel ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
-                    <span class="mmc-lbl">{{ getEditableMonthShortLabel(m) }}</span>
-                    <span class="mmc-amt">₹{{ m.totalAmount | number:'1.0-0' }}</span>
-                    @if (isCur) {
-                      <span class="mmc-cur-tag">Current</span>
-                    }
-                  </button>
-                }
-              </div>
-            </div>
-          }
-        </div>
       }
     </mat-dialog-content>
     
@@ -792,7 +1113,7 @@ interface MonthlyBreakdownRow {
         color="primary"
         type="button"
         (click)="onSaveChanges()"
-        [disabled]="items.length === 0 || saving || matrixHeadsLoading || hasActiveMonthItemEdit"
+        [disabled]="saveDisabled"
         class="save-btn" matButton="filled" [class.app-button-update]="!(saving)">
         @if (saving) {
           <mat-spinner diameter="18" class="btn-spinner"></mat-spinner>
@@ -1948,125 +2269,315 @@ interface MonthlyBreakdownRow {
       }
     }
 
-    .multi-month-sync-card {
-      margin-top: 14px;
-      background: #f8fafc;
+    .editor-mode-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+      padding: 6px 8px;
+      background: #f1f5f9;
       border: 1px solid #cbd5e1;
       border-radius: 10px;
-      padding: 12px 14px;
+      .emb-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .emb-tab {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 7px 13px;
+        border-radius: 8px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: #475569;
+        font-size: 0.82rem;
+        font-weight: 700;
+        cursor: pointer;
+        mat-icon { font-size: 18px; width: 18px; height: 18px; }
+        &.active {
+          background: #2563eb;
+          color: #ffffff;
+          box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+        }
+        &:hover:not(.active) { background: rgba(255, 255, 255, 0.75); color: #0f172a; }
+      }
+      .emb-dirty-badge {
+        font-size: 0.68rem;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: #fef3c7;
+        color: #92400e;
+        font-weight: 800;
+      }
+    }
+
+    .all-months-sheet-wrap {
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 12px;
+    }
 
-      .mms-header {
+    .sheet-bulk-card {
+      background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%);
+      border: 1px solid #bfdbfe;
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      .sb-top-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
         flex-wrap: wrap;
-        gap: 10px;
-        .mms-sub { font-size: 0.75rem; color: #64748b; }
+        gap: 8px;
       }
-
-      .mms-scope-pills {
+      .sb-title {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.8rem;
+        font-weight: 700;
+        color: #1e3a8a;
+        mat-icon { font-size: 17px; width: 17px; height: 17px; color: #2563eb; }
+      }
+      .sb-view-btns {
         display: flex;
         flex-wrap: wrap;
         gap: 6px;
-      }
-
-      .mms-pill {
-        padding: 6px 12px;
-        border-radius: 999px;
-        border: 1.5px solid #cbd5e1;
-        background: #ffffff;
-        color: #475569;
-        font-size: 0.78rem;
-        font-weight: 700;
-        cursor: pointer;
-        &.active { background: #2563eb; border-color: #2563eb; color: #ffffff; }
-        &.multi.active { background: #0f766e; border-color: #0f766e; color: #ffffff; }
-      }
-
-      .mms-body {
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-        padding-top: 10px;
-        border-top: 1px dashed #cbd5e1;
-      }
-
-      .mms-lbl {
-        font-size: 0.74rem;
-        font-weight: 700;
-        color: #475569;
-        text-transform: uppercase;
-        white-space: nowrap;
-      }
-
-      .mms-strategy-row {
-        display: flex;
         align-items: center;
-        flex-wrap: wrap;
-        gap: 8px;
       }
-
-      .mms-strategy-pills {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-      }
-
-      .mms-strat-btn {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 6px 12px;
-        border-radius: 8px;
-        border: 1.5px solid #cbd5e1;
-        background: #ffffff;
-        color: #334155;
-        font-size: 0.78rem;
-        font-weight: 600;
-        cursor: pointer;
-        mat-icon { font-size: 16px; width: 16px; height: 16px; }
-        &.active { background: #0f766e; border-color: #0f766e; color: #ffffff; }
-      }
-
-      .mms-add-missing-row {
-        font-size: 0.78rem;
-        color: #334155;
-      }
-
-      .mms-range-row {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 8px;
-        .mms-sel-field { flex: 1 1 155px; min-width: 140px; }
-        .mms-arrow { font-weight: 700; color: #64748b; }
-        .mms-quick-btns { display: flex; flex-wrap: wrap; gap: 5px; }
-        .mms-mini-btn {
-          border: 1px solid #cbd5e1;
-          background: #ffffff;
-          color: #1e40af;
-          border-radius: 6px;
-          padding: 4px 9px;
-          font-size: 0.73rem;
-          font-weight: 700;
-          cursor: pointer;
-          &:hover { background: #eff6ff; border-color: #93c5fd; }
+      .sb-pill-btn {
+        height: 30px !important;
+        min-height: 30px !important;
+        padding: 0 11px !important;
+        border-radius: 999px !important;
+        font-size: 0.74rem !important;
+        font-weight: 700 !important;
+        line-height: 28px !important;
+        background: #ffffff !important;
+        border-color: #93c5fd !important;
+        color: #1d4ed8 !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 4px !important;
+        box-shadow: 0 1px 2px rgba(37, 99, 235, 0.08);
+        transition: all 0.15s ease;
+        mat-icon { font-size: 15px !important; width: 15px !important; height: 15px !important; margin: 0 !important; }
+        &:hover {
+          background: #eff6ff !important;
+          border-color: #2563eb !important;
+        }
+        &.neutral {
+          border-color: #cbd5e1 !important;
+          color: #475569 !important;
+          &:hover {
+            background: #f8fafc !important;
+            border-color: #64748b !important;
+            color: #0f172a !important;
+          }
         }
       }
+      .sb-controls-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-top: 4px;
+        .sb-head-field { flex: 1.5 1 210px; min-width: 190px; }
+        .sb-amt-field { flex: 0.7 1 115px; min-width: 105px; }
+        .sb-target-field { flex: 1 1 170px; min-width: 155px; }
+        .sb-apply-btn { height: 44px; border-radius: 22px; font-weight: 700; flex-shrink: 0; }
+      }
+      .sb-opt-row {
+        font-size: 0.76rem;
+        color: #334155;
+      }
+    }
 
-      .mms-chips-grid {
+    .sheet-months-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .sm-card {
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      background: #ffffff;
+      overflow: hidden;
+      &.sm-dirty {
+        border-color: #f59e0b;
+        box-shadow: 0 2px 8px rgba(245, 158, 11, 0.14);
+      }
+    }
+
+    .sm-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 6px 12px;
+      background: #f8fafc;
+      border-bottom: 1px solid #e2e8f0;
+      .sm-hdr-left {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        min-width: 0;
+      }
+      .sm-expand-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: transparent;
+        border: none;
+        padding: 2px 4px;
+        cursor: pointer;
+        color: #0f172a;
+        mat-icon { font-size: 19px; width: 19px; height: 19px; color: #475569; }
+      }
+      .sm-month-title { font-size: 0.88rem; font-weight: 800; color: #1e3a8a; }
+      .sm-inv-no { font-size: 0.73rem; color: #64748b; font-weight: 600; }
+      .sm-heads-cnt {
+        font-size: 0.7rem;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: #e2e8f0;
+        color: #334155;
+        font-weight: 700;
+      }
+      .sm-dirty-pill {
+        font-size: 0.72rem;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #fef3c7;
+        color: #b45309;
+        border: 1px solid #fcd34d;
+        font-weight: 700;
+      }
+      .sm-hdr-right {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .sm-subtotal {
+        font-size: 0.9rem;
+        font-weight: 800;
+        color: #0f172a;
+        &.changed { color: #b45309; }
+      }
+      .sm-reset-btn {
+        color: #b45309;
+        width: 30px !important;
+        height: 30px !important;
+      }
+    }
+
+    .sm-table-wrap {
+      overflow-x: auto;
+      .sm-table {
+        margin: 0;
+        th { background: #ffffff; font-size: 0.72rem; padding: 6px 10px; }
+        td { padding: 5px 10px; vertical-align: middle; }
+      }
+      .sm-mat-amt-field {
+        width: 132px;
+        font-size: 0.85rem;
+        ::ng-deep .mat-mdc-text-field-wrapper {
+          height: 36px;
+          padding-left: 8px;
+          padding-right: 10px;
+          background: #f8fafc;
+          border-radius: 8px;
+        }
+        ::ng-deep .mat-mdc-form-field-infix {
+          padding-top: 6px !important;
+          padding-bottom: 6px !important;
+          min-height: 36px;
+        }
+        ::ng-deep .mdc-notched-outline__leading,
+        ::ng-deep .mdc-notched-outline__notch,
+        ::ng-deep .mdc-notched-outline__trailing {
+          border-color: #cbd5e1 !important;
+        }
+        &.mat-focused ::ng-deep .mdc-notched-outline__leading,
+        &.mat-focused ::ng-deep .mdc-notched-outline__notch,
+        &.mat-focused ::ng-deep .mdc-notched-outline__trailing {
+          border-color: #2563eb !important;
+        }
+        &.sm-field-changed ::ng-deep .mat-mdc-text-field-wrapper {
+          background: #fffbeb;
+        }
+        &.sm-field-changed ::ng-deep .mdc-notched-outline__leading,
+        &.sm-field-changed ::ng-deep .mdc-notched-outline__notch,
+        &.sm-field-changed ::ng-deep .mdc-notched-outline__trailing {
+          border-color: #f59e0b !important;
+        }
+      }
+      .sm-rupee-prefix {
+        font-weight: 700;
+        font-size: 0.8rem;
+        color: #64748b;
+      }
+      .sm-mat-amt-input {
+        text-align: right;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        color: #0f172a;
+      }
+    }
+
+    .month-switcher-card {
+      background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%);
+      border: 1px solid #bfdbfe;
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+
+      .msw-top-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .msw-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.78rem;
+        font-weight: 700;
+        color: #1e3a8a;
+        mat-icon { font-size: 17px; width: 17px; height: 17px; color: #2563eb; }
+      }
+      .msw-safe-pill {
+        font-size: 0.7rem;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #ecfdf5;
+        color: #047857;
+        border: 1px solid #a7f3d0;
+      }
+      .msw-pills-row {
         display: flex;
         flex-wrap: wrap;
         gap: 6px;
       }
-
-      .mms-month-chip {
+      .msw-pill {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        gap: 6px;
         padding: 5px 10px;
         border-radius: 8px;
         border: 1px solid #cbd5e1;
@@ -2075,36 +2586,86 @@ interface MonthlyBreakdownRow {
         font-size: 0.76rem;
         font-weight: 600;
         cursor: pointer;
-        mat-icon { font-size: 16px; width: 16px; height: 16px; color: #64748b; }
-        .mmc-amt { font-weight: 700; color: #0f172a; }
-        .mmc-cur-tag {
-          font-size: 0.65rem;
-          padding: 1px 5px;
-          border-radius: 999px;
-          background: #dbeafe;
-          color: #1e40af;
-          font-weight: 700;
+        transition: all 0.14s ease;
+        .msw-amt { font-weight: 700; color: #0f172a; }
+        &:hover:not(.active) { border-color: #3b82f6; background: #f0f9ff; }
+        &.active {
+          background: #2563eb;
+          border-color: #2563eb;
+          color: #ffffff;
+          box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+          .msw-amt { color: #dbeafe; }
         }
-        &.selected {
-          background: #f0fdfa;
-          border-color: #0d9488;
-          color: #0f766e;
-          mat-icon { color: #0d9488; }
-        }
+      }
+    }
+
+    .item-route-sub {
+      font-size: 0.72rem;
+      color: #0f766e;
+      font-weight: 600;
+      margin-top: 2px;
+    }
+
+    .transport-cascade-bar {
+      width: 100%;
+      margin-top: 4px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #f0fdfa 0%, #eff6ff 100%);
+      border: 1px solid #99f6e4;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      &.single-tcb {
+        flex-basis: 100%;
+      }
+      .tcb-badge {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.76rem;
+        font-weight: 700;
+        color: #0f766e;
+        mat-icon { font-size: 17px; width: 17px; height: 17px; color: #0d9488; }
+      }
+      .tcb-fields {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        .tcb-route-field { flex: 1 1 200px; min-width: 180px; }
+        .tcb-stop-field { flex: 1.2 1 230px; min-width: 200px; }
+      }
+      .tcb-status {
+        font-size: 0.74rem;
+        color: #475569;
+        font-style: italic;
       }
     }
   `]
 })
 export class EditInvoiceDialogComponent implements OnInit {
   @ViewChild('feeHeadSearchInput') feeHeadSearchInput?: ElementRef<HTMLInputElement>;
+  @ViewChild('sheetFeeHeadSearchInput') sheetFeeHeadSearchInput?: ElementRef<HTMLInputElement>;
   @ViewChild('feeHeadSelect') feeHeadSelect?: MatSelect;
   @ViewChild('addHeadSection') addHeadSection?: ElementRef<HTMLElement>;
 
   items: EditableInvoiceItem[] = [];
   initialItemsSnapshot: EditableInvoiceItem[] = [];
   editableSiblingInvoices: StudentDiscountInvoiceOption[] = [];
-  selectedMultiInvoiceIds = new Set<string>();
-  multiMonthForm: FormGroup;
+  sheetMode: 'AllMonths' | 'Single' = 'Single';
+  sheetMonths: SheetMonthEntry[] = [];
+  checkedSheetInvoiceIds = new Set<string>();
+  sheetBulkForm: FormGroup;
+  sheetFeeHeadSearchCtrl = new FormControl<string>('', { nonNullable: true });
+  filteredSheetFeeHeads: FeeHead[] = [];
+  transportRoutes: TransportRouteDto[] = [];
+  transportRoutesLoading = false;
+  transportRoutesLoaded = false;
+  activeInvoiceId = '';
+  activeInvoiceNumber = '';
+  activeInvoiceTitle = '';
+  activeInvoiceDueDate = '';
+  activeInvoicePaidAmount = 0;
   availableFeeHeads: FeeHead[] = [];
   filteredFeeHeads: FeeHead[] = [];
   feeHeadSearchText = '';
@@ -2463,6 +3024,7 @@ export class EditInvoiceDialogComponent implements OnInit {
   constructor(
     private fb: FormBuilder,
     private feesService: FeesService,
+    private transportService: TransportService,
     private coachingService: CoachingService,
     private authService: AuthService,
     private confirmDialog: ConfirmDialogService,
@@ -2473,7 +3035,9 @@ export class EditInvoiceDialogComponent implements OnInit {
       feeHeadId: ['', [Validators.required]],
       customName: [''],
       amount: [1000, [Validators.required, Validators.min(1)]],
-      targetMonthKey: ['']
+      targetMonthKey: [''],
+      transportRouteId: [''],
+      transportStopId: ['']
     });
 
     const defaultScope = this.authService.hasSchoolModule() && !this.authService.hasCoachingModule()
@@ -2489,16 +3053,26 @@ export class EditInvoiceDialogComponent implements OnInit {
       targetMonthKey: ['']
     });
 
-    this.multiMonthForm = this.fb.group({
-      applyScope: ['Single'],
-      syncMode: ['SyncChangesOnly'],
-      addMissingToOtherMonths: [false],
-      rangeFromId: [''],
-      rangeToId: ['']
+    this.sheetBulkForm = this.fb.group({
+      feeHeadId: ['', [Validators.required]],
+      amount: [400, [Validators.required, Validators.min(1)]],
+      targetScope: ['__CHECKED__', [Validators.required]],
+      addIfMissing: [true],
+      transportRouteId: [''],
+      transportStopId: ['']
     });
   }
 
   ngOnInit(): void {
+    this.sheetFeeHeadSearchCtrl.valueChanges.subscribe(q => {
+      this.applySheetFeeHeadFilter(q);
+    });
+
+    this.activeInvoiceId = this.data.invoice.id;
+    this.activeInvoiceNumber = this.data.invoice.invoiceNumber;
+    this.activeInvoiceTitle = this.data.invoice.title;
+    this.activeInvoiceDueDate = this.data.invoice.dueDate;
+    this.activeInvoicePaidAmount = this.data.invoice.paidAmount || 0;
     this.computeInvoicePeriodLabel();
 
     // Populate existing items from invoice
@@ -2510,7 +3084,8 @@ export class EditInvoiceDialogComponent implements OnInit {
         amount: it.amount,
         paidAmount: it.paidAmount || 0,
         isNew: false,
-        targetMonthKey: it.targetMonthKey || undefined
+        targetMonthKey: it.targetMonthKey || undefined,
+        description: it.description || undefined
       }));
     } else {
       // Fallback row if invoice had no child items
@@ -2524,7 +3099,6 @@ export class EditInvoiceDialogComponent implements OnInit {
     }
 
     this.initialItemsSnapshot = this.items.map(it => ({ ...it }));
-    this.selectedMultiInvoiceIds.add(this.data.invoice.id);
 
     this.feesService.getStudentDiscountContext(this.data.invoice.studentId, {
       dueFrom: this.data?.dueFrom,
@@ -2535,11 +3109,7 @@ export class EditInvoiceDialogComponent implements OnInit {
         const editable = (ctx?.pendingInvoices || []).filter(inv => (inv.paidAmount || 0) <= 0);
         this.editableSiblingInvoices = editable;
         if (editable.length > 0) {
-          const curIdx = editable.findIndex(x => x.invoiceId === this.data.invoice.id);
-          this.multiMonthForm.patchValue({
-            rangeFromId: curIdx >= 0 ? editable[curIdx].invoiceId : editable[0].invoiceId,
-            rangeToId: editable[editable.length - 1].invoiceId
-          }, { emitEvent: false });
+          this.initAllMonthsSheet(editable);
         }
       },
       error: () => {}
@@ -2557,6 +3127,7 @@ export class EditInvoiceDialogComponent implements OnInit {
           return true;
         });
         this.filteredFeeHeads = [...this.availableFeeHeads];
+        this.filteredSheetFeeHeads = [...this.availableFeeHeads];
         this.loadScheduledMatrixFeeHeads();
       },
       error: (err) => console.error('Failed to load fee heads', err)
@@ -2752,6 +3323,11 @@ export class EditInvoiceDialogComponent implements OnInit {
       } else if (selected.code === 'COACH') {
         this.addForm.get('amount')?.setValue(1200);
       }
+      if (this.isTransportFeeHead(feeHeadId)) {
+        this.ensureTransportRoutesLoaded();
+      } else {
+        this.addForm.patchValue({ transportRouteId: '', transportStopId: '' }, { emitEvent: false });
+      }
     }
   }
 
@@ -2839,6 +3415,7 @@ export class EditInvoiceDialogComponent implements OnInit {
         this.creatingHead = false;
         this.availableFeeHeads = [...this.availableFeeHeads, createdHead];
         this.filteredFeeHeads = [...this.availableFeeHeads];
+        this.filteredSheetFeeHeads = [...this.availableFeeHeads];
         this.items.push({
           feeHeadId: createdHead.id,
           headName: createdHead.name,
@@ -2888,13 +3465,18 @@ export class EditInvoiceDialogComponent implements OnInit {
     if (!headName || amount <= 0) return;
 
     const targetMonthKey = val.targetMonthKey || '';
+    const transportDesc = this.isTransportFeeHead(val.feeHeadId)
+      ? this.getSelectedTransportDescription(val.transportRouteId, val.transportStopId)
+      : undefined;
+
     this.items.push({
       feeHeadId: val.feeHeadId || undefined,
       headName: headName,
       amount: amount,
       paidAmount: 0,
       isNew: true,
-      targetMonthKey: targetMonthKey || undefined
+      targetMonthKey: targetMonthKey || undefined,
+      description: transportDesc
     });
 
     // Reset add form
@@ -2902,15 +3484,341 @@ export class EditInvoiceDialogComponent implements OnInit {
       feeHeadId: '',
       customName: '',
       amount: 1000,
-      targetMonthKey
+      targetMonthKey,
+      transportRouteId: '',
+      transportStopId: ''
     });
     this.feeHeadSearchText = '';
     this.filteredFeeHeads = [...this.availableFeeHeads];
   }
 
+  private initAllMonthsSheet(editable: StudentDiscountInvoiceOption[]): void {
+    this.sheetMonths = editable.map(inv => {
+      const mapped: EditableInvoiceItem[] = (inv.items && inv.items.length > 0)
+        ? inv.items.map(it => ({
+            id: it.id,
+            feeHeadId: it.feeHeadId || undefined,
+            headName: it.headName,
+            amount: it.amount,
+            paidAmount: it.paidAmount || 0,
+            isNew: false,
+            targetMonthKey: it.targetMonthKey || undefined,
+            description: it.description || undefined
+          }))
+        : [{
+            feeHeadId: undefined,
+            headName: inv.title || 'Tuition Fee',
+            amount: inv.totalAmount,
+            paidAmount: inv.paidAmount || 0,
+            isNew: false
+          }];
+      return {
+        invoiceId: inv.invoiceId,
+        invoiceNumber: inv.invoiceNumber,
+        shortLabel: this.getEditableMonthShortLabel(inv),
+        title: inv.title,
+        dueDate: inv.dueDate,
+        paidAmount: inv.paidAmount || 0,
+        expanded: true,
+        items: mapped.map(x => ({ ...x })),
+        initialItems: mapped.map(x => ({ ...x }))
+      };
+    });
+    this.checkedSheetInvoiceIds.clear();
+    for (const sm of this.sheetMonths) {
+      this.checkedSheetInvoiceIds.add(sm.invoiceId);
+    }
+    if (this.sheetMonths.length > 1) {
+      this.sheetMode = 'AllMonths';
+    }
+  }
+
+  setEditorMode(mode: 'AllMonths' | 'Single'): void {
+    this.sheetMode = mode;
+  }
+
+  get sheetGrandTotal(): number {
+    return this.sheetMonths.reduce((sum, sm) => sum + this.getSheetMonthTotal(sm), 0);
+  }
+
+  getSheetMonthTotal(sm: SheetMonthEntry): number {
+    return sm.items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+  }
+
+  getSheetMonthInitialTotal(sm: SheetMonthEntry): number {
+    return sm.initialItems.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+  }
+
+  isSheetMonthDirty(sm: SheetMonthEntry): boolean {
+    if (sm.items.length !== sm.initialItems.length) return true;
+    for (let i = 0; i < sm.items.length; i++) {
+      const a = sm.items[i];
+      const b = sm.initialItems[i];
+      if ((a.feeHeadId || '') !== (b.feeHeadId || '')) return true;
+      if ((a.headName || '').trim() !== (b.headName || '').trim()) return true;
+      if ((a.description || '') !== (b.description || '')) return true;
+      if (Math.abs((Number(a.amount) || 0) - (Number(b.amount) || 0)) > 0.001) return true;
+    }
+    return false;
+  }
+
+  isSheetItemEdited(sm: SheetMonthEntry, it: EditableInvoiceItem, idx: number): boolean {
+    if (it.isNew) return true;
+    const orig = sm.initialItems[idx];
+    if (!orig) return true;
+    return Math.abs((Number(it.amount) || 0) - (Number(orig.amount) || 0)) > 0.001;
+  }
+
+  get dirtySheetMonths(): SheetMonthEntry[] {
+    return this.sheetMonths.filter(sm => this.isSheetMonthDirty(sm));
+  }
+
+  toggleSheetMonthChecked(invId: string, checked: boolean): void {
+    if (checked) this.checkedSheetInvoiceIds.add(invId);
+    else this.checkedSheetInvoiceIds.delete(invId);
+  }
+
+  selectAllSheetMonths(checked: boolean): void {
+    this.checkedSheetInvoiceIds.clear();
+    if (checked) {
+      for (const sm of this.sheetMonths) this.checkedSheetInvoiceIds.add(sm.invoiceId);
+    }
+  }
+
+  toggleAllSheetExpand(expand: boolean): void {
+    for (const sm of this.sheetMonths) sm.expanded = expand;
+  }
+
+  onSheetItemAmountInput(sm: SheetMonthEntry, idx: number, ev: Event): void {
+    const val = Number((ev.target as HTMLInputElement)?.value);
+    sm.items[idx].amount = Number.isFinite(val) ? val : 0;
+  }
+
+  removeSheetItem(sm: SheetMonthEntry, idx: number): void {
+    if (sm.items.length <= 1 || sm.items[idx]?.paidAmount > 0) return;
+    sm.items.splice(idx, 1);
+  }
+
+  revertSheetMonth(sm: SheetMonthEntry): void {
+    sm.items = sm.initialItems.map(x => ({ ...x }));
+  }
+
+  propagateRowToCheckedMonths(sourceItem: EditableInvoiceItem): void {
+    const amt = Number(sourceItem.amount) || 0;
+    if (amt <= 0) return;
+    this.upsertHeadIntoTargetSheetMonths(
+      sourceItem.feeHeadId,
+      sourceItem.headName,
+      amt,
+      '__CHECKED__',
+      true,
+      sourceItem.description
+    );
+  }
+
+  onSheetFeeHeadDropdownOpened(isOpen: boolean): void {
+    if (isOpen) {
+      setTimeout(() => {
+        this.sheetFeeHeadSearchInput?.nativeElement?.focus();
+      }, 120);
+    } else {
+      this.sheetFeeHeadSearchCtrl.setValue('');
+    }
+  }
+
+  clearSheetFeeHeadSearch(event: Event): void {
+    event.stopPropagation();
+    this.sheetFeeHeadSearchCtrl.setValue('');
+    setTimeout(() => {
+      this.sheetFeeHeadSearchInput?.nativeElement?.focus();
+    }, 50);
+  }
+
+  private applySheetFeeHeadFilter(query: string): void {
+    const q = (query || '').trim().toLowerCase();
+    if (!q) {
+      this.filteredSheetFeeHeads = [...this.availableFeeHeads];
+      return;
+    }
+    this.filteredSheetFeeHeads = this.availableFeeHeads.filter(h =>
+      (h.name && h.name.toLowerCase().includes(q)) ||
+      (h.code && h.code.toLowerCase().includes(q)) ||
+      (h.category && h.category.toLowerCase().includes(q)) ||
+      (h.frequency && h.frequency.toLowerCase().includes(q))
+    );
+  }
+
+  getSelectedSheetFeeHeadName(): string {
+    const id = this.sheetBulkForm?.get('feeHeadId')?.value;
+    if (!id) return '';
+    const fh = this.availableFeeHeads.find(h => h.id === id);
+    return fh ? fh.name : '';
+  }
+
+  onSheetFeeHeadSelected(feeHeadId: string): void {
+    if (this.isTransportFeeHead(feeHeadId)) {
+      this.ensureTransportRoutesLoaded();
+    } else {
+      this.sheetBulkForm.patchValue({ transportRouteId: '', transportStopId: '' }, { emitEvent: false });
+    }
+  }
+
+  isTransportFeeHead(feeHeadId?: string | null): boolean {
+    if (!feeHeadId) return false;
+    const fh = this.availableFeeHeads.find(h => h.id === feeHeadId);
+    if (!fh) return false;
+    const cat = (fh.category || '').trim().toLowerCase();
+    const name = (fh.name || '').trim().toLowerCase();
+    const code = (fh.code || '').trim().toLowerCase();
+    return cat === 'transport' || name.includes('transport') || code.includes('trans');
+  }
+
+  private ensureTransportRoutesLoaded(): void {
+    if (this.transportRoutesLoaded || this.transportRoutesLoading) return;
+    this.transportRoutesLoading = true;
+    this.transportService.getRoutes(true, false).subscribe({
+      next: (routes) => {
+        this.transportRoutes = (routes || []).filter(r => r.isActive);
+        this.transportRoutesLoaded = true;
+        this.transportRoutesLoading = false;
+      },
+      error: (err) => {
+        this.transportRoutesLoading = false;
+        console.error('Failed to load transport routes', err);
+      }
+    });
+  }
+
+  getTransportStopsForRoute(routeId?: string | null): TransportRouteStopDto[] {
+    if (!routeId) return [];
+    const route = this.transportRoutes.find(r => r.id === routeId);
+    return (route?.stops || []).filter(s => s.isActive);
+  }
+
+  getStopFareForHead(stop: TransportRouteStopDto, feeHeadId?: string | null): number {
+    const fh = feeHeadId ? this.availableFeeHeads.find(h => h.id === feeHeadId) : undefined;
+    const freq = (fh?.frequency || '').trim().toLowerCase();
+    if (freq === 'quarterly' && stop.quarterlyFare && stop.quarterlyFare > 0) return stop.quarterlyFare;
+    if (freq === 'halfyearly' && stop.halfYearlyFare && stop.halfYearlyFare > 0) return stop.halfYearlyFare;
+    if (freq === 'annual' && stop.annualFare && stop.annualFare > 0) return stop.annualFare;
+    return Number(stop.monthlyFare) || 0;
+  }
+
+  onTransportRouteChanged(mode: 'sheet' | 'single', routeId: string): void {
+    const form = mode === 'sheet' ? this.sheetBulkForm : this.addForm;
+    form.patchValue({ transportStopId: '' }, { emitEvent: false });
+    if (!routeId) return;
+    const stops = this.getTransportStopsForRoute(routeId);
+    if (stops.length === 1) {
+      form.patchValue({ transportStopId: stops[0].id }, { emitEvent: false });
+      this.onTransportStopChanged(mode, stops[0].id);
+    }
+  }
+
+  onTransportStopChanged(mode: 'sheet' | 'single', stopId: string): void {
+    if (!stopId) return;
+    const form = mode === 'sheet' ? this.sheetBulkForm : this.addForm;
+    const routeId = form.value.transportRouteId;
+    const feeHeadId = form.value.feeHeadId;
+    const stop = this.getTransportStopsForRoute(routeId).find(s => s.id === stopId);
+    if (!stop) return;
+    const fare = this.getStopFareForHead(stop, feeHeadId);
+    if (fare > 0) {
+      form.patchValue({ amount: fare });
+    }
+  }
+
+  getSelectedTransportDescription(routeId?: string | null, stopId?: string | null): string | undefined {
+    if (!routeId) return undefined;
+    const route = this.transportRoutes.find(r => r.id === routeId);
+    if (!route) return undefined;
+    const stop = stopId ? (route.stops || []).find(s => s.id === stopId) : undefined;
+    const rLabel = route.routeName || route.routeCode;
+    return stop ? `${rLabel} • ${stop.stopName}` : rLabel;
+  }
+
+  isInternalItemTag(desc?: string | null): boolean {
+    if (!desc) return true;
+    const d = desc.trim();
+    return !d ||
+      d.startsWith('Coaching:') ||
+      d.startsWith('School:') ||
+      d.startsWith('PostInvoiceDiscount:') ||
+      d === 'LateFeeFine' ||
+      d === 'InventoryKit';
+  }
+
+  applySheetBulkAction(): void {
+    if (this.sheetBulkForm.invalid) return;
+    const bv = this.sheetBulkForm.value;
+    const fh = this.availableFeeHeads.find(h => h.id === bv.feeHeadId);
+    if (!fh) return;
+    const amt = Number(bv.amount);
+    if (!Number.isFinite(amt) || amt <= 0) return;
+    const transportDesc = this.isTransportFeeHead(fh.id)
+      ? this.getSelectedTransportDescription(bv.transportRouteId, bv.transportStopId)
+      : undefined;
+    this.upsertHeadIntoTargetSheetMonths(
+      fh.id,
+      fh.name,
+      amt,
+      bv.targetScope || '__CHECKED__',
+      !!bv.addIfMissing,
+      transportDesc
+    );
+  }
+
+  private upsertHeadIntoTargetSheetMonths(
+    feeHeadId: string | undefined,
+    headName: string,
+    amount: number,
+    targetScope: string,
+    addIfMissing: boolean,
+    description?: string
+  ): void {
+    const nameNorm = (headName || '').trim().toLowerCase();
+    const targets = targetScope === '__CHECKED__'
+      ? this.sheetMonths.filter(sm => this.checkedSheetInvoiceIds.has(sm.invoiceId))
+      : this.sheetMonths.filter(sm => sm.invoiceId === targetScope);
+
+    for (const sm of targets) {
+      const existing = sm.items.find(it =>
+        it.amount > 0 && it.paidAmount <= 0 && (
+          (feeHeadId && it.feeHeadId === feeHeadId) ||
+          (nameNorm && (it.headName || '').trim().toLowerCase() === nameNorm)
+        )
+      );
+      if (existing) {
+        existing.amount = amount;
+        existing.headName = headName;
+        if (description) existing.description = description;
+      } else if (addIfMissing) {
+        sm.items.push({
+          feeHeadId: feeHeadId || undefined,
+          headName,
+          amount,
+          paidAmount: 0,
+          isNew: true,
+          description
+        });
+      }
+    }
+  }
+
+  get saveDisabled(): boolean {
+    if (this.saving || this.matrixHeadsLoading || this.hasActiveMonthItemEdit) return true;
+    if (this.sheetMode === 'AllMonths' && this.sheetMonths.length > 1) {
+      const dirty = this.dirtySheetMonths;
+      if (dirty.length === 0) return true;
+      return dirty.some(sm => sm.items.filter(it => (Number(it.amount) || 0) !== 0 && it.headName.trim()).length === 0);
+    }
+    return this.items.length === 0;
+  }
+
   get saveButtonLabel(): string {
-    if (this.multiMonthForm?.value?.applyScope === 'Multiple' && this.selectedMultiInvoiceIds.size > 1) {
-      return `Save & Update ${this.selectedMultiInvoiceIds.size} Month(s)`;
+    if (this.sheetMode === 'AllMonths' && this.sheetMonths.length > 1) {
+      const n = this.dirtySheetMonths.length;
+      return n > 0 ? `Save & Update ${n} Modified Month(s)` : 'Edit Any Month Above to Save';
     }
     return 'Save & Update Invoice';
   }
@@ -2927,163 +3835,160 @@ export class EditInvoiceDialogComponent implements OnInit {
     return `${this.getEditableMonthShortLabel(inv)} (${inv.invoiceNumber})`;
   }
 
-  setMultiScope(scope: 'Single' | 'Multiple'): void {
-    this.multiMonthForm.patchValue({ applyScope: scope });
-    if (scope === 'Multiple' && this.selectedMultiInvoiceIds.size <= 1) {
-      this.onMultiRangeChange();
+  get activeShortMonthLabel(): string {
+    const activeInv = this.editableSiblingInvoices.find(x => x.invoiceId === this.activeInvoiceId);
+    if (activeInv) return this.getEditableMonthShortLabel(activeInv);
+    return '';
+  }
+
+  private hasSingleInvoiceChanges(): boolean {
+    if (this.items.length !== this.initialItemsSnapshot.length) return true;
+    for (let i = 0; i < this.items.length; i++) {
+      const a = this.items[i];
+      const b = this.initialItemsSnapshot[i];
+      if ((a.feeHeadId || '') !== (b.feeHeadId || '')) return true;
+      if ((a.headName || '').trim() !== (b.headName || '').trim()) return true;
+      if (Math.abs((Number(a.amount) || 0) - (Number(b.amount) || 0)) > 0.001) return true;
     }
+    return false;
   }
 
-  isEditableMonthSelected(invId: string): boolean {
-    return this.selectedMultiInvoiceIds.has(invId);
-  }
+  switchActiveEditableMonth(targetInv: StudentDiscountInvoiceOption): void {
+    if (!targetInv || targetInv.invoiceId === this.activeInvoiceId || this.saving) return;
 
-  toggleEditableMonth(invId: string): void {
-    if (invId === this.data.invoice.id) return;
-    if (this.selectedMultiInvoiceIds.has(invId)) this.selectedMultiInvoiceIds.delete(invId);
-    else this.selectedMultiInvoiceIds.add(invId);
-  }
+    const applySwitch = () => {
+      this.activeInvoiceId = targetInv.invoiceId;
+      this.activeInvoiceNumber = targetInv.invoiceNumber;
+      this.activeInvoiceTitle = targetInv.title;
+      this.activeInvoiceDueDate = targetInv.dueDate;
+      this.activeInvoicePaidAmount = targetInv.paidAmount || 0;
+      this.showCalculator = false;
+      this.calcTargetIndex = null;
+      this.computeInvoicePeriodLabel();
 
-  selectAllEditableMonths(includeAll: boolean): void {
-    this.selectedMultiInvoiceIds.clear();
-    this.selectedMultiInvoiceIds.add(this.data.invoice.id);
-    if (includeAll) {
-      if (this.editableSiblingInvoices.length > 0) {
-        this.multiMonthForm.patchValue({
-          rangeFromId: this.editableSiblingInvoices[0].invoiceId,
-          rangeToId: this.editableSiblingInvoices[this.editableSiblingInvoices.length - 1].invoiceId
-        }, { emitEvent: false });
+      if (targetInv.items && targetInv.items.length > 0) {
+        this.items = targetInv.items.map(it => ({
+          id: it.id,
+          feeHeadId: it.feeHeadId || undefined,
+          headName: it.headName,
+          amount: it.amount,
+          paidAmount: it.paidAmount || 0,
+          isNew: false,
+          targetMonthKey: it.targetMonthKey || undefined,
+          description: it.description || undefined
+        }));
+      } else {
+        this.items = [{
+          feeHeadId: undefined,
+          headName: targetInv.title || 'Tuition Fee',
+          amount: targetInv.totalAmount,
+          paidAmount: targetInv.paidAmount || 0,
+          isNew: false
+        }];
       }
-      for (const inv of this.editableSiblingInvoices) {
-        this.selectedMultiInvoiceIds.add(inv.invoiceId);
-      }
+      this.initialItemsSnapshot = this.items.map(it => ({ ...it }));
+    };
+
+    if (this.hasSingleInvoiceChanges()) {
+      this.confirmDialog.confirm(
+        'Switch Month Without Saving?',
+        `You have unsaved edits on ${this.activeInvoiceNumber}. Discard them and open ${this.getEditableMonthShortLabel(targetInv)} (${targetInv.invoiceNumber})?`,
+        'Switch Month',
+        'Stay Here',
+        'warning'
+      ).subscribe(ok => {
+        if (ok) applySwitch();
+      });
+    } else {
+      applySwitch();
     }
-  }
-
-  selectThisAndFollowingMonths(): void {
-    const list = this.editableSiblingInvoices;
-    if (list.length === 0) return;
-    const curIdx = Math.max(0, list.findIndex(x => x.invoiceId === this.data.invoice.id));
-    this.multiMonthForm.patchValue({
-      rangeFromId: list[curIdx].invoiceId,
-      rangeToId: list[list.length - 1].invoiceId
-    }, { emitEvent: false });
-    this.onMultiRangeChange();
-  }
-
-  onMultiRangeChange(): void {
-    const list = this.editableSiblingInvoices;
-    if (list.length === 0) return;
-    const fId = this.multiMonthForm.value.rangeFromId;
-    const tId = this.multiMonthForm.value.rangeToId;
-    const i1 = Math.max(0, list.findIndex(x => x.invoiceId === fId));
-    const i2 = list.findIndex(x => x.invoiceId === tId);
-    const endIdx = i2 >= 0 ? i2 : list.length - 1;
-    const lo = Math.min(i1, endIdx);
-    const hi = Math.max(i1, endIdx);
-
-    this.selectedMultiInvoiceIds.clear();
-    this.selectedMultiInvoiceIds.add(this.data.invoice.id);
-    for (let idx = lo; idx <= hi; idx++) {
-      this.selectedMultiInvoiceIds.add(list[idx].invoiceId);
-    }
-  }
-
-  private computeChangeOps(): { opType: 'Upsert' | 'Remove'; feeHeadId?: string; headName: string; amount: number; targetMonthKey?: string }[] {
-    const ops: { opType: 'Upsert' | 'Remove'; feeHeadId?: string; headName: string; amount: number; targetMonthKey?: string }[] = [];
-    const normKey = (it: { feeHeadId?: string; headName: string }) =>
-      it.feeHeadId ? `ID:${it.feeHeadId}` : `NAME:${(it.headName || '').trim().toLowerCase()}`;
-
-    const initialMap = new Map<string, EditableInvoiceItem>();
-    for (const orig of this.initialItemsSnapshot) {
-      if ((orig.amount || 0) <= 0) continue;
-      initialMap.set(normKey(orig), orig);
-    }
-
-    const currentMap = new Map<string, EditableInvoiceItem>();
-    for (const cur of this.items) {
-      if ((cur.amount || 0) <= 0) continue;
-      currentMap.set(normKey(cur), cur);
-    }
-
-    for (const [k, cur] of currentMap.entries()) {
-      const prev = initialMap.get(k);
-      if (!prev || Math.abs(Number(cur.amount) - Number(prev.amount)) > 0.001) {
-        ops.push({
-          opType: 'Upsert',
-          feeHeadId: cur.feeHeadId,
-          headName: cur.headName,
-          amount: Number(cur.amount),
-          targetMonthKey: cur.targetMonthKey
-        });
-      }
-    }
-
-    for (const [k, orig] of initialMap.entries()) {
-      if (!currentMap.has(k)) {
-        ops.push({
-          opType: 'Remove',
-          feeHeadId: orig.feeHeadId,
-          headName: orig.headName,
-          amount: 0,
-          targetMonthKey: orig.targetMonthKey
-        });
-      }
-    }
-
-    return ops;
   }
 
   onSaveChanges(): void {
-    if (this.items.length === 0 || this.saving) return;
+    if (this.saving) return;
 
-    const mv = this.multiMonthForm.value;
-    const isMulti = mv.applyScope === 'Multiple' && this.selectedMultiInvoiceIds.size > 1;
-    const syncMode = (mv.syncMode as 'SyncChangesOnly' | 'ReplaceAll') || 'SyncChangesOnly';
-    const changeOps = isMulti && syncMode === 'SyncChangesOnly' ? this.computeChangeOps() : undefined;
+    if (this.sheetMode === 'AllMonths' && this.sheetMonths.length > 1) {
+      const dirty = this.dirtySheetMonths;
+      if (dirty.length === 0) return;
 
-    if (isMulti && syncMode === 'SyncChangesOnly' && (!changeOps || changeOps.length === 0)) {
-      this.confirmDialog.alert(
-        'No Fee Head Changes Detected',
-        'Please edit an amount, add a new fee head, or remove a head above before syncing across multiple months (or switch to "Copy Exact List to Selected Months").',
-        'warning'
-      );
+      const entries = dirty.map(sm => ({
+        invoiceId: sm.invoiceId,
+        items: sm.items
+          .filter(it => Number(it.amount) !== 0 && it.headName.trim())
+          .map(it => ({
+            feeHeadId: it.feeHeadId,
+            headName: it.headName.trim(),
+            amount: Number(it.amount),
+            targetMonthKey: it.targetMonthKey,
+            description: it.description
+          }))
+      }));
+
+      const finishSheetSaveSuccess = (msg?: string) => {
+        this.saving = false;
+        this.confirmDialog.alert(
+          'Invoices Updated Successfully',
+          msg || `Updated ${entries.length} unpaid month(s) cleanly! Master Fee Matrix stays untouched.`,
+          'success'
+        );
+        this.dialogRef.close(true);
+      };
+
+      const showSheetSaveError = (err: any) => {
+        this.saving = false;
+        console.error('Failed to batch update invoice items', err);
+        this.confirmDialog.alert(
+          'Update Failed',
+          err.error?.message || err.message || 'Failed to update modified month invoices.',
+          'danger'
+        );
+      };
+
+      this.saving = true;
+      if (entries.length === 1) {
+        this.feesService.updateInvoiceItems(entries[0].invoiceId, entries[0].items).subscribe({
+          next: (res) => finishSheetSaveSuccess(res?.message),
+          error: showSheetSaveError
+        });
+        return;
+      }
+
+      this.feesService.batchUpdateInvoiceItems(entries).subscribe({
+        next: (res) => finishSheetSaveSuccess(res?.message),
+        error: (err) => {
+          if (err?.status === 404) {
+            // Fallback when running against an older backend binary before restart
+            forkJoin(
+              entries.map(e => this.feesService.updateInvoiceItems(e.invoiceId, e.items))
+            ).subscribe({
+              next: () => finishSheetSaveSuccess(`Updated ${entries.length} unpaid month(s) cleanly! Master Fee Matrix stays untouched.`),
+              error: showSheetSaveError
+            });
+            return;
+          }
+          showSheetSaveError(err);
+        }
+      });
       return;
     }
 
-    // If any brand-new head was added, auto-enable addMissingToOtherMonths when syncing changed heads
-    const hasAddedNewHead = (changeOps || []).some(op =>
-      op.opType === 'Upsert' && !this.initialItemsSnapshot.some(orig =>
-        (op.feeHeadId && orig.feeHeadId === op.feeHeadId) ||
-        orig.headName.trim().toLowerCase() === op.headName.trim().toLowerCase()
-      )
-    );
+    if (this.items.length === 0) return;
 
     this.saving = true;
     const payload = this.items.map(it => ({
       feeHeadId: it.feeHeadId,
       headName: it.headName,
       amount: Number(it.amount),
-      targetMonthKey: it.targetMonthKey
+      targetMonthKey: it.targetMonthKey,
+      description: it.description
     }));
 
-    this.feesService.updateInvoiceItems(
-      this.data.invoice.id,
-      payload,
-      isMulti
-        ? {
-            targetInvoiceIds: Array.from(this.selectedMultiInvoiceIds),
-            syncMode,
-            addMissingToOtherMonths: !!mv.addMissingToOtherMonths || hasAddedNewHead,
-            changeOps
-          }
-        : undefined
-    ).subscribe({
+    this.feesService.updateInvoiceItems(this.activeInvoiceId, payload).subscribe({
       next: (res) => {
         this.saving = false;
         this.confirmDialog.alert(
           'Invoice Updated',
-          res.message || `Invoice ${this.data.invoice.invoiceNumber} fee heads updated successfully.`,
+          res.message || `Invoice ${this.activeInvoiceNumber} fee heads updated successfully.`,
           'success'
         );
         this.dialogRef.close(true);
@@ -3102,7 +4007,7 @@ export class EditInvoiceDialogComponent implements OnInit {
 
   private computeInvoicePeriodLabel(): void {
     const shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const invNo = (this.data.invoice?.invoiceNumber || '').trim();
+    const invNo = (this.activeInvoiceNumber || this.data.invoice?.invoiceNumber || '').trim();
     const match = invNo.match(/INV-(\d{4})(\d{2})([QHY])?-/i);
 
     if (match) {
@@ -3137,13 +4042,15 @@ export class EditInvoiceDialogComponent implements OnInit {
       }
     }
 
-    if (this.data.invoice?.title) {
-      this.invoicePeriodLabel = this.data.invoice.title;
+    const title = this.activeInvoiceTitle || this.data.invoice?.title;
+    if (title) {
+      this.invoicePeriodLabel = title;
       return;
     }
 
-    if (this.data.invoice?.dueDate) {
-      const d = new Date(this.data.invoice.dueDate);
+    const dueDt = this.activeInvoiceDueDate || this.data.invoice?.dueDate;
+    if (dueDt) {
+      const d = new Date(dueDt);
       if (!isNaN(d.getTime())) {
         this.invoicePeriodLabel = d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', month: 'short', year: 'numeric' });
       }

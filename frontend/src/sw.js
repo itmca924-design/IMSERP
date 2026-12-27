@@ -41,6 +41,11 @@ self.addEventListener('activate', (event) => {
 
 // Fetch: Smart caching strategy
 self.addEventListener('fetch', (event) => {
+  const host = (self.location && self.location.hostname ? self.location.hostname : '').toLowerCase();
+  if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]') {
+    return;
+  }
+
   const req = event.request;
   const url = new URL(req.url);
 

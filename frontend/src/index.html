@@ -13,6 +13,36 @@
   <script src="assets/env.js"></script>
   <script>
     (function() {
+      try {
+        var host = (window.location.hostname || '').toLowerCase();
+        if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]') {
+          if ('serviceWorker' in navigator) {
+            var hadCtrl = !!navigator.serviceWorker.controller;
+            navigator.serviceWorker.getRegistrations().then(function(regs) {
+              var hadRegs = regs && regs.length > 0;
+              Promise.all((regs || []).map(function(r) { return r.unregister(); })).finally(function() {
+                if ('caches' in window) {
+                  caches.keys().then(function(keys) {
+                    return Promise.all(keys.map(function(k) { return caches.delete(k); }));
+                  }).finally(function() {
+                    if ((hadCtrl || hadRegs) && !sessionStorage.getItem('imserp_local_sw_cleared')) {
+                      sessionStorage.setItem('imserp_local_sw_cleared', '1');
+                      window.location.reload();
+                    }
+                  });
+                } else if ((hadCtrl || hadRegs) && !sessionStorage.getItem('imserp_local_sw_cleared')) {
+                  sessionStorage.setItem('imserp_local_sw_cleared', '1');
+                  window.location.reload();
+                }
+              });
+            }).catch(function() {});
+          }
+        }
+      } catch(e) {}
+    })();
+  </script>
+  <script>
+    (function() {
       function recoverFromChunkOrScriptError(e) {
         try {
           var target = e && e.target;
@@ -182,8 +212,12 @@
         document.write('<link id="app-apple-touch-icon" rel="apple-touch-icon" href="' + logoUrl + '">');
         document.write('<link id="app-apple-touch-icon-precomposed" rel="apple-touch-icon-precomposed" href="' + logoUrl + '">');
 
-        if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-          navigator.serviceWorker.register('/sw.js').then(function(r) { r.update(); }).catch(function() {});
+        var swHost = (window.location.hostname || '').toLowerCase();
+        var isLocalSwHost = swHost === 'localhost' || swHost === '127.0.0.1' || swHost === '[::1]';
+        if (!isLocalSwHost && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+          navigator.serviceWorker.register('/sw.js').then(function(r) {
+            return r && r.update ? r.update().catch(function() {}) : null;
+          }).catch(function() {});
         }
       } catch(e) {
         document.write('<link id="app-manifest" rel="manifest" href="manifest.webmanifest">');

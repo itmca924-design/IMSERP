@@ -9,6 +9,8 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
+import { MatSortModule, Sort } from '@angular/material/sort';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatCheckboxModule } from '@angular/material/checkbox';
@@ -48,6 +50,8 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
     MatSelectModule,
     MatProgressBarModule,
     MatProgressSpinnerModule,
+    MatPaginatorModule,
+    MatSortModule,
     MatTooltipModule,
     MatChipsModule,
     MatCheckboxModule,
@@ -199,6 +203,18 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
                 <mat-option value="SpecialManagement">🎁 Management Discretion</mat-option>
               </mat-select>
             </mat-form-field>
+
+            @if (authService.hasSchoolModule() && schoolClasses.length > 0) {
+              <mat-form-field appearance="outline" class="select-field">
+                <mat-label>Class</mat-label>
+                <mat-select formControlName="classId">
+                  <mat-option value="">All Classes</mat-option>
+                  @for (cls of schoolClasses; track cls.id) {
+                    <mat-option [value]="cls.id">{{ cls.name }}</mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+            }
     
             <mat-form-field appearance="outline" class="select-field">
               <mat-label>Status</mat-label>
@@ -210,7 +226,7 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
               </mat-select>
             </mat-form-field>
     
-            <button (click)="resetFilters()" type="button" class="reset-btn app-button-cancel" matButton="filled">
+            <button (click)="resetFilters()" type="button" color="primary" class="reset-btn action-btn" matButton="filled">
               <mat-icon>clear_all</mat-icon> Reset
             </button>
           </div>
@@ -219,17 +235,27 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
     
       <!-- Concessions Data Table -->
       <mat-card class="table-card">
+        <div class="ex-history-header">
+          <h3>Student Concessions &amp; Scholarships</h3>
+          <span class="ex-count-badge">{{ concessionsTotalCount }} Total Record(s)</span>
+        </div>
         <div class="table-responsive">
           @if (concessions.length > 0) {
-            <table class="custom-table concessions-table">
+            <table
+              class="custom-table concessions-table"
+              matSort
+              [matSortActive]="concessionsSortBy"
+              [matSortDirection]="concessionsSortDesc ? 'desc' : 'asc'"
+              matSortDisableClear
+              (matSortChange)="onConcessionsSortChange($event)">
               <thead>
                 <tr>
-                  <th style="min-width: 220px;">Student</th>
-                  <th style="min-width: 210px;">Concession Policy &amp; Category</th>
-                  <th style="min-width: 185px;">Discount &amp; Fee Head</th>
-                  <th style="min-width: 175px;">Validity Window</th>
-                  <th style="min-width: 105px;">Status</th>
-                  <th style="min-width: 145px;">Approved By</th>
+                  <th mat-sort-header="studentName" style="min-width: 220px;">Student</th>
+                  <th mat-sort-header="title" style="min-width: 215px;">Concession Policy &amp; Category</th>
+                  <th mat-sort-header="discountValue" style="min-width: 190px;">Discount &amp; Fee Head</th>
+                  <th mat-sort-header="applicableFrom" style="min-width: 185px;">Validity Window</th>
+                  <th mat-sort-header="status" style="min-width: 120px;">Status</th>
+                  <th mat-sort-header="approvedBy" style="min-width: 155px;">Approved By</th>
                   <th class="sticky-actions-col" style="text-align: right; min-width: 132px;">Actions</th>
                 </tr>
               </thead>
@@ -242,10 +268,21 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
                           <mat-icon>person</mat-icon>
                         </div>
                         <div class="student-meta">
-                          <span class="st-name">{{ c.studentName }}</span>
+                          <div class="st-name-line">
+                            <span class="st-name">{{ c.studentName }}</span>
+                            @if (c.parentName) {
+                              <span class="st-parent-inline">({{ c.parentName }})</span>
+                            }
+                          </div>
                           <span class="st-sub">
                             @if (c.classOrBatchName) {
                               <span class="st-class-pill">{{ c.classOrBatchName }}</span>
+                            }
+                            @if (c.parentPhone) {
+                              <span class="st-phone-pill">
+                                <mat-icon>phone</mat-icon>
+                                <span>{{ c.parentPhone }}</span>
+                              </span>
                             }
                             <span class="st-id-line">
                               Roll: <strong>{{ c.rollNumber }}</strong>
@@ -337,6 +374,14 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
             }
           }
         </div>
+        <mat-paginator
+          [length]="concessionsTotalCount"
+          [pageSize]="concessionsPageSize"
+          [pageIndex]="concessionsPageIndex"
+          [pageSizeOptions]="[10, 20, 50, 100]"
+          (page)="onConcessionsPage($event)"
+          showFirstLastButtons>
+        </mat-paginator>
     
       </mat-card>
       }
@@ -510,21 +555,76 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
         <mat-card class="table-card">
           <div class="ex-history-header">
             <h3>Month Exemption Locks &amp; Relief History</h3>
-            <span class="ex-count-badge">{{ monthExemptions.length }} Records</span>
+            <span class="ex-count-badge">{{ exemptionsTotalCount }} Matching ({{ activeExemptionCount }} Active)</span>
           </div>
+
+          <form [formGroup]="exemptionFilterForm" class="filter-form table-sub-filter">
+            <div class="filter-row">
+              <mat-form-field appearance="outline" class="search-field" subscriptSizing="dynamic">
+                <mat-label>Search Reason, Class, Batch or Creator</mat-label>
+                <input matInput formControlName="search" placeholder="Search emergency reason, class, year..." />
+                <mat-icon matPrefix>search</mat-icon>
+                @if (exemptionFilterForm.get('search')?.value) {
+                  <button matSuffix (click)="exemptionFilterForm.get('search')?.setValue('')" type="button" mat-icon-button>
+                    <mat-icon>close</mat-icon>
+                  </button>
+                }
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" class="select-field" subscriptSizing="dynamic">
+                <mat-label>Year</mat-label>
+                <mat-select formControlName="year">
+                  <mat-option value="">All Years</mat-option>
+                  @for (y of availableExemptionFilterYears; track y) {
+                    <mat-option [value]="y">{{ y }}</mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" class="select-field" subscriptSizing="dynamic">
+                <mat-label>Coverage Mode</mat-label>
+                <mat-select formControlName="waiverScope">
+                  <mat-option value="all">All Coverage Modes</mat-option>
+                  <mat-option value="FullMonth">Full Month Waiver</mat-option>
+                  <mat-option value="PartialPercent">Partial % Relief</mat-option>
+                  <mat-option value="SpecificHeads">Specific Fee Heads</mat-option>
+                </mat-select>
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" class="select-field" subscriptSizing="dynamic">
+                <mat-label>Status</mat-label>
+                <mat-select formControlName="status">
+                  <mat-option value="all">All Statuses</mat-option>
+                  <mat-option value="Active">Locked (Active)</mat-option>
+                  <mat-option value="Reverted">Reverted</mat-option>
+                </mat-select>
+              </mat-form-field>
+
+              <button type="button" color="primary" class="reset-btn action-btn" matButton="filled" (click)="resetExemptionFilters()">
+                <mat-icon>clear_all</mat-icon> Reset
+              </button>
+            </div>
+          </form>
+
           <div class="table-responsive">
             @if (monthExemptions.length > 0) {
-              <table class="custom-table">
+              <table
+                class="custom-table"
+                matSort
+                [matSortActive]="exemptionsSortBy"
+                [matSortDirection]="exemptionsSortDesc ? 'desc' : 'asc'"
+                matSortDisableClear
+                (matSortChange)="onExemptionsSortChange($event)">
                 <thead>
                   <tr>
-                    <th>Period</th>
-                    <th>Classes / Scope</th>
-                    <th>Relief Coverage</th>
-                    <th>Official Reason</th>
-                    <th>Impact &amp; Wallet Credit</th>
-                    <th>Created (IST)</th>
-                    <th>Status</th>
-                    <th style="text-align: right;">Action</th>
+                    <th mat-sort-header="period" style="min-width: 135px;">Period</th>
+                    <th mat-sort-header="className" style="min-width: 185px;">Classes / Scope</th>
+                    <th mat-sort-header="discountPercent" style="min-width: 165px;">Relief Coverage</th>
+                    <th mat-sort-header="reason" style="min-width: 220px;">Official Reason</th>
+                    <th mat-sort-header="totalWaivedAmount" style="min-width: 185px;">Impact &amp; Wallet Credit</th>
+                    <th mat-sort-header="createdAt" style="min-width: 160px;">Created (IST)</th>
+                    <th mat-sort-header="isActive" style="min-width: 140px;">Status</th>
+                    <th class="sticky-actions-col" style="text-align: right; min-width: 130px;">Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -557,7 +657,7 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
                           {{ ex.isActive ? 'Locked (Active)' : 'Reverted' }}
                         </span>
                       </td>
-                      <td style="text-align: right;">
+                      <td class="sticky-actions-col" style="text-align: right;">
                         @if (ex.isActive) {
                           <button type="button" color="warn" class="action-btn" matButton="filled" (click)="revertMonthExemption(ex)">
                             <mat-icon>undo</mat-icon> Revert
@@ -571,13 +671,23 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
                 </tbody>
               </table>
             } @else {
-              <div class="empty-state-box">
-                <mat-icon class="empty-icon">verified_user</mat-icon>
-                <h3>No Emergency Month Exemptions Configured</h3>
-                <p>Use the form above whenever you need to declare an emergency/disaster fee waiver for any month across classes.</p>
-              </div>
+              @if (!loading) {
+                <div class="empty-state-box">
+                  <mat-icon class="empty-icon">verified_user</mat-icon>
+                  <h3>No Emergency Month Exemptions Found</h3>
+                  <p>No month exemption records match your search/filter selection, or none have been configured yet.</p>
+                </div>
+              }
             }
           </div>
+          <mat-paginator
+            [length]="exemptionsTotalCount"
+            [pageSize]="exemptionsPageSize"
+            [pageIndex]="exemptionsPageIndex"
+            [pageSizeOptions]="[10, 20, 50, 100]"
+            (page)="onExemptionsPage($event)"
+            showFirstLastButtons>
+          </mat-paginator>
         </mat-card>
       }
 
@@ -644,10 +754,31 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
               </mat-select>
             </mat-form-field>
 
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>Fee / Concession Status</mat-label>
+              <mat-select formControlName="ruleStatus">
+                <mat-option value="all">All Students</mat-option>
+                <mat-option value="withDues">Only With Pending Dues</mat-option>
+                <mat-option value="withRules">Already Has Active Concession</mat-option>
+                <mat-option value="noRules">No Concession Assigned Yet</mat-option>
+              </mat-select>
+            </mat-form-field>
+
+            <div class="bulk-filter-reset-wrap">
+              <button type="button" color="primary" matButton="filled" class="action-btn bulk-reset-btn" (click)="resetBulkFilters()">
+                <mat-icon>clear_all</mat-icon> Reset Roster Filters
+              </button>
+            </div>
+
             <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full-span">
               <mat-label>Search Student (Name, Roll, Admission No, Parent / Mobile)</mat-label>
               <input matInput formControlName="search" placeholder="Type student name, SR/Adm No, or parent mobile..." />
               <mat-icon matPrefix>search</mat-icon>
+              @if (bulkFilterForm.get('search')?.value) {
+                <button matSuffix (click)="bulkFilterForm.get('search')?.setValue('')" type="button" mat-icon-button>
+                  <mat-icon>close</mat-icon>
+                </button>
+              }
             </mat-form-field>
           </form>
 
@@ -782,20 +913,26 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
         <!-- Selectable Students Roster Table -->
         <mat-card class="table-card">
           <div class="ex-history-header">
-            <h3>Students Roster ({{ bulkStudents.length }} Found)</h3>
+            <h3>Students Roster ({{ bulkTotalCount }} Found &bull; Showing {{ bulkStudents.length }} on Page)</h3>
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
               <button type="button" color="primary" matButton="filled" class="action-btn" (click)="toggleSelectAllBulkStudents(true)" [disabled]="bulkStudents.length === 0">
-                <mat-icon>select_all</mat-icon> Select All
+                <mat-icon>select_all</mat-icon> Select Page ({{ bulkStudents.length }})
               </button>
               <button type="button" color="primary" matButton="filled" class="action-btn" (click)="toggleSelectAllBulkStudents(false)" [disabled]="bulkSelectedCount === 0">
-                <mat-icon>clear_all</mat-icon> Clear
+                <mat-icon>clear_all</mat-icon> Clear ({{ bulkSelectedCount }})
               </button>
             </div>
           </div>
 
           <div class="table-responsive">
             @if (bulkStudents.length > 0) {
-              <table class="custom-table">
+              <table
+                class="custom-table"
+                matSort
+                [matSortActive]="bulkSortBy"
+                [matSortDirection]="bulkSortDesc ? 'desc' : 'asc'"
+                matSortDisableClear
+                (matSortChange)="onBulkSortChange($event)">
                 <thead>
                   <tr>
                     <th style="width: 48px;">
@@ -806,12 +943,12 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
                         (change)="toggleSelectAllBulkStudents($event.checked)">
                       </mat-checkbox>
                     </th>
-                    <th>Student</th>
-                    <th>Class / Division</th>
-                    <th>Guardian &amp; Mobile</th>
-                    <th>Selected Head Rate</th>
-                    <th>Unpaid Bills &amp; Due</th>
-                    <th>Active Concessions</th>
+                    <th mat-sort-header="studentName" style="min-width: 210px;">Student</th>
+                    <th mat-sort-header="className" style="min-width: 155px;">Class / Division</th>
+                    <th mat-sort-header="parentName" style="min-width: 170px;">Guardian &amp; Mobile</th>
+                    <th mat-sort-header="activeHeadRate" style="min-width: 150px;">Selected Head Rate</th>
+                    <th mat-sort-header="totalPendingDue" style="min-width: 165px;">Unpaid Bills &amp; Due</th>
+                    <th style="min-width: 200px;">Active Concessions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -865,13 +1002,23 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
                 </tbody>
               </table>
             } @else {
-              <div class="empty-state-box">
-                <mat-icon class="empty-icon">person_search</mat-icon>
-                <h3>No Students Match Filters</h3>
-                <p>Select a Class, Batch, or clear the search box to view students.</p>
-              </div>
+              @if (!loading) {
+                <div class="empty-state-box">
+                  <mat-icon class="empty-icon">person_search</mat-icon>
+                  <h3>No Students Match Filters</h3>
+                  <p>Select a Class, Batch, or clear the search box to view students.</p>
+                </div>
+              }
             }
           </div>
+          <mat-paginator
+            [length]="bulkTotalCount"
+            [pageSize]="bulkPageSize"
+            [pageIndex]="bulkPageIndex"
+            [pageSizeOptions]="[10, 20, 50, 100]"
+            (page)="onBulkPage($event)"
+            showFirstLastButtons>
+          </mat-paginator>
         </mat-card>
       }
     
@@ -1297,8 +1444,23 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
 
       .reset-btn {
         margin-top: 4px;
-        height: 48px;
-        color: #64748b;
+        height: 44px;
+      }
+    }
+
+    .table-sub-filter {
+      padding: 14px 18px;
+      background: #f8fafc;
+      border-bottom: 1px solid #e2e8f0;
+    }
+
+    .bulk-filter-reset-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      .bulk-reset-btn {
+        height: 44px;
+        white-space: nowrap;
       }
     }
 
@@ -1325,18 +1487,18 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
 
       thead th {
         background: #f8fafc;
-        padding: 12px 16px;
+        padding: 12px 12px;
         color: #475569;
         font-weight: 600;
-        font-size: 0.78rem;
+        font-size: 0.76rem;
         text-transform: uppercase;
-        letter-spacing: 0.05em;
+        letter-spacing: 0.04em;
         border-bottom: 1px solid #e2e8f0;
         white-space: nowrap;
       }
 
       tbody td {
-        padding: 14px 16px;
+        padding: 12px 12px;
         border-bottom: 1px solid #f1f5f9;
         color: #1e293b;
         vertical-align: middle;
@@ -1372,10 +1534,24 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
         gap: 3px;
         min-width: 0;
 
+        .st-name-line {
+          display: flex;
+          align-items: baseline;
+          flex-wrap: wrap;
+          gap: 5px;
+        }
+
         .st-name {
           font-weight: 700;
           color: #0f172a;
           font-size: 0.92rem;
+          white-space: nowrap;
+        }
+
+        .st-parent-inline {
+          font-size: 0.76rem;
+          font-weight: 500;
+          color: #64748b;
           white-space: nowrap;
         }
 
@@ -1398,6 +1574,21 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
           font-weight: 700;
           font-size: 0.72rem;
           white-space: nowrap;
+        }
+
+        .st-phone-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          padding: 1px 7px;
+          border-radius: 6px;
+          background: #f0fdf4;
+          border: 1px solid #bbf7d0;
+          color: #15803d;
+          font-weight: 600;
+          font-size: 0.72rem;
+          white-space: nowrap;
+          mat-icon { font-size: 13px; width: 13px; height: 13px; }
         }
 
         .st-id-line {
@@ -2023,13 +2214,31 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
   bulkCurrentSessionEnd: string | null = null;
   bulkSessionLabel = '';
   selectedBulkStudentIds = new Set<string>();
+  bulkTotalCount = 0;
+  bulkPageSize = 20;
+  bulkPageIndex = 0;
+  bulkSortBy = 'studentName';
+  bulkSortDesc = false;
 
   concessions: StudentFeeConcession[] = [];
+  concessionsTotalCount = 0;
+  concessionsPageSize = 10;
+  concessionsPageIndex = 0;
+  concessionsSortBy = 'createdAt';
+  concessionsSortDesc = true;
+
   stats: FeeConcessionStats | null = null;
   feeHeadsList: FeeHead[] = [];
   schoolClasses: SchoolClassDto[] = [];
   batches: BatchDto[] = [];
   monthExemptions: FeeMonthExemption[] = [];
+  exemptionsTotalCount = 0;
+  exemptionsPageSize = 10;
+  exemptionsPageIndex = 0;
+  exemptionsSortBy = 'createdAt';
+  exemptionsSortDesc = true;
+  exemptionActiveCountTotal = 0;
+  exemptionAvailableYears: number[] = [];
   exemptionPreview: MonthExemptionPreview | null = null;
   exemptionYears: number[] = [];
   sessionInfo: FeeSessionInfo | null = null;
@@ -2048,6 +2257,7 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
   // Filter form
   filterForm: FormGroup;
   exemptionForm: FormGroup;
+  exemptionFilterForm: FormGroup;
 
   // Add Concession form & candidate selection
   showAddModal = false;
@@ -2075,6 +2285,14 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
     this.filterForm = this.fb.group({
       searchTerm: [''],
       concessionType: ['all'],
+      classId: [''],
+      status: ['all']
+    });
+
+    this.exemptionFilterForm = this.fb.group({
+      search: [''],
+      year: [''],
+      waiverScope: ['all'],
       status: ['all']
     });
 
@@ -2127,6 +2345,7 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
       classId: [''],
       batchId: [''],
       feeHeadId: [''],
+      ruleStatus: ['all'],
       search: ['']
     });
 
@@ -2162,12 +2381,19 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
       error: () => {}
     });
 
-    // Auto-search on filter changes
+    // Auto-search on filter changes (server-side, reset to page 0)
     this.subs.push(
       this.filterForm.valueChanges
         .pipe(debounceTime(300), distinctUntilChanged())
         .subscribe(() => {
+          this.concessionsPageIndex = 0;
           this.loadConcessions();
+        }),
+      this.exemptionFilterForm.valueChanges
+        .pipe(debounceTime(300), distinctUntilChanged())
+        .subscribe(() => {
+          this.exemptionsPageIndex = 0;
+          this.loadMonthExemptions();
         }),
       this.exemptionForm.valueChanges
         .pipe(debounceTime(250))
@@ -2180,6 +2406,7 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
         .pipe(debounceTime(280))
         .subscribe(() => {
           if (this.activeSection === 'bulk-poor-waiver') {
+            this.bulkPageIndex = 0;
             this.loadBulkPoorRoster();
           }
         }),
@@ -2212,7 +2439,12 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
   }
 
   get activeExemptionCount(): number {
-    return (this.monthExemptions || []).filter(x => x.isActive).length;
+    return this.exemptionActiveCountTotal || (this.monthExemptions || []).filter(x => x.isActive).length;
+  }
+
+  get availableExemptionFilterYears(): number[] {
+    const merged = new Set<number>([...this.exemptionYears, ...this.exemptionAvailableYears]);
+    return Array.from(merged).sort((a, b) => b - a);
   }
 
   get filteredExemptionBatches(): BatchDto[] {
@@ -2275,13 +2507,19 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
       batchId: f.batchId || undefined,
       scopeMode: f.scopeMode || undefined,
       feeHeadId: f.feeHeadId || undefined,
-      search: f.search?.trim() || undefined
+      ruleStatus: f.ruleStatus || undefined,
+      search: f.search?.trim() || undefined,
+      sortBy: this.bulkSortBy,
+      sortDescending: this.bulkSortDesc,
+      pageNumber: this.bulkPageIndex + 1,
+      pageSize: this.bulkPageSize
     }).subscribe({
       next: (res) => {
         this.loading = false;
         this.bulkFeeHeads = res?.feeHeads || [];
         this.bulkCurrentSessionEnd = res?.currentSessionEnd || null;
         this.bulkSessionLabel = res?.currentSessionLabel || '';
+        this.bulkTotalCount = typeof res?.totalCount === 'number' ? res.totalCount : (res?.students?.length || 0);
 
         if (autoPickTuition && !f.feeHeadId && this.bulkFeeHeads.length > 0) {
           const tuition = this.bulkFeeHeads.find(h => /tuition/i.test(h.headName) && h.feeHeadId)
@@ -2295,15 +2533,39 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
         }
 
         this.bulkStudents = res?.students || [];
-        const visibleIds = new Set(this.bulkStudents.map(s => s.studentId));
-        for (const id of Array.from(this.selectedBulkStudentIds)) {
-          if (!visibleIds.has(id)) this.selectedBulkStudentIds.delete(id);
-        }
       },
       error: (err) => {
         this.loading = false;
         this.confirmDialog.alert('Load Failed', err?.error?.message || 'Failed to load student roster.', 'danger');
       }
+    });
+  }
+
+  onBulkSortChange(sort: Sort): void {
+    this.bulkSortBy = sort.active || 'studentName';
+    this.bulkSortDesc = sort.direction === 'desc';
+    this.bulkPageIndex = 0;
+    this.loadBulkPoorRoster();
+  }
+
+  onBulkPage(event: PageEvent): void {
+    this.bulkPageIndex = event.pageIndex;
+    this.bulkPageSize = event.pageSize;
+    this.loadBulkPoorRoster();
+  }
+
+  resetBulkFilters(): void {
+    const bulkDefaultScope = this.authService.hasSchoolModule() && !this.authService.hasCoachingModule()
+      ? 'school'
+      : (this.authService.hasCoachingModule() && !this.authService.hasSchoolModule() ? 'coaching' : 'all');
+    this.bulkPageIndex = 0;
+    this.bulkFilterForm.reset({
+      scopeMode: bulkDefaultScope,
+      classId: '',
+      batchId: '',
+      feeHeadId: this.bulkFilterForm.value.feeHeadId || '',
+      ruleStatus: 'all',
+      search: ''
     });
   }
 
@@ -2317,11 +2579,12 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
   }
 
   toggleSelectAllBulkStudents(select: boolean): void {
-    this.selectedBulkStudentIds.clear();
     if (select) {
       for (const st of this.bulkStudents) {
         this.selectedBulkStudentIds.add(st.studentId);
       }
+    } else {
+      this.selectedBulkStudentIds.clear();
     }
   }
 
@@ -2446,10 +2709,55 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
   }
 
   loadMonthExemptions(): void {
+    this.loading = true;
     const branchId = this.authService.selectedBranchId() || undefined;
-    this.feesService.getMonthExemptions(branchId).subscribe({
-      next: list => { this.monthExemptions = list || []; },
-      error: () => {}
+    const ef = this.exemptionFilterForm.value;
+    this.feesService.getMonthExemptionsPaged({
+      pageNumber: this.exemptionsPageIndex + 1,
+      pageSize: this.exemptionsPageSize,
+      branchId,
+      year: ef.year ? Number(ef.year) : null,
+      status: ef.status || 'all',
+      waiverScope: ef.waiverScope || 'all',
+      search: ef.search?.trim() || undefined,
+      sortBy: this.exemptionsSortBy,
+      sortDescending: this.exemptionsSortDesc
+    }).subscribe({
+      next: res => {
+        this.monthExemptions = res?.items || [];
+        this.exemptionsTotalCount = res?.totalCount ?? this.monthExemptions.length;
+        this.exemptionActiveCountTotal = res?.activeCount ?? this.monthExemptions.filter(x => x.isActive).length;
+        if (Array.isArray(res?.availableYears)) {
+          this.exemptionAvailableYears = res.availableYears;
+        }
+        this.loading = false;
+      },
+      error: () => {
+        this.loading = false;
+      }
+    });
+  }
+
+  onExemptionsSortChange(sort: Sort): void {
+    this.exemptionsSortBy = sort.active || 'createdAt';
+    this.exemptionsSortDesc = sort.direction === 'desc';
+    this.exemptionsPageIndex = 0;
+    this.loadMonthExemptions();
+  }
+
+  onExemptionsPage(event: PageEvent): void {
+    this.exemptionsPageIndex = event.pageIndex;
+    this.exemptionsPageSize = event.pageSize;
+    this.loadMonthExemptions();
+  }
+
+  resetExemptionFilters(): void {
+    this.exemptionsPageIndex = 0;
+    this.exemptionFilterForm.reset({
+      search: '',
+      year: '',
+      waiverScope: 'all',
+      status: 'all'
     });
   }
 
@@ -2572,8 +2880,15 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
   }
 
   loadData(): void {
-    this.loadConcessions();
     this.loadStats();
+    if (this.activeSection === 'month-waiver') {
+      this.loadMonthExemptions();
+      this.loadExemptionPreview();
+    } else if (this.activeSection === 'bulk-poor-waiver') {
+      this.loadBulkPoorRoster(false);
+    } else {
+      this.loadConcessions();
+    }
   }
 
   loadConcessions(): void {
@@ -2581,14 +2896,20 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
     const branchId = this.authService.selectedBranchId() || undefined;
     const val = this.filterForm.value;
 
-    this.feesService.getConcessions({
+    this.feesService.getConcessionsPaged({
+      pageNumber: this.concessionsPageIndex + 1,
+      pageSize: this.concessionsPageSize,
       search: val.searchTerm,
       concessionType: val.concessionType,
+      classId: val.classId || undefined,
       status: val.status,
-      branchId
+      branchId,
+      sortBy: this.concessionsSortBy,
+      sortDescending: this.concessionsSortDesc
     }).subscribe({
-      next: (list) => {
-        this.concessions = list || [];
+      next: (res) => {
+        this.concessions = res?.items || [];
+        this.concessionsTotalCount = res?.totalCount ?? this.concessions.length;
         this.loading = false;
       },
       error: (err) => {
@@ -2596,6 +2917,19 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
         console.error('Failed to load concessions', err);
       }
     });
+  }
+
+  onConcessionsSortChange(sort: Sort): void {
+    this.concessionsSortBy = sort.active || 'createdAt';
+    this.concessionsSortDesc = sort.direction === 'desc';
+    this.concessionsPageIndex = 0;
+    this.loadConcessions();
+  }
+
+  onConcessionsPage(event: PageEvent): void {
+    this.concessionsPageIndex = event.pageIndex;
+    this.concessionsPageSize = event.pageSize;
+    this.loadConcessions();
   }
 
   loadStats(): void {
@@ -2618,12 +2952,13 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
   }
 
   resetFilters(): void {
+    this.concessionsPageIndex = 0;
     this.filterForm.reset({
       searchTerm: '',
       concessionType: 'all',
+      classId: '',
       status: 'all'
     });
-    this.loadConcessions();
   }
 
   // Candidate Search

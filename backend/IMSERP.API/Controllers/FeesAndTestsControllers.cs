@@ -8037,6 +8037,36 @@ public class FeesController : ControllerBase
         });
     }
 
+    private static string? ResolvePreservedItemDescription(
+        string? explicitDescription,
+        Guid? feeHeadId,
+        string headName,
+        IReadOnlyCollection<FeeInvoiceItem> existingItems)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitDescription))
+            return explicitDescription.Trim();
+
+        var normName = (headName ?? "").Trim();
+        var matched = existingItems.FirstOrDefault(e =>
+            !string.IsNullOrWhiteSpace(e.Description) && (
+                (feeHeadId.HasValue && e.FeeHeadId == feeHeadId.Value) ||
+                (!string.IsNullOrWhiteSpace(normName) &&
+                 string.Equals(e.HeadName?.Trim(), normName, StringComparison.OrdinalIgnoreCase))
+            ));
+        if (matched != null)
+            return matched.Description;
+
+        if (!feeHeadId.HasValue &&
+            !string.IsNullOrWhiteSpace(normName) &&
+            (normName.StartsWith("Late Fine /", StringComparison.OrdinalIgnoreCase) ||
+             normName.StartsWith("Late Fine (", StringComparison.OrdinalIgnoreCase) ||
+             normName.Equals("Late Fine", StringComparison.OrdinalIgnoreCase) ||
+             normName.Contains("विलंब शुल्क", StringComparison.OrdinalIgnoreCase)))
+            return "LateFeeFine";
+
+        return null;
+    }
+
     [HttpPut("invoices/{invoiceId}/items")]
     public async Task<ActionResult> UpdateInvoiceItems(Guid invoiceId, [FromBody] UpdateInvoiceHeadsRequestDto dto)
     {
@@ -8082,12 +8112,14 @@ public class FeesController : ControllerBase
             {
                 if (itemDto.Amount != 0 && !string.IsNullOrWhiteSpace(itemDto.HeadName))
                 {
+                    var trimmedHeadName = itemDto.HeadName.Trim();
                     newItems.Add(new FeeInvoiceItem
                     {
                         TenantId = _currentUser.TenantId,
                         InvoiceId = invoice.Id,
                         FeeHeadId = itemDto.FeeHeadId,
-                        HeadName = itemDto.HeadName.Trim(),
+                        HeadName = trimmedHeadName,
+                        Description = ResolvePreservedItemDescription(itemDto.Description, itemDto.FeeHeadId, trimmedHeadName, existingItems),
                         Amount = itemDto.Amount,
                         TargetMonthKey = itemDto.TargetMonthKey,
                         PaidAmount = 0
@@ -8141,6 +8173,7 @@ public class FeesController : ControllerBase
                             InvoiceId = otherInv.Id,
                             FeeHeadId = src.FeeHeadId,
                             HeadName = src.HeadName,
+                            Description = src.Description,
                             Amount = src.Amount,
                             TargetMonthKey = src.TargetMonthKey,
                             PaidAmount = 0
@@ -8197,6 +8230,7 @@ public class FeesController : ControllerBase
                                         InvoiceId = otherInv.Id,
                                         FeeHeadId = op.FeeHeadId,
                                         HeadName = opNameNorm,
+                                        Description = ResolvePreservedItemDescription(op.Description, op.FeeHeadId, opNameNorm, currentList),
                                         Amount = op.Amount,
                                         TargetMonthKey = op.TargetMonthKey,
                                         PaidAmount = 0
@@ -8232,6 +8266,100 @@ public class FeesController : ControllerBase
                 updatedInvoicesCount,
                 invoiceTotal = invoice.TotalAmount,
                 dueAmount = invoice.DueAmount
+            });
+        });
+    }
+
+    [HttpPut("invoices/batch-update-items")]
+    public async Task<ActionResult> BatchUpdateInvoiceItems([FromBody] BatchUpdateInvoiceItemsRequestDto dto)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Edit))
+            return Forbid();
+
+        if (dto == null || dto.Entries == null || dto.Entries.Count == 0)
+            return BadRequest(new { message = "At least one modified month is required." });
+
+        var dedupedEntries = dto.Entries
+            .Where(e => e.InvoiceId != Guid.Empty && e.Items != null && e.Items.Count > 0)
+            .GroupBy(e => e.InvoiceId)
+            .Select(g => g.Last())
+            .ToList();
+
+        if (dedupedEntries.Count == 0)
+            return BadRequest(new { message = "No valid invoice entries provided." });
+
+        var targetIds = dedupedEntries.Select(e => e.InvoiceId).ToList();
+
+        var executionStrategy = _dbContext.Database.CreateExecutionStrategy();
+        return await executionStrategy.ExecuteAsync<ActionResult>(async () =>
+        {
+            await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+
+            var invQuery = _dbContext.FeeInvoices
+                .IgnoreQueryFilters()
+                .Include(i => i.Items)
+                .Where(i => i.TenantId == _currentUser.TenantId && targetIds.Contains(i.Id));
+
+            if (_currentUser.BranchId.HasValue)
+                invQuery = invQuery.Where(i => i.BranchId == _currentUser.BranchId.Value || i.BranchId == null);
+
+            var invoicesById = (await invQuery.ToListAsync()).ToDictionary(i => i.Id);
+            int updatedCount = 0;
+
+            foreach (var entry in dedupedEntries)
+            {
+                if (!invoicesById.TryGetValue(entry.InvoiceId, out var inv))
+                    return NotFound(new { message = "One or more selected invoices could not be found." });
+
+                if (inv.Status == InvoiceStatus.Cancelled)
+                    return BadRequest(new { message = $"Invoice {inv.InvoiceNumber} is cancelled and cannot be edited." });
+
+                if (inv.PaidAmount > 0)
+                    return BadRequest(new { message = $"Invoice {inv.InvoiceNumber} has recorded payments and cannot be bulk-modified." });
+
+                var validLines = entry.Items
+                    .Where(it => it.Amount != 0 && !string.IsNullOrWhiteSpace(it.HeadName))
+                    .ToList();
+
+                if (validLines.Count == 0)
+                    return BadRequest(new { message = $"At least one valid fee head item is required for invoice {inv.InvoiceNumber}." });
+
+                var existingLines = inv.Items.ToList();
+                if (existingLines.Count > 0)
+                    _dbContext.FeeInvoiceItems.RemoveRange(existingLines);
+
+                var newLines = validLines.Select(it =>
+                {
+                    var trimmedHeadName = it.HeadName.Trim();
+                    return new FeeInvoiceItem
+                    {
+                        Id = Guid.NewGuid(),
+                        TenantId = _currentUser.TenantId,
+                        InvoiceId = inv.Id,
+                        FeeHeadId = it.FeeHeadId,
+                        HeadName = trimmedHeadName,
+                        Description = ResolvePreservedItemDescription(it.Description, it.FeeHeadId, trimmedHeadName, existingLines),
+                        Amount = it.Amount,
+                        TargetMonthKey = it.TargetMonthKey,
+                        PaidAmount = 0
+                    };
+                }).ToList();
+
+                await _dbContext.FeeInvoiceItems.AddRangeAsync(newLines);
+                inv.TotalAmount = Math.Max(0m, newLines.Sum(x => x.Amount));
+                inv.Status = inv.TotalAmount <= 0m ? InvoiceStatus.Paid : InvoiceStatus.Pending;
+                updatedCount++;
+            }
+
+            await _dbContext.SaveChangesAsync();
+            await transaction.CommitAsync();
+
+            return Ok(new
+            {
+                message = updatedCount == 1
+                    ? "1 month invoice updated successfully!"
+                    : $"Updated fee heads across {updatedCount} unpaid month(s) successfully!",
+                updatedInvoicesCount = updatedCount
             });
         });
     }

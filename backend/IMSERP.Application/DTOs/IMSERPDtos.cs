@@ -2569,7 +2569,8 @@ public record AddFeeInvoiceItemDto(
     Guid? FeeHeadId,
     string HeadName,
     decimal Amount,
-    string? TargetMonthKey = null
+    string? TargetMonthKey = null,
+    string? Description = null
 );
 
 public record UpdateInvoiceHeadChangeOpDto(
@@ -2577,7 +2578,8 @@ public record UpdateInvoiceHeadChangeOpDto(
     Guid? FeeHeadId,
     string HeadName,
     decimal Amount,
-    string? TargetMonthKey = null
+    string? TargetMonthKey = null,
+    string? Description = null
 );
 
 public record UpdateInvoiceHeadsRequestDto(
@@ -2586,6 +2588,15 @@ public record UpdateInvoiceHeadsRequestDto(
     string SyncMode = "SyncChangesOnly", // "SyncChangesOnly" | "ReplaceAll"
     bool AddMissingToOtherMonths = false,
     List<UpdateInvoiceHeadChangeOpDto>? ChangeOps = null
+);
+
+public record BatchInvoiceItemsEntryDto(
+    Guid InvoiceId,
+    List<AddFeeInvoiceItemDto> Items
+);
+
+public record BatchUpdateInvoiceItemsRequestDto(
+    List<BatchInvoiceItemsEntryDto> Entries
 );
 
 // ─── Teacher Module DTOs ──────────────────────────────────────
@@ -7464,7 +7475,9 @@ public record StudentFeeConcessionDto(
     string? Remarks,
     DateTime CreatedAt,
     int RetroactiveInvoicesUpdated = 0,
-    decimal RetroactiveTotalDiscount = 0m
+    decimal RetroactiveTotalDiscount = 0m,
+    string? ParentName = null,
+    string? ParentPhone = null
 );
 
 public record CreateFeeConcessionDto(
@@ -7592,7 +7605,11 @@ public record BulkPoorStudentRosterResponseDto(
     List<BulkPoorStudentRowDto> Students,
     List<StudentDiscountHeadOptionDto> FeeHeads,
     DateTime CurrentSessionEnd,
-    string CurrentSessionLabel
+    string CurrentSessionLabel,
+    int TotalCount = 0,
+    int PageNumber = 1,
+    int PageSize = 50,
+    decimal TotalPendingDueAll = 0m
 );
 
 public record BulkApplyStudentDiscountRequestDto(
@@ -7647,6 +7664,15 @@ public record FeeMonthExemptionDto(
     DateTime CreatedAt,
     DateTime? RevertedAt,
     string? RevertedBy
+);
+
+public record FeeMonthExemptionsPagedResponseDto(
+    List<FeeMonthExemptionDto> Items,
+    int TotalCount,
+    int PageNumber,
+    int PageSize,
+    int ActiveCount,
+    List<int> AvailableYears
 );
 
 public record CreateMonthExemptionRequestDto(

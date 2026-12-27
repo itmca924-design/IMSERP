@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, ViewChild, ChangeDetectionStrategy, ChangeDetectorRef, inject } from '@angular/core';
+import { Component, OnInit, OnDestroy, ViewChild, ElementRef, ChangeDetectionStrategy, ChangeDetectorRef, inject } from '@angular/core';
 import { CommonModule, Location } from '@angular/common';
 import { ActivatedRoute, Router } from '@angular/router';
 import { FormsModule, ReactiveFormsModule, FormGroup, FormControl } from '@angular/forms';
@@ -174,6 +174,19 @@ export interface UpcomingBillingCycleInfo {
         </div>
 
         <div class="fees-nav-actions">
+          @if (selectedStudentIdFilter || returnSource) {
+            <button
+              type="button"
+              color="primary"
+              matButton="filled"
+              class="action-btn back-source-nav-btn"
+              (click)="goBackToSource()"
+              [matTooltip]="'Return to ' + returnSourceLabel">
+              <mat-icon>arrow_back</mat-icon>
+              <span>Back to {{ returnSourceLabel }}</span>
+            </button>
+          }
+
           <button type="button" 
             class="ai-copilot-pill-btn" 
             [class.active]="isAiFeeOpen" 
@@ -450,7 +463,7 @@ export interface UpcomingBillingCycleInfo {
           </div>
         </div>
 
-        <mat-card class="table-card mat-elevation-z2">
+        <mat-card #feeInvoicesTableSection class="table-card mat-elevation-z2">
           <!-- 1-Click Quick Status Pills -->
           <div class="quick-status-bar">
             <div class="quick-status-pills">
@@ -1403,6 +1416,30 @@ export interface UpcomingBillingCycleInfo {
           </div>
         </div>
       }
+
+      <!-- Floating Animated Quick Scroll Up / Down Dock -->
+      <div
+        class="scroll-fab-dock"
+        [class.has-multi-bar]="selectedInvoices.length > 0"
+        aria-label="Quick page scroll controls">
+        <button
+          type="button"
+          class="scroll-fab-btn up-btn"
+          [class.active-dir]="canScrollUp"
+          (click)="scrollPageToTop()"
+          matTooltip="Scroll Up to Top">
+          <mat-icon>keyboard_double_arrow_up</mat-icon>
+        </button>
+        <span class="scroll-fab-divider"></span>
+        <button
+          type="button"
+          class="scroll-fab-btn down-btn"
+          [class.active-dir]="canScrollDown"
+          (click)="scrollToPageBottom()"
+          matTooltip="Scroll Down to Grid Bottom">
+          <mat-icon>keyboard_double_arrow_down</mat-icon>
+        </button>
+      </div>
     </div>
     `,
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -1604,6 +1641,7 @@ export interface UpcomingBillingCycleInfo {
     .fees-nav-deck {
       display: flex;
       justify-content: space-between;
+      flex-wrap: wrap;
       gap: 12px;
       align-items: center;
       width: 100%;
@@ -1712,7 +1750,19 @@ export interface UpcomingBillingCycleInfo {
       .fees-nav-actions {
         display: flex;
         align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
         margin-left: auto;
+      }
+
+      .back-source-nav-btn {
+        border-radius: 999px !important;
+        font-weight: 700 !important;
+        height: 38px !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 6px !important;
+        flex-shrink: 0;
       }
 
       .ai-copilot-pill-btn {
@@ -2920,6 +2970,7 @@ export interface UpcomingBillingCycleInfo {
       border-radius: 8px;
       overflow: hidden;
       position: relative;
+      scroll-margin-top: 14px;
     }
     .filter-toolbar {
       padding: 16px 20px 8px 20px;
@@ -4449,6 +4500,102 @@ export interface UpcomingBillingCycleInfo {
           justify-content: space-between;
         }
       }
+
+      .scroll-fab-dock {
+        right: 10px;
+        bottom: 60px;
+        padding: 4px;
+        .scroll-fab-btn {
+          width: 34px;
+          height: 34px;
+        }
+      }
+    }
+
+    @keyframes scrollNudgeUp {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-2.5px); }
+    }
+
+    @keyframes scrollNudgeDown {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(2.5px); }
+    }
+
+    .scroll-fab-dock {
+      position: fixed;
+      right: 18px;
+      bottom: 56px;
+      z-index: 90;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      padding: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(8px);
+      border: 1.5px solid #bfdbfe;
+      box-shadow: 0 8px 24px -4px rgba(30, 64, 175, 0.22), 0 2px 6px rgba(15, 23, 42, 0.08);
+      transition: bottom 0.25s ease, transform 0.2s ease, box-shadow 0.2s ease;
+
+      &.has-multi-bar {
+        bottom: 112px;
+      }
+
+      .scroll-fab-divider {
+        width: 22px;
+        height: 1px;
+        background: #dbeafe;
+      }
+
+      .scroll-fab-btn {
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        border: none;
+        background: #eff6ff;
+        color: #1d4ed8;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+
+        mat-icon {
+          font-size: 22px;
+          width: 22px;
+          height: 22px;
+        }
+
+        &:not(.active-dir) {
+          background: #f8fafc;
+          color: #94a3b8;
+        }
+
+        &.up-btn.active-dir mat-icon {
+          animation: scrollNudgeUp 1.8s ease-in-out infinite;
+        }
+
+        &.down-btn.active-dir mat-icon {
+          animation: scrollNudgeDown 1.8s ease-in-out infinite;
+        }
+
+        &:hover {
+          background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+          color: #ffffff;
+          transform: scale(1.08);
+          box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+
+          mat-icon {
+            animation: none;
+          }
+        }
+
+        &:active {
+          transform: scale(0.95);
+        }
+      }
     }
   `]
 })
@@ -4710,24 +4857,20 @@ export class FeesComponent implements OnInit, OnDestroy {
         this.clearSelection();
         this.loadInvoices();
         this.loadPendingStudents();
-
-        // Immediately open official Fee Payment Receipt Dialog
-        this.dialog.open(FeeReceiptDialogComponent, {
-          width: '840px',
-          maxWidth: '96vw',
-          panelClass: 'receipt-dialog-panel',
-          data: {
-            receipt: res,
-            instituteName: this.authService.getInstituteName(),
-            branchName: this.authService.getCurrentBranchName()
-          }
-        });
+        this.openReceiptAndScrollTop(res, this.authService.getCurrentBranchName());
       }
     });
   }
 
   @ViewChild(MatPaginator) paginator!: MatPaginator;
   @ViewChild(MatSort) sort!: MatSort;
+  @ViewChild('feeInvoicesTableSection', { read: ElementRef }) feeInvoicesTableSection?: ElementRef<HTMLElement>;
+
+  private pendingScrollToInvoices = false;
+  canScrollUp = false;
+  canScrollDown = true;
+  private boundScrollHandler = () => this.updateScrollIndicators();
+  private attachedScrollEl: Element | null = null;
 
   // Agentic AI Smart Fee Collector Properties (defaults to hidden on page load)
   isAiFeeOpen = false;
@@ -4791,6 +4934,7 @@ export class FeesComponent implements OnInit, OnDestroy {
         this.selectedStudentIdFilter = sid;
         this.selectedStudentNameFilter = sname;
         this.pageIndex = 0;
+        this.pendingScrollToInvoices = true;
       } else {
         this.selectedStudentIdFilter = '';
         this.selectedStudentNameFilter = '';
@@ -4813,6 +4957,8 @@ export class FeesComponent implements OnInit, OnDestroy {
         this.cdr.markForCheck();
       }
     });
+
+    this.attachScrollListener();
   }
 
   getBatchesForClass(classId: string): any[] {
@@ -5015,6 +5161,8 @@ export class FeesComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.refreshSub?.unsubscribe();
     this.aiFeeSub?.unsubscribe();
+    this.routeSub?.unsubscribe();
+    this.detachScrollListener();
     if (this.isAiFeeListening) {
       this.aiCopilotService.stopListening();
     }
@@ -5100,6 +5248,15 @@ export class FeesComponent implements OnInit, OnDestroy {
           if (this.pendingStudents && this.pendingStudents.length > 0 && this.invoices.length > 0) {
             const invoicedStudentIds = new Set(this.invoices.map(i => i.studentId));
             this.pendingStudents = this.pendingStudents.filter(s => !invoicedStudentIds.has(s.studentId));
+          }
+          if (this.pendingScrollToInvoices) {
+            this.pendingScrollToInvoices = false;
+            this.cdr.markForCheck();
+            setTimeout(() => {
+              requestAnimationFrame(() => this.scrollToInvoicesTable());
+            }, 120);
+          } else {
+            setTimeout(() => this.updateScrollIndicators(), 100);
           }
         },
         error: (err) => {
@@ -5738,6 +5895,117 @@ export class FeesComponent implements OnInit, OnDestroy {
     }
   }
 
+  private openCollectDialogWithHostelInfo(
+    inv: FeeInvoicePagedItem,
+    initialAmount?: number,
+    initialPaymentMode?: number,
+    hostelInfo?: string
+  ): void {
+    const dialogRef = this.dialog.open(FeeCollectionDialogComponent, {
+      width: '880px',
+      maxWidth: '96vw',
+      panelClass: 'responsive-fee-collection-dialog',
+      data: {
+        studentId: inv.studentId,
+        studentName: inv.studentName,
+        rollNumber: inv.rollNumber,
+        className: inv.className,
+        sectionName: inv.sectionName,
+        batchName: inv.batchName,
+        parentWhatsAppPhone: inv.parentWhatsAppPhone,
+        studentAdvanceBalance: inv.studentAdvanceBalance || 0,
+        totalOutstandingDue: inv.dueAmount,
+        initialAmount: initialAmount,
+        initialPaymentMode: initialPaymentMode,
+        hostelInfo,
+        items: inv.items,
+        branchName: inv.branchName || this.authService.getCurrentBranchName(),
+        invoiceDueDate: inv.dueDate,
+        invoiceTitle: inv.title,
+        dueFrom: this.dueFromFilter || undefined,
+        dueTo: this.dueToFilter || undefined,
+        tillCurrentMonth: this.effectiveTillCurrentMonthParam
+      }
+    });
+
+    dialogRef.afterClosed().subscribe((res: FeePaymentReceipt | undefined) => {
+      if (res) {
+        this.loadInvoices();
+        this.loadPendingStudents();
+        this.openReceiptAndScrollTop(res, res.branchName || inv.branchName || this.authService.getCurrentBranchName());
+      }
+    });
+  }
+
+  private openReceiptAndScrollTop(receipt: FeePaymentReceipt, branchName?: string): void {
+    this.scrollPageToTop();
+    const receiptRef = this.dialog.open(FeeReceiptDialogComponent, {
+      width: '840px',
+      maxWidth: '96vw',
+      panelClass: 'receipt-dialog-panel',
+      data: {
+        receipt,
+        instituteName: this.authService.getInstituteName(),
+        branchName
+      }
+    });
+    receiptRef.afterClosed().subscribe(() => {
+      this.scrollPageToTop();
+    });
+  }
+
+  private attachScrollListener(): void {
+    this.attachedScrollEl = document.querySelector('main.main-content');
+    this.attachedScrollEl?.addEventListener('scroll', this.boundScrollHandler, { passive: true });
+    window.addEventListener('scroll', this.boundScrollHandler, { passive: true });
+    setTimeout(() => this.updateScrollIndicators(), 150);
+  }
+
+  private detachScrollListener(): void {
+    this.attachedScrollEl?.removeEventListener('scroll', this.boundScrollHandler);
+    window.removeEventListener('scroll', this.boundScrollHandler);
+  }
+
+  private updateScrollIndicators(): void {
+    const mainContent = (this.attachedScrollEl || document.querySelector('main.main-content')) as HTMLElement | null;
+    const elTop = mainContent ? mainContent.scrollTop : window.scrollY;
+    const elMax = mainContent
+      ? Math.max(0, mainContent.scrollHeight - mainContent.clientHeight)
+      : Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+
+    const nextUp = elTop > 80;
+    const nextDown = elMax > 80 && elTop < (elMax - 40);
+    if (nextUp !== this.canScrollUp || nextDown !== this.canScrollDown) {
+      this.canScrollUp = nextUp;
+      this.canScrollDown = nextDown;
+      this.cdr.markForCheck();
+    }
+  }
+
+  private scrollToInvoicesTable(): void {
+    this.scrollToPageBottom();
+  }
+
+  scrollToPageBottom(): void {
+    const mainContent = document.querySelector('main.main-content') as HTMLElement | null;
+    if (mainContent) {
+      mainContent.scrollTo({ top: mainContent.scrollHeight, behavior: 'smooth' });
+    }
+    const el = this.feeInvoicesTableSection?.nativeElement;
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+  }
+
+  scrollPageToTop(): void {
+    const mainContent = document.querySelector('main.main-content') as HTMLElement | null;
+    if (mainContent) {
+      mainContent.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   openCollectFeeModal(inv: FeeInvoicePagedItem, initialAmount?: number, initialPaymentMode?: number): void {
     // Lookup active hostel allocation for this student to show bed info in dialog
     this.hostelService.getAllocations('Active', inv.studentId).subscribe({
@@ -5746,97 +6014,11 @@ export class FeesComponent implements OnInit, OnDestroy {
         const hostelInfo = alloc
           ? `${alloc.hostelName} - Rm ${alloc.roomNumber} (Bed ${alloc.bedCode})`
           : undefined;
-
-        const dialogRef = this.dialog.open(FeeCollectionDialogComponent, {
-      width: '880px',
-      maxWidth: '96vw',
-      panelClass: 'responsive-fee-collection-dialog',
-          data: {
-            studentId: inv.studentId,
-            studentName: inv.studentName,
-            rollNumber: inv.rollNumber,
-            className: inv.className,
-            sectionName: inv.sectionName,
-            batchName: inv.batchName,
-            parentWhatsAppPhone: inv.parentWhatsAppPhone,
-            studentAdvanceBalance: inv.studentAdvanceBalance || 0,
-            totalOutstandingDue: inv.dueAmount,
-            initialAmount: initialAmount,
-            initialPaymentMode: initialPaymentMode,
-            hostelInfo,
-            items: inv.items,
-            branchName: inv.branchName || this.authService.getCurrentBranchName(),
-            invoiceDueDate: inv.dueDate,
-            invoiceTitle: inv.title,
-            dueFrom: this.dueFromFilter || undefined,
-            dueTo: this.dueToFilter || undefined,
-            tillCurrentMonth: this.effectiveTillCurrentMonthParam
-          }
-        });
-
-        dialogRef.afterClosed().subscribe((res: FeePaymentReceipt | undefined) => {
-          if (res) {
-            this.loadInvoices();
-            this.loadPendingStudents();
-
-            // Immediately open official Fee Payment Receipt Dialog
-            this.dialog.open(FeeReceiptDialogComponent, {
-              width: '840px',
-              maxWidth: '96vw',
-              panelClass: 'receipt-dialog-panel',
-              data: {
-                receipt: res,
-                instituteName: this.authService.getInstituteName(),
-                branchName: res.branchName || inv.branchName || this.authService.getCurrentBranchName()
-              }
-            });
-          }
-        });
+        this.openCollectDialogWithHostelInfo(inv, initialAmount, initialPaymentMode, hostelInfo);
       },
       error: () => {
         // If allocation lookup fails, still open dialog without hostel info
-        const dialogRef = this.dialog.open(FeeCollectionDialogComponent, {
-      width: '880px',
-      maxWidth: '96vw',
-      panelClass: 'responsive-fee-collection-dialog',
-          data: {
-            studentId: inv.studentId,
-            studentName: inv.studentName,
-            rollNumber: inv.rollNumber,
-            className: inv.className,
-            sectionName: inv.sectionName,
-            batchName: inv.batchName,
-            parentWhatsAppPhone: inv.parentWhatsAppPhone,
-            studentAdvanceBalance: inv.studentAdvanceBalance || 0,
-            totalOutstandingDue: inv.dueAmount,
-            initialAmount: initialAmount,
-            initialPaymentMode: initialPaymentMode,
-            items: inv.items,
-            branchName: inv.branchName || this.authService.getCurrentBranchName(),
-            invoiceDueDate: inv.dueDate,
-            invoiceTitle: inv.title,
-            dueFrom: this.dueFromFilter || undefined,
-            dueTo: this.dueToFilter || undefined,
-            tillCurrentMonth: this.effectiveTillCurrentMonthParam
-          }
-        });
-
-        dialogRef.afterClosed().subscribe((res: FeePaymentReceipt | undefined) => {
-          if (res) {
-            this.loadInvoices();
-            this.loadPendingStudents();
-            this.dialog.open(FeeReceiptDialogComponent, {
-              width: '840px',
-              maxWidth: '96vw',
-              panelClass: 'receipt-dialog-panel',
-              data: {
-                receipt: res,
-                instituteName: this.authService.getInstituteName(),
-                branchName: res.branchName || inv.branchName || this.authService.getCurrentBranchName()
-              }
-            });
-          }
-        });
+        this.openCollectDialogWithHostelInfo(inv, initialAmount, initialPaymentMode);
       }
     });
   }

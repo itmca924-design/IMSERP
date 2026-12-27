@@ -91,6 +91,9 @@
 - **Standard Uniform Action Button Design Rule (Strict UI Rule)**:
   - ALL action buttons across pages, control strips, toolbars, and cards MUST use the uniform rounded / pill filled Angular Material styling (`color="primary" matButton="filled" class="action-btn"`, matching `Assign House`, `Load Sheet`, `Roster`, `Attendance`, `Add Area Column`).
   - NEVER mix boxy/outlined or inconsistent button styles alongside standard primary action buttons in toolbars or bulk-action strips.
+- **Platform Core (`IMSERP`) vs School Product Brand (`SMSERP`) Naming Rule**:
+  - NEVER rename internal `IMSERP` namespaces, `.csproj` / `.sln`, database, systemd service (`imserp-api`), VPS directories (`/var/www/imserp-api`, `/var/www/imserp-client`), Service Worker cache names (`imserp-*`), or storage/cookie keys (`imserp_*`) — renaming internal identifiers breaks saved sessions, caches, and deployment scripts.
+  - Pre-login / unresolved-tenant default UI & PWA fallback branding intentionally uses **`SMSERP`** (`BrandingService.DEFAULT_TITLE`, `index.html`, `manifest.webmanifest`, `AuthController` fallback manifest), while logged-in / custom-domain sessions always resolve **100% dynamically** to the active customer's institute name and logo.
 
 
 
