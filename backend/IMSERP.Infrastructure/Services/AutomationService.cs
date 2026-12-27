@@ -140,6 +140,7 @@ public class AutomationService : IAutomationService
 
         var istZone = GetIstTimeZone();
         var today = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istZone).Date;
+        await AutoLiftExpiredSuspensionsAsync(tenantId, today);
         var attSettings = await _db.AttendanceSettings.AsNoTracking()
             .FirstOrDefaultAsync(s => s.TenantId == tenantId);
         var weeklyOffPattern = attSettings?.StudentWeeklyOffPattern ?? "SundayOnly";
@@ -992,6 +993,7 @@ public class AutomationService : IAutomationService
 
         var istZone = GetIstTimeZone();
         var today = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istZone).Date;
+        await AutoLiftExpiredSuspensionsAsync(tenantId, today);
 
         var mode = !string.IsNullOrWhiteSpace(settings?.LateFineMode) ? settings.LateFineMode : "MonthlySlab";
         var cutoffDay = settings?.LateFineDueCutoffDay > 0 ? settings.LateFineDueCutoffDay : 10;
@@ -1185,6 +1187,8 @@ public class AutomationService : IAutomationService
         var istZone = GetIstTimeZone();
         var nowIst = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istZone);
 
+        var autoResumedNotes = await AutoLiftExpiredSuspensionsAsync(tenantId, nowIst.Date);
+
         // Target next calendar month
         var targetDate = nowIst.AddMonths(1);
         int targetMonth = targetDate.Month;
@@ -1196,27 +1200,39 @@ public class AutomationService : IAutomationService
 
         string periodLabel = periodStart.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
 
-        // Fetch active enrolled students for tenant (exclude active fee-paused suspensions; expired SuspendedUntilDate auto-resumes billing)
-        var students = await _db.Students
+        // Fetch active enrolled students for tenant, then filter paused temporary suspensions for target billing period
+        var allActiveStudents = await _db.Students
             .IgnoreQueryFilters()
             .Include(s => s.Batch)
             .Include(s => s.Class)
             .Include(s => s.Section)
-            .Where(s => s.TenantId == tenantId &&
-                        s.IsActive &&
-                        !(s.IsSuspended && s.PauseFeesDuringSuspension && (s.SuspendedUntilDate == null || s.SuspendedUntilDate >= periodStart)))
+            .Where(s => s.TenantId == tenantId && s.IsActive)
             .ToListAsync();
+
+        var pausedSuspendedStudents = allActiveStudents
+            .Where(s => s.IsSuspended &&
+                        s.PauseFeesDuringSuspension &&
+                        (!s.SuspendedFromDate.HasValue || s.SuspendedFromDate.Value.Date <= periodEnd.Date) &&
+                        (!s.SuspendedUntilDate.HasValue || s.SuspendedUntilDate.Value.Date >= periodStart.Date))
+            .ToList();
+        int pausedSuspendedCount = pausedSuspendedStudents.Count;
+        var pausedIds = pausedSuspendedStudents.Select(s => s.Id).ToHashSet();
+        var students = allActiveStudents.Where(s => !pausedIds.Contains(s.Id)).ToList();
 
         if (students.Count == 0)
         {
             settings.LastAutoPilotInvoicingRun = DateTime.UtcNow;
             await _db.SaveChangesAsync();
+            var emptyMsg = pausedSuspendedCount > 0
+                ? $"No billable students found for {periodLabel}. Skipped {pausedSuspendedCount} fee-paused suspended student(s)."
+                : $"No active enrolled students found for {periodLabel}.";
             return new RunAutomationJobResultDto(
                 JobName: "Auto-Pilot Monthly Fee Invoicing",
                 Success: true,
-                Message: $"No active enrolled students found for {periodLabel}.",
+                Message: emptyMsg,
                 ProcessedCount: 0,
-                ExecutedAt: DateTime.UtcNow
+                ExecutedAt: DateTime.UtcNow,
+                Details: autoResumedNotes.Count > 0 ? autoResumedNotes : null
             );
         }
         // Existing active invoices in this period (multi-month plan aware via CheckCoversPeriod)
@@ -1366,7 +1382,7 @@ public class AutomationService : IAutomationService
         int generatedCount = 0;
         decimal totalBilledNow = 0m;
         int skippedCount = 0;
-        var details = new List<string>();
+        var details = new List<string>(autoResumedNotes);
 
         var autoStudentIds = students.Select(st => st.Id).ToList();
 
@@ -1932,14 +1948,48 @@ public class AutomationService : IAutomationService
             }
         }
 
+        var pausedSuffix = pausedSuspendedCount > 0 ? $" Paused (suspended): {pausedSuspendedCount}." : string.Empty;
+        var autoResumedSuffix = autoResumedNotes.Count > 0 ? $" Auto-resumed expired suspensions: {autoResumedNotes.Count}." : string.Empty;
+
         return new RunAutomationJobResultDto(
             JobName: "Auto-Pilot Monthly Fee Invoicing",
             Success: true,
-            Message: $"Auto-Pilot generated {generatedCount} monthly invoices for {periodLabel} (Due Date: {dueDate:dd-MMM-yyyy}). Skipped already-billed: {skippedCount}.",
+            Message: $"Auto-Pilot generated {generatedCount} monthly invoices for {periodLabel} (Due Date: {dueDate:dd-MMM-yyyy}). Skipped already-billed: {skippedCount}.{pausedSuffix}{autoResumedSuffix}",
             ProcessedCount: generatedCount,
             ExecutedAt: DateTime.UtcNow,
             Details: details
         );
+    }
+
+    private async Task<List<string>> AutoLiftExpiredSuspensionsAsync(Guid tenantId, DateTime todayIstDate)
+    {
+        var expiredSuspensions = await _db.Students
+            .IgnoreQueryFilters()
+            .Where(s => s.TenantId == tenantId &&
+                        s.IsActive &&
+                        s.IsSuspended &&
+                        s.SuspendedUntilDate.HasValue &&
+                        s.SuspendedUntilDate.Value.Date < todayIstDate.Date)
+            .ToListAsync();
+
+        var notes = new List<string>();
+        if (expiredSuspensions.Count == 0) return notes;
+
+        foreach (var es in expiredSuspensions)
+        {
+            es.IsSuspended = false;
+            es.PauseFeesDuringSuspension = false;
+            es.ResumedAt = DateTime.UtcNow;
+            var note = $"Auto-resumed on {todayIstDate:dd-MMM-yyyy} (Suspension end date {es.SuspendedUntilDate:dd-MMM-yyyy} elapsed)";
+            es.SuspensionRemarks = string.IsNullOrWhiteSpace(es.SuspensionRemarks)
+                ? note
+                : $"{es.SuspensionRemarks} | {note}";
+            notes.Add($"Auto-Resumed {es.StudentName} ({es.RollNumber}) — suspension period ended {es.SuspendedUntilDate:dd-MMM-yyyy}");
+        }
+
+        await _db.SaveChangesAsync();
+        _logger.LogInformation("[AutomationService] Auto-resumed {Count} expired temporary suspension(s) for Tenant {TenantId}", expiredSuspensions.Count, tenantId);
+        return notes;
     }
 
     private async Task<AutomationSettings> GetOrCreateSettingsEntityAsync(Guid tenantId)

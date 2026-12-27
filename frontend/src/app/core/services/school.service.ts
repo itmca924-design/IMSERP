@@ -337,6 +337,8 @@ export interface SchoolExamMarksItemDto {
   remarks?: string;
   percentage: number;
   isPassed: boolean;
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
 }
 
 export interface SaveSchoolExamMarkItemDto {
@@ -486,6 +488,8 @@ export interface ConsolidatedStudentResultDto {
   houseName?: string | null;
   houseColorHex?: string | null;
   coScholasticGrades?: Array<{ areaName: string; grade: string; remarks?: string | null }> | null;
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
 }
 
 export interface ConsolidatedClassResultDto {

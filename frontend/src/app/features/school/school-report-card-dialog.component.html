@@ -393,6 +393,13 @@
         }
       </div>
 
+      @if (suspendedExcludedFromBulkCount > 0) {
+        <div class="admit-suspended-hold-banner no-print" style="max-width:860px;margin:0 auto 12px;">
+          <mat-icon>pause_circle</mat-icon>
+          <span>{{ suspendedExcludedFromBulkCount }} temporarily suspended student(s) excluded from Bulk Admit Card printing until resumed.</span>
+        </div>
+      }
+
       @for (st of studentsToRender; track st; let sIdx = $index) {
         <div class="admit-card-page" [class.page-break-always]="isBulkMode && sIdx < studentsToRender.length - 1">
           <!-- Admit Card Header -->
@@ -419,6 +426,12 @@
             </div>
           </div>
           <div class="admit-divider"></div>
+          @if (st.isSuspended) {
+            <div class="admit-suspended-hold-banner">
+              <mat-icon>pause_circle</mat-icon>
+              <span><strong>ADMIT CARD HELD — TEMPORARY SUSPENSION:</strong> {{ st.suspensionReason || 'Administrative / Fee Hold' }}. Resume student before issuing exam entry.</span>
+            </div>
+          }
           <!-- Student Profile & Photo Box Grid -->
           <div class="admit-bio-section">
             <table class="admit-bio-table">

@@ -78,6 +78,7 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
   todayDate = '';
   sendingWhatsApp = false;
   logoImgFailed = false;
+  suspendedExcludedFromBulkCount = 0;
 
   // Auto-synced Hall & Seating lookup + User Manual Override controls
   seatLookupMap = new Map<string, { roomName: string; seatNumber: string; examStartTime?: string; examEndTime?: string }>();
@@ -133,7 +134,14 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
     if (this.data.mode === 'bulk') {
       this.isBulkMode = true;
       this.currentView = this.data.initialView || 'bseb_marksheet';
-      this.studentsToRender = this.data.allStudents || [];
+      const all = this.data.allStudents || [];
+      if (this.currentView === 'admit_card') {
+        this.suspendedExcludedFromBulkCount = all.filter(s => s.isSuspended).length;
+        this.studentsToRender = all.filter(s => !s.isSuspended);
+      } else {
+        this.suspendedExcludedFromBulkCount = 0;
+        this.studentsToRender = all;
+      }
       if (this.studentsToRender.length > 0) {
         this.activeStudent = this.studentsToRender[0];
       }
@@ -257,6 +265,25 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
   }
 
   printDocument(): void {
+    if (this.currentView === 'admit_card') {
+      if (!this.isBulkMode && this.activeStudent?.isSuspended) {
+        this.confirmDialog.alert(
+          'Admit Card Held (Student Suspended)',
+          `${this.activeStudent.studentName} is currently under Temporary Suspension (${this.activeStudent.suspensionReason || 'Hold'}). Exam access and admit card printing are held until the student is resumed.`,
+          'warning'
+        );
+        return;
+      }
+      if (this.isBulkMode && this.studentsToRender.length === 0) {
+        this.confirmDialog.alert(
+          'No Eligible Admit Cards',
+          'All students in this list are currently under Temporary Suspension. Resume students before printing admit cards.',
+          'warning'
+        );
+        return;
+      }
+    }
+
     document.body.classList.add('printing-report-card');
     const cleanup = () => {
       document.body.classList.remove('printing-report-card');

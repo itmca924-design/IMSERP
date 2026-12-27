@@ -1046,14 +1046,21 @@
                 </thead>
                 <tbody>
                   @for (item of filteredMarksList; track item) {
-                    <tr [class.row-absent]="item.isAbsent" [class.row-fail]="!item.isAbsent && !item.isPassed && item.marksObtained !== null">
+                    <tr [class.row-absent]="item.isAbsent" [class.row-fail]="!item.isAbsent && !item.isPassed && item.marksObtained !== null" [class.row-suspended-hold]="!!item.isSuspended">
                       <td style="white-space: nowrap;">{{ item.schoolRollNumber || '-' }}</td>
                       <td style="white-space: nowrap; font-variant-numeric: tabular-nums;">{{ item.admissionNumber }}</td>
                       <td>
-                        <strong>{{ item.studentName }}</strong>
+                        <div class="student-name-cell">
+                          <strong>{{ item.studentName }}</strong>
+                          @if (item.isSuspended) {
+                            <span class="badge-suspended-hold" [matTooltip]="'Temporary Suspension (' + (item.suspensionReason || 'Hold') + ') — Exam marks held until resumed'">
+                              SUSPENDED &bull; HOLD
+                            </span>
+                          }
+                        </div>
                       </td>
                       <td style="text-align: center;">
-                        <mat-checkbox [(ngModel)]="item.isAbsent" (change)="onAbsentToggled(item)" [disabled]="!!activeExamForMarks.isMarksLocked"></mat-checkbox>
+                        <mat-checkbox [(ngModel)]="item.isAbsent" (change)="onAbsentToggled(item)" [disabled]="!!item.isSuspended || !!activeExamForMarks.isMarksLocked"></mat-checkbox>
                       </td>
                       <td>
                         <input
@@ -1067,7 +1074,7 @@
                           (keydown.enter)="focusAdjacentSchoolMarksInput($event, 1)"
                           (keydown.arrowdown)="focusAdjacentSchoolMarksInput($event, 1)"
                           (keydown.arrowup)="focusAdjacentSchoolMarksInput($event, -1)"
-                          [attr.disabled]="item.isAbsent || !!activeExamForMarks.isMarksLocked ? '' : null"
+                          [attr.disabled]="item.isSuspended || item.isAbsent || !!activeExamForMarks.isMarksLocked ? '' : null"
                           [min]="0"
                           [max]="activeExamForMarks.maxMarks"
                           placeholder="0">
@@ -1077,20 +1084,20 @@
                         <strong>{{ item.percentage }}%</strong>
                       </td>
                       <td style="text-align: center;">
-                        @if (item.isAbsent) {
+                        @if (item.isSuspended) {
+                          <span class="badge-suspended-hold">HELD</span>
+                        } @else if (item.isAbsent) {
                           <span class="badge-absent">ABSENT</span>
-                        }
-                        @if (!item.isAbsent && item.isPassed) {
+                        } @else if (item.isPassed) {
                           <span class="badge-pass">PASS</span>
-                        }
-                        @if (!item.isAbsent && !item.isPassed) {
+                        } @else {
                           <span class="badge-fail">FAIL</span>
                         }
                       </td>
                       <td>
                         <input type="text" class="remarks-input" [(ngModel)]="item.remarks"
-                               [attr.disabled]="!!activeExamForMarks.isMarksLocked ? '' : null"
-                               placeholder="Optional remark...">
+                               [attr.disabled]="item.isSuspended || !!activeExamForMarks.isMarksLocked ? '' : null"
+                               [placeholder]="item.isSuspended ? 'Suspended — marks on hold' : 'Optional remark...'">
                       </td>
                     </tr>
                   }

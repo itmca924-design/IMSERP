@@ -1348,7 +1348,8 @@ public record FeePaymentReceiptDto(
     bool IsFamilyReceipt = false,
     List<SiblingReceiptSummaryDto>? SiblingBreakdowns = null,
     string? PayeeUpiId = null,
-    string? PayeeMerchantName = null
+    string? PayeeMerchantName = null,
+    bool IsStudentSuspended = false
 );
 
 public record StudentPendingFineItemDto(
@@ -1659,7 +1660,9 @@ public record StudentAdmitCardItemDto(
     string ReportingTime,
     string ExamDuration,
     string? HallName = null,
-    string? SeatNumber = null
+    string? SeatNumber = null,
+    bool IsSuspended = false,
+    string? SuspensionReason = null
 );
 
 public record MonthlyRevenueTrendItemDto(
@@ -4120,7 +4123,9 @@ public record SchoolExamMarksItemDto(
     bool IsAbsent,
     string? Remarks,
     decimal Percentage,
-    bool IsPassed
+    bool IsPassed,
+    bool IsSuspended = false,
+    string? SuspensionReason = null
 );
 
 public record SaveSchoolExamMarkItemDto(
@@ -4260,7 +4265,9 @@ public record ConsolidatedStudentResultDto(
     string? PhotoUrl = null,
     string? HouseName = null,
     string? HouseColorHex = null,
-    List<ReportCardCoScholasticItemDto>? CoScholasticGrades = null
+    List<ReportCardCoScholasticItemDto>? CoScholasticGrades = null,
+    bool IsSuspended = false,
+    string? SuspensionReason = null
 );
 
 public record ConsolidatedClassResultDto(
@@ -7462,7 +7469,9 @@ public record StudentMyInfoSummaryDto(
     string? CoachingRollNumber = null,
     Guid? BatchId = null,
     string? BatchSubject = null,
-    string? ProfilePhoto = null
+    string? ProfilePhoto = null,
+    bool IsSuspended = false,
+    string? SuspensionReason = null
 );
 
 public record StudentMyExamsDto(

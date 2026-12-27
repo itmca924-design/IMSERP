@@ -3186,7 +3186,10 @@ public class FeesController : ControllerBase
                 student.JoiningDate,
                 student.AdmissionNumber,
                 isFamilyReceipt,
-                siblingBreakdowns
+                siblingBreakdowns,
+                null,
+                null,
+                student.IsSuspended
             ));
         });
     }
@@ -3683,7 +3686,8 @@ public class FeesController : ControllerBase
             isFamilyReceiptRec,
             siblingBreakdownsRec,
             effectivePayeeUpiId,
-            effectivePayeeMerchant
+            effectivePayeeMerchant,
+            student?.IsSuspended ?? false
         ));
     }
 
@@ -5404,13 +5408,17 @@ public class FeesController : ControllerBase
             .ToHashSetAsync();
 
         // Active students who had already joined by this billing period (using stream-specific effective DOJ)
+        // Exclude students whose fee billing is actively paused during temporary suspension overlapping this period
         var studentsQuery = _dbContext.Students
             .AsNoTracking()
             .Include(s => s.Class)
             .Include(s => s.Batch)
             .Where(s => s.TenantId == tenantId && s.IsActive &&
                 (s.JoiningDate.Date <= periodEnd.Date ||
-                 (s.IsCoachingStudent && s.CoachingJoiningDate != null && s.CoachingJoiningDate.Value.Date <= periodEnd.Date)));
+                 (s.IsCoachingStudent && s.CoachingJoiningDate != null && s.CoachingJoiningDate.Value.Date <= periodEnd.Date)) &&
+                !(s.IsSuspended && s.PauseFeesDuringSuspension &&
+                  (s.SuspendedFromDate == null || s.SuspendedFromDate.Value.Date <= periodEnd.Date) &&
+                  (s.SuspendedUntilDate == null || s.SuspendedUntilDate.Value.Date >= periodStart.Date)));
 
         if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
         {
@@ -5483,11 +5491,14 @@ public class FeesController : ControllerBase
             return BadRequest("Invalid year or month.");
         }
 
+        var basePeriodStart = new DateTime(dto.Year, dto.Month, 1);
+        var basePeriodEnd = basePeriodStart.AddMonths(1).AddDays(-1);
+
         var studentsQuery = _dbContext.Students
             .Include(s => s.Batch)
             .Include(s => s.Class)
             .Include(s => s.Section)
-            .Where(s => s.IsActive && !(s.IsSuspended && s.PauseFeesDuringSuspension))
+            .Where(s => s.IsActive)
             .AsQueryable();
 
         if (dto.StudentId.HasValue && dto.StudentId != Guid.Empty)
@@ -5531,9 +5542,19 @@ public class FeesController : ControllerBase
             }
         }
 
-        var students = await studentsQuery.ToListAsync();
+        var candidateStudents = await studentsQuery.ToListAsync();
+        int pausedSuspendedCount = candidateStudents.Count(s => IsStudentBillingPausedForPeriod(s, basePeriodStart, basePeriodEnd));
+        var students = candidateStudents.Where(s => !IsStudentBillingPausedForPeriod(s, basePeriodStart, basePeriodEnd)).ToList();
+
         if (students.Count == 0)
         {
+            if (pausedSuspendedCount > 0)
+            {
+                var pauseMsg = dto.StudentId.HasValue
+                    ? "Invoice generation paused: Student is temporarily suspended with fee billing paused for this period. Old pending dues remain active in Fee Collection."
+                    : $"No invoices generated: {pausedSuspendedCount} matching student(s) are temporarily suspended with monthly fee billing paused for this period.";
+                return Ok(new GenerateMonthlyInvoicesResultDto(0, pausedSuspendedCount, pauseMsg));
+            }
             return Ok(new GenerateMonthlyInvoicesResultDto(0, 0, "No active students found for the selected criteria."));
         }
 
@@ -5544,7 +5565,6 @@ public class FeesController : ControllerBase
             ?? new Dictionary<Guid, StudentBillingCycleOverrideDto>();
 
         // Build overall search window for candidate existing invoices
-        var basePeriodStart = new DateTime(dto.Year, dto.Month, 1);
         int maxCycleMonths = overridesLookup.Any()
             ? Math.Max((int)dto.BillingCycle, overridesLookup.Values.Max(c => (int)c.BillingCycle))
             : (int)dto.BillingCycle;
@@ -6885,6 +6905,14 @@ public class FeesController : ControllerBase
         HashSet<Guid> UnconfiguredClassIds
     );
 
+    private static bool IsStudentBillingPausedForPeriod(Student s, DateTime periodStart, DateTime periodEnd)
+    {
+        if (!s.IsSuspended || !s.PauseFeesDuringSuspension) return false;
+        bool startsOnOrBeforePeriodEnd = !s.SuspendedFromDate.HasValue || s.SuspendedFromDate.Value.Date <= periodEnd.Date;
+        bool endsOnOrAfterPeriodStart = !s.SuspendedUntilDate.HasValue || s.SuspendedUntilDate.Value.Date >= periodStart.Date;
+        return startsOnOrBeforePeriodEnd && endsOnOrAfterPeriodStart;
+    }
+
     private async Task<CatchUpScopeContext> LoadCatchUpScopeContextAsync(CatchUpInvoicesRequestDto dto)
     {
         var tenantId = _currentUser.TenantId;
@@ -6944,7 +6972,7 @@ public class FeesController : ControllerBase
 
         var allMatching = await baseQuery.ToListAsync();
         int suspendedExcludedCount = allMatching.Count(s => s.IsSuspended && s.PauseFeesDuringSuspension);
-        var scopeStudents = allMatching.Where(s => !(s.IsSuspended && s.PauseFeesDuringSuspension)).ToList();
+        var scopeStudents = allMatching;
 
         var autoSettings = await _dbContext.AutomationSettings
             .AsNoTracking()
@@ -7095,12 +7123,14 @@ public class FeesController : ControllerBase
                 var studentExisting = existingByStudent.GetValueOrDefault(s.Id);
                 for (var cur = billStart; cur <= targetEndMonth; cur = cur.AddMonths(1))
                 {
+                    var curEnd = cur.AddMonths(1).AddDays(-1);
                     bool covered = studentExisting != null && studentExisting.Any(e =>
                         (e.ClassId == null || s.ClassId == null || e.ClassId == s.ClassId) &&
                         FeeInvoice.CheckCoversPeriod(e.InvoiceNumber, e.Title, e.DueDate, cur.Year, cur.Month));
                     bool isFullExempt = activeMonthExemptions.Any(r =>
                         r.Year == cur.Year && r.Month == cur.Month && r.IsFullMonthExempt() && r.MatchesStudent(s, ctx.HasCoachingModule));
-                    if (covered || isFullExempt)
+                    bool isPausedSuspended = IsStudentBillingPausedForPeriod(s, cur, curEnd);
+                    if (covered || isFullExempt || isPausedSuspended)
                         studentCovered++;
                     else
                         unbilledMonths.Add((cur.Year, cur.Month));
@@ -7361,12 +7391,14 @@ public class FeesController : ControllerBase
             var unbilledMonths = new List<(int Year, int Month)>();
             for (var cur = billStart; cur <= targetEndMonth; cur = cur.AddMonths(1))
             {
+                var curEnd = cur.AddMonths(1).AddDays(-1);
                 bool covered = studentExisting != null && studentExisting.Any(e =>
                     (e.ClassId == null || s.ClassId == null || e.ClassId == s.ClassId) &&
                     FeeInvoice.CheckCoversPeriod(e.InvoiceNumber, e.Title, e.DueDate, cur.Year, cur.Month));
                 bool isFullExempt = activeCatchUpExemptions.Any(r =>
                     r.Year == cur.Year && r.Month == cur.Month && r.IsFullMonthExempt() && r.MatchesStudent(s, ctx.HasCoachingModule));
-                if (!covered && !isFullExempt)
+                bool isPausedSuspended = IsStudentBillingPausedForPeriod(s, cur, curEnd);
+                if (!covered && !isFullExempt && !isPausedSuspended)
                     unbilledMonths.Add((cur.Year, cur.Month));
             }
 
@@ -11104,7 +11136,9 @@ public class TestsController : ControllerBase
                 reportingTime,
                 "1 Hour 30 Mins",
                 seat?.RoomName,
-                seat?.SeatNumber
+                seat?.SeatNumber,
+                s.IsSuspended,
+                s.SuspensionReason
             );
         }).ToList();
 
@@ -11163,16 +11197,26 @@ public class TestsController : ControllerBase
         {
             using var transaction = await _dbContext.Database.BeginTransactionAsync();
 
+            var tenantId = _currentUser.TenantId != Guid.Empty ? _currentUser.TenantId : test.TenantId;
+            var requestedIds = dto.MarksList.Select(m => m.StudentId).Distinct().ToList();
+            var suspendedIds = await _dbContext.Students
+                .AsNoTracking()
+                .Where(s => s.TenantId == tenantId && requestedIds.Contains(s.Id) && s.IsSuspended)
+                .Select(s => s.Id)
+                .ToHashSetAsync();
+
             var existing = await _dbContext.TestMarks.Where(m => m.TestId == dto.TestId).ToListAsync();
-            _dbContext.TestMarks.RemoveRange(existing);
+            var editableExisting = existing.Where(m => !suspendedIds.Contains(m.StudentId)).ToList();
+            _dbContext.TestMarks.RemoveRange(editableExisting);
             await _dbContext.SaveChangesAsync();
 
-            var sorted = dto.MarksList.OrderByDescending(m => m.IsAbsent ? -1 : m.MarksObtained).ToList();
+            var sorted = dto.MarksList
+                .Where(m => !suspendedIds.Contains(m.StudentId))
+                .OrderByDescending(m => m.IsAbsent ? -1 : m.MarksObtained)
+                .ToList();
 
             var entities = new List<TestMarks>();
             int currentRank = 1;
-
-            var tenantId = _currentUser.TenantId != Guid.Empty ? _currentUser.TenantId : test.TenantId;
 
             foreach (var item in sorted)
             {

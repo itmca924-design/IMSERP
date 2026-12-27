@@ -905,6 +905,21 @@
     margin-bottom: 12px;
   }
 
+  .admit-suspended-hold-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #fff1f2;
+    border: 1.5px solid #fda4af;
+    border-radius: 6px;
+    color: #9f1239;
+    padding: 8px 12px;
+    margin-bottom: 10px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    mat-icon { font-size: 18px; width: 18px; height: 18px; color: #e11d48; flex-shrink: 0; }
+  }
+
   .admit-bio-section {
     display: flex;
     gap: 16px;

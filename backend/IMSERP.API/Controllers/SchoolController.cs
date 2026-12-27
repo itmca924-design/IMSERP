@@ -2478,7 +2478,9 @@ public class SchoolController : ControllerBase
             student.CoachingRollNumber,
             student.BatchId,
             student.Batch?.Subject,
-            student.ProfilePhoto
+            student.ProfilePhoto,
+            student.IsSuspended,
+            student.SuspensionReason
         );
 
         // Also build consolidated student result if school class is present and student is school student
@@ -2778,7 +2780,9 @@ public class SchoolController : ControllerBase
                 isAbsent,
                 existingMark?.Remarks,
                 pct,
-                isPassed
+                isPassed,
+                s.IsSuspended,
+                s.SuspensionReason
             );
         }).ToList();
 
@@ -2803,17 +2807,27 @@ public class SchoolController : ControllerBase
         if (test.IsMarksLocked)
             return BadRequest(new { message = $"Marks for '{test.Title}' are locked/frozen by examination authority. Unlock marks first to make changes." });
 
-        var existingMarks = await _db.TestMarks.Where(m => m.TestId == dto.ExamId).ToListAsync();
-        _db.TestMarks.RemoveRange(existingMarks);
-
-        int rank = 1;
-        var sorted = dto.MarksList
-            .OrderByDescending(m => m.IsAbsent ? -1 : m.MarksObtained)
-            .ToList();
-
         var effectiveTenantId = test.TenantId != Guid.Empty
             ? test.TenantId
             : (_currentUser.TenantId != Guid.Empty ? _currentUser.TenantId : Guid.Parse("A8C89FF2-ED12-4E4B-80C4-316453C3A1C6"));
+
+        var requestedStudentIds = dto.MarksList.Select(m => m.StudentId).Distinct().ToList();
+        var suspendedStudentIds = await _db.Students
+            .AsNoTracking()
+            .Where(s => s.TenantId == effectiveTenantId && requestedStudentIds.Contains(s.Id) && s.IsSuspended)
+            .Select(s => s.Id)
+            .ToHashSetAsync();
+
+        var existingMarks = await _db.TestMarks.Where(m => m.TestId == dto.ExamId).ToListAsync();
+        var editableExistingMarks = existingMarks.Where(m => !suspendedStudentIds.Contains(m.StudentId)).ToList();
+        _db.TestMarks.RemoveRange(editableExistingMarks);
+
+        int rank = 1;
+        int savedCount = 0;
+        var sorted = dto.MarksList
+            .Where(m => !suspendedStudentIds.Contains(m.StudentId))
+            .OrderByDescending(m => m.IsAbsent ? -1 : m.MarksObtained)
+            .ToList();
 
         foreach (var item in sorted)
         {
@@ -2828,6 +2842,7 @@ public class SchoolController : ControllerBase
                 Rank = item.IsAbsent ? 9999 : rank++
             };
             _db.TestMarks.Add(mark);
+            savedCount++;
         }
 
         if (test.EvaluationStatus == "Scheduled" || test.EvaluationStatus == "CopiesUnderEvaluation")
@@ -2837,7 +2852,10 @@ public class SchoolController : ControllerBase
 
         await _db.SaveChangesAsync();
 
-        return Ok(new { message = $"Successfully saved marks for {dto.MarksList.Count} student(s)!" });
+        var skippedNote = suspendedStudentIds.Count > 0
+            ? $" ({suspendedStudentIds.Count} temporarily suspended student record(s) kept on hold/preserved)."
+            : string.Empty;
+        return Ok(new { message = $"Successfully saved marks for {savedCount} student(s)!{skippedNote}" });
     }
 
     [HttpPost("exams/evaluation-workflow")]
@@ -3685,7 +3703,9 @@ public class SchoolController : ControllerBase
                 item.Student.ProfilePhoto,
                 item.Student.House?.Name,
                 item.Student.House?.ColorHex,
-                studentCoScholastic
+                studentCoScholastic,
+                item.Student.IsSuspended,
+                item.Student.SuspensionReason
             );
         }).ToList();
 

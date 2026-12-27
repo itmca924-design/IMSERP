@@ -13,6 +13,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { CoachingService, ExamAdmitCardDto, StudentAdmitCardItemDto } from '../../core/services/coaching.service';
 import { AuthService } from '../../core/services/auth.service';
+import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 
 export interface ExamAdmitCardDialogData {
   testId: string;
@@ -90,9 +91,9 @@ export interface ExamAdmitCardDialogData {
             <span>WhatsApp</span>
           </button>
     
-          <button class="header-action-btn print-btn" (click)="printAdmitCard()" [disabled]="filteredStudents.length === 0" matTooltip="Print Hall Ticket" matButton="filled">
+          <button class="header-action-btn print-btn" (click)="printAdmitCard()" [disabled]="(printAllBatchMode ? printableBatchStudents.length : filteredStudents.length) === 0" matTooltip="Print Hall Ticket" matButton="filled">
             <mat-icon>print</mat-icon>
-            <span>{{ printAllBatchMode ? 'Print All (' + filteredStudents.length + ')' : 'Print Current' }}</span>
+            <span>{{ printAllBatchMode ? 'Print Eligible (' + printableBatchStudents.length + ')' : 'Print Current' }}</span>
           </button>
     
           <button class="header-close-btn" (click)="dialogRef.close()" matTooltip="Close (Esc)" mat-icon-button>
@@ -111,7 +112,7 @@ export interface ExamAdmitCardDialogData {
               <mat-select [(ngModel)]="selectedStudentId" (selectionChange)="onStudentSelect($event.value)">
                 @for (s of filteredStudents; track s) {
                   <mat-option [value]="s.studentId">
-                    {{ s.rollNumber }} &bull; {{ s.studentName }} {{ !s.isFeeCleared ? '(Due: ₹' + s.outstandingDue + ')' : '' }}
+                    {{ s.rollNumber }} &bull; {{ s.studentName }} {{ s.isSuspended ? '[SUSPENDED - HOLD]' : (!s.isFeeCleared ? '(Due: ₹' + s.outstandingDue + ')' : '') }}
                   </mat-option>
                 }
               </mat-select>
@@ -164,10 +165,16 @@ export interface ExamAdmitCardDialogData {
               <ng-container *ngTemplateOutlet="admitCardCardTpl; context: { student: activeStudent }"></ng-container>
             </div>
           }
-          <!-- When in Batch Mode: Render all filtered students with page-break-after -->
+          <!-- When in Batch Mode: Render eligible non-suspended filtered students with page-break-after -->
           @if (printAllBatchMode) {
             <div class="batch-print-wrapper" id="hall-ticket-paper">
-              @for (st of filteredStudents; track st; let last = $last) {
+              @if (suspendedBatchCount > 0) {
+                <div class="suspended-bulk-skip-note no-print">
+                  <mat-icon>pause_circle</mat-icon>
+                  <span>{{ suspendedBatchCount }} temporarily suspended student(s) excluded from Batch Admit Card printing until resumed.</span>
+                </div>
+              }
+              @for (st of printableBatchStudents; track st; let last = $last) {
                 <div class="hall-ticket-paper" [class.page-break]="!last">
                   <ng-container *ngTemplateOutlet="admitCardCardTpl; context: { student: st }"></ng-container>
                 </div>
@@ -266,11 +273,25 @@ export interface ExamAdmitCardDialogData {
                 <span class="v">{{ student.centerName }}</span>
               </div>
     
-              <!-- Fee Clearance Notice -->
+              <!-- Fee Clearance & Suspension Notice -->
+              @if (student.isSuspended) {
+                <div class="suspended-admit-banner">
+                  <mat-icon>pause_circle</mat-icon>
+                  <div>
+                    <strong>ADMIT CARD ON HOLD — TEMPORARY SUSPENSION</strong>
+                    <span>{{ student.suspensionReason || 'Administrative / Fee Hold' }} &bull; Resume student from Students Master or clear pending dues first.</span>
+                  </div>
+                </div>
+              }
               <div class="info-row fee-status-row">
                 <span class="k">Fee Status:</span>
                 <span class="v">
-                  @if (student.isFeeCleared) {
+                  @if (student.isSuspended) {
+                    <span class="fee-pill suspended-hold">
+                      <mat-icon>pause_circle</mat-icon> SUSPENDED &bull; EXAM ACCESS HELD
+                    </span>
+                  }
+                  @if (!student.isSuspended && student.isFeeCleared) {
                     <span class="fee-pill cleared">
                       <mat-icon>verified</mat-icon> CLEARED &bull; VERIFIED
                     </span>
@@ -946,6 +967,43 @@ export interface ExamAdmitCardDialogData {
           color: #b91c1c;
           border: 1px solid #fecaca;
         }
+        &.suspended-hold {
+          background: #fff1f2;
+          color: #be123c;
+          border: 1px solid #fecdd3;
+        }
+      }
+
+      .suspended-bulk-skip-note {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background: #fff7ed;
+        border: 1px solid #fed7aa;
+        color: #9a3412;
+        padding: 10px 14px;
+        border-radius: 8px;
+        margin-bottom: 12px;
+        font-size: 0.84rem;
+        font-weight: 600;
+        mat-icon { font-size: 18px; width: 18px; height: 18px; color: #ea580c; }
+      }
+
+      .suspended-admit-banner {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        background: #fff1f2;
+        border: 1px solid #fecdd3;
+        color: #9f1239;
+        padding: 8px 10px;
+        border-radius: 6px;
+        margin-bottom: 6px;
+        font-size: 0.74rem;
+        mat-icon { font-size: 18px; width: 18px; height: 18px; color: #e11d48; flex-shrink: 0; margin-top: 1px; }
+        div { display: flex; flex-direction: column; gap: 1px; }
+        strong { font-weight: 800; letter-spacing: 0.02em; }
+        span { font-weight: 500; color: #be123c; }
       }
 
       .photo-frame {
@@ -1200,8 +1258,17 @@ export class ExamAdmitCardDialogComponent implements OnInit {
     public dialogRef: MatDialogRef<ExamAdmitCardDialogComponent>,
     @Inject(MAT_DIALOG_DATA) public data: ExamAdmitCardDialogData,
     private coachingService: CoachingService,
-    private authService: AuthService
+    private authService: AuthService,
+    private confirmDialog: ConfirmDialogService
   ) {}
+
+  get printableBatchStudents(): StudentAdmitCardItemDto[] {
+    return this.filteredStudents.filter(s => !s.isSuspended);
+  }
+
+  get suspendedBatchCount(): number {
+    return this.filteredStudents.filter(s => s.isSuspended).length;
+  }
 
   ngOnInit(): void {
     this.loadAdmitCards();
@@ -1360,6 +1427,24 @@ export class ExamAdmitCardDialogComponent implements OnInit {
   }
 
   printAdmitCard(): void {
+    if (!this.printAllBatchMode && this.activeStudent?.isSuspended) {
+      this.confirmDialog.alert(
+        'Admit Card Held (Student Suspended)',
+        `${this.activeStudent.studentName} is currently under Temporary Suspension (${this.activeStudent.suspensionReason || 'Hold'}). Exam access and admit card issuance are held until the student is resumed.`,
+        'warning'
+      );
+      return;
+    }
+
+    if (this.printAllBatchMode && this.printableBatchStudents.length === 0) {
+      this.confirmDialog.alert(
+        'No Eligible Admit Cards',
+        'All filtered candidates are currently suspended. Resume students before printing batch hall tickets.',
+        'warning'
+      );
+      return;
+    }
+
     const el = document.getElementById('hall-ticket-paper');
     if (!el) {
       window.print();
@@ -1432,6 +1517,7 @@ export class ExamAdmitCardDialogComponent implements OnInit {
             .fee-pill.cleared { background: #dcfce7; color: #15803d; }
             .fee-pill.dues { background: #fef3c7; color: #b45309; }
             .fee-pill.dues-blocked { background: #fee2e2; color: #b91c1c; }
+            .fee-pill.suspended-hold { background: #fff1f2; color: #be123c; border: 1px solid #fecdd3; }
             .page-break { page-break-after: always; break-after: page; }
             @page { margin: 6mm 8mm; size: A4 portrait; }
           </style>

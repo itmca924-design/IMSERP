@@ -566,6 +566,7 @@ export interface FeePaymentReceipt {
   siblingBreakdowns?: SiblingReceiptSummary[];
   payeeUpiId?: string;
   payeeMerchantName?: string;
+  isStudentSuspended?: boolean;
 }
 
 export interface StudentPendingFineItem {

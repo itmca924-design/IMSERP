@@ -17,6 +17,8 @@ export interface StudentAdmitCardItemDto {
   centerName: string;
   reportingTime: string;
   examDuration: string;
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
 }
 
 export interface ExamAdmitCardDto {

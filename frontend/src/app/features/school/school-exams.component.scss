@@ -2060,6 +2060,30 @@
         border-radius: 4px;
       }
 
+      tr.row-suspended-hold {
+        background: #fff1f2 !important;
+        opacity: 0.85;
+      }
+
+      .student-name-cell {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .badge-suspended-hold {
+        background: #ffe4e6;
+        color: #be123c;
+        border: 1px solid #fecdd3;
+        font-size: 10px;
+        font-weight: 800;
+        padding: 2px 7px;
+        border-radius: 999px;
+        letter-spacing: 0.02em;
+        white-space: nowrap;
+      }
+
       .badge-pass {
         background: #dcfce7;
         color: #15803d;

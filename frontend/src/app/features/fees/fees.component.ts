@@ -5992,6 +5992,28 @@ export class FeesComponent implements OnInit, OnDestroy {
             student: { id: targetStudentId, studentName: receipt?.studentName || this.selectedStudentNameFilter }
           }
         });
+      } else if (receipt?.isStudentSuspended && Number(receipt?.remainingDue ?? 0) <= 0 && targetStudentId) {
+        this.confirmDialog.confirm(
+          'Full Dues Cleared! Resume Student?',
+          `${receipt.studentName}'s outstanding dues are now ₹0. Since this student was on Temporary Suspension, would you like to resume them to Active status now?`,
+          'Resume Student Now',
+          'Keep Suspended',
+          'success'
+        ).subscribe(shouldResume => {
+          if (!shouldResume) return;
+          this.coachingService.resumeStudent(targetStudentId, {
+            remarks: `Auto-prompted resume after 100% dues clearance on receipt ${receipt.receiptNumber}`
+          }).subscribe({
+            next: (res) => {
+              this.loadInvoices();
+              this.loadPendingStudents();
+              this.confirmDialog.alert('Student Resumed', res?.message || `${receipt.studentName} restored to Active status.`, 'success');
+            },
+            error: (err) => {
+              this.confirmDialog.alert('Resume Failed', err?.error?.message || 'Unable to resume student automatically. You can resume from Students Master.', 'danger');
+            }
+          });
+        });
       }
     });
   }

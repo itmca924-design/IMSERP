@@ -1064,10 +1064,11 @@ export class SchoolExamsComponent implements OnInit {
     if (!this.activeExamForMarks) return;
 
     const currentExam = this.activeExamForMarks;
+    const activeRows = this.marksList.filter(m => !m.isSuspended);
     this.savingMarks = true;
     const payload: SaveSchoolExamMarksDto = {
       examId: currentExam.id,
-      marksList: this.marksList.map(m => ({
+      marksList: activeRows.map(m => ({
         studentId: m.studentId,
         marksObtained: Number(m.marksObtained),
         isAbsent: m.isAbsent,
@@ -1078,8 +1079,8 @@ export class SchoolExamsComponent implements OnInit {
     this.schoolService.saveSchoolExamMarks(payload).subscribe({
       next: (res) => {
         this.savingMarks = false;
-        const totalCount = this.marksList.length;
-        const evaluatedCount = this.marksList.filter(m => (m.marksObtained !== null && m.marksObtained !== undefined && !isNaN(Number(m.marksObtained))) || m.isAbsent).length;
+        const totalCount = activeRows.length;
+        const evaluatedCount = activeRows.filter(m => (m.marksObtained !== null && m.marksObtained !== undefined && !isNaN(Number(m.marksObtained))) || m.isAbsent).length;
         const isAllEvaluated = totalCount > 0 && evaluatedCount === totalCount;
 
         this.closeMarksEntry();
