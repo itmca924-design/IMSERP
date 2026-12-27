@@ -8072,6 +8072,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
       }
     }
 
+    const executeSubmit = () => {
     this.saving = true;
     let cleanPhone = formVal.parentWhatsAppPhone ? formVal.parentWhatsAppPhone.replace(/\s+/g, '') : '';
     if (cleanPhone) {
@@ -8256,7 +8257,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
 
       const navigateToCollectFee = (studentId: string, studentName: string) => {
         this.router.navigate(['/fees'], {
-          queryParams: { studentId, studentName, from: 'students' }
+          queryParams: { studentId, studentName, from: 'students', printAdmissionAfterCollect: '1' }
         });
       };
 
@@ -8265,7 +8266,17 @@ export class StudentsComponent implements OnInit, OnDestroy {
           const createdId: string | undefined = createdStudent?.id;
           if (!autoInvoiceEnabled || !createdId) {
             finishCreateReset();
-            this.confirmDialog.alert('Admission Confirmed', 'New student registered and enrolled successfully!', 'success');
+            this.confirmDialog.confirm(
+              'Admission Confirmed',
+              `${admittedName} has been registered and enrolled successfully!\n\nYou can print the Official Admission Confirmation Form right now for the parent/student.`,
+              'Print Admission Form',
+              'Done',
+              'success'
+            ).subscribe((printNow) => {
+              if (printNow && createdStudent?.id) {
+                this.openAdmissionFormDialog(createdStudent);
+              }
+            });
             return;
           }
 
@@ -8305,7 +8316,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
               if ((invRes?.generatedCount || 0) > 0) {
                 this.confirmDialog.confirm(
                   'Admission & Fee Invoice Ready',
-                  `${resolvedName} registered & enrolled successfully!\n\n${invRes.message}\n\nDo you want to open Fee Collection right now to receive payment?`,
+                  `${resolvedName} registered & enrolled successfully!\n\n${invRes.message}\n\nClick "Collect Fee Now" to receive counter payment (Admission Form will open for print right after payment).`,
                   'Collect Fee Now',
                   'Done',
                   'success'
@@ -8315,20 +8326,32 @@ export class StudentsComponent implements OnInit, OnDestroy {
                   }
                 });
               } else {
-                this.confirmDialog.alert(
+                this.confirmDialog.confirm(
                   'Admission Confirmed (Invoice Skipped)',
-                  `${resolvedName} has been admitted successfully!\n\nAutomatic invoice was skipped:\n${invRes?.message || 'Check monthly cutoff policy or Fee Matrix configuration.'}\n\nYou can generate the invoice anytime from Fee Management or Student Actions.`,
+                  `${resolvedName} has been admitted successfully!\n\nAutomatic invoice was skipped:\n${invRes?.message || 'Check monthly cutoff policy or Fee Matrix configuration.'}\n\nYou can still print the Official Admission Form now or generate the invoice anytime from Fee Management.`,
+                  'Print Admission Form',
+                  'Done',
                   'warning'
-                );
+                ).subscribe((printNow) => {
+                  if (printNow) {
+                    this.openAdmissionFormDialog(createdStudent);
+                  }
+                });
               }
             },
             error: (invErr: unknown) => {
               finishCreateReset();
-              this.confirmDialog.alert(
+              this.confirmDialog.confirm(
                 'Admission Confirmed (Invoice Pending)',
-                `${resolvedName} has been admitted successfully!\n\nAutomatic invoice could not be generated:\n${parseErrorMsg(invErr, 'Please verify Fee Structure Matrix and generate manually.')}\n\nNote: Student admission record is completely saved.`,
+                `${resolvedName} has been admitted successfully!\n\nAutomatic invoice could not be generated:\n${parseErrorMsg(invErr, 'Please verify Fee Structure Matrix and generate manually.')}\n\nNote: Student admission record is completely saved. Would you like to print the Admission Form?`,
+                'Print Admission Form',
+                'Done',
                 'warning'
-              );
+              ).subscribe((printNow) => {
+                if (printNow) {
+                  this.openAdmissionFormDialog(createdStudent);
+                }
+              });
             }
           });
         },
@@ -8338,6 +8361,59 @@ export class StudentsComponent implements OnInit, OnDestroy {
         }
       });
     }
+    }; // end executeSubmit
+
+    const scrollToBillingCheckbox = () => {
+      if (typeof document === 'undefined') return;
+      setTimeout(() => {
+        const el = document.querySelector('.instant-invoice-card') as HTMLElement | null;
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 150);
+    };
+
+    if (!this.isEditMode && (!formVal.autoGenerateInvoiceOnAdmission || !formVal.admissionApplyStrictCutoff)) {
+      const joiningMonthText = this.admissionJoiningMonthLabel;
+      const dojParts = this.admissionEffectiveDojParts;
+      const formattedDoj = `${String(dojParts.day).padStart(2, '0')}-${String(dojParts.month).padStart(2, '0')}-${dojParts.year}`;
+
+      if (!formVal.autoGenerateInvoiceOnAdmission) {
+        this.confirmDialog.bilingualConfirm({
+          titleEn: 'Fee Invoice Auto-Generation is Unchecked',
+          titleHi: 'तुरंत शुल्क चालान (Auto-Invoice) अनचेक है',
+          messageEn: `<div><strong>You have not checked "Auto-Generate Fee Invoice Immediately on Admission".</strong></div><ul><li>If you continue now, the student admission will be saved <strong>without generating a joining fee invoice</strong>.</li><li>If you meant to create the fee invoice right now, click <strong>"Go Back &amp; Check Box"</strong>.</li></ul>`,
+          messageHi: `<div><strong>आपने "Auto-Generate Fee Invoice Immediately on Admission" चेकबॉक्स चेक नहीं किया है।</strong></div><ul><li>अभी आगे बढ़ने पर छात्र का प्रवेश सेव हो जाएगा, लेकिन <strong>कोई शुल्क चालान (Invoice) तुरंत नहीं बनेगा</strong>।</li><li>यदि आप प्रवेश के साथ ही तुरंत बिल बनाना चाहते हैं, तो कृपया <strong>"वापस जाकर चेक करें"</strong> बटन दबाएँ।</li></ul>`,
+          confirmTextEn: 'Save Without Invoice',
+          confirmTextHi: 'बिना बिल के सेव करें',
+          cancelTextEn: 'Go Back & Check Box',
+          cancelTextHi: 'वापस जाकर चेक करें',
+          type: 'warning'
+        }).subscribe((confirmed) => {
+          if (confirmed) executeSubmit();
+          else scrollToBillingCheckbox();
+        });
+        return;
+      }
+
+      if (!formVal.admissionApplyStrictCutoff) {
+        this.confirmDialog.bilingualConfirm({
+          titleEn: 'Cutoff Rollover Policy Checkbox is Unchecked',
+          titleHi: 'कटऑफ रोलओवर नियम (Cutoff Rollover) अनचेक है',
+          messageEn: `<div><strong>"Enforce Monthly Admission Cutoff Rollover Policy" is currently unchecked.</strong></div><ul><li>Because it is unchecked, the fee invoice for <strong>${joiningMonthText}</strong> (Admission Date: <strong>${formattedDoj}</strong>) will be billed <strong>immediately</strong> regardless of the day of month.</li><li>If this admission is after your institute cutoff day and billing should roll over to the <strong>next month</strong>, click <strong>"Go Back &amp; Check Box"</strong> first.</li></ul>`,
+          messageHi: `<div><strong>आपने "Enforce Monthly Admission Cutoff Rollover Policy" चेकबॉक्स चेक नहीं किया है।</strong></div><ul><li>यह अनचेक होने के कारण, प्रवेश तिथि (<strong>${formattedDoj}</strong>) के आधार पर जुड़ने वाले माह (<strong>${joiningMonthText}</strong>) का शुल्क चालान <strong>अभी तुरंत</strong> कट जाएगा।</li><li>यदि प्रवेश महीने की कटऑफ तारीख के बाद का है और आप चाहते हैं कि बिल <strong>अगले महीने</strong> से बने, तो पहले <strong>"वापस जाकर चेक करें"</strong> दबाकर बॉक्स टिक करें।</li></ul>`,
+          confirmTextEn: 'Proceed & Bill Now',
+          confirmTextHi: 'हाँ, अभी बिल सहित सेव करें',
+          cancelTextEn: 'Go Back & Check Box',
+          cancelTextHi: 'वापस जाकर चेक करें',
+          type: 'warning'
+        }).subscribe((confirmed) => {
+          if (confirmed) executeSubmit();
+          else scrollToBillingCheckbox();
+        });
+        return;
+      }
+    }
+
+    executeSubmit();
   }
 
   deleteStudent(student: any): void {

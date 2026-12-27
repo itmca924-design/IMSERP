@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
-import { Observable } from 'rxjs';
+import { Observable, map } from 'rxjs';
 import { ConfirmDialogComponent, ConfirmDialogData } from '../../shared/components/confirm-dialog.component';
 
 export interface BilingualDialogOptions {
@@ -45,6 +45,41 @@ export class ConfirmDialogService {
     });
 
     return dialogRef.afterClosed();
+  }
+
+  confirmWithSecondary(
+    title: string,
+    message: string,
+    primaryText: string,
+    secondaryText: string,
+    cancelText: string = 'Done',
+    type: 'danger' | 'warning' | 'info' | 'success' = 'info',
+    secondaryIcon: string = 'print'
+  ): Observable<'primary' | 'secondary' | false> {
+    const dialogRef = this.dialog.open(ConfirmDialogComponent, {
+      width: '540px',
+      maxWidth: '94vw',
+      panelClass: 'erp-confirm-dialog-panel',
+      disableClose: true,
+      data: {
+        title,
+        message,
+        confirmText: primaryText,
+        secondaryText,
+        secondaryIcon,
+        cancelText,
+        type,
+        isAlert: false
+      } as ConfirmDialogData
+    });
+
+    return dialogRef.afterClosed().pipe(
+      map((res) => {
+        if (res === true) return 'primary';
+        if (res === 'secondary') return 'secondary';
+        return false;
+      })
+    );
   }
 
   danger(
@@ -106,6 +141,38 @@ export class ConfirmDialogService {
         confirmText: isHi ? (options.confirmTextHi || 'ठीक है (OK)') : (options.confirmTextEn || 'OK'),
         type: options.type || 'success',
         isAlert: true,
+        defaultLang: defaultLang || (isHi ? 'hi' : 'en')
+      } as ConfirmDialogData
+    });
+
+    return dialogRef.afterClosed();
+  }
+
+  bilingualConfirm(
+    options: BilingualDialogOptions,
+    defaultLang?: 'en' | 'hi'
+  ): Observable<boolean> {
+    const isHi = defaultLang ? defaultLang === 'hi' : (localStorage.getItem('imserp_lang') === 'hi');
+    const dialogRef = this.dialog.open(ConfirmDialogComponent, {
+      width: options.width || '540px',
+      maxWidth: '94vw',
+      panelClass: 'erp-confirm-dialog-panel',
+      disableClose: true,
+      data: {
+        title: isHi ? options.titleHi : options.titleEn,
+        message: isHi ? options.messageHi : options.messageEn,
+        titleEn: options.titleEn,
+        titleHi: options.titleHi,
+        messageEn: options.messageEn,
+        messageHi: options.messageHi,
+        confirmTextEn: options.confirmTextEn || 'Proceed & Save',
+        confirmTextHi: options.confirmTextHi || 'आगे बढ़ें व सेव करें',
+        cancelTextEn: options.cancelTextEn || 'Go Back & Check Box',
+        cancelTextHi: options.cancelTextHi || 'वापस जाकर चेक करें',
+        confirmText: isHi ? (options.confirmTextHi || 'आगे बढ़ें व सेव करें') : (options.confirmTextEn || 'Proceed & Save'),
+        cancelText: isHi ? (options.cancelTextHi || 'वापस जाकर चेक करें') : (options.cancelTextEn || 'Go Back & Check Box'),
+        type: options.type || 'warning',
+        isAlert: false,
         defaultLang: defaultLang || (isHi ? 'hi' : 'en')
       } as ConfirmDialogData
     });

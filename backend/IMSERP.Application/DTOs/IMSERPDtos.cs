@@ -6732,13 +6732,32 @@ public record StudentSibling360Dto(
     bool IsActive
 );
 
+public record StudentAdmissionFeeHeadDto(
+    string HeadName,
+    decimal Amount
+);
+
+public record StudentAdmissionInvoiceSnapshotDto(
+    Guid InvoiceId,
+    string InvoiceNumber,
+    string Title,
+    decimal TotalAmount,
+    decimal PaidAmount,
+    decimal BalanceAmount,
+    string Status,
+    DateTime DueDate,
+    DateTime CreatedAt,
+    List<StudentAdmissionFeeHeadDto> Items
+);
+
 public record StudentFeeSummary360Dto(
     decimal TotalInvoiced,
     decimal TotalPaid,
     decimal TotalPending,
     int TotalInvoicesCount,
     int UnpaidInvoicesCount,
-    List<StudentFeeInvoiceItem360Dto> RecentInvoices
+    List<StudentFeeInvoiceItem360Dto> RecentInvoices,
+    StudentAdmissionInvoiceSnapshotDto? InitialAdmissionInvoice = null
 );
 
 public record StudentFeeInvoiceItem360Dto(

@@ -3084,12 +3084,12 @@ mat-sidenav-container {
     }
   }
 
-  // 9B. Global Print Handler for Student Admission Form (A4)
+  // 9B. Global Print Handler for Student Admission Form (A4 Single-Page Compact)
   body:has(#admission-form-print),
   body.printing-admission-form {
     @page {
       size: A4 portrait;
-      margin: 8mm 10mm;
+      margin: 6mm 8mm;
     }
 
     app-root,
@@ -3136,8 +3136,9 @@ mat-sidenav-container {
     }
 
     #admission-form-print {
-      border: 2px solid #1e3a8a !important;
-      padding: 12px 16px !important;
+      border: 1.5px solid #1e3a8a !important;
+      padding: 10px 14px !important;
+      box-sizing: border-box !important;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
 

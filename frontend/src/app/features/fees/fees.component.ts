@@ -46,6 +46,7 @@ import { BulkFeePrintDialogComponent } from './bulk-fee-print-dialog.component';
 import { AdvancedFeeFilterDialogComponent, AdvancedFeeFilterResult } from './advanced-fee-filter-dialog.component';
 import { FeeReminderDispatchDialogComponent } from '../dashboard/dialogs/fee-reminder-dispatch-dialog.component';
 import { StudentsComponent } from '../students/students.component';
+import { StudentAdmissionFormDialogComponent } from '../students/student-admission-form-dialog.component';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { QuickSettingsService } from '../../core/services/quick-settings.service';
 import { AiErpCopilotService } from '../../core/services/ai-erp-copilot.service';
@@ -303,10 +304,10 @@ export interface UpcomingBillingCycleInfo {
               <div class="banner-title-row">
                 <span class="banner-pill-upcoming">UPCOMING BILLING CYCLE</span>
                 <strong class="banner-heading">{{ upcomingCycle.monthName }} {{ upcomingCycle.year }} Fee Collection Preparation</strong>
-                <span class="banner-badge-count">📢 {{ upcomingCycle.uninvoicedStudentsCount }} {{ upcomingCycle.uninvoicedStudentsCount === 1 ? 'Student' : 'Students' }} Awaiting Invoicing</span>
+                <span class="banner-badge-count">📢 {{ upcomingCycle.uninvoicedStudentsCount }} {{ upcomingCycle.uninvoicedStudentsCount === 1 ? 'Student' : 'Students' }} Pending for {{ upcomingCycle.monthName }} {{ upcomingCycle.year }}</span>
               </div>
               <p class="banner-subtitle">
-                Current cycle is settled. Pre-generate {{ upcomingCycle.monthName }} monthly invoices now so automated WhatsApp fee reminders (7-day advance notice) can dispatch to parents before the due date ({{ upcomingCycle.defaultDueDate | date:'dd MMM yyyy' }}).
+                Next cycle (<strong>{{ upcomingCycle.monthName }} {{ upcomingCycle.year }}</strong>) invoices are not generated yet for the student(s) below. Pre-generate {{ upcomingCycle.monthName }} monthly bills now so automated WhatsApp fee reminders (7-day advance notice) can dispatch before the due date ({{ upcomingCycle.defaultDueDate | date:'dd MMM yyyy' }}).
               </p>
               @if (upcomingCycle.students.length > 0) {
                 <div class="banner-students-list">
@@ -4867,6 +4868,8 @@ export class FeesComponent implements OnInit, OnDestroy {
   @ViewChild('feeInvoicesTableSection', { read: ElementRef }) feeInvoicesTableSection?: ElementRef<HTMLElement>;
 
   private pendingScrollToInvoices = false;
+  private autoExpandedFutureForStudent = false;
+  private printAdmissionAfterCollect = false;
   canScrollUp = false;
   canScrollDown = true;
   private boundScrollHandler = () => this.updateScrollIndicators();
@@ -4930,14 +4933,17 @@ export class FeesComponent implements OnInit, OnDestroy {
       const sid = (params['studentId'] || '').trim();
       const sname = (params['studentName'] || '').trim();
       this.returnSource = (params['from'] || '').trim().toLowerCase();
+      this.printAdmissionAfterCollect = params['printAdmissionAfterCollect'] === '1';
       if (sid) {
         this.selectedStudentIdFilter = sid;
         this.selectedStudentNameFilter = sname;
         this.pageIndex = 0;
         this.pendingScrollToInvoices = true;
+        this.autoExpandedFutureForStudent = false;
       } else {
         this.selectedStudentIdFilter = '';
         this.selectedStudentNameFilter = '';
+        this.autoExpandedFutureForStudent = false;
       }
       this.loadInvoices();
     });
@@ -5240,6 +5246,18 @@ export class FeesComponent implements OnInit, OnDestroy {
             this.summaryDueAmount = valid.reduce((s, i) => s + Math.max(0, i.dueAmount || 0), 0);
             this.summaryPendingCount = (this.invoices || []).filter(i => i.status === 'Pending' || i.status === 'Partial' || i.status === 'Overdue').length;
           }
+          if (
+            this.selectedStudentIdFilter &&
+            !this.autoExpandedFutureForStudent &&
+            this.tillCurrentMonthFilter &&
+            this.totalCount === 0 &&
+            this.hiddenFutureInvoiceCount > 0
+          ) {
+            this.autoExpandedFutureForStudent = true;
+            this.tillCurrentMonthFilter = false;
+            this.loadInvoices();
+            return;
+          }
           this.loading = false;
           // Keep only still-valid selections
           this.selectedInvoices = this.selectedInvoices.filter(sel =>
@@ -5477,10 +5495,11 @@ export class FeesComponent implements OnInit, OnDestroy {
   clearStudentIdFilter(): void {
     this.selectedStudentIdFilter = '';
     this.selectedStudentNameFilter = '';
+    this.printAdmissionAfterCollect = false;
     this.pageIndex = 0;
     this.router.navigate([], {
       relativeTo: this.route,
-      queryParams: { studentId: null, studentName: null, from: null },
+      queryParams: { studentId: null, studentName: null, from: null, printAdmissionAfterCollect: null },
       queryParamsHandling: 'merge'
     });
     this.loadInvoices();
@@ -5491,9 +5510,10 @@ export class FeesComponent implements OnInit, OnDestroy {
     this.suspendedOnlyFilter = false;
     this.selectedStudentIdFilter = '';
     this.selectedStudentNameFilter = '';
+    this.printAdmissionAfterCollect = false;
     this.router.navigate([], {
       relativeTo: this.route,
-      queryParams: { studentId: null, studentName: null, from: null },
+      queryParams: { studentId: null, studentName: null, from: null, printAdmissionAfterCollect: null },
       queryParamsHandling: 'merge'
     });
     this.availableSectionsForClass = [];
@@ -5951,6 +5971,27 @@ export class FeesComponent implements OnInit, OnDestroy {
     });
     receiptRef.afterClosed().subscribe(() => {
       this.scrollPageToTop();
+      const targetStudentId = (receipt as any)?.studentId || this.selectedStudentIdFilter;
+      if (this.printAdmissionAfterCollect && targetStudentId) {
+        this.printAdmissionAfterCollect = false;
+        this.router.navigate([], {
+          relativeTo: this.route,
+          queryParams: { printAdmissionAfterCollect: null },
+          queryParamsHandling: 'merge',
+          replaceUrl: true
+        });
+        this.dialog.open(StudentAdmissionFormDialogComponent, {
+          width: '900px',
+          maxWidth: '97vw',
+          maxHeight: '94vh',
+          panelClass: 'admission-form-modal-container',
+          disableClose: false,
+          data: {
+            studentId: targetStudentId,
+            student: { id: targetStudentId, studentName: receipt?.studentName || this.selectedStudentNameFilter }
+          }
+        });
+      }
     });
   }
 

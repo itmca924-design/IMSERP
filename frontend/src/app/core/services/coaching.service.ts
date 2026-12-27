@@ -742,6 +742,24 @@ export interface StudentFeeInvoiceItem360 {
   createdAt: string;
 }
 
+export interface StudentAdmissionFeeHead360 {
+  headName: string;
+  amount: number;
+}
+
+export interface StudentAdmissionInvoiceSnapshot360 {
+  invoiceId: string;
+  invoiceNumber: string;
+  title: string;
+  totalAmount: number;
+  paidAmount: number;
+  balanceAmount: number;
+  status: string;
+  dueDate: string;
+  createdAt: string;
+  items: StudentAdmissionFeeHead360[];
+}
+
 export interface StudentFeeSummary360 {
   totalInvoiced: number;
   totalPaid: number;
@@ -749,6 +767,7 @@ export interface StudentFeeSummary360 {
   totalInvoicesCount: number;
   unpaidInvoicesCount: number;
   recentInvoices: StudentFeeInvoiceItem360[];
+  initialAdmissionInvoice?: StudentAdmissionInvoiceSnapshot360 | null;
 }
 
 export interface StudentRecentAttendanceItem360 {

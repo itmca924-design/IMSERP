@@ -78,7 +78,7 @@ export interface AdmissionFormDialogData {
           </mat-button-toggle-group>
 
           <mat-slide-toggle formControlName="includeFeeSummary" color="primary">
-            <span class="toggle-text">Fee Snapshot</span>
+            <span class="toggle-text">Admission Fee Record</span>
           </mat-slide-toggle>
 
           <mat-slide-toggle formControlName="includeDocuments" color="primary">
@@ -122,6 +122,9 @@ export interface AdmissionFormDialogData {
               </div>
               <div class="lh-right">
                 <div class="doc-badge">ADMISSION FORM</div>
+                @if (student.isActive !== false) {
+                  <div class="doc-confirmed-pill">&#10003; ADMISSION CONFIRMED</div>
+                }
                 <div class="doc-meta-item"><span>Session:</span> <strong>{{ academicSessionLabel }}</strong></div>
                 <div class="doc-meta-item"><span>Adm. No.:</span> <strong>{{ student.admissionNumber || student.rollNumber || 'N/A' }}</strong></div>
                 <div class="doc-meta-item"><span>Printed:</span> <strong>{{ printedDateIst }}</strong></div>
@@ -206,7 +209,7 @@ export interface AdmissionFormDialogData {
                   }
                 </div>
                 <div class="status-pill-print" [class.inactive]="student.isActive === false">
-                  {{ student.isActive !== false ? 'ENROLLED' : 'INACTIVE' }}
+                  {{ student.isActive !== false ? '✓ CONFIRMED' : 'INACTIVE' }}
                 </div>
               </div>
             </div>
@@ -381,27 +384,52 @@ export interface AdmissionFormDialogData {
               </div>
             }
 
-            <!-- 9. Fee Summary Snapshot (Optional Toggle) -->
+            <!-- 9. Initial Admission-Time Fee Record (Immutable Enrollment Snapshot) -->
             @if (printOptionsForm.get('includeFeeSummary')?.value && data360?.feeSummary) {
               <div class="adm-section">
-                <div class="sec-hdr">
-                  <span>Enrollment Fee Account Snapshot</span>
-                  @if (isBilingual) { <span class="sec-hi">(शुल्क खाता विवरण)</span> }
+                <div class="sec-hdr sec-hdr-split">
+                  <div class="sec-hdr-title">
+                    <span>Initial Admission Fee Record (At Enrollment)</span>
+                    @if (isBilingual) { <span class="sec-hi">(प्रवेश समय का शुल्क विवरण)</span> }
+                  </div>
+                  @if (initialAdmissionInvoice; as admInvHdr) {
+                    <span class="adm-inv-pill">{{ admInvHdr.invoiceNumber }} &bull; {{ admInvHdr.title }}</span>
+                  }
                 </div>
-                <div class="fee-snapshot-grid">
-                  <div class="fee-box">
-                    <span>Total Billed</span>
-                    <strong>₹{{ data360!.feeSummary.totalInvoiced | number:'1.2-2' }}</strong>
+                @if (initialAdmissionInvoice; as admInv) {
+                  <div class="fee-snapshot-grid">
+                    <div class="fee-box">
+                      <span>{{ isBilingual ? 'Admission Bill Total / प्रवेश शुल्क' : 'Admission Bill Total' }}</span>
+                      <strong>₹{{ admInv.totalAmount | number:'1.2-2' }}</strong>
+                    </div>
+                    <div class="fee-box paid">
+                      <span>{{ isBilingual ? 'Paid at Admission / जमा राशि' : 'Paid at Admission' }}</span>
+                      <strong>₹{{ admInv.paidAmount | number:'1.2-2' }}</strong>
+                    </div>
+                    <div class="fee-box due">
+                      <span>{{ isBilingual ? 'Admission Bill Balance / शेष' : 'Admission Bill Balance' }}</span>
+                      <strong>₹{{ admInv.balanceAmount | number:'1.2-2' }}</strong>
+                    </div>
                   </div>
-                  <div class="fee-box paid">
-                    <span>Total Paid</span>
-                    <strong>₹{{ data360!.feeSummary.totalPaid | number:'1.2-2' }}</strong>
+                  @if (admInv.items && admInv.items.length > 0) {
+                    <div class="adm-fee-heads-bar">
+                      <span class="heads-lbl">{{ isBilingual ? 'Heads / मद:' : 'Breakup:' }}</span>
+                      @for (item of admInv.items; track item.headName + '-' + $index) {
+                        <span class="adm-head-chip">{{ item.headName }}: <strong>₹{{ item.amount | number:'1.0-2' }}</strong></span>
+                      }
+                    </div>
+                  }
+                  <div class="adm-fee-immutable-note">
+                    Recorded on {{ formatIstDatetime(admInv.createdAt) }} &bull; Fixed initial enrollment bill record (subsequent monthly bills do not change admission totals).
                   </div>
-                  <div class="fee-box due">
-                    <span>Current Balance Due</span>
-                    <strong>₹{{ data360!.feeSummary.totalPending | number:'1.2-2' }}</strong>
+                } @else {
+                  <div class="empty-note-box">
+                    &#10003; Admission Confirmed — No fee invoice was generated at enrollment yet (₹0.00 billed at admission).
+                    @if (isBilingual) {
+                      <span> (प्रवेश के समय कोई शुल्क चालान जारी नहीं किया गया।)</span>
+                    }
                   </div>
-                </div>
+                }
               </div>
             }
 
@@ -578,8 +606,10 @@ export interface AdmissionFormDialogData {
       max-width: 820px;
       background: #ffffff;
       border: 2px solid #1e3a8a;
+      border-top: 5px solid #1e3a8a;
+      border-radius: 4px;
       box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
-      padding: 18px 22px 14px;
+      padding: 16px 20px 14px;
       box-sizing: border-box;
       color: #0f172a;
       font-family: 'Segoe UI', Roboto, Arial, sans-serif;
@@ -591,7 +621,7 @@ export interface AdmissionFormDialogData {
       align-items: center;
       justify-content: space-between;
       gap: 14px;
-      padding-bottom: 12px;
+      padding-bottom: 10px;
       border-bottom: 2px solid #1e3a8a;
     }
 
@@ -691,6 +721,21 @@ export interface AdmissionFormDialogData {
       margin-bottom: 4px;
     }
 
+    .doc-confirmed-pill {
+      display: block;
+      width: fit-content;
+      margin-left: auto;
+      margin-bottom: 4px;
+      background: #dcfce7;
+      color: #166534;
+      border: 1px solid #86efac;
+      font-size: 9px;
+      font-weight: 800;
+      padding: 1.5px 7px;
+      border-radius: 999px;
+      letter-spacing: 0.4px;
+    }
+
     .doc-meta-item span {
       color: #64748b;
     }
@@ -770,17 +815,17 @@ export interface AdmissionFormDialogData {
     }
 
     .hero-photo-col {
-      width: 112px;
+      width: 116px;
       flex-shrink: 0;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
     }
 
     .photo-box {
       width: 106px;
-      height: 126px;
+      height: 120px;
       border: 1.5px solid #94a3b8;
       border-radius: 6px;
       overflow: hidden;
@@ -815,14 +860,16 @@ export interface AdmissionFormDialogData {
     }
 
     .status-pill-print {
-      font-size: 9.5px;
+      font-size: 9px;
       font-weight: 800;
-      padding: 2px 10px;
+      padding: 2px 9px;
       border-radius: 999px;
       background: #dcfce7;
       color: #166534;
       border: 1px solid #86efac;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.4px;
+      white-space: nowrap;
+      text-align: center;
     }
 
     .status-pill-print.inactive {
@@ -832,11 +879,11 @@ export interface AdmissionFormDialogData {
     }
 
     .adm-section {
-      margin-bottom: 10px;
+      margin-bottom: 9px;
     }
 
     .sec-hdr {
-      background: #f1f5f9;
+      background: linear-gradient(135deg, #eff6ff 0%, #f1f5f9 100%);
       border: 1px solid #cbd5e1;
       border-bottom: none;
       padding: 4px 10px;
@@ -848,6 +895,28 @@ export interface AdmissionFormDialogData {
       gap: 6px;
       border-top-left-radius: 5px;
       border-top-right-radius: 5px;
+    }
+
+    .sec-hdr-split {
+      justify-content: space-between;
+      flex-wrap: wrap;
+    }
+
+    .sec-hdr-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .adm-inv-pill {
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #1d4ed8;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      border-radius: 999px;
+      padding: 1px 8px;
     }
 
     .sec-hi {
@@ -919,9 +988,21 @@ export interface AdmissionFormDialogData {
     .fee-box {
       padding: 7px 10px;
       border-right: 1px solid #cbd5e1;
+      border-top: 2px solid #2563eb;
+      background: #f8fafc;
       display: flex;
       flex-direction: column;
       gap: 2px;
+    }
+
+    .fee-box.paid {
+      border-top-color: #16a34a;
+      background: #f0fdf4;
+    }
+
+    .fee-box.due {
+      border-top-color: #dc2626;
+      background: #fef2f2;
     }
 
     .fee-box:last-child {
@@ -945,6 +1026,47 @@ export interface AdmissionFormDialogData {
 
     .fee-box.due strong {
       color: #b91c1c;
+    }
+
+    .adm-fee-heads-bar {
+      border: 1px solid #cbd5e1;
+      border-top: none;
+      background: #f8fafc;
+      padding: 5px 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .heads-lbl {
+      font-size: 10px;
+      font-weight: 700;
+      color: #475569;
+      margin-right: 2px;
+    }
+
+    .adm-head-chip {
+      font-size: 10px;
+      color: #1e293b;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 4px;
+      padding: 1.5px 7px;
+    }
+
+    .adm-head-chip strong {
+      color: #1e3a8a;
+    }
+
+    .adm-fee-immutable-note {
+      border: 1px solid #cbd5e1;
+      border-top: none;
+      background: #f1f5f9;
+      padding: 3px 10px;
+      font-size: 9.5px;
+      color: #475569;
+      font-style: italic;
     }
 
     .adm-declaration {
@@ -1056,7 +1178,8 @@ export interface AdmissionFormDialogData {
       border-radius: 4px;
     }
 
-    @media (max-width: 768px) {
+    /* Mobile screen only — never apply to print A4 viewport */
+    @media screen and (max-width: 768px) {
       .adm-preview-area {
         padding: 10px;
       }
@@ -1072,6 +1195,11 @@ export interface AdmissionFormDialogData {
 
       .lh-right {
         text-align: center;
+      }
+
+      .doc-confirmed-pill {
+        margin-left: auto;
+        margin-right: auto;
       }
 
       .adm-hero-grid {
@@ -1109,9 +1237,223 @@ export interface AdmissionFormDialogData {
       }
     }
 
-    @media (max-width: 520px) {
+    @media screen and (max-width: 520px) {
       .kv-grid {
         grid-template-columns: 1fr;
+      }
+    }
+
+    /* Compact Single-Page A4 Print Layout */
+    @media print {
+      .adm-sheet {
+        border: 1.5px solid #1e3a8a !important;
+        border-top: 4px solid #1e3a8a !important;
+        padding: 10px 14px !important;
+        box-shadow: none !important;
+      }
+
+      .adm-letterhead {
+        display: flex !important;
+        flex-direction: row !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        text-align: left !important;
+        gap: 10px !important;
+        padding-bottom: 7px !important;
+      }
+
+      .lh-logo {
+        width: 56px !important;
+        height: 56px !important;
+      }
+
+      .lh-logo-fallback {
+        width: 54px !important;
+        height: 54px !important;
+      }
+
+      .inst-name {
+        font-size: 16px !important;
+      }
+
+      .inst-meta-line {
+        font-size: 9.5px !important;
+      }
+
+      .lh-right {
+        text-align: right !important;
+        font-size: 9.5px !important;
+      }
+
+      .adm-title-strip {
+        margin: 6px 0 8px !important;
+        padding: 4px 10px !important;
+      }
+
+      .title-en {
+        font-size: 10.5px !important;
+      }
+
+      .title-hi {
+        font-size: 10px !important;
+      }
+
+      .adm-hero-grid {
+        display: flex !important;
+        flex-direction: row !important;
+        align-items: stretch !important;
+        gap: 10px !important;
+        margin-bottom: 7px !important;
+      }
+
+      .kv-grid {
+        grid-template-columns: repeat(3, 1fr) !important;
+        gap: 4px 8px !important;
+        padding: 6px 10px !important;
+      }
+
+      .kv-lbl {
+        font-size: 8.5px !important;
+      }
+
+      .kv-val {
+        font-size: 10.5px !important;
+      }
+
+      .hero-photo-col {
+        width: 100px !important;
+      }
+
+      .photo-box {
+        width: 92px !important;
+        height: 102px !important;
+      }
+
+      .adm-section {
+        margin-bottom: 6px !important;
+        break-inside: avoid;
+      }
+
+      .sec-hdr {
+        padding: 3px 8px !important;
+        font-size: 10px !important;
+      }
+
+      .info-table {
+        font-size: 10px !important;
+      }
+
+      .info-table td {
+        display: table-cell !important;
+        padding: 3px 7px !important;
+      }
+
+      .info-table td.lbl {
+        width: 21% !important;
+        font-size: 9.2px !important;
+      }
+
+      .info-table td.val {
+        width: 29% !important;
+        font-size: 10px !important;
+      }
+
+      .docs-chips-wrap {
+        padding: 4px 8px !important;
+        gap: 4px !important;
+      }
+
+      .doc-chip {
+        font-size: 9.2px !important;
+        padding: 1.5px 7px !important;
+      }
+
+      .fee-snapshot-grid {
+        display: grid !important;
+        grid-template-columns: repeat(3, 1fr) !important;
+      }
+
+      .fee-box {
+        border-right: 1px solid #cbd5e1 !important;
+        border-bottom: none !important;
+        padding: 5px 8px !important;
+      }
+
+      .fee-box:last-child {
+        border-right: none !important;
+      }
+
+      .fee-box span {
+        font-size: 9px !important;
+      }
+
+      .fee-box strong {
+        font-size: 11.5px !important;
+      }
+
+      .adm-fee-heads-bar {
+        padding: 4px 8px !important;
+      }
+
+      .adm-head-chip {
+        font-size: 9.2px !important;
+        padding: 1px 6px !important;
+      }
+
+      .adm-fee-immutable-note {
+        padding: 2px 8px !important;
+        font-size: 8.5px !important;
+      }
+
+      .adm-declaration {
+        margin-top: 6px !important;
+        padding: 5px 8px !important;
+        break-inside: avoid;
+      }
+
+      .decl-title {
+        font-size: 10px !important;
+        margin-bottom: 2px !important;
+      }
+
+      .decl-text {
+        font-size: 9.2px !important;
+        line-height: 1.35 !important;
+      }
+
+      .adm-signatures {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: nowrap !important;
+        justify-content: space-between !important;
+        margin-top: 8px !important;
+        padding-top: 2px !important;
+        break-inside: avoid;
+      }
+
+      .sig-space {
+        height: 30px !important;
+      }
+
+      .seal-box {
+        width: 58px !important;
+        height: 58px !important;
+        font-size: 8px !important;
+      }
+
+      .seal-img {
+        max-width: 54px !important;
+        max-height: 54px !important;
+      }
+
+      .dig-sig-img {
+        max-height: 28px !important;
+      }
+
+      .adm-footer {
+        margin-top: 6px !important;
+        padding: 4px 8px !important;
+        font-size: 8.5px !important;
       }
     }
   `]
@@ -1269,6 +1611,25 @@ export class StudentAdmissionFormDialogComponent implements OnInit {
       month: 'short',
       year: 'numeric'
     }).format(new Date());
+  }
+
+  get initialAdmissionInvoice() {
+    return this.data360?.feeSummary?.initialAdmissionInvoice || null;
+  }
+
+  formatIstDatetime(raw?: string | null): string {
+    if (!raw) return '—';
+    const d = new Date(raw);
+    if (isNaN(d.getTime())) return '—';
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true
+    }).format(d);
   }
 
   get printedTimestampIst(): string {

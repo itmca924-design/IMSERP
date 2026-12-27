@@ -24,6 +24,8 @@ export interface ConfirmDialogData {
   cancelTextHi?: string;
   type?: 'danger' | 'warning' | 'info' | 'success';
   isAlert?: boolean;
+  secondaryText?: string;
+  secondaryIcon?: string;
   defaultLang?: 'en' | 'hi';
   isPrompt?: boolean;
   inputLabel?: string;
@@ -60,28 +62,6 @@ export interface ConfirmDialogData {
         </div>
     
         <div class="header-right-actions">
-          <!-- HIN / EN Switch Pills in Header -->
-          @if (hasBilingual()) {
-            <div class="lang-switch-wrap">
-              <button
-                type="button"
-                class="lang-pill-btn"
-                [class.active]="activeLang === 'hi'"
-                (click)="setLang('hi')"
-                matTooltip="हिन्दी भाषा में देखें" matButton="filled">
-                HIN
-              </button>
-              <button
-                type="button"
-                class="lang-pill-btn"
-                [class.active]="activeLang === 'en'"
-                (click)="setLang('en')"
-                matTooltip="View in English" matButton="filled">
-                EN
-              </button>
-            </div>
-          }
-    
           <button type="button" class="close-btn" (click)="onCancel()" aria-label="Close dialog">
             <mat-icon>close</mat-icon>
           </button>
@@ -155,7 +135,19 @@ export interface ConfirmDialogData {
             {{ currentCancelText }}
           </button>
         }
-    
+
+        @if (!data.isAlert && data.secondaryText) {
+          <button
+            type="button"
+            class="secondary-action-btn"
+            (click)="onSecondary()" matButton="filled">
+            @if (data.secondaryIcon) {
+              <mat-icon>{{ data.secondaryIcon }}</mat-icon>
+            }
+            <span>{{ data.secondaryText }}</span>
+          </button>
+        }
+
         <button
           [color]="getButtonColor()"
           type="button"
@@ -262,42 +254,6 @@ export interface ConfirmDialogData {
         gap: 8px;
         flex-shrink: 0;
         margin-left: auto;
-      }
-
-      /* Language Switcher in Header */
-      .lang-switch-wrap {
-        display: inline-flex;
-        align-items: center;
-        background: #ffffff;
-        border: 1px solid #bfdbfe;
-        border-radius: 6px;
-        padding: 2px;
-        gap: 2px;
-        box-shadow: 0 1px 2px rgba(37, 99, 235, 0.06);
-
-        .lang-pill-btn {
-          border: none;
-          background: transparent;
-          font-size: 0.7rem;
-          font-weight: 700;
-          color: #3b82f6;
-          padding: 2px 8px;
-          border-radius: 4px;
-          cursor: pointer;
-          transition: all 0.15s ease;
-          line-height: 1.2;
-
-          &:hover {
-            color: #1e3a8a;
-            background: #eff6ff;
-          }
-
-          &.active {
-            background: #2563eb;
-            color: #ffffff;
-            box-shadow: 0 1px 3px rgba(37, 99, 235, 0.25);
-          }
-        }
       }
 
       .close-btn {
@@ -464,6 +420,11 @@ export interface ConfirmDialogData {
       .cancel-btn {
         color: #475569;
         border-color: #cbd5e1;
+      }
+
+      .secondary-action-btn {
+        background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%) !important;
+        color: #ffffff !important;
       }
 
       .confirm-btn {
@@ -653,6 +614,10 @@ export class ConfirmDialogComponent implements OnInit {
     } else {
       this.dialogRef.close(true);
     }
+  }
+
+  onSecondary(): void {
+    this.dialogRef.close('secondary');
   }
 
   onCancel(): void {

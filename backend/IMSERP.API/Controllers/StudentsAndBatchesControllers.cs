@@ -5770,6 +5770,7 @@ public class StudentsController : ControllerBase
 
         // 2. Fee Summary & Recent Invoices
         var invoices = await _dbContext.FeeInvoices.AsNoTracking()
+            .Include(i => i.Items)
             .Where(i => i.StudentId == id && i.Status != InvoiceStatus.Cancelled)
             .OrderByDescending(i => i.DueDate)
             .ToListAsync();
@@ -5778,6 +5779,32 @@ public class StudentsController : ControllerBase
         var totalPaid = invoices.Sum(i => i.PaidAmount);
         var totalPending = invoices.Where(i => i.Status != InvoiceStatus.Paid).Sum(i => i.TotalAmount - i.PaidAmount);
         var unpaidCount = invoices.Count(i => i.Status != InvoiceStatus.Paid);
+
+        // Earliest joining/admission-time fee invoice stays pinned permanently for Admission Confirmation Form
+        var admissionInvoiceEntity = invoices
+            .Where(i => !string.Equals(i.InvoiceCategory, "Inventory", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(i => i.DueDate)
+            .ThenBy(i => i.CreatedAt)
+            .FirstOrDefault()
+            ?? invoices.OrderBy(i => i.CreatedAt).FirstOrDefault();
+
+        var initialAdmissionInvoice = admissionInvoiceEntity == null
+            ? null
+            : new StudentAdmissionInvoiceSnapshotDto(
+                admissionInvoiceEntity.Id,
+                admissionInvoiceEntity.InvoiceNumber,
+                admissionInvoiceEntity.Title,
+                admissionInvoiceEntity.TotalAmount,
+                admissionInvoiceEntity.PaidAmount,
+                admissionInvoiceEntity.TotalAmount - admissionInvoiceEntity.PaidAmount,
+                admissionInvoiceEntity.Status.ToString(),
+                admissionInvoiceEntity.DueDate,
+                admissionInvoiceEntity.CreatedAt,
+                (admissionInvoiceEntity.Items ?? Enumerable.Empty<FeeInvoiceItem>())
+                    .OrderBy(item => item.CreatedAt)
+                    .Select(item => new StudentAdmissionFeeHeadDto(item.HeadName, item.Amount))
+                    .ToList()
+            );
 
         var recentInvoices = invoices.Take(8).Select(i => new StudentFeeInvoiceItem360Dto(
             i.Id,
@@ -5797,7 +5824,8 @@ public class StudentsController : ControllerBase
             totalPending,
             invoices.Count,
             unpaidCount,
-            recentInvoices
+            recentInvoices,
+            initialAdmissionInvoice
         );
 
         // 3. Attendance Summary & Recent Logs
