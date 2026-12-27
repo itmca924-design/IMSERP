@@ -24,8 +24,9 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatDatepickerModule } from '@angular/material/datepicker';
 import { MatNativeDateModule, provideNativeDateAdapter, MAT_DATE_LOCALE } from '@angular/material/core';
-import { Subscription } from 'rxjs';
-import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
+import { MatCheckboxModule } from '@angular/material/checkbox';
+import { Subscription, from } from 'rxjs';
+import { debounceTime, distinctUntilChanged, concatMap, toArray } from 'rxjs/operators';
 
 export type LedgerInvoiceRow = StudentLedgerInvoiceItem & {
   advanceAdjustedAmount?: number;
@@ -63,7 +64,8 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
     MatInputModule,
     MatSelectModule,
     MatDatepickerModule,
-    MatNativeDateModule
+    MatNativeDateModule,
+    MatCheckboxModule
   ],
   providers: [
     provideNativeDateAdapter(),
@@ -535,6 +537,23 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
                         </mat-form-field>
                       </div>
                     }
+                    <!-- Sibling / Split Receipt Notice (When FIFO or Family receipt spans multiple invoices) -->
+                    @if (sameReceiptSiblings.length > 1) {
+                      <div class="split-rcpt-banner">
+                        <mat-checkbox [formControl]="reverseFullReceiptControl" color="warn">
+                          <strong>
+                            {{ reversalLang === 'HI'
+                              ? ('इस रसीद (' + reversingPayment.receiptNumber + ') की सभी ' + sameReceiptSiblings.length + ' प्रविष्टियाँ एक साथ रिवर्स करें (कुल ₹' + (sameReceiptTotal | number:'1.2-2') + ')')
+                              : ('Reverse ENTIRE receipt ' + reversingPayment.receiptNumber + ' across all ' + sameReceiptSiblings.length + ' invoices (Total ₹' + (sameReceiptTotal | number:'1.2-2') + ')') }}
+                          </strong>
+                        </mat-checkbox>
+                        <div class="split-rcpt-sub">
+                          {{ reversalLang === 'HI'
+                            ? 'नोट: अगर यह भुगतान FIFO/Advance में कई महीनों पर बँटा है, तो पूरा अमाउंट एक क्लिक में सुरक्षित रूप से रिवर्स हो जाएगा।'
+                            : 'This single receipt spans multiple invoice rows. Keeping this checked safely reverses the full collected amount + advance credit together.' }}
+                        </div>
+                      </div>
+                    }
                     <!-- Reason Field -->
                     <div class="rev-reason-row">
                       <mat-form-field appearance="outline" class="density-compact reason-field">
@@ -547,12 +566,7 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
                         {{ reversalLang === 'HI' ? 'रद्द करें (Cancel)' : 'Cancel' }}
                       </button>
                       <button color="warn" (click)="confirmReversePayment(reversingPayment)" [disabled]="reversingInProgress" class="btn-confirm-rev" matButton="filled">
-                        @if (!reversingInProgress) {
-                          <mat-icon>undo</mat-icon>
-                        }
-                        @if (reversingInProgress) {
-                          <mat-icon class="spinning-icon">sync</mat-icon>
-                        }
+                        <mat-icon>undo</mat-icon>
                         <span>
                           {{ reversingInProgress
                           ? (reversalLang === 'HI' ? 'प्रोसेसिंग...' : 'Processing...')
@@ -574,7 +588,6 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
                       <tr>
                         <th class="nowrap-col text-left">Receipt No</th>
                         <th class="nowrap-col text-left">Payment Date (IST)</th>
-                        <th class="nowrap-col text-left">Invoice Ref</th>
                         <th class="nowrap-col text-left">Payment Mode</th>
                         <th class="text-right nowrap-col">Amount Paid (₹)</th>
                         <th class="text-left">Remarks</th>
@@ -590,20 +603,27 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
                             @if (p.isAdvanceAdjustment) {
                               <span class="settled-waiver-label" style="margin-left: 6px;">FIFO ADVANCE ADJUSTED</span>
                             }
-                            @if (getPaymentInvoiceMonth(p.invoiceNumber); as invMonth) {
+                            @if (p.advanceDepositAmount && p.advanceDepositAmount > 0) {
+                              <span class="adv-deposit-badge">
+                                💰 Adv: +₹{{ p.advanceDepositAmount | number:'1.0-0' }}
+                              </span>
+                            }
+                            @if (getPaymentInvoiceMonth(p.invoiceNumber, p); as invMonth) {
                               <div class="receipt-month-sub">📅 {{ invMonth }}</div>
                             }
                           </td>
-                          <td class="nowrap-col date-col">{{ formatToIST(p.paymentDate) }}</td>
-                          <td class="nowrap-col inv-ref-text">{{ p.invoiceNumber || '—' }}</td>
+                          <td class="nowrap-col date-col">
+                            <div>{{ formatToIST(p.paymentDate) }}</div>
+                            <div class="inv-ref-sub">Ref: {{ p.invoiceNumber || '—' }}</div>
+                          </td>
                           <td class="nowrap-col">
                             <span class="mode-badge">{{ getPaymentModeName(p.mode) }}</span>
                           </td>
                           <td class="text-right text-success nowrap-col amount-text">
                             <strong>₹{{ p.amountPaid | number:'1.2-2' }}</strong>
                             @if (p.advanceDepositAmount && p.advanceDepositAmount > 0) {
-                              <div style="font-size: 0.68rem; color: #059669; font-weight: 700;">
-                                +₹{{ p.advanceDepositAmount | number:'1.2-2' }} Advance Paid
+                              <div class="adv-amt-sub">
+                                +₹{{ p.advanceDepositAmount | number:'1.2-2' }} Advance Deposited
                               </div>
                             }
                           </td>
@@ -635,12 +655,7 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
                       }
                       @if (filteredPayments.length === 0) {
                         <tr>
-                          <td colspan="8" class="text-center empty-cell">No matching payment receipts found.</td>
-                        </tr>
-                      }
-                      @if (filteredInvoices.length === 0) {
-                        <tr>
-                          <td colspan="7" class="text-center empty-cell">No matching fee invoices found.</td>
+                          <td colspan="7" class="text-center empty-cell">No matching payment receipts found.</td>
                         </tr>
                       }
                     </tbody>
@@ -756,10 +771,10 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [`
     .ledger-dialog-container {
-      padding: 16px 20px;
+      padding: 14px 20px;
       max-width: 1240px;
       width: 100%;
-      max-height: 90vh;
+      max-height: 92vh;
       display: flex;
       flex-direction: column;
       box-sizing: border-box;
@@ -770,7 +785,7 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
       }
       @media (max-width: 1199px) and (min-width: 768px) {
         min-width: 740px;
-        padding: 16px;
+        padding: 14px 16px;
       }
       @media (max-width: 767px) {
         min-width: auto;
@@ -783,13 +798,13 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
     .dialog-header {
       display: flex;
       align-items: center;
-      gap: 14px;
-      padding: 14px 18px;
+      gap: 12px;
+      padding: 11px 18px;
       background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
       border-bottom: 1px solid #bfdbfe;
       border-top-left-radius: 12px;
       border-top-right-radius: 12px;
-      margin: -16px -20px 14px -20px;
+      margin: -14px -20px 10px -20px;
       flex-shrink: 0;
 
       .header-icon-wrap {
@@ -859,17 +874,38 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
     }
 
     .ledger-body {
-      flex: 1;
+      flex: 1 1 auto;
       min-height: 0;
       display: flex;
       flex-direction: column;
-      overflow: hidden;
+      overflow-y: auto !important;
+      overflow-x: hidden !important;
+      padding-right: 4px;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: thin;
+      scrollbar-color: #cbd5e1 #f8fafc;
+
+      &::-webkit-scrollbar {
+        width: 6px;
+        display: block;
+      }
+      &::-webkit-scrollbar-track {
+        background: #f8fafc;
+        border-radius: 4px;
+      }
+      &::-webkit-scrollbar-thumb {
+        background: #cbd5e1;
+        border-radius: 4px;
+      }
+      &::-webkit-scrollbar-thumb:hover {
+        background: #94a3b8;
+      }
     }
 
     /* Advance Student & Family Search Bar */
     .advance-search-deck {
       position: relative;
-      margin-bottom: 10px;
+      margin-bottom: 8px;
       flex-shrink: 0;
     }
 
@@ -878,7 +914,7 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
       align-items: center;
       flex-wrap: wrap;
       gap: 8px;
-      padding: 8px 10px;
+      padding: 6px 10px;
       background: #f8fafc;
       border: 1px solid #dbeafe;
       border-radius: 10px;
@@ -929,8 +965,9 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
 
     /* Shared vertical-centering for compact outline fields across search deck & passbook filter */
     .search-deck-controls,
-    .in-ledger-filter-row .in-ledger-search {
-      --compact-field-height: 40px;
+    .in-ledger-filter-row .in-ledger-search,
+    .in-ledger-filter-row .passbook-date-field {
+      --compact-field-height: 38px;
 
       ::ng-deep .mat-mdc-form-field,
       &.mat-mdc-form-field {
@@ -1204,7 +1241,7 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
         }
       }
       .in-ledger-search {
-        flex: 0 1 230px;
+        flex: 1 1 220px;
         min-width: 180px;
         --compact-field-height: 36px;
       }
@@ -1212,11 +1249,14 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
         display: flex;
         align-items: center;
         flex-wrap: wrap;
-        gap: 6px;
+        gap: 8px;
+        flex: 1 1 100%;
+        width: 100%;
       }
       .passbook-date-field {
-        width: 138px;
-        min-width: 130px;
+        flex: 0 0 176px;
+        width: 176px;
+        min-width: 168px;
         --compact-field-height: 36px;
       }
       .pill-sep {
@@ -1280,11 +1320,11 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
       background: #ffffff;
       border: 1px solid #e2e8f0;
       border-radius: 8px;
-      padding: 12px 16px;
+      padding: 10px 14px;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 12px;
+      margin-bottom: 8px;
       gap: 12px;
       flex-shrink: 0;
 
@@ -1431,28 +1471,30 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
     }
 
     .ledger-tabs {
-      flex: 1;
-      min-height: 0;
+      flex: 0 0 auto;
       display: flex;
       flex-direction: column;
 
+      ::ng-deep .mat-mdc-tab-header {
+        background: #ffffff;
+        border-bottom: 1px solid #e2e8f0;
+        position: sticky;
+        top: 0;
+        z-index: 8;
+      }
+
       ::ng-deep .mat-mdc-tab-body-wrapper {
-        flex: 1 1 auto;
-        min-height: 0;
-        display: flex;
-        flex-direction: column;
-        overflow: hidden !important;
+        display: block !important;
+        overflow: visible !important;
       }
 
       ::ng-deep .mat-mdc-tab-body {
-        flex: 1 1 auto;
-        min-height: 0;
-        overflow: hidden !important;
+        overflow: visible !important;
       }
 
       ::ng-deep .mat-mdc-tab-body-content {
-        height: 100% !important;
-        overflow: hidden !important;
+        height: auto !important;
+        overflow: visible !important;
       }
 
       .tab-label-icon {
@@ -1494,49 +1536,33 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
     }
 
     .tab-content {
-      padding-top: 6px;
-      padding-bottom: 28px !important;
-      flex: 1 1 auto;
-      max-height: 52vh;
-      overflow-y: auto !important;
-      overflow-x: hidden !important;
-      -webkit-overflow-scrolling: touch;
-      scroll-behavior: smooth;
+      padding-top: 8px;
+      padding-bottom: 8px !important;
+      overflow: visible !important;
       box-sizing: border-box;
-
-      scrollbar-width: thin;
-      scrollbar-color: #cbd5e1 #f8fafc;
-
-      &::-webkit-scrollbar {
-        width: 6px;
-        height: 6px;
-        display: block;
-      }
-      &::-webkit-scrollbar-track {
-        background: #f8fafc;
-        border-radius: 4px;
-      }
-      &::-webkit-scrollbar-thumb {
-        background: #cbd5e1;
-        border-radius: 4px;
-      }
-      &::-webkit-scrollbar-thumb:hover {
-        background: #94a3b8;
-      }
-
-      @media (max-width: 768px) {
-        max-height: 48vh;
-        padding-top: 4px;
-        padding-bottom: 24px !important;
-      }
     }
 
     .tab-bottom-spacer {
-      height: 48px;
-      min-height: 48px;
+      height: 8px;
+      min-height: 8px;
       width: 100%;
       display: block;
       flex-shrink: 0;
+    }
+
+    .split-rcpt-banner {
+      background: #fef3c7;
+      border: 1px solid #f59e0b;
+      border-radius: 8px;
+      padding: 8px 12px;
+      color: #78350f;
+      font-size: 0.82rem;
+
+      .split-rcpt-sub {
+        margin: 2px 0 0 28px;
+        font-size: 0.74rem;
+        color: #92400e;
+      }
     }
 
     .table-responsive {
@@ -1622,8 +1648,9 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
 
       .mini-heads-row {
         display: flex;
-        flex-wrap: wrap;
-        gap: 5px;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
         margin-top: 4px;
 
         .mini-head-chip {
@@ -1636,8 +1663,10 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
           font-weight: 500;
           display: inline-flex;
           align-items: center;
+          flex-wrap: wrap;
           gap: 4px;
-          white-space: nowrap;
+          max-width: 100%;
+          white-space: normal;
           box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
 
           .chip-head-name {
@@ -1702,16 +1731,22 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
       white-space: nowrap !important;
       min-width: 180px;
     }
-    .inv-ref-text {
-      color: #475569;
+    .inv-ref-sub {
+      font-size: 0.72rem;
       font-weight: 600;
+      color: #64748b;
+      margin-top: 2px;
+      line-height: 1.2;
     }
     .amount-text {
       font-size: 0.95rem;
     }
     .remarks-cell {
-      color: #64748b;
-      max-width: 200px;
+      color: #475569;
+      min-width: 220px;
+      max-width: 380px;
+      white-space: normal;
+      line-height: 1.4;
     }
     .text-left { text-align: left !important; }
     .text-right { text-align: right !important; }
@@ -1772,15 +1807,34 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
       vertical-align: middle;
       letter-spacing: 0.05em;
     }
+    .adv-deposit-badge {
+      display: inline-block;
+      background: #ecfdf5;
+      color: #047857;
+      border: 1px solid #6ee7b7;
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 999px;
+      margin-left: 6px;
+      vertical-align: middle;
+    }
+    .adv-amt-sub {
+      font-size: 0.69rem;
+      color: #047857;
+      font-weight: 700;
+      margin-top: 2px;
+    }
     .dialog-actions {
       display: flex;
       justify-content: flex-end;
       align-items: center;
       gap: 10px;
-      margin-top: 10px;
-      padding-top: 12px;
-      padding-bottom: 4px;
+      margin-top: 6px;
+      padding-top: 10px;
+      padding-bottom: 2px;
       border-top: 1px solid #e2e8f0;
+      box-shadow: 0 -4px 10px rgba(15, 23, 42, 0.04);
       flex-shrink: 0;
       background: #ffffff;
       position: relative;
@@ -2189,6 +2243,7 @@ export class StudentLedgerDialogComponent implements OnInit, OnDestroy {
     { value: 'ALL', label: 'All Entries' },
     { value: 'PENDING', label: 'Pending / Partial' },
     { value: 'PAID', label: 'Paid' },
+    { value: 'ADVANCE', label: 'Advance' },
     { value: 'CANCELLED', label: 'Cancelled' }
   ];
 
@@ -2205,10 +2260,21 @@ export class StudentLedgerDialogComponent implements OnInit, OnDestroy {
     const invoices = this.ledger?.invoices || [];
     const statusFilter = this.inLedgerFilterForm?.get('status')?.value || 'ALL';
     const kw = (this.inLedgerFilterForm?.get('keyword')?.value || '').trim().toLowerCase();
+    const advInvoiceNumbers = new Set(
+      (this.ledger?.payments || [])
+        .filter(p => ((p.advanceDepositAmount ?? 0) > 0 || p.isAdvanceAdjustment) && p.invoiceNumber)
+        .map(p => p.invoiceNumber)
+    );
 
     return invoices.filter(inv => {
       if (statusFilter === 'PENDING' && inv.status !== 'Unpaid' && inv.status !== 'Partial') return false;
       if (statusFilter === 'PAID' && inv.status !== 'Paid') return false;
+      if (statusFilter === 'ADVANCE') {
+        const hasAdv = (inv.advanceAdjustedAmount ?? 0) > 0
+          || (inv.invoiceNumber || '').toUpperCase().startsWith('INV-ADV-')
+          || advInvoiceNumbers.has(inv.invoiceNumber);
+        if (!hasAdv) return false;
+      }
       if (statusFilter === 'CANCELLED' && inv.status !== 'Cancelled') return false;
 
       if (kw) {
@@ -2222,12 +2288,17 @@ export class StudentLedgerDialogComponent implements OnInit, OnDestroy {
 
   get filteredPayments(): LedgerPaymentRow[] {
     const payments = this.ledger?.payments || [];
+    const statusFilter = this.inLedgerFilterForm?.get('status')?.value || 'ALL';
     const kw = (this.inLedgerFilterForm?.get('keyword')?.value || '').trim().toLowerCase();
-    if (!kw) return payments;
+
     return payments.filter(p => {
-      const month = this.getPaymentInvoiceMonth(p.invoiceNumber);
-      const text = `${p.receiptNumber} ${p.invoiceNumber} ${p.remarks || ''} ${p.transactionRef || ''} ${month}`.toLowerCase();
-      return text.includes(kw);
+      if (statusFilter === 'ADVANCE' && !((p.advanceDepositAmount ?? 0) > 0 || p.isAdvanceAdjustment)) return false;
+      if (kw) {
+        const month = this.getPaymentInvoiceMonth(p.invoiceNumber, p);
+        const text = `${p.receiptNumber} ${p.invoiceNumber} ${p.remarks || ''} ${p.transactionRef || ''} ${month}`.toLowerCase();
+        if (!text.includes(kw)) return false;
+      }
+      return true;
     });
   }
 
@@ -2238,6 +2309,7 @@ export class StudentLedgerDialogComponent implements OnInit, OnDestroy {
   reversalLang: 'EN' | 'HI' = 'EN';
   reversalTypeControl = new FormControl<'ClericalCorrection' | 'RefundToParent'>('ClericalCorrection', { nonNullable: true });
   reversalRefundModeControl = new FormControl<'Cash' | 'BankTransfer' | 'UPI'>('Cash', { nonNullable: true });
+  reverseFullReceiptControl = new FormControl<boolean>(true, { nonNullable: true });
   reversalRecipientControl = new FormControl<string>('', { nonNullable: true });
   reversalReasonControl = new FormControl<string>('', { nonNullable: true });
 
@@ -2477,10 +2549,23 @@ export class StudentLedgerDialogComponent implements OnInit, OnDestroy {
     });
   }
 
+  get sameReceiptSiblings(): StudentLedgerPaymentItem[] {
+    if (!this.reversingPayment || !this.ledger?.payments) return [];
+    const rcpt = (this.reversingPayment.receiptNumber || '').trim();
+    if (!rcpt) return [this.reversingPayment];
+    const matches = this.ledger.payments.filter(p => (p.receiptNumber || '').trim() === rcpt && !p.isReversed);
+    return matches.length > 0 ? matches : [this.reversingPayment];
+  }
+
+  get sameReceiptTotal(): number {
+    return this.sameReceiptSiblings.reduce((s, r) => s + (Number(r.amountPaid) || 0), 0);
+  }
+
   startReversePayment(payment: StudentLedgerPaymentItem): void {
     this.reversingPaymentId = payment.paymentId;
     this.reversalLang = 'EN';
     this.reversalTypeControl.setValue('ClericalCorrection');
+    this.reverseFullReceiptControl.setValue(true);
     const modeNum = Number(payment.mode);
     this.reversalRefundModeControl.setValue(modeNum === 0 ? 'Cash' : (modeNum === 1 ? 'UPI' : 'BankTransfer'));
     const defaultRecipient = this.ledger?.parentName ? `${this.ledger.parentName} (Parent)` : (this.ledger?.studentName || 'Parent / Student');
@@ -2508,34 +2593,47 @@ export class StudentLedgerDialogComponent implements OnInit, OnDestroy {
     const revType = this.reversalTypeControl.value;
     const refMode = this.reversalRefundModeControl.value;
     const recipient = this.reversalRecipientControl.value.trim();
-    const reasonText = this.reversalReasonControl.value.trim() || 
-      (revType === 'RefundToParent' ? `Fee refund of ₹${payment.amountPaid.toFixed(2)} paid to parent` : 'Clerical correction / wrongful receipt voided');
 
-    this.feesService.reversePayment(
-      payment.paymentId,
-      reasonText,
-      revType,
-      refMode,
-      revType === 'RefundToParent' ? recipient : undefined,
-      undefined
+    const siblings = this.sameReceiptSiblings;
+    const targets: StudentLedgerPaymentItem[] = (siblings.length > 1 && this.reverseFullReceiptControl.value)
+      ? siblings
+      : [payment];
+    const totalAmt = targets.reduce((s, r) => s + (Number(r.amountPaid) || 0), 0);
+
+    const reasonText = this.reversalReasonControl.value.trim() ||
+      (revType === 'RefundToParent' ? `Fee refund of ₹${totalAmt.toFixed(2)} paid to parent` : 'Clerical correction / wrongful receipt voided');
+
+    from(targets).pipe(
+      concatMap((target) =>
+        this.feesService.reversePayment(
+          target.paymentId,
+          reasonText,
+          revType,
+          refMode,
+          revType === 'RefundToParent' ? recipient : undefined,
+          undefined
+        )
+      ),
+      toArray()
     ).subscribe({
-      next: (res) => {
+      next: (results) => {
         this.reversingPaymentId = null;
         this.reversingInProgress = false;
         this.hasReversedPayment = true;
 
-        // Immediately notify background fees dashboard/grid to refresh with loader
         this.feesService.notifyRefreshRequired();
-
-        // Reload the ledger data to update cards and payment table
         this.loadLedger();
 
-        // Show Angular Material success alert
-        this.confirmDialog.alert('Payment Reversed', res.message || 'Payment reversed successfully.', 'success');
+        const summaryMsg = results.length > 1
+          ? `Full receipt ${payment.receiptNumber} (₹${totalAmt.toFixed(2)} across ${results.length} entries + any advance credit) reversed successfully!`
+          : (results[0]?.message || 'Payment reversed successfully.');
+        this.confirmDialog.alert('Payment Reversed', summaryMsg, 'success');
       },
       error: (err) => {
         this.loading = false;
         this.reversingInProgress = false;
+        this.feesService.notifyRefreshRequired();
+        this.loadLedger();
         this.confirmDialog.alert('Reversal Failed', err?.error?.message || 'Failed to reverse payment. Please try again.', 'danger');
       }
     });
@@ -2552,7 +2650,17 @@ export class StudentLedgerDialogComponent implements OnInit, OnDestroy {
     }
   }
 
-  getPaymentInvoiceMonth(invoiceNumber?: string): string {
+  getPaymentInvoiceMonth(invoiceNumber?: string, payment?: StudentLedgerPaymentItem): string {
+    if (payment?.invoiceTitle) {
+      const cleaned = payment.invoiceTitle.replace(/\s*Fee\s*\([^)]*\)/i, '').trim();
+      if (cleaned) return cleaned;
+    }
+    if (payment?.invoiceDueDate) {
+      const dt = new Date(payment.invoiceDueDate);
+      if (!isNaN(dt.getTime())) {
+        return new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(dt);
+      }
+    }
     if (!invoiceNumber) return '';
     const inv = this.ledger?.invoices?.find(i => i.invoiceNumber === invoiceNumber);
     if (inv) {

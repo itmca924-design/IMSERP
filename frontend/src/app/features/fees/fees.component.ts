@@ -3266,7 +3266,7 @@ export interface UpcomingBillingCycleInfo {
 
     .mat-column-status {
       position: sticky !important;
-      right: 136px !important;
+      right: 156px !important;
       z-index: 11 !important;
       background: #ffffff !important;
       box-shadow: -4px 0 10px -2px rgba(15, 23, 42, 0.10) !important;
@@ -3287,7 +3287,7 @@ export interface UpcomingBillingCycleInfo {
 
     th.mat-column-status {
       position: sticky !important;
-      right: 136px !important;
+      right: 156px !important;
       top: 0 !important;
       z-index: 120 !important;
       background: #f1f5f9 !important;
@@ -3531,12 +3531,12 @@ export interface UpcomingBillingCycleInfo {
       z-index: 12 !important;
       box-sizing: border-box !important;
       border-left: 1px solid #f1f5f9;
-      width: 136px !important;
-      min-width: 136px !important;
-      max-width: 136px !important;
+      width: 156px !important;
+      min-width: 156px !important;
+      max-width: 156px !important;
       white-space: nowrap !important;
       text-align: center !important;
-      padding: 0 12px 0 8px !important;
+      padding: 0 34px 0 8px !important;
     }
 
     th.col-actions,
@@ -4503,12 +4503,13 @@ export interface UpcomingBillingCycleInfo {
       }
 
       .scroll-fab-dock {
-        right: 10px;
+        right: 4px;
         bottom: 60px;
-        padding: 4px;
+        padding: 3px;
         .scroll-fab-btn {
-          width: 34px;
-          height: 34px;
+          width: 30px;
+          height: 30px;
+          mat-icon { font-size: 19px; width: 19px; height: 19px; }
         }
       }
     }
@@ -4525,14 +4526,14 @@ export interface UpcomingBillingCycleInfo {
 
     .scroll-fab-dock {
       position: fixed;
-      right: 18px;
+      right: 6px;
       bottom: 56px;
       z-index: 90;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 4px;
-      padding: 5px;
+      gap: 3px;
+      padding: 3px;
       border-radius: 999px;
       background: rgba(255, 255, 255, 0.94);
       backdrop-filter: blur(8px);
@@ -4545,14 +4546,14 @@ export interface UpcomingBillingCycleInfo {
       }
 
       .scroll-fab-divider {
-        width: 22px;
+        width: 20px;
         height: 1px;
         background: #dbeafe;
       }
 
       .scroll-fab-btn {
-        width: 38px;
-        height: 38px;
+        width: 32px;
+        height: 32px;
         border-radius: 50%;
         border: none;
         background: #eff6ff;
@@ -4564,9 +4565,9 @@ export interface UpcomingBillingCycleInfo {
         transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 
         mat-icon {
-          font-size: 22px;
-          width: 22px;
-          height: 22px;
+          font-size: 20px;
+          width: 20px;
+          height: 20px;
         }
 
         &:not(.active-dir) {
@@ -4708,7 +4709,7 @@ export class FeesComponent implements OnInit, OnDestroy {
   hiddenFutureDueAmount = 0;
   effectiveCutoffLabel = '';
   availableSectionsForClass: SchoolSectionDto[] = [];
-  sortBy = 'createdAt';
+  sortBy = 'dueDate';
   sortDescending = true;
 
   invoiceFilterForm = new FormGroup({
@@ -5592,7 +5593,7 @@ export class FeesComponent implements OnInit, OnDestroy {
 
   onSortChange(sortState: Sort): void {
     if (!sortState.direction) {
-      this.sortBy = 'createdAt';
+      this.sortBy = 'dueDate';
       this.sortDescending = true;
     } else {
       this.sortBy = sortState.active;

@@ -37,6 +37,7 @@ import { StudentReadmissionDialogComponent } from './student-readmission-dialog.
 import { ManageLibraryPlansDialogComponent } from '../library/manage-library-plans-dialog.component';
 import { FeeCollectionDialogComponent } from '../fees/fee-collection-dialog.component';
 import { GenerateInvoicesDialogComponent } from '../fees/generate-invoices-dialog.component';
+import { StudentLedgerDialogComponent } from '../fees/student-ledger-dialog.component';
 import { StudentIdCardDialogComponent } from './student-id-card-dialog.component';
 import { StudentBonafideDialogComponent } from './student-bonafide-dialog.component';
 import { StudentAdmissionFormDialogComponent } from './student-admission-form-dialog.component';
@@ -1394,18 +1395,20 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                   <button type="button" class="stream-tab all-tab" [class.active]="selectedStreamFilter === 'all' && selectedStatusFilter !== 'suspended'" (click)="setStreamFilter('all')">
                     <mat-icon>groups</mat-icon>
                     <span>All Enrolled</span>
-                    <span class="tab-count">{{ allEnrolledCount || totalCount }}</span>
+                    <span class="tab-count">{{ allEnrolledCount }}</span>
                   </button>
                   @if (authService.hasSchoolModule()) {
                     <button type="button" class="stream-tab school-tab" [class.active]="selectedStreamFilter === 'school' && selectedStatusFilter !== 'suspended'" (click)="setStreamFilter('school')">
                       <mat-icon>menu_book</mat-icon>
                       <span>School Students</span>
+                      <span class="tab-count">{{ schoolStudentsCount }}</span>
                     </button>
                   }
                   @if (authService.hasCoachingModule()) {
                     <button type="button" class="stream-tab coaching-tab" [class.active]="selectedStreamFilter === 'coaching' && selectedStatusFilter !== 'suspended'" (click)="setStreamFilter('coaching')">
                       <mat-icon>school</mat-icon>
                       <span>Coaching Batches</span>
+                      <span class="tab-count">{{ coachingBatchesCount }}</span>
                     </button>
                   }
                   <button type="button"
@@ -1430,18 +1433,21 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                     <button type="button" class="stream-tab hostel-tab" [class.active]="selectedStreamFilter === 'hostel' && selectedStatusFilter !== 'suspended'" (click)="setStreamFilter('hostel')">
                       <mat-icon>apartment</mat-icon>
                       <span>Hostel Residents</span>
+                      <span class="tab-count">{{ hostelResidentsCount }}</span>
                     </button>
                   }
                   @if (authService.hasLibraryModule()) {
                     <button type="button" class="stream-tab library-tab" [class.active]="selectedStreamFilter === 'library' && selectedStatusFilter !== 'suspended'" (click)="setStreamFilter('library')">
                       <mat-icon>local_library</mat-icon>
                       <span>Library Members</span>
+                      <span class="tab-count">{{ libraryMembersCount }}</span>
                     </button>
                   }
                   @if (authService.hasHostelModule()) {
                     <button type="button" class="stream-tab dayscholar-tab" [class.active]="selectedStreamFilter === 'dayscholar' && selectedStatusFilter !== 'suspended'" (click)="setStreamFilter('dayscholar')">
                       <mat-icon>directions_walk</mat-icon>
                       <span>Day Scholars</span>
+                      <span class="tab-count">{{ dayScholarsCount }}</span>
                     </button>
                   }
                 </div>
@@ -1511,7 +1517,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                       <mat-form-field appearance="outline" class="filter-select year-select" [formGroup]="directoryFilterForm">
                         <mat-label>Admission Year</mat-label>
                         <mat-select formControlName="admissionYear" panelClass="batch-filter-panel">
-                          <mat-option [value]="null">All Years ({{ allEnrolledCount || totalCount }})</mat-option>
+                          <mat-option [value]="null">All Years ({{ allEnrolledCount }})</mat-option>
                           @for (yr of admissionYearOptions; track yr.year) {
                             <mat-option [value]="yr.year">
                               {{ yr.year }} ({{ yr.count }} {{ yr.count === 1 ? 'Student' : 'Students' }})
@@ -1819,6 +1825,15 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                                   <mat-icon style="color: #0f766e;">receipt_long</mat-icon>
                                   <span>Open in Fee Collection</span>
                                 </button>
+                                <!-- Student Ledger & Passbook (Visible when student has at least 1 invoice created) -->
+                                @if (s.hasFeeInvoices) {
+                                  <button
+                                    mat-menu-item
+                                    (click)="openStudentLedgerForStudent(s)">
+                                    <mat-icon style="color: #be123c;">menu_book</mat-icon>
+                                    <span>Student Ledger &amp; Passbook</span>
+                                  </button>
+                                }
                                 <!-- Collect Fee (Only visible when student has pending dues) -->
                                 @if ((s.pendingFeeDues ?? 0) > 0 && s.isActive !== false) {
                                   <button
@@ -2060,6 +2075,29 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                       </button>
                     </div>
                   </div>
+                </div>
+              }
+
+              <!-- Floating Animated Quick Scroll Up / Down Dock -->
+              @if (!showForm && !isAdmissionDialogMode) {
+                <div class="scroll-fab-dock" aria-label="Quick page scroll controls">
+                  <button
+                    type="button"
+                    class="scroll-fab-btn up-btn"
+                    [class.active-dir]="canScrollUp"
+                    (click)="scrollToTop()"
+                    matTooltip="Scroll Up to Top">
+                    <mat-icon>keyboard_double_arrow_up</mat-icon>
+                  </button>
+                  <span class="scroll-fab-divider"></span>
+                  <button
+                    type="button"
+                    class="scroll-fab-btn down-btn"
+                    [class.active-dir]="canScrollDown"
+                    (click)="scrollPageToBottom()"
+                    matTooltip="Scroll Down to Bottom">
+                    <mat-icon>keyboard_double_arrow_down</mat-icon>
+                  </button>
                 </div>
               }
             </div>
@@ -4344,14 +4382,105 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
     }
 
     .mat-column-actions {
-      width: 112px !important;
-      min-width: 112px !important;
+      width: 140px !important;
+      min-width: 140px !important;
+      padding: 0 34px 0 8px !important;
+      box-sizing: border-box !important;
       text-align: right;
       white-space: nowrap;
       position: sticky !important;
       right: 0 !important;
       border-left: 1px solid #e2e8f0 !important;
       box-shadow: -6px 0 10px -6px rgba(15, 23, 42, 0.14);
+    }
+
+    @keyframes scrollNudgeUp {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-2.5px); }
+    }
+
+    @keyframes scrollNudgeDown {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(2.5px); }
+    }
+
+    .scroll-fab-dock {
+      position: fixed;
+      right: 6px;
+      bottom: 56px;
+      z-index: 90;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      padding: 3px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(8px);
+      border: 1.5px solid #bfdbfe;
+      box-shadow: 0 8px 24px -4px rgba(30, 64, 175, 0.22), 0 2px 6px rgba(15, 23, 42, 0.08);
+      transition: bottom 0.25s ease, transform 0.2s ease, box-shadow 0.2s ease;
+
+      .scroll-fab-divider {
+        width: 20px;
+        height: 1px;
+        background: #dbeafe;
+      }
+
+      .scroll-fab-btn {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        border: none;
+        background: #eff6ff;
+        color: #1d4ed8;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+
+        mat-icon {
+          font-size: 20px;
+          width: 20px;
+          height: 20px;
+        }
+
+        &:not(.active-dir) {
+          background: #f8fafc;
+          color: #94a3b8;
+        }
+
+        &.up-btn.active-dir mat-icon {
+          animation: scrollNudgeUp 1.8s ease-in-out infinite;
+        }
+
+        &.down-btn.active-dir mat-icon {
+          animation: scrollNudgeDown 1.8s ease-in-out infinite;
+        }
+
+        &:hover {
+          background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+          color: #ffffff;
+          transform: scale(1.08);
+          box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+
+          mat-icon {
+            animation: none;
+          }
+        }
+      }
+
+      @media (max-width: 768px) {
+        right: 4px;
+        bottom: 60px;
+        padding: 3px;
+        .scroll-fab-btn {
+          width: 30px;
+          height: 30px;
+          mat-icon { font-size: 19px; width: 19px; height: 19px; }
+        }
+      }
     }
 
     th.mat-column-actions {
@@ -5067,9 +5196,14 @@ export class StudentsComponent implements OnInit, OnDestroy {
 
   totalCount = 0;
   allEnrolledCount = 0;
+  schoolStudentsCount = 0;
+  coachingBatchesCount = 0;
   siblingCount = 0;
   siblingFamilyCount = 0;
   suspendedCount = 0;
+  hostelResidentsCount = 0;
+  libraryMembersCount = 0;
+  dayScholarsCount = 0;
   admissionYearOptions: Array<{ year: number; count: number }> = [];
   directoryFilterForm: FormGroup = new FormGroup({
     admissionYear: new FormControl<number | null>(null)
@@ -5251,6 +5385,47 @@ export class StudentsComponent implements OnInit, OnDestroy {
   /**
    * Smoothly scrolls page up to top after save or major actions
    */
+  canScrollUp = false;
+  canScrollDown = true;
+  private boundScrollHandler = () => this.updateScrollIndicators();
+  private attachedScrollEl: Element | null = null;
+
+  private attachScrollListener(): void {
+    this.attachedScrollEl = document.querySelector('main.main-content');
+    this.attachedScrollEl?.addEventListener('scroll', this.boundScrollHandler, { passive: true });
+    window.addEventListener('scroll', this.boundScrollHandler, { passive: true });
+    setTimeout(() => this.updateScrollIndicators(), 150);
+  }
+
+  private detachScrollListener(): void {
+    this.attachedScrollEl?.removeEventListener('scroll', this.boundScrollHandler);
+    window.removeEventListener('scroll', this.boundScrollHandler);
+  }
+
+  private updateScrollIndicators(): void {
+    const mainContent = (this.attachedScrollEl || document.querySelector('main.main-content')) as HTMLElement | null;
+    const elTop = mainContent ? mainContent.scrollTop : window.scrollY;
+    const elMax = mainContent
+      ? Math.max(0, mainContent.scrollHeight - mainContent.clientHeight)
+      : Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+
+    const nextUp = elTop > 80;
+    const nextDown = elMax > 80 && elTop < (elMax - 40);
+    if (nextUp !== this.canScrollUp || nextDown !== this.canScrollDown) {
+      this.canScrollUp = nextUp;
+      this.canScrollDown = nextDown;
+      this.cdr.markForCheck();
+    }
+  }
+
+  scrollPageToBottom(): void {
+    const mainContent = (document.querySelector('main.main-content') || document.querySelector('.main-content') || document.querySelector('mat-sidenav-content')) as HTMLElement | null;
+    if (mainContent) {
+      mainContent.scrollTo({ top: mainContent.scrollHeight, behavior: 'smooth' });
+    }
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+  }
+
   scrollToTop(): void {
     setTimeout(() => {
       const mainContent = document.querySelector('.main-content') || document.querySelector('mat-sidenav-content');
@@ -5513,6 +5688,9 @@ export class StudentsComponent implements OnInit, OnDestroy {
         }
       } catch { /* ignore storage errors */ }
       this.loadStudents();
+    }
+    if (!this.isAdmissionDialogMode) {
+      this.attachScrollListener();
     }
     this.setupBatchIdWatcher();
   }
@@ -5810,6 +5988,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
     this.directoryFilterSub?.unsubscribe();
     this.aiSpeechSub?.unsubscribe();
     this.aiAdmissionService.stopListening();
+    this.detachScrollListener();
   }
 
   // --- Agentic AI Smart Admission Copilot Methods ---
@@ -7108,7 +7287,23 @@ export class StudentsComponent implements OnInit, OnDestroy {
         if (typeof res.suspendedCount === 'number') {
           this.suspendedCount = res.suspendedCount;
         }
+        if (typeof res.schoolStudentsCount === 'number') {
+          this.schoolStudentsCount = res.schoolStudentsCount;
+        }
+        if (typeof res.coachingBatchesCount === 'number') {
+          this.coachingBatchesCount = res.coachingBatchesCount;
+        }
+        if (typeof res.hostelResidentsCount === 'number') {
+          this.hostelResidentsCount = res.hostelResidentsCount;
+        }
+        if (typeof res.libraryMembersCount === 'number') {
+          this.libraryMembersCount = res.libraryMembersCount;
+        }
+        if (typeof res.dayScholarsCount === 'number') {
+          this.dayScholarsCount = res.dayScholarsCount;
+        }
         this.loading = false;
+        setTimeout(() => this.updateScrollIndicators(), 150);
       },
       error: (err) => {
         this.loading = false;
@@ -7303,12 +7498,33 @@ export class StudentsComponent implements OnInit, OnDestroy {
         batchName: student.batchName,
         parentWhatsAppPhone: student.parentWhatsAppPhone,
         totalOutstandingDue: due,
-        initialAmount: due
+        initialAmount: due,
+        tillCurrentMonth: true
       }
     });
 
     dialogRef.afterClosed().subscribe((collected) => {
       if (collected) {
+        this.loadStudents();
+      }
+    });
+  }
+
+  openStudentLedgerForStudent(student: any): void {
+    if (!student?.id) return;
+    const dialogRef = this.dialog.open(StudentLedgerDialogComponent, {
+      width: '1240px',
+      maxWidth: '96vw',
+      maxHeight: '92vh',
+      panelClass: 'ledger-dialog-panel',
+      data: {
+        studentId: student.id,
+        tillCurrentMonth: true
+      }
+    });
+
+    dialogRef.afterClosed().subscribe((res) => {
+      if (res?.refreshed) {
         this.loadStudents();
       }
     });

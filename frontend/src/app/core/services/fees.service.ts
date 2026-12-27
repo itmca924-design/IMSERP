@@ -277,6 +277,8 @@ export interface StudentLedgerPaymentItem {
   refundReference?: string;
   advanceDepositAmount?: number;
   isAdvanceAdjustment?: boolean;
+  invoiceTitle?: string | null;
+  invoiceDueDate?: string | null;
 }
 
 export interface StudentLedger {
@@ -637,7 +639,7 @@ export class FeesService {
     batchId: string = '',
     classId: string = '',
     status: string = '',
-    sortBy: string = 'createdAt',
+    sortBy: string = 'dueDate',
     sortDescending: boolean = true,
     sectionId: string = '',
     rollNumber: string = '',

@@ -39,7 +39,7 @@ public class FeesController : ControllerBase
         [FromQuery] Guid? batchId = null,
         [FromQuery] Guid? classId = null,
         [FromQuery] string? status = null,
-        [FromQuery] string? sortBy = "createdAt",
+        [FromQuery] string? sortBy = "dueDate",
         [FromQuery] bool sortDescending = true,
         [FromQuery] Guid? sectionId = null,
         [FromQuery] string? rollNumber = null,
@@ -352,7 +352,7 @@ public class FeesController : ControllerBase
                     : rankedQuery.ThenBy(i => i.DueDate).ThenBy(i => i.CreatedAt)
             };
         }
-        else if (siblingsOnly && (string.IsNullOrWhiteSpace(sortBy) || sortBy.Equals("createdAt", StringComparison.OrdinalIgnoreCase)))
+        else if (siblingsOnly && (string.IsNullOrWhiteSpace(sortBy) || sortBy.Equals("dueDate", StringComparison.OrdinalIgnoreCase) || sortBy.Equals("createdAt", StringComparison.OrdinalIgnoreCase)))
         {
             // Group sibling students of the same family right next to each other for fast fee collection
             query = query
@@ -370,6 +370,12 @@ public class FeesController : ControllerBase
                 "totalamount" => sortDescending ? query.OrderByDescending(i => i.TotalAmount) : query.OrderBy(i => i.TotalAmount),
                 "dueamount" => sortDescending ? query.OrderByDescending(i => i.TotalAmount - i.PaidAmount) : query.OrderBy(i => i.TotalAmount - i.PaidAmount),
                 "status" => sortDescending ? query.OrderByDescending(i => i.Status) : query.OrderBy(i => i.Status),
+                "createdat" => sortDescending
+                    ? query.OrderByDescending(i => i.CreatedAt)
+                           .ThenByDescending(i => i.Student!.JoiningDate)
+                           .ThenByDescending(i => i.Student!.RollNumber)
+                    : query.OrderBy(i => i.CreatedAt)
+                           .ThenBy(i => i.Student!.JoiningDate),
                 "duedate" => sortDescending
                     ? query.OrderByDescending(i => i.DueDate)
                            .ThenByDescending(i => i.CreatedAt)
@@ -378,11 +384,12 @@ public class FeesController : ControllerBase
                     : query.OrderBy(i => i.DueDate)
                            .ThenBy(i => i.CreatedAt),
                 _ => sortDescending
-                    ? query.OrderByDescending(i => i.CreatedAt)
+                    ? query.OrderByDescending(i => i.DueDate)
+                           .ThenByDescending(i => i.CreatedAt)
                            .ThenByDescending(i => i.Student!.JoiningDate)
                            .ThenByDescending(i => i.Student!.RollNumber)
-                    : query.OrderBy(i => i.CreatedAt)
-                           .ThenBy(i => i.Student!.JoiningDate)
+                    : query.OrderBy(i => i.DueDate)
+                           .ThenBy(i => i.CreatedAt)
             };
         }
 
@@ -661,15 +668,15 @@ public class FeesController : ControllerBase
         var activeInvoices = invoices.Where(i => i.Status != InvoiceStatus.Cancelled).ToList();
         var cancelledInvoices = invoices.Where(i => i.Status == InvoiceStatus.Cancelled).ToList();
 
-        var invoiceIds = invoices.Select(i => i.Id).ToList();
+        var allInvoiceIds = allInvoices.Select(i => i.Id).ToList();
+        var allInvById = allInvoices.ToDictionary(i => i.Id);
 
+        // Always load ALL receipts for the student (never hide future-month or advance-deposit receipts)
         var payments = await _dbContext.FeePayments
             .AsNoTracking()
-            .Where(p => invoiceIds.Contains(p.InvoiceId))
+            .Where(p => allInvoiceIds.Contains(p.InvoiceId))
             .OrderByDescending(p => p.PaymentDate)
             .ToListAsync();
-
-        var paymentsMap = payments.ToDictionary(p => p.Id, p => invoices.FirstOrDefault(i => i.Id == p.InvoiceId)?.InvoiceNumber ?? "");
 
         var invoiceDtos = invoices.Select(i => new StudentLedgerInvoiceItemDto(
             i.Id,
@@ -690,47 +697,59 @@ public class FeesController : ControllerBase
         var activePayments = payments.Where(p => !p.IsReversed).ToList();
         var reversedPayments = payments.Where(p => p.IsReversed).ToList();
 
-        var paymentDtos = activePayments.Select(p => new StudentLedgerPaymentItemDto(
-            p.Id,
-            p.ReceiptNumber,
-            paymentsMap.TryGetValue(p.Id, out var invNo) ? invNo : "",
-            p.AmountPaid,
-            p.Mode,
-            p.TransactionRef,
-            p.Remarks,
-            DateTime.SpecifyKind(p.PaymentDate, DateTimeKind.Utc),
-            p.IsReversed,
-            p.ReversedAt.HasValue ? DateTime.SpecifyKind(p.ReversedAt.Value, DateTimeKind.Utc) : null,
-            p.ReversedBy,
-            p.ReversalReason,
-            p.ReversalType,
-            p.RefundMode,
-            p.RefundRecipient,
-            p.RefundReference,
-            p.AdvanceDepositAmount,
-            p.IsAdvanceAdjustment
-        )).ToList();
+        var paymentDtos = activePayments.Select(p =>
+        {
+            allInvById.TryGetValue(p.InvoiceId, out var linkedInv);
+            return new StudentLedgerPaymentItemDto(
+                p.Id,
+                p.ReceiptNumber,
+                linkedInv?.InvoiceNumber ?? "",
+                p.AmountPaid,
+                p.Mode,
+                p.TransactionRef,
+                p.Remarks,
+                DateTime.SpecifyKind(p.PaymentDate, DateTimeKind.Utc),
+                p.IsReversed,
+                p.ReversedAt.HasValue ? DateTime.SpecifyKind(p.ReversedAt.Value, DateTimeKind.Utc) : null,
+                p.ReversedBy,
+                p.ReversalReason,
+                p.ReversalType,
+                p.RefundMode,
+                p.RefundRecipient,
+                p.RefundReference,
+                p.AdvanceDepositAmount,
+                p.IsAdvanceAdjustment,
+                linkedInv?.Title,
+                linkedInv?.DueDate
+            );
+        }).ToList();
 
-        var reversedPaymentDtos = reversedPayments.Select(p => new StudentLedgerPaymentItemDto(
-            p.Id,
-            p.ReceiptNumber,
-            paymentsMap.TryGetValue(p.Id, out var invNo) ? invNo : "",
-            p.AmountPaid,
-            p.Mode,
-            p.TransactionRef,
-            p.Remarks,
-            DateTime.SpecifyKind(p.PaymentDate, DateTimeKind.Utc),
-            p.IsReversed,
-            p.ReversedAt.HasValue ? DateTime.SpecifyKind(p.ReversedAt.Value, DateTimeKind.Utc) : null,
-            p.ReversedBy,
-            p.ReversalReason,
-            p.ReversalType,
-            p.RefundMode,
-            p.RefundRecipient,
-            p.RefundReference,
-            p.AdvanceDepositAmount,
-            p.IsAdvanceAdjustment
-        )).ToList();
+        var reversedPaymentDtos = reversedPayments.Select(p =>
+        {
+            allInvById.TryGetValue(p.InvoiceId, out var linkedInv);
+            return new StudentLedgerPaymentItemDto(
+                p.Id,
+                p.ReceiptNumber,
+                linkedInv?.InvoiceNumber ?? "",
+                p.AmountPaid,
+                p.Mode,
+                p.TransactionRef,
+                p.Remarks,
+                DateTime.SpecifyKind(p.PaymentDate, DateTimeKind.Utc),
+                p.IsReversed,
+                p.ReversedAt.HasValue ? DateTime.SpecifyKind(p.ReversedAt.Value, DateTimeKind.Utc) : null,
+                p.ReversedBy,
+                p.ReversalReason,
+                p.ReversalType,
+                p.RefundMode,
+                p.RefundRecipient,
+                p.RefundReference,
+                p.AdvanceDepositAmount,
+                p.IsAdvanceAdjustment,
+                linkedInv?.Title,
+                linkedInv?.DueDate
+            );
+        }).ToList();
 
         // Calculations exclude Cancelled invoices — cancelled invoices show in ledger but don't affect totals
         var totalCharged = activeInvoices.Sum(i => i.TotalAmount);
@@ -2441,10 +2460,15 @@ public class FeesController : ControllerBase
                 else
                 {
                     // Student had zero unpaid invoices and made a pure Advance Fee deposit
+                    var (_, currentCutoffUtc, _) = ResolveDueDateWindow(null, null, true);
                     var latestInv = await _dbContext.FeeInvoices
-                        .Where(i => i.StudentId == student.Id && i.Status != InvoiceStatus.Cancelled)
+                        .Where(i => i.StudentId == student.Id && i.Status != InvoiceStatus.Cancelled && (!currentCutoffUtc.HasValue || i.DueDate <= currentCutoffUtc.Value))
                         .OrderByDescending(i => i.DueDate)
-                        .FirstOrDefaultAsync();
+                        .FirstOrDefaultAsync()
+                        ?? await _dbContext.FeeInvoices
+                            .Where(i => i.StudentId == student.Id && i.Status != InvoiceStatus.Cancelled)
+                            .OrderBy(i => i.DueDate)
+                            .FirstOrDefaultAsync();
 
                     if (latestInv == null)
                     {
@@ -8427,7 +8451,9 @@ public class FeesController : ControllerBase
         }
 
         // Recalculate invoice status
-        if (invoice.PaidAmount <= 0)
+        if (invoice.TotalAmount <= 0 && invoice.InvoiceNumber.StartsWith("INV-ADV-", StringComparison.OrdinalIgnoreCase))
+            invoice.Status = InvoiceStatus.Cancelled;
+        else if (invoice.PaidAmount <= 0)
             invoice.Status = InvoiceStatus.Pending;
         else if (invoice.PaidAmount >= invoice.TotalAmount)
             invoice.Status = InvoiceStatus.Paid;

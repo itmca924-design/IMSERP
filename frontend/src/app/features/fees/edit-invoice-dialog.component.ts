@@ -486,36 +486,9 @@ interface MonthlyBreakdownRow {
       }
 
       <!-- ══════════════════════════════════════════════════════════════════ -->
-      <!-- VIEW 2: SINGLE INVOICE EDITOR (EXISTING DETAILED VIEW)             -->
+      <!-- VIEW 2: SINGLE INVOICE EDITOR (DETAILED VIEW)                      -->
       <!-- ══════════════════════════════════════════════════════════════════ -->
       @if (sheetMode === 'Single' || sheetMonths.length <= 1) {
-      <!-- Interactive Month-Switcher Bar (Click any month to view/edit its heads) -->
-      @if (editableSiblingInvoices.length > 1) {
-        <div class="month-switcher-card">
-          <div class="msw-top-row">
-            <div class="msw-title-wrap">
-              <mat-icon>calendar_month</mat-icon>
-              <span>Switch Month to View / Edit Exact Fee Heads ({{ editableSiblingInvoices.length }} Unpaid Months):</span>
-            </div>
-            <span class="msw-safe-pill">🔒 Master Fee Matrix Safe</span>
-          </div>
-          <div class="msw-pills-row">
-            @for (m of editableSiblingInvoices; track m.invoiceId) {
-              @let isViewing = m.invoiceId === activeInvoiceId;
-              <button
-                type="button"
-                class="msw-pill"
-                [class.active]="isViewing"
-                [disabled]="saving"
-                (click)="switchActiveEditableMonth(m)"
-                [matTooltip]="'Click to view & edit fee heads of ' + getEditableMonthShortLabel(m) + ' (' + m.invoiceNumber + ')'">
-                <span class="msw-mo">{{ getEditableMonthShortLabel(m) }}</span>
-                <span class="msw-amt">₹{{ (isViewing ? totalComputedAmount : m.totalAmount) | number:'1.0-0' }}</span>
-              </button>
-            }
-          </div>
-        </div>
-      }
 
       <!-- Current Line Items -->
       <div class="section-title-row">
@@ -3528,9 +3501,7 @@ export class EditInvoiceDialogComponent implements OnInit {
     for (const sm of this.sheetMonths) {
       this.checkedSheetInvoiceIds.add(sm.invoiceId);
     }
-    if (this.sheetMonths.length > 1) {
-      this.sheetMode = 'AllMonths';
-    }
+    this.sheetMode = 'Single';
   }
 
   setEditorMode(mode: 'AllMonths' | 'Single'): void {

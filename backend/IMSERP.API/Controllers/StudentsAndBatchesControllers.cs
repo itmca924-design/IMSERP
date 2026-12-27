@@ -2922,18 +2922,22 @@ public class StudentsController : ControllerBase
         [FromQuery] bool? unallocatedBatchOnly = null,
         [FromQuery] int? admissionYear = null)
     {
+        IQueryable<Student> baseTabQuery;
         IQueryable<Student> query;
         if (!string.IsNullOrWhiteSpace(status) && (status.Equals("left", StringComparison.OrdinalIgnoreCase) || status.Equals("inactive", StringComparison.OrdinalIgnoreCase) || status.Equals("all", StringComparison.OrdinalIgnoreCase)))
         {
-            query = _dbContext.Students.IgnoreQueryFilters().AsNoTracking()
+            baseTabQuery = _dbContext.Students.IgnoreQueryFilters().AsNoTracking()
                 .Where(s => s.TenantId == _currentUser.TenantId && (_currentUser.BranchId == null || s.BranchId == null || s.BranchId == _currentUser.BranchId));
             if (!status.Equals("all", StringComparison.OrdinalIgnoreCase))
             {
-                query = query.Where(s => !s.IsActive || s.IsDeleted);
+                baseTabQuery = baseTabQuery.Where(s => !s.IsActive || s.IsDeleted);
             }
+            query = baseTabQuery;
         }
         else
         {
+            baseTabQuery = _dbContext.Students.AsNoTracking()
+                .Where(s => s.IsActive && !s.IsDeleted);
             query = _dbContext.Students.AsNoTracking();
             if (!string.IsNullOrWhiteSpace(status) && status.Equals("suspended", StringComparison.OrdinalIgnoreCase))
             {
@@ -2945,11 +2949,7 @@ public class StudentsController : ControllerBase
             }
         }
 
-        var suspendedCount = await _dbContext.Students
-            .AsNoTracking()
-            .CountAsync(s => s.IsActive && !s.IsDeleted && s.IsSuspended);
-
-        // Pre-compute active/scoped sibling count & IDs across the current tenant/branch/status scope
+        // Pre-compute sibling network across the current tenant/branch status scope (so cross-class siblings stay counted when filtering by class)
         static string NormSibPhone10(string? raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return "";
@@ -2958,21 +2958,14 @@ public class StudentsController : ControllerBase
             return d.Length == 10 && d[0] >= '6' && d[0] <= '9' ? d : "";
         }
 
-        var scopedStudentsForSiblings = await query
-            .Select(s => new { s.Id, s.ParentWhatsAppPhone, s.JoiningDate })
+        var scopedStudentsForSiblings = await baseTabQuery
+            .Select(s => new { s.Id, s.ParentWhatsAppPhone })
             .ToListAsync();
-        var unfilteredStatusCount = scopedStudentsForSiblings.Count;
         var scopedIdSet = scopedStudentsForSiblings.Select(s => s.Id).ToHashSet();
 
-        // Dynamically aggregate admission counts per IST year directly from DB records (zero hardcoding)
+        // Dynamically aggregate admission counts per IST year directly from DB records (class-scoped below)
         static int GetIstYear(DateTime dt) =>
             (dt.Kind == DateTimeKind.Utc ? dt : DateTime.SpecifyKind(dt, DateTimeKind.Utc)).AddMinutes(330).Year;
-
-        var admissionYearCounts = scopedStudentsForSiblings
-            .GroupBy(x => GetIstYear(x.JoiningDate))
-            .OrderByDescending(g => g.Key)
-            .Select(g => new AdmissionYearCountDto(g.Key, g.Count()))
-            .ToList();
 
         var explicitSibLinks = await _dbContext.StudentSiblings
             .AsNoTracking()
@@ -3054,36 +3047,103 @@ public class StudentsController : ControllerBase
             .Include(s => s.Branch)
             .AsQueryable();
 
+        // Apply class / section / batch scope to both main grid query and tab badge aggregation
         if (batchId.HasValue && batchId != Guid.Empty)
         {
             query = query.Where(s => s.BatchId == batchId.Value && s.IsCoachingStudent);
+            baseTabQuery = baseTabQuery.Where(s => s.BatchId == batchId.Value && s.IsCoachingStudent);
         }
         else if (unallocatedBatchOnly == true)
         {
             query = query.Where(s => s.BatchId == null);
+            baseTabQuery = baseTabQuery.Where(s => s.BatchId == null);
         }
         else if (excludeBatchId.HasValue && excludeBatchId != Guid.Empty)
         {
             query = query.Where(s => s.BatchId == null || s.BatchId != excludeBatchId.Value);
+            baseTabQuery = baseTabQuery.Where(s => s.BatchId == null || s.BatchId != excludeBatchId.Value);
         }
 
         if (classId.HasValue && classId != Guid.Empty)
         {
             query = query.Where(s => s.ClassId == classId.Value);
+            baseTabQuery = baseTabQuery.Where(s => s.ClassId == classId.Value);
         }
 
         if (sectionId.HasValue && sectionId != Guid.Empty)
         {
             query = query.Where(s => s.SectionId == sectionId.Value);
+            baseTabQuery = baseTabQuery.Where(s => s.SectionId == sectionId.Value);
         }
 
+        var classScopedTabRowsBeforeYear = await baseTabQuery
+            .Select(s => new
+            {
+                s.Id,
+                s.JoiningDate,
+                s.IsSchoolStudent,
+                s.IsCoachingStudent,
+                s.IsSuspended,
+                s.IsHostelStudent,
+                s.IsLibraryMember
+            })
+            .ToListAsync();
+
+        var admissionYearCounts = classScopedTabRowsBeforeYear
+            .GroupBy(x => GetIstYear(x.JoiningDate))
+            .OrderByDescending(g => g.Key)
+            .Select(g => new AdmissionYearCountDto(g.Key, g.Count()))
+            .ToList();
+
+        var scopedTabRows = classScopedTabRowsBeforeYear;
         if (admissionYear.HasValue && admissionYear.Value > 1900 && admissionYear.Value < 2200)
         {
             // Filter strictly by IST (Asia/Kolkata) calendar year boundaries
             var istYearStartUtc = new DateTime(admissionYear.Value, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMinutes(-330);
             var istYearEndUtc = new DateTime(admissionYear.Value + 1, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMinutes(-330);
             query = query.Where(s => s.JoiningDate >= istYearStartUtc && s.JoiningDate < istYearEndUtc);
+            scopedTabRows = classScopedTabRowsBeforeYear
+                .Where(s => s.JoiningDate >= istYearStartUtc && s.JoiningDate < istYearEndUtc)
+                .ToList();
         }
+
+        var unfilteredStatusCount = scopedTabRows.Count;
+        var schoolStudentsCount = scopedTabRows.Count(s => s.IsSchoolStudent);
+        var coachingBatchesCount = scopedTabRows.Count(s => s.IsCoachingStudent);
+        var suspendedCount = scopedTabRows.Count(s => s.IsSuspended);
+        var hostelResidentsCount = scopedTabRows.Count(s => s.IsHostelStudent);
+        var libraryMembersCount = scopedTabRows.Count(s => s.IsLibraryMember);
+        var dayScholarsCount = scopedTabRows.Count(s => !s.IsHostelStudent);
+
+        var scopedSibIds = scopedTabRows
+            .Where(s => siblingStudentIdSet.Contains(s.Id))
+            .Select(s => s.Id)
+            .ToHashSet();
+        int classScopedSiblingCount = scopedSibIds.Count;
+        int classScopedSiblingFamilyCount = 0;
+        var visitedScopedSib = new HashSet<Guid>();
+        foreach (var sid in scopedSibIds)
+        {
+            if (!visitedScopedSib.Add(sid)) continue;
+            classScopedSiblingFamilyCount++;
+            if (siblingAdj.TryGetValue(sid, out var firstNeighbors))
+            {
+                var q = new Queue<Guid>();
+                foreach (var n in firstNeighbors) q.Enqueue(n);
+                while (q.Count > 0)
+                {
+                    var cur = q.Dequeue();
+                    if (!visitedScopedSib.Add(cur)) continue;
+                    if (siblingAdj.TryGetValue(cur, out var nextSet))
+                    {
+                        foreach (var nx in nextSet)
+                            if (!visitedScopedSib.Contains(nx)) q.Enqueue(nx);
+                    }
+                }
+            }
+        }
+        siblingCount = classScopedSiblingCount;
+        siblingFamilyCount = classScopedSiblingFamilyCount;
 
         if (!string.IsNullOrWhiteSpace(stream))
         {
@@ -3277,15 +3337,26 @@ public class StudentsController : ControllerBase
                 .GroupBy(x => x.StudentId!.Value)
                 .ToDictionary(g => g.Key, g => g.First().PaymentStatus);
 
-            var duesByStudent = await _dbContext.FeeInvoices
+            // Match Fee Collection default ("Due Till Current Month" in IST) while also flagging any student with created invoices (for Passbook link)
+            var nowIstForDues = DateTime.UtcNow.AddHours(5.5);
+            var currentMonthEndUtc = new DateTime(
+                nowIstForDues.Year,
+                nowIstForDues.Month,
+                DateTime.DaysInMonth(nowIstForDues.Year, nowIstForDues.Month),
+                18, 29, 59, 999, DateTimeKind.Utc);
+
+            var invoiceStatsByStudent = await _dbContext.FeeInvoices
                 .AsNoTracking()
                 .Where(i => i.TenantId == _currentUser.TenantId &&
                             pagedStudentIds.Contains(i.StudentId) &&
-                            i.Status != InvoiceStatus.Cancelled &&
-                            i.Status != InvoiceStatus.Paid &&
-                            i.TotalAmount > i.PaidAmount)
+                            i.Status != InvoiceStatus.Cancelled)
                 .GroupBy(i => i.StudentId)
-                .Select(g => new { StudentId = g.Key, Due = g.Sum(x => x.TotalAmount - x.PaidAmount) })
+                .Select(g => new
+                {
+                    StudentId = g.Key,
+                    Due = g.Where(x => x.Status != InvoiceStatus.Paid && x.TotalAmount > x.PaidAmount && x.DueDate <= currentMonthEndUtc)
+                           .Sum(x => x.TotalAmount - x.PaidAmount)
+                })
                 .ToDictionaryAsync(x => x.StudentId, x => x.Due);
 
             static string NormPhone10(string? raw)
@@ -3365,18 +3436,19 @@ public class StudentsController : ControllerBase
                 }
             }
 
-            if (kitByStudent.Count > 0 || duesByStudent.Count > 0 || siblingsByStudent.Count > 0)
+            if (kitByStudent.Count > 0 || invoiceStatsByStudent.Count > 0 || siblingsByStudent.Count > 0)
             {
                 items = items.Select(it =>
                 {
                     var hasKit = kitByStudent.TryGetValue(it.Id, out var status);
-                    var due = duesByStudent.TryGetValue(it.Id, out var d) ? d : 0m;
+                    var hasInvoices = invoiceStatsByStudent.TryGetValue(it.Id, out var due);
                     siblingsByStudent.TryGetValue(it.Id, out var sibs);
                     return it with
                     {
                         HasAdmissionKit = hasKit ? true : it.HasAdmissionKit,
                         KitStatus = hasKit ? status : it.KitStatus,
-                        PendingFeeDues = due,
+                        PendingFeeDues = hasInvoices ? due : 0m,
+                        HasFeeInvoices = hasInvoices,
                         Siblings = sibs
                     };
                 }).ToList();
@@ -3389,6 +3461,11 @@ public class StudentsController : ControllerBase
             SiblingFamilyCount = siblingFamilyCount,
             UnfilteredTotalCount = unfilteredStatusCount,
             SuspendedCount = suspendedCount,
+            SchoolStudentsCount = schoolStudentsCount,
+            CoachingBatchesCount = coachingBatchesCount,
+            HostelResidentsCount = hostelResidentsCount,
+            LibraryMembersCount = libraryMembersCount,
+            DayScholarsCount = dayScholarsCount,
             AdmissionYearCounts = admissionYearCounts
         });
     }

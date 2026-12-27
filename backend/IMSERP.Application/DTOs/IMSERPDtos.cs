@@ -701,7 +701,8 @@ public record StudentDto(
     DateTime? SuspendedUntilDate = null,
     string? SuspensionReason = null,
     string? SuspensionRemarks = null,
-    bool PauseFeesDuringSuspension = false
+    bool PauseFeesDuringSuspension = false,
+    bool HasFeeInvoices = false
 );
 
 public record SuspendStudentDto(
@@ -2050,7 +2051,9 @@ public record StudentLedgerPaymentItemDto(
     string? RefundRecipient = null,
     string? RefundReference = null,
     decimal AdvanceDepositAmount = 0,
-    bool IsAdvanceAdjustment = false
+    bool IsAdvanceAdjustment = false,
+    string? InvoiceTitle = null,
+    DateTime? InvoiceDueDate = null
 );
 
 public record StudentLedgerDto(
