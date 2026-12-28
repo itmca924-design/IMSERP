@@ -27,6 +27,7 @@ import { CoachingService } from '../../core/services/coaching.service';
 import { FeesService } from '../../core/services/fees.service';
 import { BatchDto } from '../../core/services/batches.service';
 import { SchoolService, SchoolClassDto, SchoolSectionDto } from '../../core/services/school.service';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { HostelService, HostelDto, HostelBedDto } from '../../core/services/hostel.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { LibraryService, LibraryMembershipPlanDto } from '../../core/services/library.service';
@@ -1909,13 +1910,13 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                                 }
                                 <!-- School Student: Academic Marksheet & Report Card -->
                                 @if (s.isSchoolStudent && s.classId) {
-                                  <a
+                                  <button
                                     mat-menu-item
-                                    [routerLink]="['/school/exams']"
-                                    [queryParams]="{classId: s.classId}">
+                                    type="button"
+                                    (click)="openStudentExams(s.classId)">
                                     <mat-icon style="color: #2563eb;">analytics</mat-icon>
                                     <span>Exams &amp; Marksheets</span>
-                                  </a>
+                                  </button>
                                 }
                                 <!-- Student & Parent Portal Logins Action Button -->
                                 <button
@@ -5525,6 +5526,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
     private fb: FormBuilder,
     private router: Router,
     public authService: AuthService,
+    private secureRoute: SecureRouteStateService,
     private inventoryService: InventoryService,
     private aiAdmissionService: AiAdmissionAssistantService,
     private customFieldsService: CustomFieldsService,
@@ -7562,6 +7564,11 @@ export class StudentsComponent implements OnInit, OnDestroy {
       disableClose: false,
       data: { studentId: student.id, student }
     });
+  }
+
+  openStudentExams(classId: string): void {
+    const ctx = this.secureRoute.encode({ classId, tab: 'results' });
+    this.router.navigate(['/school/exams'], { queryParams: { ctx } });
   }
 
   openBonafideDialog(student: any): void {

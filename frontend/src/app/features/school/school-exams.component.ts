@@ -22,6 +22,7 @@ import { MatDividerModule } from '@angular/material/divider';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatSortModule, Sort } from '@angular/material/sort';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import {
   SchoolService,
   SchoolClassDto,
@@ -176,6 +177,7 @@ export class SchoolExamsComponent implements OnInit {
 
   targetExamIdToAutoOpen: string | null = null;
   highlightedExamId: string | null = null;
+  private readonly secureRoute = inject(SecureRouteStateService);
 
   constructor(
     private schoolService: SchoolService,
@@ -396,14 +398,55 @@ export class SchoolExamsComponent implements OnInit {
   ngOnInit(): void {
     this.initAcademicYears();
     this.route.queryParams.subscribe(params => {
-      const targetId = params['examId'] || params['testId'];
-      if (targetId) {
-        this.targetExamIdToAutoOpen = targetId;
-        this.highlightedExamId = targetId;
-        this.activeTabIndex = 0;
-        this.filterClassId = '';
-        this.filterAcademicYear = '';
-        this.filterExamType = '';
+      if (params['ctx']) {
+        const decoded = this.secureRoute.decode<{
+          classId?: string;
+          academicYear?: string;
+          examType?: string;
+          tab?: string;
+          examId?: string;
+          testId?: string;
+        }>(params['ctx']);
+        if (!decoded) {
+          this.router.navigate([], { relativeTo: this.route, queryParams: {}, replaceUrl: true });
+          return;
+        }
+        if (decoded.tab === 'results') {
+          this.activeTabIndex = 2;
+        }
+        if (decoded.classId) {
+          this.resultClassId = decoded.classId;
+          this.filterClassId = decoded.classId;
+        }
+        if (decoded.academicYear) {
+          this.resultAcademicYear = decoded.academicYear;
+          this.filterAcademicYear = decoded.academicYear;
+        }
+        if (decoded.examType !== undefined) {
+          this.resultExamType = decoded.examType;
+        }
+        const targetId = decoded.examId || decoded.testId;
+        if (targetId) {
+          this.targetExamIdToAutoOpen = targetId;
+          this.highlightedExamId = targetId;
+          this.activeTabIndex = 0;
+          this.filterClassId = '';
+          this.filterAcademicYear = '';
+          this.filterExamType = '';
+        }
+      } else if (params['classId'] || params['tab'] || params['academicYear']) {
+        // Ignore raw unserialized parameters so URL tampering has zero effect
+        this.router.navigate([], { relativeTo: this.route, queryParams: {}, replaceUrl: true });
+      } else {
+        const targetId = params['examId'] || params['testId'];
+        if (targetId) {
+          this.targetExamIdToAutoOpen = targetId;
+          this.highlightedExamId = targetId;
+          this.activeTabIndex = 0;
+          this.filterClassId = '';
+          this.filterAcademicYear = '';
+          this.filterExamType = '';
+        }
       }
     });
     this.loadClasses();
@@ -534,6 +577,10 @@ export class SchoolExamsComponent implements OnInit {
         if (this.classes.length > 0) {
           if (!this.resultClassId || !this.classes.some(c => c.id === this.resultClassId)) {
             this.resultClassId = this.classes[0].id;
+          }
+          if (this.activeTabIndex === 2 && this.resultClassId) {
+            this.resultPageIndex = 0;
+            this.loadConsolidatedResults();
           }
         }
         this.loadExams();
@@ -1845,20 +1892,80 @@ export class SchoolExamsComponent implements OnInit {
     });
   }
 
+  isPromotionStageExam(examType?: string | null): boolean {
+    const t = (examType || '').trim();
+    return !t || /annual|final|pass\s*out/i.test(t);
+  }
+
+  isPromotionCertificateEligible(s: ConsolidatedStudentResultDto): boolean {
+    if (!s || s.isSuspended) return false;
+    if (!this.isPromotionStageExam(this.resultExamType)) return false;
+    if (Number(s.totalMax || 0) <= 0) return false;
+    return s.resultStatus === 'Passed' || s.resultStatus === 'Passed with Grace';
+  }
+
+  get hasAnyPromotionEligibleInSheet(): boolean {
+    return !!this.consolidatedResult &&
+      this.isPromotionStageExam(this.resultExamType) &&
+      Number(this.consolidatedResult.passedCount || 0) > 0;
+  }
+
   goToPromotion(): void {
     if (!this.resultClassId) {
       this.router.navigate(['/students/promotion']);
       return;
     }
-    // Navigate with complete exam term + evaluation rules for zero-gap promotion workflow
-    this.router.navigate(['/students/promotion'], {
-      queryParams: {
+
+    const navigateNow = (examTypeOverride?: string) => {
+      const ctx = this.secureRoute.encode({
+        from: 'exams',
         fromClassId: this.resultClassId,
         academicYear: this.resultAcademicYear,
-        examType: this.resultExamType || '',
+        examType: examTypeOverride !== undefined ? examTypeOverride : (this.resultExamType || ''),
         passingPercentage: this.settingPassingPercentage
+      });
+      this.router.navigate(['/students/promotion'], {
+        queryParams: { ctx }
+      });
+    };
+
+    if (this.consolidatedResult && this.consolidatedResult.classId === this.resultClassId) {
+      if (!this.isPromotionStageExam(this.resultExamType)) {
+        this.confirmDialog.bilingualConfirm({
+          titleEn: 'Mid-Term Exam Selected — Confirm Promotion Navigation?',
+          titleHi: 'यह मध्य-सत्र परीक्षा है — क्या Promotion स्क्रीन खोलनी है?',
+          messageEn: `You are currently viewing "${this.resultExamType}". Class Promotion & Pass Certificates are normally executed after the Annual Exam or Full Session Aggregate. Do you want to open the Promotion screen with Full Session / Annual evaluation instead?`,
+          messageHi: `अभी आप "${this.resultExamType}" देख रहे हैं। कक्षा पदोन्नति (Promotion) व प्रमाण पत्र सामान्यतः वार्षिक परीक्षा (Annual Exam) या पूरे सत्र के परिणाम के बाद जारी किए जाते हैं। क्या आप Annual / पूरे सत्र के आधार पर Promotion स्क्रीन खोलना चाहते हैं?`,
+          confirmTextEn: 'Open Annual Promotion',
+          confirmTextHi: 'Annual Promotion खोलें',
+          cancelTextEn: 'Stay Here',
+          cancelTextHi: 'यहीं रहें',
+          type: 'warning'
+        }).subscribe(ok => {
+          if (ok) navigateNow('');
+        });
+        return;
       }
-    });
+
+      if (Number(this.consolidatedResult.passedCount || 0) === 0) {
+        this.confirmDialog.bilingualConfirm({
+          titleEn: 'No Passed Students Found Yet',
+          titleHi: 'अभी कोई छात्र उत्तीर्ण (Passed) नहीं है',
+          messageEn: `Currently 0 out of ${this.consolidatedResult.totalStudents} students in ${this.consolidatedResult.className} have passed (exam marks are pending or failed). On the Promotion screen, unpassed students will safely remain Detained / Hold. Continue anyway?`,
+          messageHi: `अभी ${this.consolidatedResult.className} के ${this.consolidatedResult.totalStudents} में से 0 छात्र पास हैं (अंक लंबित या अनुत्तीर्ण)। Promotion स्क्रीन पर इन्हें सुरक्षित रूप से रोके रखा जाएगा। क्या आप समीक्षा के लिए आगे बढ़ना चाहते हैं?`,
+          confirmTextEn: 'Continue to Review',
+          confirmTextHi: 'आगे बढ़ें',
+          cancelTextEn: 'Go Back & Enter Marks',
+          cancelTextHi: 'वापस जाएं',
+          type: 'warning'
+        }).subscribe(ok => {
+          if (ok) navigateNow();
+        });
+        return;
+      }
+    }
+
+    navigateNow();
   }
 
   printResultSheet(): void {

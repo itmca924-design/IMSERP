@@ -1148,14 +1148,21 @@
         position: relative;
         .bseb-official-seal-box {
           position: absolute;
-          top: -38px;
+          top: auto;
+          bottom: 34px;
           left: 50%;
           transform: translateX(-50%);
-          width: 76px;
-          height: 76px;
+          width: 72px;
+          height: 72px;
           display: flex;
           align-items: center;
           justify-content: center;
+          z-index: 1;
+          pointer-events: none;
+        }
+        .digital-sign-wrapper {
+          position: relative;
+          z-index: 2;
         }
       }
     }
@@ -1697,30 +1704,40 @@
       .rc-school-name { margin: 0; font-size: 1.25rem; font-weight: 800; color: #1e3a8a; }
       .rc-school-sub, .rc-school-address { margin: 1px 0; font-size: 0.76rem; color: #64748b; }
       .rc-marksheet-title-strip {
-        margin-top: 4px;
+        margin-top: 5px;
         background: #f1f5f9;
         border: 1px solid #e2e8f0;
-        padding: 3px 12px;
+        padding: 4px 12px;
         border-radius: 6px;
         display: flex;
+        align-items: center;
         justify-content: space-between;
-        font-size: 0.76rem;
+        gap: 12px;
+        font-size: 0.72rem;
         font-weight: 700;
         color: #1e3a8a;
+        flex-wrap: wrap;
+
+        .title-text,
+        .session-text {
+          white-space: nowrap;
+        }
       }
     }
 
     .rc-header-right {
-      width: 80px;
+      width: auto;
+      min-width: 96px;
+      max-width: 170px;
       flex-shrink: 0;
-      text-align: right;
+      text-align: center;
       .academic-year-badge {
         border: 1px solid #bfdbfe;
         background: #eff6ff;
-        border-radius: 6px;
-        padding: 4px 8px;
-        .session-label { font-size: 8px; color: #64748b; display: block; }
-        .session-val { font-size: 0.85rem; font-weight: 800; color: #1e3a8a; }
+        border-radius: 8px;
+        padding: 6px 12px;
+        .session-label { font-size: 9px; font-weight: 700; letter-spacing: 0.05em; color: #64748b; display: block; margin-bottom: 2px; }
+        .session-val { font-size: 0.84rem; font-weight: 800; color: #1e3a8a; white-space: nowrap; display: block; }
       }
     }
   }
@@ -1837,26 +1854,72 @@
   .rc-signatures-section {
     display: flex;
     justify-content: space-between;
-    align-items: flex-end;
-    margin-top: 18px;
+    align-items: flex-start;
+    gap: 16px;
+    margin-top: 20px;
+
     .sign-block {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
       text-align: center;
-      width: 140px;
-      .sign-line { border-bottom: 1px solid #334155; height: 26px; margin-bottom: 4px; }
-      .sign-title { font-size: 0.76rem; color: #475569; font-weight: 600; }
-      .sign-person-name { font-size: 0.8rem; color: #1e3a8a; display: block; }
-      &.principal-seal-block {
+      min-width: 155px;
+      flex: 0 1 180px;
+
+      .sign-canvas {
+        width: 100%;
+        height: 68px;
         position: relative;
-        .school-seal-placeholder {
-          position: absolute;
-          top: -38px;
-          left: 50%;
-          transform: translateX(-50%);
-          width: 74px;
-          height: 74px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
+        display: flex;
+        align-items: flex-end;
+        justify-content: center;
+        margin-bottom: 4px;
+      }
+
+      .sign-line {
+        width: 100%;
+        height: 0;
+        border-bottom: 1.5px solid #334155;
+        margin-bottom: 5px;
+      }
+
+      .sign-title {
+        font-size: 0.76rem;
+        color: #475569;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .sign-person-name {
+        font-size: 0.78rem;
+        color: #1e3a8a;
+        display: block;
+        margin-top: 2px;
+      }
+
+      &.principal-seal-block {
+        .principal-seal-canvas {
+          .school-seal-placeholder {
+            position: absolute;
+            top: auto;
+            bottom: 0;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 70px;
+            height: 70px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 1;
+            pointer-events: none;
+          }
+
+          .digital-sign-wrapper {
+            position: relative;
+            z-index: 2;
+            height: 36px;
+            margin-bottom: 0;
+          }
         }
       }
     }

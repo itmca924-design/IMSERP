@@ -13,7 +13,7 @@
         <div class="header-meta-row">
           <span class="meta-pill"><mat-icon>school</mat-icon> Class: <strong>{{ data.className }}</strong></span>
           <span class="meta-pill"><mat-icon>event</mat-icon> Session: <strong>{{ data.academicYear }}</strong></span>
-          <span class="meta-pill"><mat-icon>assignment</mat-icon> Term: <strong>{{ data.examType || 'Annual Exam' }}</strong></span>
+          <span class="meta-pill"><mat-icon>assignment</mat-icon> Term: <strong>{{ displayExamTerm }}</strong></span>
           <span class="meta-pill"><mat-icon>business</mat-icon> <strong>{{ instituteName }}</strong></span>
           @if (!isBulkMode && activeStudent) {
             <span class="meta-pill student-pill">
@@ -138,7 +138,7 @@
                 <span class="hi">अंक विवरण</span>
               </div>
               <h3 class="bseb-exam-name">
-                {{ data.examType ? (data.examType | uppercase) : 'ANNUAL EXAMINATION' }} • MARKS STATEMENT, {{ data.academicYear }}
+                {{ data.examType ? (displayExamTerm | uppercase) : 'ANNUAL EXAMINATION' }} &bull; MARKS STATEMENT, {{ data.academicYear }}
               </h3>
               <p class="bseb-exam-name-hi">{{ getExamNameHindi() }} • अंक विवरण, {{ data.academicYear }}</p>
             </div>
@@ -546,7 +546,7 @@
             </div>
             <div class="admit-term-badge">
               <span class="badge-label">EXAM TERM</span>
-              <strong class="badge-term">{{ data.examType || 'ANNUAL EXAM' }}</strong>
+              <strong class="badge-term">{{ data.examType ? displayExamTerm : 'ANNUAL EXAM' }}</strong>
             </div>
           </div>
           <div class="admit-divider"></div>
@@ -747,7 +747,7 @@
               </div>
               <div>
                 <h2 class="res-school-title">{{ instituteName }}</h2>
-                <p class="res-school-sub">Academic Session {{ data.academicYear }} &bull; {{ data.examType || 'Annual Examination' }}</p>
+                <p class="res-school-sub">Academic Session {{ data.academicYear }} &bull; {{ displayExamTerm }}</p>
               </div>
               <div class="res-header-pill">
                 <span>RESULT SUMMARY CARD</span>
@@ -922,7 +922,7 @@
             <div class="rc-header-right">
               <div class="academic-year-badge">
                 <span class="session-label">TERM</span>
-                <span class="session-val">{{ data.examType || 'ANNUAL' }}</span>
+                <span class="session-val">{{ data.examType ? displayExamTerm : 'ANNUAL' }}</span>
               </div>
             </div>
           </div>
@@ -1072,56 +1072,60 @@
           <!-- Signatures Strip -->
           <div class="rc-signatures-section">
             <div class="sign-block">
+              <div class="sign-canvas"></div>
               <div class="sign-line"></div>
+              <span class="sign-title">{{ data.settings?.classTeacherSignTitle || 'Class Teacher' }}</span>
               @if (st.classTeacherName) {
                 <strong class="sign-person-name">{{ st.classTeacherName }}</strong>
               }
-              <span class="sign-title">{{ data.settings?.classTeacherSignTitle || 'Class Teacher' }}</span>
             </div>
             <div class="sign-block">
+              <div class="sign-canvas"></div>
               <div class="sign-line"></div>
               <span class="sign-title">Controller of Examinations</span>
             </div>
             <div class="sign-block principal-seal-block">
-              <div class="school-seal-placeholder dynamic-seal-wrap">
-                @if (officialSealUrl) {
-                  <img [src]="officialSealUrl" alt="Official Seal" class="uploaded-official-seal-img" />
-                }
-                @if (!officialSealUrl) {
-                  <svg viewBox="0 0 100 100" class="dynamic-rubber-seal-svg">
-                    <circle cx="50" cy="50" r="48" class="seal-ring-solid" />
-                    <circle cx="50" cy="50" r="44" class="seal-ring-dashed" />
-                    <circle cx="50" cy="50" r="29" class="seal-ring-solid" />
-                    <defs>
-                      <path [attr.id]="'rc-seal-top-' + sIdx" d="M 15,50 A 35,35 0 1,1 85,50" fill="none" />
-                      <path [attr.id]="'rc-seal-bot-' + sIdx" d="M 85,50 A 35,35 0 0,1 15,50" fill="none" />
-                    </defs>
-                    <text class="seal-svg-text-top" [style.font-size]="getSealTopFontSize()">
-                      <textPath [attr.href]="'#rc-seal-top-' + sIdx" startOffset="50%" text-anchor="middle">
-                        {{ getSealTopText() }}
-                      </textPath>
-                    </text>
-                    <text class="seal-svg-text-bot">
-                      <textPath [attr.href]="'#rc-seal-bot-' + sIdx" startOffset="50%" text-anchor="middle">
-                        {{ getSealBottomText() }}
-                      </textPath>
-                    </text>
-                    <g class="seal-svg-center">
-                      <polygon points="50,27 51.5,31 56,31 52.5,34 54,38 50,35.5 46,38 47.5,34 44,31 48.5,31" class="seal-center-star" />
-                      <text x="50" y="48" class="seal-center-title" text-anchor="middle">OFFICIAL</text>
-                      <text x="50" y="57" class="seal-center-sub" text-anchor="middle">SEAL</text>
-                      <circle cx="44" cy="63" r="1.1" class="seal-center-dot" />
-                      <circle cx="50" cy="63" r="1.4" class="seal-center-dot" />
-                      <circle cx="56" cy="63" r="1.1" class="seal-center-dot" />
-                    </g>
-                  </svg>
+              <div class="sign-canvas principal-seal-canvas">
+                <div class="school-seal-placeholder dynamic-seal-wrap">
+                  @if (officialSealUrl) {
+                    <img [src]="officialSealUrl" alt="Official Seal" class="uploaded-official-seal-img" />
+                  }
+                  @if (!officialSealUrl) {
+                    <svg viewBox="0 0 100 100" class="dynamic-rubber-seal-svg">
+                      <circle cx="50" cy="50" r="48" class="seal-ring-solid" />
+                      <circle cx="50" cy="50" r="44" class="seal-ring-dashed" />
+                      <circle cx="50" cy="50" r="29" class="seal-ring-solid" />
+                      <defs>
+                        <path [attr.id]="'rc-seal-top-' + sIdx" d="M 15,50 A 35,35 0 1,1 85,50" fill="none" />
+                        <path [attr.id]="'rc-seal-bot-' + sIdx" d="M 85,50 A 35,35 0 0,1 15,50" fill="none" />
+                      </defs>
+                      <text class="seal-svg-text-top" [style.font-size]="getSealTopFontSize()">
+                        <textPath [attr.href]="'#rc-seal-top-' + sIdx" startOffset="50%" text-anchor="middle">
+                          {{ getSealTopText() }}
+                        </textPath>
+                      </text>
+                      <text class="seal-svg-text-bot">
+                        <textPath [attr.href]="'#rc-seal-bot-' + sIdx" startOffset="50%" text-anchor="middle">
+                          {{ getSealBottomText() }}
+                        </textPath>
+                      </text>
+                      <g class="seal-svg-center">
+                        <polygon points="50,27 51.5,31 56,31 52.5,34 54,38 50,35.5 46,38 47.5,34 44,31 48.5,31" class="seal-center-star" />
+                        <text x="50" y="48" class="seal-center-title" text-anchor="middle">OFFICIAL</text>
+                        <text x="50" y="57" class="seal-center-sub" text-anchor="middle">SEAL</text>
+                        <circle cx="44" cy="63" r="1.1" class="seal-center-dot" />
+                        <circle cx="50" cy="63" r="1.4" class="seal-center-dot" />
+                        <circle cx="56" cy="63" r="1.1" class="seal-center-dot" />
+                      </g>
+                    </svg>
+                  }
+                </div>
+                @if (principalSignatureUrl) {
+                  <div class="digital-sign-wrapper">
+                    <img [src]="principalSignatureUrl" alt="Principal Signature" class="digital-sign-img" />
+                  </div>
                 }
               </div>
-              @if (principalSignatureUrl) {
-                <div class="digital-sign-wrapper">
-                  <img [src]="principalSignatureUrl" alt="Principal Signature" class="digital-sign-img" />
-                </div>
-              }
               <div class="sign-line"></div>
               <span class="sign-title">{{ data.settings?.principalSignTitle || 'Principal / Headmaster' }}</span>
             </div>
@@ -1139,7 +1143,61 @@
     <!-- VIEW 5: OFFICIAL PASS & PROMOTION CERTIFICATE                   -->
     <!-- ═════════════════════════════════════════════════════════════════ -->
     @if (currentView === 'certificate') {
+      @if (isBulkMode && certExcludedFromBulkCount > 0) {
+        <div class="admit-bulk-held-panel no-print">
+          <div class="bulk-held-header">
+            <div class="bulk-held-title-group">
+              <div class="held-icon-badge">
+                <mat-icon>workspace_premium</mat-icon>
+              </div>
+              <div class="held-text-stack">
+                <div class="held-headline">Ineligible Students Excluded from Promotion Certificates</div>
+                <div class="held-badges-row">
+                  <span class="held-count-chip due-chip">
+                    <mat-icon>block</mat-icon>
+                    <strong>{{ certExcludedFromBulkCount }}</strong> Excluded (Failed / Marks Pending / Suspended / Mid-Term Exam)
+                  </span>
+                  <span class="held-count-chip class-chip">
+                    <mat-icon>school</mat-icon>
+                    Class: <strong>{{ data.className }}</strong>
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      }
+
+      @if (isBulkMode && studentsToRender.length === 0) {
+        <div class="admit-empty-hold-state no-print" style="max-width:860px;margin:16px auto;padding:28px 20px;background:#fff;border:1.5px dashed #fda4af;border-radius:12px;text-align:center;color:#9f1239;">
+          <mat-icon style="font-size:36px;width:36px;height:36px;color:#e11d48;margin-bottom:8px;">workspace_premium</mat-icon>
+          <h3 style="margin:0 0 6px;font-size:1rem;font-weight:700;">No Eligible Promotion Certificates</h3>
+          <p style="margin:0;font-size:0.84rem;color:#475569;">
+            @if (!isPromotionStageExam) {
+              Promotion Certificates are only issued after qualifying in the <strong>Annual / Final Exam</strong> (not available for <strong>{{ data.examType }}</strong>).
+            } @else {
+              No students have qualified as <strong>Passed</strong> yet for this class &amp; session. Failed, Compartment, Absent, and Pending-Marks students are automatically excluded.
+            }
+          </p>
+        </div>
+      }
+
       @for (st of studentsToRender; track st; let sIdx = $index) {
+        @if (!isCertificateEligible(st)) {
+          <div class="admit-empty-hold-state no-print" style="max-width:820px;margin:16px auto;padding:28px 20px;background:#fff;border:1.5px dashed #fda4af;border-radius:12px;text-align:center;color:#9f1239;">
+            <mat-icon style="font-size:38px;width:38px;height:38px;color:#e11d48;margin-bottom:8px;">lock_person</mat-icon>
+            <h3 style="margin:0 0 6px;font-size:1.05rem;font-weight:700;">Promotion Certificate Not Available for {{ st.studentName }}</h3>
+            <p style="margin:0;font-size:0.85rem;color:#475569;">
+              @if (st.isSuspended) {
+                This student is currently under <strong>Temporary Suspension</strong>.
+              } @else if (!isPromotionStageExam) {
+                Currently viewing mid-term exam <strong>{{ data.examType }}</strong>. Promotion Certificates are only issued after passing the <strong>Annual / Final Exam</strong>.
+              } @else {
+                Current result status is <strong>{{ st.resultStatus }}</strong> ({{ st.totalObtained }} / {{ st.totalMax }}). Only students who pass all subjects qualify for a Pass &amp; Promotion Certificate.
+              }
+            </p>
+          </div>
+        } @else {
         <div class="certificate-page-wrapper" [class.page-break-always]="isBulkMode && sIdx < studentsToRender.length - 1">
           <div class="certificate-inner-border">
             <!-- Certificate Header -->
@@ -1166,7 +1224,7 @@
                 Son / Daughter of <strong>{{ st.fatherName || 'Parent/Guardian' }}</strong>,
                 Roll Number <strong>{{ st.rollNumber }}</strong>,
                 Scholar Register / SR Number <strong>{{ st.admissionNumber }}</strong>,
-                has successfully appeared for and completed the <strong>{{ data.examType || 'Annual Examination' }}</strong>
+                has successfully appeared for and completed the <strong>{{ displayExamTerm }}</strong>
                 of <strong>{{ data.className }}</strong> for Academic Session <strong>{{ data.academicYear }}</strong>.
               </p>
               <div class="cert-highlights-grid">
@@ -1255,6 +1313,7 @@
             </div>
           </div>
         </div>
+        }
       }
     }
 

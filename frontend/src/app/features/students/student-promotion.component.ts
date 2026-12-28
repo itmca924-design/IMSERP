@@ -1,7 +1,9 @@
-import { Component, OnInit, ChangeDetectionStrategy, effect, inject } from '@angular/core';
+import { Component, OnInit, ChangeDetectionStrategy, DestroyRef, effect, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormsModule, FormControl, ReactiveFormsModule } from '@angular/forms';
-import { RouterModule, ActivatedRoute } from '@angular/router';
+import { FormsModule, FormBuilder, FormGroup, ReactiveFormsModule } from '@angular/forms';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { debounceTime, distinctUntilChanged } from 'rxjs';
+import { RouterModule, Router, ActivatedRoute } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -10,6 +12,8 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatInputModule } from '@angular/material/input';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatTableModule } from '@angular/material/table';
+import { MatSortModule, Sort } from '@angular/material/sort';
+import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatTabsModule } from '@angular/material/tabs';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
@@ -22,6 +26,7 @@ import {
   SchoolClassDto,
   SchoolSectionDto,
   PromotionCandidateDto,
+  PromotionCandidatesPagedResultDto,
   ClassExamDto,
   StudentPromotionItemDto,
   ExecutePromotionRequestDto,
@@ -30,6 +35,7 @@ import {
 } from '../../core/services/school.service';
 import { BatchesService, BatchDto } from '../../core/services/batches.service';
 import { AuthService } from '../../core/services/auth.service';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { SchoolReportCardDialogComponent } from '../school/school-report-card-dialog.component';
 
@@ -56,6 +62,8 @@ interface CandidateRow extends PromotionCandidateDto {
     MatInputModule,
     MatCheckboxModule,
     MatTableModule,
+    MatSortModule,
+    MatPaginatorModule,
     MatTabsModule,
     MatProgressBarModule,
     MatProgressSpinnerModule,
@@ -75,15 +83,29 @@ interface CandidateRow extends PromotionCandidateDto {
           <div>
             <h1 class="page-title">Student Promotion &amp; Academic Transition</h1>
             <p class="page-subtitle">
-              Promote class batches to the next grade for new academic sessions, manage detentions, auto-assign roll numbers, and view transition audit logs.
+              {{ showCoachingMode
+                ? 'Year-end class promotion, coaching cohort roll-over, detentions, roll numbers & transition audit logs.'
+                : 'Year-end class promotion for next academic session, detentions, roll numbers & transition audit logs.' }}
             </p>
           </div>
         </div>
         <div class="header-actions">
-          <a matButton="filled" color="primary" routerLink="/students" class="back-link-btn">
-            <mat-icon>arrow_back</mat-icon>
-            <span>Back to Students</span>
-          </a>
+          @if (cameFromExams) {
+            <button
+              type="button"
+              matButton="filled"
+              color="primary"
+              (click)="goBackToSchoolExams()"
+              class="action-btn">
+              <mat-icon>arrow_back</mat-icon>
+              <span>Back to School Exams</span>
+            </button>
+          } @else {
+            <a matButton="filled" color="primary" routerLink="/students" class="action-btn">
+              <mat-icon>arrow_back</mat-icon>
+              <span>Back to Students</span>
+            </a>
+          }
         </div>
       </div>
     
@@ -98,31 +120,37 @@ interface CandidateRow extends PromotionCandidateDto {
           </ng-template>
     
           <div class="tab-body">
-            <!-- Dual-Mode Scope Switcher (School Class Promotion vs. Coaching Batch Migration) -->
-            <div class="scope-nav-container">
-              <div class="scope-pills">
-                <button type="button" class="scope-pill-btn" [class.active]="currentScope === 'school'" (click)="setScope('school')" matButton="filled">
-                  <mat-icon>school</mat-icon>
-                  <span>School Class Promotion</span>
-                </button>
-                <button type="button" class="scope-pill-btn" [class.active]="currentScope === 'coaching'" (click)="setScope('coaching')" matButton="filled">
-                  <mat-icon>menu_book</mat-icon>
-                  <span>Coaching Batch Migration / Roll-over</span>
-                </button>
+            <!-- Dynamic Module-Aware Scope Switcher -->
+            @if (showDualScopeSwitcher || showSchoolMode || showCoachingMode) {
+              <div class="scope-nav-container">
+                <div class="scope-pills">
+                  @if (showSchoolMode) {
+                    <button type="button" class="scope-pill-btn" [class.active]="currentScope === 'school'" (click)="setScope('school')">
+                      <mat-icon>school</mat-icon>
+                      <span>School Class Promotion</span>
+                    </button>
+                  }
+                  @if (showCoachingMode) {
+                    <button type="button" class="scope-pill-btn" [class.active]="currentScope === 'coaching'" (click)="setScope('coaching')">
+                      <mat-icon>menu_book</mat-icon>
+                      <span>Coaching Batch Migration / Roll-over</span>
+                    </button>
+                  }
+                </div>
+                @if (currentScope === 'school') {
+                  <div class="scope-meta-badge">
+                    <mat-icon>auto_awesome</mat-icon>
+                    <span>Academic Grade Advancement (Class &rarr; Next Higher Class)</span>
+                  </div>
+                }
+                @if (currentScope === 'coaching') {
+                  <div class="scope-meta-badge">
+                    <mat-icon>swap_horiz</mat-icon>
+                    <span>Coaching Cohort Roll-over (Batch &rarr; Target Batch)</span>
+                  </div>
+                }
               </div>
-              @if (currentScope === 'school') {
-                <div class="scope-meta-badge">
-                  <mat-icon>auto_awesome</mat-icon>
-                  <span>Academic Grade Advancement (Class &rarr; Next Higher Class)</span>
-                </div>
-              }
-              @if (currentScope === 'coaching') {
-                <div class="scope-meta-badge">
-                  <mat-icon>swap_horiz</mat-icon>
-                  <span>Coaching Cohort Roll-over (Batch &rarr; Target Batch)</span>
-                </div>
-              }
-            </div>
+            }
     
             <!-- Source & Target Selector Card -->
             <mat-card class="matrix-card mat-elevation-z2">
@@ -266,6 +294,9 @@ interface CandidateRow extends PromotionCandidateDto {
                       <mat-form-field appearance="outline" class="panel-field">
                         <mat-label>Target Section</mat-label>
                         <mat-select [(ngModel)]="toSectionId" [disabled]="graduateTerminalMode">
+                          <mat-option [value]="''">
+                            Auto-Match Current Section (Sec A &rarr; Sec A, Sec B &rarr; Sec B)
+                          </mat-option>
                           @for (s of toSections; track s) {
                             <mat-option [value]="s.id">
                               {{ s.name }} ({{ s.studentCount || 0 }}/{{ s.maxCapacity || 45 }} Seated)
@@ -349,21 +380,39 @@ interface CandidateRow extends PromotionCandidateDto {
               </div>
     
               <div class="matrix-footer">
-                <button color="primary" class="load-candidates-btn" (click)="loadCandidates()" [disabled]="(currentScope === 'school' && !fromClassId) || (currentScope === 'coaching' && !fromBatchId) || loadingCandidates" matButton="filled">
-                  @if (loadingCandidates) {
-                    <mat-spinner diameter="18" class="inline-spinner"></mat-spinner>
-                  }
-                  @if (!loadingCandidates) {
-                    <mat-icon>people_alt</mat-icon>
-                  }
-                  <span>Evaluate &amp; Load Students</span>
+                <button color="primary" class="load-candidates-btn action-btn" (click)="loadCandidates(true)" [disabled]="(currentScope === 'school' && !fromClassId) || (currentScope === 'coaching' && !fromBatchId) || loadingCandidates" matButton="filled">
+                  <mat-icon>people_alt</mat-icon>
+                  <span>{{ loadingCandidates ? 'Evaluating Students...' : 'Evaluate & Load Students' }}</span>
                 </button>
               </div>
             </mat-card>
+
+            @if (loadingCandidates && !candidatesLoaded) {
+              <mat-progress-bar mode="indeterminate" color="primary" class="grid-loader"></mat-progress-bar>
+            }
     
             <!-- Candidates Workspace -->
             @if (candidatesLoaded) {
               <div class="candidates-workspace">
+                @if (allSelectablePendingEvaluation && currentScope === 'school') {
+                  <div class="session-stage-banner">
+                    <div class="stage-left">
+                      <div class="stage-icon">
+                        <mat-icon>event_note</mat-icon>
+                      </div>
+                      <div class="stage-copy">
+                        <strong>Mid-Session / Annual Result Awaited</strong>
+                        <span>
+                          Only mid-term / unfinished marks exist for this class right now — actual promotion happens at <strong>session year-end</strong> after Annual Exam marks are entered &amp; locked. All students safely default to <em>Detained / Hold</em> until marks are finalized.
+                        </span>
+                      </div>
+                    </div>
+                    <button type="button" matButton="filled" color="primary" class="action-btn stage-action-btn" (click)="goToMarksEntry()">
+                      <mat-icon>edit_note</mat-icon>
+                      <span>Enter Marks in School Exams</span>
+                    </button>
+                  </div>
+                }
                 @if (hasUnlockedMarksWarning || pendingEvaluationCount > 0 || suspendedHoldCount > 0 || alreadyPromotedCount > 0) {
                   <div class="promo-guards-strip">
                     @if (hasUnlockedMarksWarning) {
@@ -375,7 +424,12 @@ interface CandidateRow extends PromotionCandidateDto {
                     @if (pendingEvaluationCount > 0) {
                       <div class="guard-pill info-pill">
                         <mat-icon>hourglass_empty</mat-icon>
-                        <span><strong>{{ pendingEvaluationCount }}</strong> student(s) have Pending Exam Marks (kept unchecked / Detained safely).</span>
+                        <span>
+                          <strong>{{ pendingEvaluationCount }}</strong> of {{ candidateSummary?.totalClassCount ?? candidates.length }} Pending Exam Marks
+                          @if (suspendedHoldCount > 0) {
+                            <span>({{ candidateSummary?.evaluableCount ?? getSelectableCandidates().length }} evaluable, {{ suspendedHoldCount }} suspended)</span>
+                          }
+                        </span>
                       </div>
                     }
                     @if (suspendedHoldCount > 0) {
@@ -394,22 +448,22 @@ interface CandidateRow extends PromotionCandidateDto {
                 }
                 <!-- Toolbar -->
                 <mat-card class="toolbar-card mat-elevation-z1">
-                  <div class="tb-left">
-                    <mat-checkbox [checked]="isAllSelected()" [indeterminate]="isPartiallySelected()" (change)="toggleSelectAll($event.checked)" color="primary">
-                      <strong>Select Eligible ({{ getSelectableCandidates().length }})</strong>
-                    </mat-checkbox>
-                    <div class="search-wrap">
-                      <mat-icon>search</mat-icon>
-                      <input type="text" [formControl]="searchControl" placeholder="Search name, SR no, roll or mobile..." />
+                  <div class="tb-top-row">
+                    <div class="tb-left">
+                      <mat-checkbox [checked]="isAllSelected()" [indeterminate]="isPartiallySelected()" (change)="toggleSelectAll($event.checked)" color="primary">
+                        <strong>Select Page Eligible ({{ getSelectableCandidates().length }})</strong>
+                      </mat-checkbox>
+                      <span class="class-scope-chip">
+                        Showing {{ filteredCandidates.length }} of {{ candidateSummary?.totalCount ?? candidates.length }} matching
+                      </span>
                     </div>
-                  </div>
-                  <div class="tb-right">
-                    <!-- Roll number automation menu -->
-                    <button [matMenuTriggerFor]="rollMenu" class="tool-btn" matButton="filled">
-                      <mat-icon>format_list_numbered</mat-icon>
-                      <span>Auto-Assign Roll Numbers</span>
-                      <mat-icon>arrow_drop_down</mat-icon>
-                    </button>
+                    <div class="tb-right">
+                      <!-- Roll number automation menu -->
+                      <button color="primary" [matMenuTriggerFor]="rollMenu" class="tool-btn action-btn" matButton="filled">
+                        <mat-icon>format_list_numbered</mat-icon>
+                        <span>Auto-Assign Roll No</span>
+                        <mat-icon>arrow_drop_down</mat-icon>
+                      </button>
                     <mat-menu #rollMenu="matMenu">
                       <button mat-menu-item (click)="autoAssignRollNumbers('alphabetical')">
                         <mat-icon>sort_by_alpha</mat-icon>
@@ -425,7 +479,7 @@ interface CandidateRow extends PromotionCandidateDto {
                       </button>
                     </mat-menu>
                     <!-- Set all status menu -->
-                    <button [matMenuTriggerFor]="statusMenu" class="tool-btn" matButton="filled">
+                    <button color="primary" [matMenuTriggerFor]="statusMenu" class="tool-btn action-btn" matButton="filled">
                       <mat-icon>checklist</mat-icon>
                       <span>Bulk Status</span>
                       <mat-icon>arrow_drop_down</mat-icon>
@@ -454,30 +508,81 @@ interface CandidateRow extends PromotionCandidateDto {
                         </button>
                       }
                     </mat-menu>
+                    </div>
                   </div>
+
+                  <!-- Server-Side Reactive Filter Deck -->
+                  <form [formGroup]="filterForm" class="promo-filter-deck">
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="pf-search-field">
+                      <mat-label>Search Student, SR No, Roll, Parent or Mobile</mat-label>
+                      <mat-icon matPrefix>search</mat-icon>
+                      <input matInput formControlName="search" placeholder="Name, SR, Roll, Parent Name or Mobile..." />
+                      @if (filterForm.get('search')?.value) {
+                        <button type="button" matSuffix mat-icon-button (click)="filterForm.get('search')?.setValue('')" matTooltip="Clear search">
+                          <mat-icon>close</mat-icon>
+                        </button>
+                      }
+                    </mat-form-field>
+
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="pf-select-field">
+                      <mat-label>Exam Result Filter</mat-label>
+                      <mat-select formControlName="examResultFilter">
+                        <mat-option value="">All Exam Results ({{ candidateSummary?.totalClassCount ?? 0 }})</mat-option>
+                        <mat-option value="Passed">Passed</mat-option>
+                        <mat-option value="Passed with Grace">Passed with Grace</mat-option>
+                        <mat-option value="Compartment">Compartment ({{ candidateSummary?.compartmentCount ?? 0 }})</mat-option>
+                        <mat-option value="Failed">Failed / Detained ({{ candidateSummary?.failedCount ?? 0 }})</mat-option>
+                        <mat-option value="Absent">Absent</mat-option>
+                        <mat-option value="Pending Evaluation">Pending Evaluation ({{ candidateSummary?.pendingEvaluationCount ?? 0 }})</mat-option>
+                      </mat-select>
+                    </mat-form-field>
+
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="pf-select-field">
+                      <mat-label>Eligibility / Clearance</mat-label>
+                      <mat-select formControlName="eligibilityFilter">
+                        <mat-option value="">All Candidates</mat-option>
+                        <mat-option value="eligible">Eligible / Evaluable ({{ candidateSummary?.evaluableCount ?? 0 }})</mat-option>
+                        <mat-option value="hasdues">Pending Fee Dues</mat-option>
+                        <mat-option value="cleareddues">Fees Cleared</mat-option>
+                        <mat-option value="lowattendance">Low Attendance (&lt;75%)</mat-option>
+                        <mat-option value="suspended">Suspended / Held ({{ candidateSummary?.suspendedHoldCount ?? 0 }})</mat-option>
+                        <mat-option value="alreadypromoted">Already Promoted ({{ candidateSummary?.alreadyPromotedCount ?? 0 }})</mat-option>
+                      </mat-select>
+                    </mat-form-field>
+
+                    @if (hasActiveGridFilters) {
+                      <button type="button" color="primary" matButton="filled" class="action-btn pf-reset-btn" (click)="resetGridFilters()">
+                        <mat-icon>restart_alt</mat-icon>
+                        <span>Reset</span>
+                      </button>
+                    }
+                  </form>
                 </mat-card>
                 <!-- Table -->
                 <mat-card class="table-card mat-elevation-z2">
-                  <div class="table-responsive">
-                    <table class="styled-table">
+                  @if (loadingCandidates) {
+                    <mat-progress-bar mode="indeterminate" color="primary" class="grid-loader"></mat-progress-bar>
+                  }
+                  <div class="table-responsive" [class.is-refreshing]="loadingCandidates">
+                    <table class="styled-table" matSort (matSortChange)="onCandidateSortChange($event)">
                       <thead>
                         <tr>
                           <th class="col-chk"></th>
-                          <th class="col-student">Student Information</th>
-                          <th class="col-current">{{ currentScope === 'school' ? 'Current Grade' : 'Current Batch' }}</th>
-                          <th class="col-exam">{{ currentScope === 'school' ? 'Annual Exam Performance' : 'Assessment Performance' }}</th>
-                          <th class="col-metrics">Attendance &amp; Fees</th>
-                          <th class="col-status">{{ currentScope === 'school' ? 'Promotion Decision' : 'Migration Decision' }}</th>
+                          <th class="col-student" mat-sort-header="name">Student Information</th>
+                          <th class="col-current" mat-sort-header="grade">{{ currentScope === 'school' ? 'Current Grade' : 'Current Batch' }}</th>
+                          <th class="col-exam" mat-sort-header="exam">{{ currentScope === 'school' ? 'Annual Exam Performance' : 'Assessment Performance' }}</th>
+                          <th class="col-metrics" mat-sort-header="attendance">Attendance &amp; Fees</th>
+                          <th class="col-status" mat-sort-header="status">{{ currentScope === 'school' ? 'Promotion Decision' : 'Migration Decision' }}</th>
                           <th class="col-dest">{{ currentScope === 'school' ? 'Target Grade' : 'Target Batch' }}</th>
                           <th class="col-newroll">{{ currentScope === 'school' ? 'New Sec Roll No' : 'New Batch Roll No' }}</th>
                         </tr>
                       </thead>
                       <tbody>
-                        @for (s of filteredCandidates; track s) {
+                        @for (s of filteredCandidates; track s.studentId) {
                           <tr [class.row-selected]="s.selected" [class.row-detained]="s.resultStatus === 'Detained' || s.resultStatus === 'Compartment Hold'" [class.row-exam-failed]="s.examResultStatus === 'Failed' || s.examResultStatus === 'Absent'" [class.row-locked]="isLockedCandidate(s)">
                             <!-- Checkbox -->
                             <td class="col-chk">
-                              <mat-checkbox [(ngModel)]="s.selected" [disabled]="isLockedCandidate(s)" color="primary"></mat-checkbox>
+                              <mat-checkbox [(ngModel)]="s.selected" (ngModelChange)="onRowModified(s)" [disabled]="isLockedCandidate(s)" color="primary"></mat-checkbox>
                             </td>
                             <!-- Student Info -->
                             <td class="col-student">
@@ -495,14 +600,24 @@ interface CandidateRow extends PromotionCandidateDto {
                                   <div class="st-sub">
                                     <span class="sr-pill">SR: <strong>{{ s.admissionNumber }}</strong></span>
                                     <span class="dot">&bull;</span>
-                                    <span>{{ s.gender || 'Student' }}</span>
-                                    @if (s.parentName) {
-                                      <span class="dot">&bull;</span>
-                                    }
-                                    @if (s.parentName) {
-                                      <span>{{ s.parentName }}</span>
-                                    }
+                                    <span class="gender-txt">{{ s.gender || 'Student' }}</span>
                                   </div>
+                                  @if (s.parentName || s.parentWhatsAppPhone) {
+                                    <div class="st-parent">
+                                      @if (s.parentName) {
+                                        <span class="parent-name-wrap">
+                                          <mat-icon>person_outline</mat-icon>
+                                          <span>{{ s.parentName }}</span>
+                                        </span>
+                                      }
+                                      @if (s.parentWhatsAppPhone) {
+                                        <span class="parent-phone-pill">
+                                          <mat-icon>call</mat-icon>
+                                          <span>{{ s.parentWhatsAppPhone }}</span>
+                                        </span>
+                                      }
+                                    </div>
+                                  }
                                 </div>
                               </div>
                             </td>
@@ -511,7 +626,9 @@ interface CandidateRow extends PromotionCandidateDto {
                               @if (currentScope === 'school') {
                                 <div class="grade-badge current-grade">
                                   <span class="grade-name">{{ s.currentClassName }}</span>
-                                  <span class="grade-sec">{{ s.currentSectionName ? 'Sec ' + s.currentSectionName : '' }}</span>
+                                  @if (s.currentSectionName) {
+                                    <span class="grade-sec">{{ formatSectionName(s.currentSectionName) }}</span>
+                                  }
                                   <span class="grade-roll">Roll: <strong>{{ s.schoolRollNumber || s.currentRollNumber }}</strong></span>
                                 </div>
                               }
@@ -525,7 +642,7 @@ interface CandidateRow extends PromotionCandidateDto {
                             </td>
                             <!-- Exam / Assessment Performance -->
                             <td class="col-exam">
-                              @if (s.examResultStatus && s.examResultStatus !== 'No Exam Record') {
+                              @if (s.examResultStatus && s.examResultStatus !== 'No Exam Record' && s.examResultStatus !== 'Pending Evaluation' && s.examMaxMarks != null && s.examMaxMarks > 0) {
                                 <div class="exam-perf-box">
                                   <div class="exam-top-row">
                                     <span class="exam-score">Marks: <strong>{{ s.examMarksObtained }}</strong> / {{ s.examMaxMarks }}</span>
@@ -537,16 +654,18 @@ interface CandidateRow extends PromotionCandidateDto {
                                     @if (s.examGrade) {
                                       <span class="grade-chip">Grade: <strong>{{ s.examGrade }}</strong></span>
                                     }
-                                    <span class="status-result-badge" [class.badge-passed]="s.examResultStatus === 'Passed' || s.examResultStatus === 'Passed with Grace'" [class.badge-comp]="s.examResultStatus === 'Compartment'" [class.badge-failed]="s.examResultStatus === 'Failed'" [class.badge-absent]="s.examResultStatus === 'Absent' || s.examResultStatus === 'Pending Evaluation'">
+                                    <span class="status-result-badge" [class.badge-passed]="s.examResultStatus === 'Passed' || s.examResultStatus === 'Passed with Grace'" [class.badge-comp]="s.examResultStatus === 'Compartment'" [class.badge-failed]="s.examResultStatus === 'Failed'" [class.badge-absent]="s.examResultStatus === 'Absent'">
                                       <mat-icon class="badge-icon">{{ (s.examResultStatus === 'Passed' || s.examResultStatus === 'Passed with Grace') ? 'check_circle' : (s.examResultStatus === 'Compartment' ? 'warning' : 'cancel') }}</mat-icon>
                                       <span>{{ s.examResultStatus }}</span>
                                     </span>
                                   </div>
                                 </div>
-                              }
-                              @if (!s.examResultStatus || s.examResultStatus === 'No Exam Record' || s.examResultStatus === 'Pending Evaluation') {
+                              } @else {
                                 <div class="no-exam-box">
-                                  <span class="no-exam-chip">{{ s.examResultStatus || 'Pending Evaluation' }}</span>
+                                  <span class="no-exam-chip" [class.pending-chip]="s.examResultStatus === 'Pending Evaluation' || !s.examResultStatus">
+                                    <mat-icon>{{ s.examResultStatus === 'No Exam Record' ? 'remove_circle_outline' : 'hourglass_top' }}</mat-icon>
+                                    <span>{{ s.examResultStatus || 'Pending Evaluation' }}</span>
+                                  </span>
                                 </div>
                               }
                             </td>
@@ -560,9 +679,9 @@ interface CandidateRow extends PromotionCandidateDto {
                                   </span>
                                 </div>
                                 <div class="metric-item">
-                                  <span class="lbl">Pending Fees:</span>
+                                  <span class="lbl">Dues:</span>
                                   <span class="val-dues" [class.has-dues]="s.pendingDues > 0">
-                                    {{ s.pendingDues > 0 ? ('₹' + s.pendingDues) : 'Nil (Clear)' }}
+                                    {{ s.pendingDues > 0 ? ('₹' + (s.pendingDues | number:'1.0-0')) : 'Clear' }}
                                   </span>
                                 </div>
                               </div>
@@ -578,7 +697,7 @@ interface CandidateRow extends PromotionCandidateDto {
                                   <mat-icon>verified</mat-icon> Promoted ({{ s.previousPromotedTo }})
                                 </span>
                               } @else {
-                                <select class="custom-select status-select" [(ngModel)]="s.resultStatus" [class.status-promoted]="s.resultStatus === 'Promoted' || s.resultStatus === 'Migrated' || s.resultStatus === 'Graduated'" [class.status-detained]="s.resultStatus === 'Detained'" [class.status-grace]="s.resultStatus === 'Passed with Grace'" [class.status-comp]="s.resultStatus === 'Compartment Hold'">
+                                <select class="custom-select status-select" [(ngModel)]="s.resultStatus" (ngModelChange)="onRowModified(s)" [class.status-promoted]="s.resultStatus === 'Promoted' || s.resultStatus === 'Migrated' || s.resultStatus === 'Graduated'" [class.status-detained]="s.resultStatus === 'Detained'" [class.status-grace]="s.resultStatus === 'Passed with Grace'" [class.status-comp]="s.resultStatus === 'Compartment Hold'">
                                   @if (currentScope === 'school' && !graduateTerminalMode) {
                                     <option value="Promoted">Promoted (Pass)</option>
                                   }
@@ -611,7 +730,7 @@ interface CandidateRow extends PromotionCandidateDto {
                               } @else if (s.resultStatus !== 'Detained' && s.resultStatus !== 'Compartment Hold' && currentScope === 'school') {
                                 <div class="grade-badge target-grade">
                                   <span class="grade-name">{{ getToClassName() }}</span>
-                                  <span class="grade-sec">{{ getToSectionName() }}</span>
+                                  <span class="grade-sec">{{ getToSectionName(s) }}</span>
                                 </div>
                               } @else if (s.resultStatus !== 'Detained' && s.resultStatus !== 'Compartment Hold' && currentScope === 'coaching') {
                                 <div class="grade-badge target-grade coaching-target">
@@ -630,6 +749,7 @@ interface CandidateRow extends PromotionCandidateDto {
                                 type="text"
                                 class="roll-input"
                                 [(ngModel)]="s.newRollNumber"
+                                (ngModelChange)="onRowModified(s)"
                                 [placeholder]="currentScope === 'school' ? 'Roll No' : 'Batch Roll'"
                                 [disabled]="isLockedCandidate(s) || s.resultStatus === 'Detained' || s.resultStatus === 'Compartment Hold' || s.resultStatus === 'Graduated'"
                                 [class.input-disabled]="isLockedCandidate(s) || s.resultStatus === 'Detained' || s.resultStatus === 'Compartment Hold' || s.resultStatus === 'Graduated'"
@@ -648,16 +768,25 @@ interface CandidateRow extends PromotionCandidateDto {
                       </tbody>
                     </table>
                   </div>
+                  <mat-paginator
+                    [length]="candidateSummary?.totalCount ?? candidates.length"
+                    [pageIndex]="pageIndex"
+                    [pageSize]="pageSize"
+                    [pageSizeOptions]="pageSizeOptions"
+                    (page)="onCandidatePageChange($event)"
+                    showFirstLastButtons
+                    aria-label="Promotion candidates pagination">
+                  </mat-paginator>
                   <!-- Sticky Bottom Action Bar -->
                   <div class="action-dock">
                     <div class="dock-summary">
-                      <span class="dock-stat total">Total: <strong>{{ candidates.length }}</strong></span>
+                      <span class="dock-stat total">Class Total: <strong>{{ candidateSummary?.totalClassCount ?? candidates.length }}</strong></span>
                       <span class="dock-stat selected">Selected: <strong>{{ getSelectedCount() }}</strong></span>
                       <span class="dock-stat promoted">{{ graduateTerminalMode ? 'Graduated' : (currentScope === 'school' ? 'Promoted' : 'Migrated') }}: <strong>{{ getPromotedCount() }}</strong></span>
                       <span class="dock-stat detained">{{ currentScope === 'school' ? 'Detained / Hold' : 'Retained' }}: <strong>{{ getDetainedCount() }}</strong></span>
                     </div>
                     <div class="dock-btns">
-                      <button type="button" (click)="candidatesLoaded = false" [disabled]="executing" matButton="filled">Reset Selection</button>
+                      <button type="button" (click)="resetCandidateSelection()" [disabled]="executing" matButton="filled" class="action-btn dock-reset-btn">Reset Selection</button>
                       <button color="primary" class="execute-btn" (click)="confirmAndExecutePromotion()" [disabled]="getSelectedCount() === 0 || (currentScope === 'school' ? (!toClassId && !graduateTerminalMode) : !toBatchId) || executing" matButton="filled">
                         @if (executing) {
                           <mat-spinner diameter="18" class="inline-spinner"></mat-spinner>
@@ -674,12 +803,12 @@ interface CandidateRow extends PromotionCandidateDto {
             }
     
             <!-- Initial State Card -->
-            @if (!candidatesLoaded) {
+            @if (!candidatesLoaded && !loadingCandidates) {
               <mat-card class="empty-guide-card mat-elevation-z1">
                 <div class="guide-content">
                   <mat-icon class="guide-icon">school</mat-icon>
                   <h3>Select Source &amp; Destination Class to Begin</h3>
-                  <p>Choose the current grade (e.g. Class 8th) and target promotion grade (e.g. Class 9th) above, then click <strong>"Load Students for Promotion"</strong>.</p>
+                  <p>Choose the current grade and target promotion grade above, then click <strong>"Evaluate &amp; Load Students"</strong>.</p>
                 </div>
               </mat-card>
             }
@@ -697,16 +826,18 @@ interface CandidateRow extends PromotionCandidateDto {
             <mat-card class="history-card mat-elevation-z2">
               <div class="history-filter-bar">
                 <div class="hf-left">
-                  <mat-form-field appearance="outline" class="filter-field">
-                    <mat-label>Scope</mat-label>
-                    <mat-select [(ngModel)]="historyFilterScope" (selectionChange)="loadHistory()">
-                      <mat-option [value]="''">All Transitions</mat-option>
-                      <mat-option value="School">School Class Promotions</mat-option>
-                      <mat-option value="Coaching">Coaching Batch Migrations</mat-option>
-                    </mat-select>
-                  </mat-form-field>
+                  @if (showDualScopeSwitcher) {
+                    <mat-form-field appearance="outline" class="filter-field">
+                      <mat-label>Scope</mat-label>
+                      <mat-select [(ngModel)]="historyFilterScope" (selectionChange)="loadHistory()">
+                        <mat-option [value]="''">All Transitions</mat-option>
+                        <mat-option value="School">School Class Promotions</mat-option>
+                        <mat-option value="Coaching">Coaching Batch Migrations</mat-option>
+                      </mat-select>
+                    </mat-form-field>
+                  }
     
-                  @if (historyFilterScope !== 'Coaching') {
+                  @if (historyFilterScope !== 'Coaching' && showSchoolMode) {
                     <mat-form-field appearance="outline" class="filter-field">
                       <mat-label>Filter by Class</mat-label>
                       <mat-select [(ngModel)]="historyFilterClassId" (selectionChange)="loadHistory()">
@@ -718,7 +849,7 @@ interface CandidateRow extends PromotionCandidateDto {
                     </mat-form-field>
                   }
     
-                  @if (historyFilterScope === 'Coaching') {
+                  @if (showCoachingMode && (historyFilterScope === 'Coaching' || !showSchoolMode)) {
                     <mat-form-field appearance="outline" class="filter-field">
                       <mat-label>Filter by Class</mat-label>
                       <mat-select [(ngModel)]="historyFilterCoachingClassId" (selectionChange)="onHistoryCoachingClassChange()">
@@ -769,7 +900,7 @@ interface CandidateRow extends PromotionCandidateDto {
                     @for (h of historyItems; track h) {
                       <tr>
                         <td>
-                          <span class="date-txt">{{ h.promotionDate | date:'dd MMM yyyy, hh:mm a' }}</span>
+                          <span class="date-txt">{{ h.promotionDate | date:'dd MMM yyyy, hh:mm a':'Asia/Kolkata' }}</span>
                         </td>
                         <td>
                           <div class="st-hist-cell">
@@ -789,7 +920,11 @@ interface CandidateRow extends PromotionCandidateDto {
                             <div class="route-badge">
                               <span class="from">{{ h.fromClassName }} {{ h.fromSectionName ? '(' + h.fromSectionName + ')' : '' }} [Roll: {{ h.fromRollNumber || '-' }}]</span>
                               <mat-icon class="arrow">arrow_forward</mat-icon>
-                              <span class="to">{{ h.toClassName }} {{ h.toSectionName ? '(' + h.toSectionName + ')' : '' }} [Roll: {{ h.toRollNumber || '-' }}]</span>
+                              @if (h.resultStatus === 'Graduated') {
+                                <span class="to">Graduated / Alumni</span>
+                              } @else {
+                                <span class="to">{{ h.toClassName }} {{ h.toSectionName ? '(' + h.toSectionName + ')' : '' }} [Roll: {{ h.toRollNumber || '-' }}]</span>
+                              }
                             </div>
                           }
                         </td>
@@ -821,7 +956,7 @@ interface CandidateRow extends PromotionCandidateDto {
                           <span class="user-txt">{{ h.promotedBy || 'Admin' }}</span>
                         </td>
                         <td class="text-right">
-                          @if (h.scope !== 'Coaching') {
+                          @if (h.scope !== 'Coaching' && (h.resultStatus === 'Promoted' || h.resultStatus === 'Passed with Grace' || h.resultStatus === 'Double Promoted' || h.resultStatus === 'Graduated')) {
                             <button color="primary" (click)="printPromotionCertificate(h)" matTooltip="Print Official Promotion Certificate" mat-icon-button>
                               <mat-icon>workspace_premium</mat-icon>
                             </button>
@@ -852,11 +987,24 @@ interface CandidateRow extends PromotionCandidateDto {
     `,
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [`
+    :host {
+      display: block;
+      width: 100%;
+    }
+
     .promotion-container {
+      width: 100%;
+      box-sizing: border-box;
       display: flex;
       flex-direction: column;
-      gap: 16px;
-      padding-bottom: 40px;
+      gap: 18px;
+      padding: 0 0 40px;
+    }
+
+    .action-btn {
+      border-radius: 999px !important;
+      font-weight: 600 !important;
+      white-space: nowrap;
     }
 
     .page-header {
@@ -870,6 +1018,7 @@ interface CandidateRow extends PromotionCandidateDto {
         display: flex;
         align-items: center;
         gap: 16px;
+        min-width: 0;
 
         .header-icon-box {
           width: 48px;
@@ -880,6 +1029,7 @@ interface CandidateRow extends PromotionCandidateDto {
           display: flex;
           align-items: center;
           justify-content: center;
+          flex-shrink: 0;
           box-shadow: 0 4px 10px rgba(37, 99, 235, 0.28);
           mat-icon { font-size: 28px; width: 28px; height: 28px; }
         }
@@ -894,14 +1044,8 @@ interface CandidateRow extends PromotionCandidateDto {
           margin: 4px 0 0;
           font-size: 0.88rem;
           color: #64748b;
-          max-width: 800px;
+          max-width: 820px;
         }
-      }
-
-      .back-link-btn {
-        color: #2563eb;
-        border-color: #bfdbfe;
-        mat-icon { margin-right: 4px; }
       }
     }
 
@@ -1046,47 +1190,122 @@ interface CandidateRow extends PromotionCandidateDto {
 
     /* Toolbar Card */
     .toolbar-card {
-      padding: 12px 18px;
+      padding: 14px 18px;
       border-radius: 12px;
       display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
+      flex-direction: column;
       gap: 12px;
       background: #ffffff;
       border: 1px solid #e2e8f0;
 
+      .tb-top-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+
       .tb-left {
         display: flex;
         align-items: center;
-        gap: 18px;
+        flex-wrap: wrap;
+        gap: 12px;
 
-        .search-wrap {
-          display: flex;
-          align-items: center;
-          gap: 6px;
-          background: #f8fafc;
-          border: 1px solid #cbd5e1;
-          border-radius: 20px;
-          padding: 6px 14px;
-          mat-icon { font-size: 18px; width: 18px; height: 18px; color: #64748b; }
-          input {
-            border: none;
-            outline: none;
-            background: transparent;
-            font-size: 0.88rem;
-            width: 220px;
-          }
+        .class-scope-chip {
+          font-size: 0.78rem;
+          font-weight: 600;
+          color: #475569;
+          background: #f1f5f9;
+          padding: 4px 10px;
+          border-radius: 999px;
+          border: 1px solid #e2e8f0;
         }
       }
 
       .tb-right {
         display: flex;
+        flex-wrap: wrap;
         gap: 10px;
         .tool-btn {
-          border-radius: 8px;
-          mat-icon { font-size: 18px; width: 18px; height: 18px; margin-right: 4px; }
+          height: 38px;
+          padding: 0 16px;
+          mat-icon { font-size: 18px; width: 18px; height: 18px; }
         }
+      }
+
+      .promo-filter-deck {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding-top: 10px;
+        border-top: 1px dashed #e2e8f0;
+
+        .pf-search-field {
+          flex: 1 1 280px;
+          min-width: 220px;
+        }
+
+        .pf-select-field {
+          flex: 0 1 220px;
+          min-width: 185px;
+        }
+
+        .pf-reset-btn {
+          height: 40px;
+          flex-shrink: 0;
+        }
+      }
+    }
+
+    .grid-loader {
+      height: 3px;
+      width: 100%;
+    }
+
+    .session-stage-banner {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 14px;
+      padding: 14px 18px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #eff6ff 0%, #f0f9ff 100%);
+      border: 1px solid #bfdbfe;
+
+      .stage-left {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+        flex: 1 1 360px;
+        min-width: 0;
+
+        .stage-icon {
+          width: 36px;
+          height: 36px;
+          border-radius: 10px;
+          background: #2563eb;
+          color: #ffffff;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          flex-shrink: 0;
+          mat-icon { font-size: 20px; width: 20px; height: 20px; }
+        }
+
+        .stage-copy {
+          display: flex;
+          flex-direction: column;
+          gap: 3px;
+          strong { font-size: 0.9rem; color: #1e3a8a; }
+          span { font-size: 0.8rem; color: #334155; line-height: 1.45; }
+        }
+      }
+
+      .stage-action-btn {
+        flex-shrink: 0;
       }
     }
 
@@ -1100,23 +1319,30 @@ interface CandidateRow extends PromotionCandidateDto {
 
     .table-responsive {
       overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      transition: opacity 0.15s ease;
+      &.is-refreshing {
+        opacity: 0.6;
+        pointer-events: none;
+      }
     }
 
     .styled-table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 0.9rem;
+      font-size: 0.86rem;
 
       thead th {
         background: #f8fafc;
         color: #475569;
         font-weight: 700;
-        font-size: 0.82rem;
+        font-size: 0.74rem;
         text-transform: uppercase;
-        letter-spacing: 0.5px;
-        padding: 14px 16px;
+        letter-spacing: 0.45px;
+        padding: 12px 10px;
         border-bottom: 2px solid #e2e8f0;
         text-align: left;
+        white-space: nowrap;
       }
 
       tbody tr {
@@ -1131,29 +1357,38 @@ interface CandidateRow extends PromotionCandidateDto {
         }
 
         td {
-          padding: 12px 16px;
+          padding: 10px 10px;
           vertical-align: middle;
         }
       }
+
+      .col-chk { width: 42px; text-align: center; }
+      .col-student { min-width: 235px; }
+      .col-current { min-width: 112px; white-space: nowrap; }
+      .col-exam { min-width: 148px; white-space: nowrap; }
+      .col-metrics { min-width: 145px; white-space: nowrap; }
+      .col-status { min-width: 162px; }
+      .col-dest { min-width: 130px; white-space: nowrap; }
+      .col-newroll { min-width: 92px; text-align: center; white-space: nowrap; }
     }
 
     /* Table Elements */
     .student-cell {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
 
       .avatar-box {
-        width: 38px;
-        height: 38px;
+        width: 36px;
+        height: 36px;
         border-radius: 50%;
-        background: #e2e8f0;
-        color: #334155;
+        background: #dbeafe;
+        color: #1e40af;
         font-weight: 700;
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 0.85rem;
+        font-size: 0.82rem;
         overflow: hidden;
         flex-shrink: 0;
         img { width: 100%; height: 100%; object-fit: cover; }
@@ -1162,21 +1397,52 @@ interface CandidateRow extends PromotionCandidateDto {
       .student-meta {
         display: flex;
         flex-direction: column;
-        .st-name { font-weight: 600; color: #0f172a; font-size: 0.95rem; }
+        gap: 3px;
+        min-width: 0;
+        .st-name { font-weight: 700; color: #0f172a; font-size: 0.9rem; line-height: 1.25; }
         .st-sub {
           display: flex;
           align-items: center;
+          flex-wrap: nowrap;
           gap: 6px;
-          font-size: 0.78rem;
+          font-size: 0.75rem;
           color: #64748b;
-          margin-top: 2px;
+          white-space: nowrap;
           .sr-pill {
-            background: #f1f5f9;
+            background: #eff6ff;
+            border: 1px solid #dbeafe;
             padding: 1px 6px;
             border-radius: 4px;
             color: #1e40af;
           }
           .dot { color: #cbd5e1; }
+        }
+        .st-parent {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 6px;
+          font-size: 0.74rem;
+          color: #475569;
+          .parent-name-wrap {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            mat-icon { font-size: 13px; width: 13px; height: 13px; color: #94a3b8; flex-shrink: 0; }
+          }
+          .parent-phone-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            background: #f0fdf4;
+            border: 1px solid #bbf7d0;
+            color: #166534;
+            padding: 1px 6px;
+            border-radius: 4px;
+            font-weight: 600;
+            white-space: nowrap;
+            mat-icon { font-size: 12px; width: 12px; height: 12px; color: #16a34a; flex-shrink: 0; }
+          }
         }
       }
     }
@@ -1289,13 +1555,23 @@ interface CandidateRow extends PromotionCandidateDto {
     }
 
     .no-exam-chip {
-      display: inline-block;
-      padding: 3px 8px;
-      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
       background: #f1f5f9;
-      color: #64748b;
+      color: #475569;
       font-size: 0.74rem;
-      border: 1px dashed #cbd5e1;
+      font-weight: 600;
+      border: 1px solid #cbd5e1;
+      mat-icon { font-size: 14px; width: 14px; height: 14px; color: #64748b; }
+      &.pending-chip {
+        background: #fffbeb;
+        color: #92400e;
+        border-color: #fde68a;
+        mat-icon { color: #d97706; }
+      }
     }
 
     .exam-hist-badge {
@@ -1410,11 +1686,11 @@ interface CandidateRow extends PromotionCandidateDto {
     }
 
     .roll-input {
-      width: 70px;
-      padding: 6px 8px;
+      width: 64px;
+      padding: 6px 6px;
       border-radius: 6px;
       border: 1px solid #cbd5e1;
-      font-size: 0.9rem;
+      font-size: 0.88rem;
       font-weight: 700;
       text-align: center;
       color: #1e3a8a;
@@ -1655,10 +1931,43 @@ export class StudentPromotionComponent implements OnInit {
   selectedExamId: string = '';
   selectedExamScopeKey: string = 'all';
   preferredExamTypeFromRoute: string = '';
+  routeExamType: string = '';
+  cameFromExams: boolean = false;
+  private routeHasPassingPercentage = false;
   passingPercentage: number = 33;
   graduateTerminalMode: boolean = false;
-  readonly searchControl = new FormControl('', { nonNullable: true });
-  private readonly authService = inject(AuthService);
+  private readonly fb = inject(FormBuilder);
+  private readonly destroyRef = inject(DestroyRef);
+  readonly filterForm: FormGroup = this.fb.nonNullable.group({
+    search: [''],
+    examResultFilter: [''],
+    eligibilityFilter: ['']
+  });
+  public readonly authService = inject(AuthService);
+  private readonly router = inject(Router);
+  private readonly secureRoute = inject(SecureRouteStateService);
+
+  // Server-side Grid State
+  pageIndex = 0;
+  pageSize = 10;
+  readonly pageSizeOptions = [10, 25, 50, 100];
+  sortBy: string | null = null;
+  sortDir: 'asc' | 'desc' = 'asc';
+  candidateSummary: Omit<PromotionCandidatesPagedResultDto, 'items'> | null = null;
+  private candidatesLoadSequence = 0;
+  private rowOverridesMap = new Map<string, CandidateRow>();
+
+  get showSchoolMode(): boolean {
+    return this.authService.hasSchoolModule();
+  }
+
+  get showCoachingMode(): boolean {
+    return this.authService.hasCoachingModule();
+  }
+
+  get showDualScopeSwitcher(): boolean {
+    return this.showSchoolMode && this.showCoachingMode;
+  }
 
   // Candidates
   candidates: CandidateRow[] = [];
@@ -1710,42 +2019,130 @@ export class StudentPromotionComponent implements OnInit {
   ngOnInit(): void {
     this.initDefaultAcademicYears();
     this.route.queryParams.subscribe(params => {
-      if (params['fromClassId']) {
-        this.fromClassId = params['fromClassId'];
+      if (params['ctx']) {
+        const decoded = this.secureRoute.decode<{
+          from?: string;
+          fromClassId?: string;
+          fromBatchId?: string;
+          scope?: 'school' | 'coaching';
+          academicYear?: string;
+          examType?: string;
+          passingPercentage?: number;
+        }>(params['ctx']);
+        if (!decoded) {
+          this.router.navigate([], { relativeTo: this.route, queryParams: {}, replaceUrl: true });
+          return;
+        }
+        this.cameFromExams = !!(
+          decoded.from === 'exams' ||
+          decoded.fromClassId ||
+          decoded.academicYear ||
+          decoded.passingPercentage !== undefined
+        );
+        if (decoded.examType !== undefined) {
+          this.routeExamType = decoded.examType;
+          this.preferredExamTypeFromRoute = decoded.examType;
+        }
+        if (decoded.fromClassId) {
+          this.fromClassId = decoded.fromClassId;
+        }
+        if (decoded.fromBatchId && this.showCoachingMode) {
+          this.fromBatchId = decoded.fromBatchId;
+          this.currentScope = 'coaching';
+        }
+        if (decoded.scope) {
+          if (decoded.scope === 'coaching' && this.showCoachingMode) {
+            this.currentScope = 'coaching';
+          } else if (this.showSchoolMode) {
+            this.currentScope = 'school';
+          }
+        }
+        if (decoded.academicYear) {
+          this.fromAcademicYear = decoded.academicYear;
+          this.toAcademicYear = this.deriveNextAcademicSession(this.fromAcademicYear);
+        }
+        if (decoded.passingPercentage !== undefined && !isNaN(Number(decoded.passingPercentage))) {
+          this.routeHasPassingPercentage = true;
+          this.passingPercentage = Number(decoded.passingPercentage);
+        }
+      } else if (
+        params['from'] ||
+        params['fromClassId'] ||
+        params['fromBatchId'] ||
+        params['academicYear'] ||
+        params['passingPercentage'] !== undefined ||
+        params['examType'] !== undefined ||
+        params['scope']
+      ) {
+        this.router.navigate([], { relativeTo: this.route, queryParams: {}, replaceUrl: true });
       }
-      if (params['fromBatchId']) {
-        this.fromBatchId = params['fromBatchId'];
+      if (!this.showCoachingMode && this.showSchoolMode) {
+        this.currentScope = 'school';
+      } else if (!this.showSchoolMode && this.showCoachingMode) {
         this.currentScope = 'coaching';
-      }
-      if (params['scope']) {
-        this.currentScope = params['scope'] === 'coaching' ? 'coaching' : 'school';
-      }
-      if (params['academicYear']) {
-        this.fromAcademicYear = params['academicYear'];
-        this.toAcademicYear = this.deriveNextAcademicSession(this.fromAcademicYear);
-      }
-      if (params['examType']) {
-        this.preferredExamTypeFromRoute = params['examType'];
-      }
-      if (params['passingPercentage']) {
-        this.passingPercentage = Number(params['passingPercentage']);
       }
     });
 
     // Load default passing benchmark from institute exam settings
     this.schoolService.getExamSettings().subscribe({
       next: (settings) => {
-        if (!this.route.snapshot.queryParams['passingPercentage'] && settings.passingPercentage) {
+        if (!this.routeHasPassingPercentage && settings.passingPercentage) {
           this.passingPercentage = settings.passingPercentage;
         }
       }
     });
 
+    this.filterForm.controls['search'].valueChanges
+      .pipe(debounceTime(350), distinctUntilChanged(), takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        if (!this.candidatesLoaded) return;
+        this.pageIndex = 0;
+        this.loadCandidates();
+      });
+
+    this.filterForm.controls['examResultFilter'].valueChanges
+      .pipe(distinctUntilChanged(), takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        if (!this.candidatesLoaded) return;
+        this.pageIndex = 0;
+        this.loadCandidates();
+      });
+
+    this.filterForm.controls['eligibilityFilter'].valueChanges
+      .pipe(distinctUntilChanged(), takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        if (!this.candidatesLoaded) return;
+        this.pageIndex = 0;
+        this.loadCandidates();
+      });
+
     this.loadClasses();
-    this.loadBatches();
+    if (this.showCoachingMode) {
+      this.loadBatches();
+    }
+  }
+
+  goBackToSchoolExams(): void {
+    const ctx = this.secureRoute.encode({
+      classId: this.fromClassId || undefined,
+      academicYear: this.fromAcademicYear || undefined,
+      examType: this.routeExamType || undefined,
+      tab: 'results'
+    });
+    this.router.navigate(['/school/exams'], { queryParams: { ctx } });
+  }
+
+  goToMarksEntry(): void {
+    const ctx = this.secureRoute.encode({
+      classId: this.fromClassId || undefined,
+      academicYear: this.fromAcademicYear || undefined
+    });
+    this.router.navigate(['/school/exams'], { queryParams: { ctx } });
   }
 
   setScope(scope: 'school' | 'coaching'): void {
+    if (scope === 'coaching' && !this.showCoachingMode) return;
+    if (scope === 'school' && !this.showSchoolMode) return;
     if (this.currentScope === scope) return;
     this.currentScope = scope;
     this.graduateTerminalMode = false;
@@ -1841,18 +2238,33 @@ export class StudentPromotionComponent implements OnInit {
   }
 
   get hasUnlockedMarksWarning(): boolean {
+    if (this.candidateSummary) return this.candidateSummary.hasUnlockedMarks;
     return this.candidates.some(c => !!c.hasUnlockedMarks);
   }
 
   get pendingEvaluationCount(): number {
+    if (this.candidateSummary) return this.candidateSummary.pendingEvaluationCount;
     return this.candidates.filter(c => c.examResultStatus === 'Pending Evaluation' || c.examResultStatus === 'No Exam Record').length;
   }
 
+  get allSelectablePendingEvaluation(): boolean {
+    if (this.candidateSummary) {
+      return this.candidateSummary.evaluableCount > 0 &&
+        this.candidateSummary.passedCount === 0 &&
+        this.candidateSummary.failedCount === 0 &&
+        this.candidateSummary.compartmentCount === 0;
+    }
+    const selectable = this.getSelectableCandidates();
+    return selectable.length > 0 && selectable.every(c => !c.examResultStatus || c.examResultStatus === 'Pending Evaluation' || c.examResultStatus === 'No Exam Record');
+  }
+
   get suspendedHoldCount(): number {
+    if (this.candidateSummary) return this.candidateSummary.suspendedHoldCount;
     return this.candidates.filter(c => !!c.isSuspended).length;
   }
 
   get alreadyPromotedCount(): number {
+    if (this.candidateSummary) return this.candidateSummary.alreadyPromotedCount;
     return this.candidates.filter(c => !!c.alreadyPromotedInSession).length;
   }
 
@@ -2028,24 +2440,49 @@ export class StudentPromotionComponent implements OnInit {
 
   onFromSectionChange(): void {
     this.candidatesLoaded = false;
+    if (this.fromSectionId && this.toSections.length > 0) {
+      const fromSec = this.fromSections.find(fs => fs.id === this.fromSectionId);
+      const match = fromSec
+        ? this.toSections.find(ts => (ts.name || '').trim().toLowerCase() === (fromSec.name || '').trim().toLowerCase())
+        : undefined;
+      if (match) {
+        this.toSectionId = match.id;
+      }
+    } else if (!this.fromSectionId) {
+      this.toSectionId = '';
+    }
   }
 
   onToClassChange(classId: string): void {
     this.toSectionId = '';
     this.schoolService.getSections(classId).subscribe({
       next: (sections) => {
-        this.toSections = sections;
-        if (sections.length > 0) {
-          this.toSectionId = sections[0].id;
+        this.toSections = [...(sections || [])].sort((a, b) =>
+          (a.name || '').localeCompare(b.name || '', undefined, { numeric: true })
+        );
+        if (this.fromSectionId && this.toSections.length > 0) {
+          const fromSec = this.fromSections.find(fs => fs.id === this.fromSectionId);
+          const match = fromSec
+            ? this.toSections.find(ts => (ts.name || '').trim().toLowerCase() === (fromSec.name || '').trim().toLowerCase())
+            : undefined;
+          this.toSectionId = match ? match.id : this.toSections[0].id;
+        } else {
+          this.toSectionId = '';
         }
       }
     });
   }
 
-  loadCandidates(): void {
+  loadCandidates(resetState = false): void {
     if (this.currentScope === 'school' && !this.fromClassId) return;
     if (this.currentScope === 'coaching' && !this.fromBatchId) return;
 
+    if (resetState) {
+      this.pageIndex = 0;
+      this.rowOverridesMap.clear();
+    }
+
+    const seq = ++this.candidatesLoadSequence;
     this.loadingCandidates = true;
     const fromClassId = this.currentScope === 'school' ? this.fromClassId : undefined;
     const fromBatchId = this.currentScope === 'coaching' ? this.fromBatchId : undefined;
@@ -2060,6 +2497,8 @@ export class StudentPromotionComponent implements OnInit {
       examTypeParam = this.selectedExamScopeKey.slice(5);
     }
 
+    const rawFilters = this.filterForm.getRawValue();
+
     this.schoolService.getPromotionCandidates(
       fromClassId,
       this.fromSectionId || undefined,
@@ -2070,15 +2509,41 @@ export class StudentPromotionComponent implements OnInit {
       scope,
       examTypeParam,
       this.toAcademicYear,
-      branchId
+      branchId,
+      {
+        page: this.pageIndex + 1,
+        pageSize: this.pageSize,
+        search: rawFilters.search?.trim() || null,
+        examResultFilter: rawFilters.examResultFilter || null,
+        eligibilityFilter: rawFilters.eligibilityFilter || null,
+        sortBy: this.sortBy,
+        sortDir: this.sortDir
+      }
     ).subscribe({
       next: (res) => {
+        if (seq !== this.candidatesLoadSequence) return;
         this.loadingCandidates = false;
-        let rollCounter = 1;
-        this.candidates = res.map((c) => {
-          const isLocked = !!c.isSuspended || !!c.alreadyPromotedInSession;
-          let autoStatus: CandidateRow['resultStatus'] = 'Detained';
+        const { items, ...summary } = res;
+        this.candidateSummary = summary;
+        this.pageIndex = Math.max(0, (res.page || 1) - 1);
 
+        let rollCounter = ((this.pageIndex) * this.pageSize) + 1;
+        this.candidates = (items || []).map((c) => {
+          const isLocked = !!c.isSuspended || !!c.alreadyPromotedInSession;
+          const preserved = this.rowOverridesMap.get(c.studentId);
+          if (preserved) {
+            const row: CandidateRow = {
+              ...c,
+              selected: isLocked ? false : preserved.selected,
+              resultStatus: isLocked ? 'Detained' : preserved.resultStatus,
+              newRollNumber: preserved.newRollNumber,
+              remarks: preserved.remarks
+            };
+            this.rowOverridesMap.set(c.studentId, { ...row });
+            return row;
+          }
+
+          let autoStatus: CandidateRow['resultStatus'] = 'Detained';
           if (!isLocked) {
             if (c.suggestedStatus === 'Promoted') {
               autoStatus = this.currentScope === 'coaching'
@@ -2103,7 +2568,7 @@ export class StudentPromotionComponent implements OnInit {
           const isAdvancing = autoStatus === 'Promoted' || autoStatus === 'Passed with Grace' || autoStatus === 'Migrated';
           const roll = isAdvancing && !isLocked ? (rollCounter++).toString() : defaultRoll;
 
-          return {
+          const row: CandidateRow = {
             ...c,
             selected: shouldSelectByDefault,
             resultStatus: autoStatus,
@@ -2112,14 +2577,79 @@ export class StudentPromotionComponent implements OnInit {
               ? `Assessment: ${c.examResultStatus} (${c.examPercentage || 0}%, Grade: ${c.examGrade || '-'})`
               : (c.examResultStatus || '')
           };
+          if (shouldSelectByDefault) {
+            this.rowOverridesMap.set(c.studentId, { ...row });
+          }
+          return row;
         });
         this.candidatesLoaded = true;
       },
       error: (err) => {
+        if (seq !== this.candidatesLoadSequence) return;
         this.loadingCandidates = false;
         this.confirmDialog.alert('Load Failed', err?.error?.message || 'Failed to load candidates.', 'danger');
       }
     });
+  }
+
+  onCandidatePageChange(event: PageEvent): void {
+    this.pageIndex = event.pageIndex;
+    this.pageSize = event.pageSize;
+    this.loadCandidates();
+  }
+
+  onCandidateSortChange(sort: Sort): void {
+    if (!sort.direction) {
+      this.sortBy = null;
+      this.sortDir = 'asc';
+    } else {
+      this.sortBy = sort.active;
+      this.sortDir = sort.direction;
+    }
+    this.pageIndex = 0;
+    this.loadCandidates();
+  }
+
+  get hasActiveGridFilters(): boolean {
+    const raw = this.filterForm.getRawValue();
+    return !!(raw.search?.trim() || raw.examResultFilter || raw.eligibilityFilter || this.sortBy);
+  }
+
+  resetGridFilters(): void {
+    this.filterForm.setValue({ search: '', examResultFilter: '', eligibilityFilter: '' }, { emitEvent: false });
+    this.sortBy = null;
+    this.sortDir = 'asc';
+    this.pageIndex = 0;
+    if (this.candidatesLoaded) {
+      this.loadCandidates();
+    }
+  }
+
+  onRowModified(row: CandidateRow): void {
+    this.rowOverridesMap.set(row.studentId, { ...row });
+  }
+
+  resetCandidateSelection(): void {
+    this.rowOverridesMap.clear();
+    this.candidatesLoaded = false;
+    this.candidateSummary = null;
+  }
+
+  private getEffectiveSelectedRows(): CandidateRow[] {
+    const map = new Map<string, CandidateRow>();
+    for (const [id, r] of this.rowOverridesMap.entries()) {
+      if (r.selected && !this.isLockedCandidate(r)) {
+        map.set(id, r);
+      }
+    }
+    for (const c of this.candidates) {
+      if (c.selected && !this.isLockedCandidate(c)) {
+        map.set(c.studentId, c);
+      } else if (!c.selected) {
+        map.delete(c.studentId);
+      }
+    }
+    return Array.from(map.values());
   }
 
   isLockedCandidate(c: CandidateRow): boolean {
@@ -2131,15 +2661,7 @@ export class StudentPromotionComponent implements OnInit {
   }
 
   get filteredCandidates(): CandidateRow[] {
-    const q = (this.searchControl.value || '').toLowerCase().trim();
-    if (!q) return this.candidates;
-    return this.candidates.filter(c =>
-      c.studentName.toLowerCase().includes(q) ||
-      c.admissionNumber.toLowerCase().includes(q) ||
-      (c.schoolRollNumber && c.schoolRollNumber.toLowerCase().includes(q)) ||
-      (c.coachingRollNumber && c.coachingRollNumber.toLowerCase().includes(q)) ||
-      (c.parentWhatsAppPhone && c.parentWhatsAppPhone.toLowerCase().includes(q))
-    );
+    return this.candidates;
   }
 
   // Selection helpers
@@ -2154,29 +2676,34 @@ export class StudentPromotionComponent implements OnInit {
   }
 
   toggleSelectAll(checked: boolean): void {
-    this.getSelectableCandidates().forEach(c => c.selected = checked);
+    this.getSelectableCandidates().forEach(c => {
+      c.selected = checked;
+      this.rowOverridesMap.set(c.studentId, { ...c });
+    });
   }
 
   getSelectedCount(): number {
-    return this.candidates.filter(c => c.selected && !this.isLockedCandidate(c)).length;
+    return this.getEffectiveSelectedRows().length;
   }
 
   getPromotedCount(): number {
-    return this.candidates.filter(c => c.selected && !this.isLockedCandidate(c) && c.resultStatus !== 'Detained' && c.resultStatus !== 'Compartment Hold').length;
+    return this.getEffectiveSelectedRows().filter(c => c.resultStatus !== 'Detained' && c.resultStatus !== 'Compartment Hold').length;
   }
 
   getDetainedCount(): number {
-    return this.candidates.filter(c => c.selected && !this.isLockedCandidate(c) && (c.resultStatus === 'Detained' || c.resultStatus === 'Compartment Hold')).length;
+    return this.getEffectiveSelectedRows().filter(c => c.resultStatus === 'Detained' || c.resultStatus === 'Compartment Hold').length;
   }
 
   // Automation
   autoAssignRollNumbers(mode: 'alphabetical' | 'retain' | 'sequential'): void {
+    const startOffset = this.pageIndex * this.pageSize;
     if (mode === 'alphabetical') {
       const sorted = [...this.candidates].sort((a, b) => a.studentName.localeCompare(b.studentName));
-      let roll = 1;
+      let roll = startOffset + 1;
       sorted.forEach(c => {
         if (!this.isLockedCandidate(c) && c.resultStatus !== 'Detained' && c.resultStatus !== 'Compartment Hold' && c.resultStatus !== 'Graduated') {
           c.newRollNumber = (roll++).toString();
+          this.rowOverridesMap.set(c.studentId, { ...c });
         }
       });
     } else if (mode === 'retain') {
@@ -2185,13 +2712,15 @@ export class StudentPromotionComponent implements OnInit {
           c.newRollNumber = this.currentScope === 'coaching'
             ? (c.coachingRollNumber || c.currentRollNumber || '')
             : (c.schoolRollNumber || c.currentRollNumber || '');
+          this.rowOverridesMap.set(c.studentId, { ...c });
         }
       });
     } else if (mode === 'sequential') {
-      let roll = 1;
+      let roll = startOffset + 1;
       this.candidates.forEach(c => {
         if (!this.isLockedCandidate(c) && c.resultStatus !== 'Detained' && c.resultStatus !== 'Compartment Hold' && c.resultStatus !== 'Graduated') {
           c.newRollNumber = (roll++).toString();
+          this.rowOverridesMap.set(c.studentId, { ...c });
         }
       });
     }
@@ -2206,6 +2735,7 @@ export class StudentPromotionComponent implements OnInit {
             ? (c.coachingRollNumber || c.currentRollNumber || '')
             : (c.schoolRollNumber || c.currentRollNumber || '');
         }
+        this.rowOverridesMap.set(c.studentId, { ...c });
       }
     });
   }
@@ -2215,9 +2745,21 @@ export class StudentPromotionComponent implements OnInit {
     return cls ? cls.name : 'Target Class';
   }
 
-  getToSectionName(): string {
-    const sec = this.toSections.find(s => s.id === this.toSectionId);
-    return sec ? `(Sec ${sec.name})` : '';
+  formatSectionName(sec?: string | null): string {
+    if (!sec) return '';
+    const trimmed = sec.trim();
+    return /^sec(tion)?\b/i.test(trimmed) ? trimmed : `Sec ${trimmed}`;
+  }
+
+  getToSectionName(s?: CandidateRow): string {
+    if (!this.toSectionId) {
+      if (s?.currentSectionName) {
+        return `${this.formatSectionName(s.currentSectionName)} (Auto)`;
+      }
+      return 'Auto-Match Section';
+    }
+    const sec = this.toSections.find(x => x.id === this.toSectionId);
+    return sec ? this.formatSectionName(sec.name) : '';
   }
 
   getToBatchName(): string {
@@ -2232,7 +2774,7 @@ export class StudentPromotionComponent implements OnInit {
 
   // Execution
   confirmAndExecutePromotion(): void {
-    const selected = this.candidates.filter(c => c.selected);
+    const selected = this.getEffectiveSelectedRows();
     if (selected.length === 0) {
       this.confirmDialog.alert('No Selection', 'Please select at least one student for promotion / migration.', 'warning');
       return;
@@ -2292,8 +2834,7 @@ export class StudentPromotionComponent implements OnInit {
           next: (res) => {
             this.executing = false;
             this.confirmDialog.alert('Batch Migration Completed! 🎉', res.message, 'success');
-            this.candidatesLoaded = false;
-            this.loadCandidates();
+            this.loadCandidates(true);
           },
           error: (err) => {
             this.executing = false;
@@ -2372,8 +2913,7 @@ export class StudentPromotionComponent implements OnInit {
         next: (res) => {
           this.executing = false;
           this.confirmDialog.alert('Transition Completed! 🎉', res.message, 'success');
-          this.candidatesLoaded = false;
-          this.loadCandidates();
+          this.loadCandidates(true);
         },
         error: (err) => {
           this.executing = false;

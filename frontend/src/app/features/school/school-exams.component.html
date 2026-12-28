@@ -1031,9 +1031,11 @@
                             <button class="action-btn rc-btn" (click)="openReportCard(s, 'single')" matTooltip="Progress Report Card (प्रगति पत्रक)" mat-icon-button>
                               <mat-icon>assignment_turned_in</mat-icon>
                             </button>
-                            <button class="action-btn cert-btn" (click)="openPromotionCertificate(s)" matTooltip="Promotion Certificate (प्रमाण पत्र)" mat-icon-button>
-                              <mat-icon>workspace_premium</mat-icon>
-                            </button>
+                            @if (isPromotionCertificateEligible(s)) {
+                              <button class="action-btn cert-btn" (click)="openPromotionCertificate(s)" matTooltip="Promotion Certificate (प्रमाण पत्र)" mat-icon-button>
+                                <mat-icon>workspace_premium</mat-icon>
+                              </button>
+                            }
                             <button class="action-btn wa-btn" (click)="sendStudentWhatsApp(s)" matTooltip="Share Result on WhatsApp" mat-icon-button>
                               <mat-icon>send</mat-icon>
                             </button>
@@ -1065,10 +1067,15 @@
               <div class="matrix-footer-actions">
                 <p class="footer-note">
                   <mat-icon>info</mat-icon>
-                  <span>
-                    Students marked <strong>Passed</strong> will be auto-recommended for promotion on the Student Promotion screen.
-                    You can print individual or bulk report cards with school crest and grading legend directly from above.
-                  </span>
+                  @if (hasAnyPromotionEligibleInSheet) {
+                    <span>
+                      Students marked <strong>Passed</strong> are eligible for next-grade promotion and their <strong>Promotion Certificate</strong> is unlocked above.
+                    </span>
+                  } @else {
+                    <span>
+                      Promotion &amp; <strong>Promotion Certificates</strong> unlock automatically once <strong>Annual / Final Exam</strong> marks are entered and students qualify as <strong>Passed</strong> (mid-term / unpassed records remain held).
+                    </span>
+                  }
                 </p>
                 <button color="primary" class="big-action-btn" (click)="goToPromotion()" matButton="filled">
                   <mat-icon>arrow_forward</mat-icon>

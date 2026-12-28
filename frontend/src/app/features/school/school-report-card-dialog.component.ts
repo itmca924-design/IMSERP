@@ -84,6 +84,7 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
   suspendedExcludedFromBulkCount = 0;
   feeBlockedExcludedFromBulkCount = 0;
   heldStudentsForBulk: ConsolidatedStudentResultDto[] = [];
+  certExcludedFromBulkCount = 0;
   showHeldBulkStudents = false;
   heldSearchControl = new FormControl('', { nonNullable: true });
 
@@ -191,10 +192,36 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
     this.refreshBulkStudents();
   }
 
+  get isPromotionStageExam(): boolean {
+    const t = (this.data.examType || '').trim();
+    return !t || /annual|final|pass\s*out/i.test(t);
+  }
+
+  get displayExamTerm(): string {
+    const raw = (this.data.examType || '').trim();
+    if (!raw) return 'Annual Examination';
+    const cleaned = raw
+      .replace(/^(school|coaching)?\s*(examination|exam|monthly|term)?\s*fee\s*[-–—:]*\s*/i, '')
+      .replace(/\s*fee\s*$/i, '')
+      .trim();
+    return cleaned || raw;
+  }
+
+  isCertificateEligible(st: ConsolidatedStudentResultDto | null | undefined): boolean {
+    if (!st || st.isSuspended) return false;
+    if (st.resultStatus === 'Promoted' || st.resultStatus === 'Graduated' || st.resultStatus === 'Double Promoted') {
+      return true;
+    }
+    if (!this.isPromotionStageExam) return false;
+    if (Number(st.totalMax || 0) <= 0) return false;
+    return st.resultStatus === 'Passed' || st.resultStatus === 'Passed with Grace';
+  }
+
   refreshBulkStudents(): void {
     if (!this.isBulkMode) {
       this.suspendedExcludedFromBulkCount = 0;
       this.feeBlockedExcludedFromBulkCount = 0;
+      this.certExcludedFromBulkCount = 0;
       this.heldStudentsForBulk = [];
       this.studentsToRender = this.activeStudent ? [this.activeStudent] : [];
       return;
@@ -202,6 +229,7 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
 
     const all = this.data.allStudents || [];
     if (this.currentView === 'admit_card') {
+      this.certExcludedFromBulkCount = 0;
       this.suspendedExcludedFromBulkCount = all.filter(s => s.isSuspended).length;
       if (this.isStrictFeeMode) {
         this.feeBlockedExcludedFromBulkCount = all.filter(s => !s.isSuspended && s.isFeeCleared === false).length;
@@ -212,9 +240,16 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
         this.studentsToRender = all.filter(s => !s.isSuspended);
         this.heldStudentsForBulk = all.filter(s => s.isSuspended);
       }
+    } else if (this.currentView === 'certificate') {
+      this.suspendedExcludedFromBulkCount = 0;
+      this.feeBlockedExcludedFromBulkCount = 0;
+      this.heldStudentsForBulk = [];
+      this.studentsToRender = all.filter(s => this.isCertificateEligible(s));
+      this.certExcludedFromBulkCount = Math.max(0, all.length - this.studentsToRender.length);
     } else {
       this.suspendedExcludedFromBulkCount = 0;
       this.feeBlockedExcludedFromBulkCount = 0;
+      this.certExcludedFromBulkCount = 0;
       this.heldStudentsForBulk = [];
       this.studentsToRender = all;
     }
@@ -402,6 +437,39 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
           titleHi: 'कोई योग्य प्रवेश पत्र उपलब्ध नहीं',
           messageEn: 'All students in this class are currently under Temporary Suspension or have Pending Fee Dues under Strict policy.',
           messageHi: 'इस कक्षा के सभी छात्र अभी निलंबित हैं या सख्त शुल्क नीति के तहत बकाया शुल्क के कारण उनका प्रवेश पत्र रुका हुआ है।',
+          type: 'warning'
+        });
+        return;
+      }
+    }
+
+    if (this.currentView === 'certificate') {
+      if (this.isBulkMode) {
+        this.refreshBulkStudents();
+        if (this.studentsToRender.length === 0) {
+          this.confirmDialog.bilingualAlert({
+            titleEn: 'No Eligible Promotion Certificates',
+            titleHi: 'कोई योग्य पदोन्नति प्रमाण पत्र उपलब्ध नहीं',
+            messageEn: !this.isPromotionStageExam
+              ? `Promotion Certificates are only issued after Annual / Final Exam qualification (not available for "${this.data.examType}").`
+              : 'No students have passed this examination yet (Failed / Pending / Suspended students are excluded).',
+            messageHi: !this.isPromotionStageExam
+              ? `पदोन्नति प्रमाण पत्र केवल वार्षिक / अंतिम परीक्षा उत्तीर्ण करने के बाद जारी होते हैं ("${this.data.examType}" के लिए उपलब्ध नहीं)।`
+              : 'अभी कोई छात्र इस परीक्षा में उत्तीर्ण नहीं हुआ है (अनुत्तीर्ण / लंबित / निलंबित छात्र स्वतः बाहर रखे गए हैं)।',
+            type: 'warning'
+          });
+          return;
+        }
+      } else if (this.activeStudent && !this.isCertificateEligible(this.activeStudent)) {
+        this.confirmDialog.bilingualAlert({
+          titleEn: 'Promotion Certificate Not Eligible',
+          titleHi: 'पदोन्नति प्रमाण पत्र अयोग्य',
+          messageEn: !this.isPromotionStageExam
+            ? `Cannot print Annual Promotion Certificate for mid-term exam "${this.data.examType}".`
+            : `${this.activeStudent.studentName} has status "${this.activeStudent.resultStatus}" (${this.activeStudent.totalObtained}/${this.activeStudent.totalMax}). Only Passed / Promoted students can receive a Promotion Certificate.`,
+          messageHi: !this.isPromotionStageExam
+            ? `"${this.data.examType}" मध्य-सत्र परीक्षा के लिए वार्षिक पदोन्नति प्रमाण पत्र जारी नहीं किया जा सकता।`
+            : `${this.activeStudent.studentName} की स्थिति "${this.activeStudent.resultStatus}" (${this.activeStudent.totalObtained}/${this.activeStudent.totalMax}) है। केवल उत्तीर्ण / पदोन्नत छात्र ही प्रमाण पत्र प्राप्त कर सकते हैं।`,
           type: 'warning'
         });
         return;

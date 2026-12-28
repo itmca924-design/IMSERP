@@ -3962,6 +3962,22 @@ public record PromotionCandidateDto(
     bool HasUnlockedMarks = false
 );
 
+public record PromotionCandidatesPagedResultDto(
+    int TotalCount,
+    int TotalClassCount,
+    int EvaluableCount,
+    int PendingEvaluationCount,
+    int SuspendedHoldCount,
+    int AlreadyPromotedCount,
+    int PassedCount,
+    int FailedCount,
+    int CompartmentCount,
+    bool HasUnlockedMarks,
+    int Page,
+    int PageSize,
+    List<PromotionCandidateDto> Items
+);
+
 public record ClassExamDto(
     Guid Id,
     string Title,

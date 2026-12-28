@@ -164,6 +164,22 @@ export interface PromotionCandidateDto {
   hasUnlockedMarks?: boolean;
 }
 
+export interface PromotionCandidatesPagedResultDto {
+  totalCount: number;
+  totalClassCount: number;
+  evaluableCount: number;
+  pendingEvaluationCount: number;
+  suspendedHoldCount: number;
+  alreadyPromotedCount: number;
+  passedCount: number;
+  failedCount: number;
+  compartmentCount: number;
+  hasUnlockedMarks: boolean;
+  page: number;
+  pageSize: number;
+  items: PromotionCandidateDto[];
+}
+
 export interface ClassExamDto {
   id: string;
   title: string;
@@ -724,8 +740,17 @@ export class SchoolService {
     scope: 'School' | 'Coaching' = 'School',
     examType?: string,
     targetAcademicYear?: string,
-    branchId?: string | null
-  ): Observable<PromotionCandidateDto[]> {
+    branchId?: string | null,
+    gridParams?: {
+      page?: number;
+      pageSize?: number;
+      search?: string | null;
+      examResultFilter?: string | null;
+      eligibilityFilter?: string | null;
+      sortBy?: string | null;
+      sortDir?: 'asc' | 'desc' | string | null;
+    }
+  ): Observable<PromotionCandidatesPagedResultDto> {
     const params: any = { scope };
     if (fromClassId) params.fromClassId = fromClassId;
     if (fromSectionId) params.fromSectionId = fromSectionId;
@@ -736,7 +761,16 @@ export class SchoolService {
     if (targetAcademicYear) params.targetAcademicYear = targetAcademicYear;
     if (branchId) params.branchId = branchId;
     if (passingPercentage !== undefined && passingPercentage !== null) params.passingPercentage = passingPercentage;
-    return this.http.get<PromotionCandidateDto[]>(`${this.apiUrl}/promotions/candidates`, {
+    if (gridParams) {
+      if (gridParams.page) params.page = gridParams.page;
+      if (gridParams.pageSize) params.pageSize = gridParams.pageSize;
+      if (gridParams.search) params.search = gridParams.search;
+      if (gridParams.examResultFilter) params.examResultFilter = gridParams.examResultFilter;
+      if (gridParams.eligibilityFilter) params.eligibilityFilter = gridParams.eligibilityFilter;
+      if (gridParams.sortBy) params.sortBy = gridParams.sortBy;
+      if (gridParams.sortDir) params.sortDir = gridParams.sortDir;
+    }
+    return this.http.get<PromotionCandidatesPagedResultDto>(`${this.apiUrl}/promotions/candidates`, {
       params,
       headers: { 'X-Skip-Loader': 'true' }
     });
