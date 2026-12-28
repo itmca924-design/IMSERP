@@ -1,4 +1,5 @@
-import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, ChangeDetectionStrategy, inject } from '@angular/core';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 
 import { FormsModule } from '@angular/forms';
 import { RouterModule } from '@angular/router';
@@ -332,9 +333,9 @@ import { environment } from '../../../environments/environment';
                   </div>
                 </div>
                 <div class="class-actions">
-                  <a mat-icon-button class="action-btn-circle subjects-btn" matTooltip="Manage Class Curriculum & Subjects" [routerLink]="['/subjects']" [queryParams]="{classId: c.id, tab: 1}">
+                  <button type="button" mat-icon-button class="action-btn-circle subjects-btn" matTooltip="Manage Class Curriculum & Subjects" (click)="openClassSubjects(c.id)">
                     <mat-icon>menu_book</mat-icon>
-                  </a>
+                  </button>
                   <button class="action-btn-circle add-btn" matTooltip="Add Section to this Class" (click)="quickAddSection(c)" mat-icon-button>
                     <mat-icon>add</mat-icon>
                   </button>
@@ -355,7 +356,7 @@ import { environment } from '../../../environments/environment';
                   <mat-icon>layers</mat-icon>
                   <span>{{ c.sections?.length || 0 }} Section{{ (c.sections?.length || 0) === 1 ? '' : 's' }}</span>
                 </span>
-                <a class="meta-tag subjects-tag" [routerLink]="['/subjects']" [queryParams]="{classId: c.id, tab: 1}" matTooltip="Manage Class Curriculum & Subjects">
+                <a class="meta-tag subjects-tag" (click)="$event.preventDefault(); openClassSubjects(c.id)" href="javascript:void(0)" matTooltip="Manage Class Curriculum & Subjects">
                   <mat-icon>menu_book</mat-icon>
                   <span>{{ classSubjectCounts[c.id] !== undefined ? classSubjectCounts[c.id] + ' Subjects' : 'Subjects' }}</span>
                 </a>
@@ -1458,7 +1459,12 @@ import { environment } from '../../../environments/environment';
   `]
 })
 export class SchoolClassesComponent implements OnInit {
+  private readonly secureRoute = inject(SecureRouteStateService);
   classes: SchoolClassDto[] = [];
+
+  openClassSubjects(classId: string): void {
+    this.secureRoute.navigate(['/subjects'], { classId, tab: 1 });
+  }
   rooms: RoomDto[] = [];
   teachers: any[] = [];
   stats: UnifiedStatsDto | null = null;

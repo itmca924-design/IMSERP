@@ -1,8 +1,9 @@
-import { Component, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, OnDestroy, ChangeDetectionStrategy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ActivatedRoute, RouterModule } from '@angular/router';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -2147,6 +2148,7 @@ interface BulkCustomSalaryRow {
   `]
 })
 export class TeacherSalaryComponent implements OnInit, OnDestroy {
+  private readonly secureRoute = inject(SecureRouteStateService);
   private api = API_BASE;
   selectedTeacher: TeacherDto | null = null;
   preSelectId: string | null = null;
@@ -2224,8 +2226,9 @@ export class TeacherSalaryComponent implements OnInit, OnDestroy {
 
   ngOnInit() {
     this.route.queryParams.subscribe(p => {
-      if (p['teacherId']) {
-        this.preSelectId = p['teacherId'];
+      const decoded = this.secureRoute.readParams<{ teacherId?: string }>(p, this.route, ['teacherId']);
+      if (decoded?.teacherId) {
+        this.preSelectId = decoded.teacherId;
         this.viewMode = 'single';
       }
     });

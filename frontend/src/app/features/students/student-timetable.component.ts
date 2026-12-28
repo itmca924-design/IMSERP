@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, Input, ChangeDetectorRef, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, OnDestroy, Input, ChangeDetectorRef, ChangeDetectionStrategy, inject } from '@angular/core';
 import { forkJoin, of } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 
@@ -17,6 +17,7 @@ import {
   StudentFacultyContactDto 
 } from '../../core/services/coaching.service';
 import { AuthService } from '../../core/services/auth.service';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { 
   SchoolService, 
   SchoolClassDto, 
@@ -3533,6 +3534,15 @@ import { getWorkingFullDays, getWorkingRangeLabel } from '../../shared/utils/wee
   `]
 })
 export class StudentTimetableComponent implements OnInit, OnDestroy {
+  private readonly secureRoute = inject(SecureRouteStateService);
+  private get routeContext() {
+    return this.secureRoute.readParamMap<{
+      batchId?: string;
+      studentId?: string;
+      classId?: string;
+      sectionId?: string;
+    }>(this.route.snapshot.queryParamMap, this.route, ['batchId', 'studentId', 'classId', 'sectionId']);
+  }
   loading = true;
   errorMessage = '';
   timetableData: StudentWeeklyTimetableDto | null = null;
@@ -3647,7 +3657,7 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
 
   loadCoachingInitialData(): void {
     this.loading = true;
-    const batchIdParam = this.route.snapshot.queryParamMap.get('batchId');
+    const batchIdParam = this.routeContext?.batchId || null;
 
     forkJoin({
       classes: this.schoolService.getClasses(false).pipe(catchError(() => of([]))),
@@ -3705,9 +3715,10 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
   }
 
   loadClassesAndInitialTimetable(): void {
-    const studentIdParam = this.route.snapshot.queryParamMap.get('studentId');
-    const classIdParam = this.route.snapshot.queryParamMap.get('classId');
-    const sectionIdParam = this.route.snapshot.queryParamMap.get('sectionId');
+    const ctx = this.routeContext;
+    const studentIdParam = ctx?.studentId || null;
+    const classIdParam = ctx?.classId || null;
+    const sectionIdParam = ctx?.sectionId || null;
 
     this.schoolService.getClasses(false).subscribe({
       next: (clsList) => {
@@ -4117,7 +4128,7 @@ export class StudentTimetableComponent implements OnInit, OnDestroy {
     this.loading = true;
     this.errorMessage = '';
 
-    const studentIdParam = this.route.snapshot.queryParamMap.get('studentId');
+    const studentIdParam = this.routeContext?.studentId || null;
 
     const call$ = studentIdParam
       ? this.coachingService.getStudentTimetable(studentIdParam)

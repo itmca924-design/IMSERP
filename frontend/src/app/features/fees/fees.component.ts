@@ -27,6 +27,7 @@ import { BatchesService, BatchDto } from '../../core/services/batches.service';
 import { SchoolService, SchoolClassDto, SchoolSectionDto } from '../../core/services/school.service';
 import { AuthService } from '../../core/services/auth.service';
 import { HostelService } from '../../core/services/hostel.service';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.directive';
 import { ResizableTableDirective } from '../../shared/directives/resizable-table.directive';
 import { UpiPaymentDialogComponent, UpiPaymentDialogData } from './upi-payment-dialog.component';
@@ -4921,6 +4922,8 @@ export class FeesComponent implements OnInit, OnDestroy {
     private router: Router
   ) {}
 
+  private readonly secureRoute = inject(SecureRouteStateService);
+
   get hasSchoolModule(): boolean { return this.authService.hasSchoolModule(); }
   get hasCoachingModule(): boolean { return this.authService.hasCoachingModule(); }
   get hasHostelModule(): boolean { return this.authService.hasHostelModule(); }
@@ -4932,10 +4935,16 @@ export class FeesComponent implements OnInit, OnDestroy {
     if (this.hasSchoolModule) this.loadSchoolClasses();
 
     this.routeSub = this.route.queryParams.subscribe(params => {
-      const sid = (params['studentId'] || '').trim();
-      const sname = (params['studentName'] || '').trim();
-      this.returnSource = (params['from'] || '').trim().toLowerCase();
-      this.printAdmissionAfterCollect = params['printAdmissionAfterCollect'] === '1';
+      const decoded = this.secureRoute.readParams<{
+        studentId?: string;
+        studentName?: string;
+        from?: string;
+        printAdmissionAfterCollect?: string;
+      }>(params, this.route, ['studentId', 'studentName', 'from', 'printAdmissionAfterCollect']);
+      const sid = (decoded?.studentId || '').trim();
+      const sname = (decoded?.studentName || '').trim();
+      this.returnSource = (decoded?.from || '').trim().toLowerCase();
+      this.printAdmissionAfterCollect = decoded?.printAdmissionAfterCollect === '1';
       if (sid) {
         this.selectedStudentIdFilter = sid;
         this.selectedStudentNameFilter = sname;
@@ -5499,11 +5508,7 @@ export class FeesComponent implements OnInit, OnDestroy {
     this.selectedStudentNameFilter = '';
     this.printAdmissionAfterCollect = false;
     this.pageIndex = 0;
-    this.router.navigate([], {
-      relativeTo: this.route,
-      queryParams: { studentId: null, studentName: null, from: null, printAdmissionAfterCollect: null },
-      queryParamsHandling: 'merge'
-    });
+    this.secureRoute.clear(this.route);
     this.loadInvoices();
   }
 
@@ -5513,11 +5518,7 @@ export class FeesComponent implements OnInit, OnDestroy {
     this.selectedStudentIdFilter = '';
     this.selectedStudentNameFilter = '';
     this.printAdmissionAfterCollect = false;
-    this.router.navigate([], {
-      relativeTo: this.route,
-      queryParams: { studentId: null, studentName: null, from: null, printAdmissionAfterCollect: null },
-      queryParamsHandling: 'merge'
-    });
+    this.secureRoute.clear(this.route);
     this.availableSectionsForClass = [];
     this.selectedRollNumberFilter = '';
     this.selectedBillingCycleFilter = '';
@@ -5976,10 +5977,16 @@ export class FeesComponent implements OnInit, OnDestroy {
       const targetStudentId = (receipt as any)?.studentId || this.selectedStudentIdFilter;
       if (this.printAdmissionAfterCollect && targetStudentId) {
         this.printAdmissionAfterCollect = false;
+        const nextCtx = this.selectedStudentIdFilter
+          ? this.secureRoute.params({
+              studentId: this.selectedStudentIdFilter,
+              studentName: this.selectedStudentNameFilter || undefined,
+              from: this.returnSource || undefined
+            })
+          : {};
         this.router.navigate([], {
           relativeTo: this.route,
-          queryParams: { printAdmissionAfterCollect: null },
-          queryParamsHandling: 'merge',
+          queryParams: nextCtx,
           replaceUrl: true
         });
         this.dialog.open(StudentAdmissionFormDialogComponent, {

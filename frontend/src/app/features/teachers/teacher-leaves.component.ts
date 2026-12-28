@@ -4,6 +4,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators, AbstractControl, ValidationErrors } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute } from '@angular/router';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { MatDialog, MatDialogModule, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
@@ -2861,6 +2862,7 @@ export class ApplyTeacherLeaveDialogComponent implements OnInit {
   `]
 })
 export class TeacherLeavesComponent implements OnInit {
+  private readonly secureRoute = inject(SecureRouteStateService);
   private authService = inject(AuthService);
   private http = inject(HttpClient);
   private route = inject(ActivatedRoute);
@@ -2963,7 +2965,8 @@ export class TeacherLeavesComponent implements OnInit {
 
   ngOnInit() {
     this.route.queryParams.subscribe(p => {
-      if (p['teacherId']) this.filterTeacherId = p['teacherId'];
+      const decoded = this.secureRoute.readParams<{ teacherId?: string }>(p, this.route, ['teacherId']);
+      if (decoded?.teacherId) this.filterTeacherId = decoded.teacherId;
     });
     this.loadAll();
   }

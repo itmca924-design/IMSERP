@@ -1,9 +1,11 @@
 import { Injectable, inject } from '@angular/core';
+import { ActivatedRoute, NavigationExtras, ParamMap, Router } from '@angular/router';
 import { AuthService } from './auth.service';
 
 @Injectable({ providedIn: 'root' })
 export class SecureRouteStateService {
   private readonly authService = inject(AuthService);
+  private readonly router = inject(Router);
 
   private getSessionSecret(): string {
     const user = this.authService.currentUser();
@@ -99,5 +101,71 @@ export class SecureRouteStateService {
     } catch {
       return null;
     }
+  }
+
+  params(payload: Record<string, unknown>): { ctx: string } {
+    return { ctx: this.encode(payload) };
+  }
+
+  navigate(commands: any[], payload?: Record<string, unknown>, extras?: NavigationExtras): Promise<boolean> {
+    const hasKeys = payload && Object.values(payload).some(v => v !== undefined && v !== null && v !== '');
+    return this.router.navigate(commands, {
+      ...extras,
+      queryParams: hasKeys ? { ctx: this.encode(payload!) } : undefined
+    });
+  }
+
+  clear(route: ActivatedRoute): Promise<boolean> {
+    return this.router.navigate([], {
+      relativeTo: route,
+      queryParams: {},
+      replaceUrl: true
+    });
+  }
+
+  /**
+   * Reads signed `ctx` from queryParams object; strips tampered/raw sensitive params automatically.
+   */
+  readParams<T extends Record<string, any>>(
+    rawParams: Record<string, any>,
+    route: ActivatedRoute,
+    blockedRawKeys: string[] = []
+  ): T | null {
+    const token = rawParams?.['ctx'];
+    if (token) {
+      const decoded = this.decode<T>(token);
+      if (!decoded) {
+        this.clear(route);
+        return null;
+      }
+      return decoded;
+    }
+    if (blockedRawKeys.some(k => rawParams?.[k] !== undefined && rawParams?.[k] !== null && rawParams?.[k] !== '')) {
+      this.clear(route);
+    }
+    return null;
+  }
+
+  /**
+   * Reads signed `ctx` from snapshot ParamMap; strips tampered/raw sensitive params automatically.
+   */
+  readParamMap<T extends Record<string, any>>(
+    paramMap: ParamMap,
+    route: ActivatedRoute,
+    blockedRawKeys: string[] = []
+  ): T | null {
+    const token = paramMap.get('ctx');
+    if (token) {
+      const decoded = this.decode<T>(token);
+      if (!decoded) {
+        this.clear(route);
+        return null;
+      }
+      return decoded;
+    }
+    if (blockedRawKeys.some(k => paramMap.has(k))) {
+      this.clear(route);
+    }
+    return null;
   }
 }

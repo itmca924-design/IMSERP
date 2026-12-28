@@ -1,7 +1,8 @@
-import { Component, OnInit, OnDestroy, ViewChild, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, OnDestroy, ViewChild, ChangeDetectionStrategy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { HttpClient } from '@angular/common/http';
 import { Subject, Subscription } from 'rxjs';
 import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
@@ -1051,6 +1052,7 @@ interface ClassSubjectRowState {
   `]
 })
 export class SubjectsComponent implements OnInit, OnDestroy {
+  private readonly secureRoute = inject(SecureRouteStateService);
   activeTabIndex = 0;
 
   // TAB 1: Catalog
@@ -1112,11 +1114,12 @@ export class SubjectsComponent implements OnInit, OnDestroy {
     });
 
     this.route.queryParams.subscribe(params => {
-      if (params['tab'] !== undefined) {
-        this.activeTabIndex = Number(params['tab']);
+      const decoded = this.secureRoute.readParams<{ tab?: number | string; classId?: string }>(params, this.route, ['tab', 'classId']);
+      if (decoded?.tab !== undefined) {
+        this.activeTabIndex = Number(decoded.tab);
       }
-      if (params['classId']) {
-        this.targetAutoSelectClassId = params['classId'];
+      if (decoded?.classId) {
+        this.targetAutoSelectClassId = decoded.classId;
       }
     });
 

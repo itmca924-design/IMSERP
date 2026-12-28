@@ -18,6 +18,7 @@ import { OrnamentsService, OrnamentPartyDto } from '../../core/services/ornament
 import { BranchService, BranchDto } from '../../core/services/branch.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { ResizableTableDirective } from '../../shared/directives/resizable-table.directive';
 import { SelectSearchComponent } from '../../shared/components/select-search.component';
 import { FilterOptionsPipe } from '../../shared/pipes/filter-options.pipe';
@@ -334,6 +335,7 @@ export class OrnamentsPartiesComponent implements OnInit, OnDestroy {
   private authService = inject(AuthService);
   private confirmDialog = inject(ConfirmDialogService);
   private router = inject(Router);
+  private secureRoute = inject(SecureRouteStateService);
   private cdr = inject(ChangeDetectorRef);
   private destroy$ = new Subject<void>();
 
@@ -561,7 +563,7 @@ export class OrnamentsPartiesComponent implements OnInit, OnDestroy {
   }
 
   openLedger(p: OrnamentPartyDto): void {
-    this.router.navigate(['/ornaments/ledger'], { queryParams: { partyId: p.id } });
+    this.secureRoute.navigate(['/ornaments/ledger'], { partyId: p.id });
   }
 
   formatPartySubLocation(p: OrnamentPartyDto): string {

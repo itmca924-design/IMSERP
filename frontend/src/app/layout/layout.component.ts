@@ -3,6 +3,7 @@ import { filter } from 'rxjs/operators';
 import { Component, OnInit, AfterViewInit, OnDestroy, signal, effect, ViewChild, ElementRef, inject, ChangeDetectionStrategy, ChangeDetectorRef, HostListener, NgZone } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule, Router, NavigationEnd } from '@angular/router';
+import { SecureRouteStateService } from '../core/services/secure-route-state.service';
 import { BreakpointObserver, Breakpoints } from '@angular/cdk/layout';
 import { MatDialog } from '@angular/material/dialog';
 import { UniversalVoiceCopilotDialogComponent } from '../shared/components/universal-voice-copilot-dialog.component';
@@ -653,7 +654,7 @@ export interface BreadcrumbItem {
                 @if (ornamentsDueCustomers().length > 0) {
                   <div class="orn-due-scroll">
                     @for (party of ornamentsDueCustomers(); track party.id) {
-                      <button mat-menu-item [routerLink]="['/ornaments/ledger']" [queryParams]="{ partyId: party.id }" class="orn-due-item">
+                      <button mat-menu-item (click)="openOrnamentDuePartyLedger(party.id)" class="orn-due-item">
                         <mat-icon style="color: #dc2626;">person</mat-icon>
                         <div class="orn-due-meta">
                           <strong>{{ party.fullName }}</strong>
@@ -3978,6 +3979,11 @@ export interface BreadcrumbItem {
 export class LayoutComponent implements OnInit, AfterViewInit, OnDestroy {
 
   readonly router = inject(Router);
+  private readonly secureRoute = inject(SecureRouteStateService);
+
+  openOrnamentDuePartyLedger(partyId: string): void {
+    this.secureRoute.navigate(['/ornaments/ledger'], { partyId });
+  }
   @ViewChild('assistantDrawer') assistantDrawer!: MatSidenav;
   private routerSub?: Subscription;
   private menuSub?: Subscription;

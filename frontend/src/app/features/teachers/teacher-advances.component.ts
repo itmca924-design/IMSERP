@@ -1,8 +1,9 @@
-import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, ChangeDetectionStrategy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute } from '@angular/router';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -397,6 +398,7 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
   `]
 })
 export class TeacherAdvancesComponent implements OnInit {
+  private readonly secureRoute = inject(SecureRouteStateService);
   private api = API_BASE;
   selectedTeacher: TeacherDto | null = null;
   preSelectId: string | null = null;
@@ -441,7 +443,10 @@ export class TeacherAdvancesComponent implements OnInit {
   }
 
   ngOnInit() {
-    this.route.queryParams.subscribe(p => { if (p['teacherId']) this.preSelectId = p['teacherId']; });
+    this.route.queryParams.subscribe(p => {
+      const decoded = this.secureRoute.readParams<{ teacherId?: string }>(p, this.route, ['teacherId']);
+      if (decoded?.teacherId) this.preSelectId = decoded.teacherId;
+    });
   }
 
   onTeacherSelected(t: TeacherDto) {

@@ -7,6 +7,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AuthService } from '../../core/services/auth.service';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { OrnamentDashboardDto, OrnamentsService } from '../../core/services/ornaments.service';
 
 export interface OrnamentsBriefingDialogData {
@@ -426,6 +427,7 @@ export class OrnamentsBriefingDialogComponent implements OnDestroy {
   private authService = inject(AuthService);
   private ornamentsService = inject(OrnamentsService);
   private router = inject(Router);
+  private secureRoute = inject(SecureRouteStateService);
   private dialogRef = inject(MatDialogRef<OrnamentsBriefingDialogComponent>);
 
   summary = signal<OrnamentDashboardDto | null>(null);
@@ -498,7 +500,7 @@ export class OrnamentsBriefingDialogComponent implements OnDestroy {
 
   openPartyLedger(partyId: string): void {
     this.close();
-    this.router.navigate(['/ornaments/ledger'], { queryParams: { partyId } });
+    this.secureRoute.navigate(['/ornaments/ledger'], { partyId });
   }
 
   openLedger(): void {

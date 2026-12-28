@@ -18,6 +18,7 @@ import { skip, Subscription, debounceTime, distinctUntilChanged } from 'rxjs';
 import { CoachingService, StudentDashboardSummary, TeacherDashboardSummary } from '../../core/services/coaching.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { AuthService } from '../../core/services/auth.service';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { EventsService, DashboardCelebrationsSummary, SchoolEvent, BirthdayItem } from '../../core/services/events.service';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { EventFormDialogComponent } from '../events/event-form-dialog.component';
@@ -789,7 +790,7 @@ import ApexCharts from 'apexcharts';
                 @if (tc.pendingTests.length) {
                   <div class="tests-list">
                     @for (pt of tc.pendingTests; track pt.testId) {
-                      <div class="test-item-card" [routerLink]="['/tests']" [queryParams]="{ examId: pt.testId }" style="cursor: pointer;">
+                      <div class="test-item-card" (click)="openPendingTest(pt.testId)" style="cursor: pointer;">
                         <div class="test-date-badge">
                           <span class="m">{{ pt.testDate | date:'MMM' | uppercase }}</span>
                           <span class="d">{{ pt.testDate | date:'dd' }}</span>
@@ -802,9 +803,9 @@ import ApexCharts from 'apexcharts';
                           <span class="test-subj"><mat-icon>groups</mat-icon> {{ pt.batchOrClass }} • {{ pt.subject }}</span>
                           <div class="test-eval-row">
                             <span class="eval-stat">Pending Marks Entry</span>
-                            <a matButton="filled" color="primary" class="enter-marks-mini-btn" [routerLink]="['/tests']" [queryParams]="{ examId: pt.testId }" (click)="$event.stopPropagation()">
+                            <button type="button" matButton="filled" color="primary" class="enter-marks-mini-btn" (click)="$event.stopPropagation(); openPendingTest(pt.testId)">
                               Enter Marks
-                            </a>
+                            </button>
                           </div>
                         </div>
                       </div>
@@ -5216,6 +5217,11 @@ import ApexCharts from 'apexcharts';
   `]
 })
 export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
+  private readonly secureRoute = inject(SecureRouteStateService);
+
+  openPendingTest(examId: string): void {
+    this.secureRoute.navigate(['/tests'], { examId });
+  }
   // Agentic AI Executive Director Voice Copilot Properties (defaults to hidden on page load)
   get isAiDirectorOpen(): boolean {
     return this.aiCopilotService.isExecutiveCopilotVisible();

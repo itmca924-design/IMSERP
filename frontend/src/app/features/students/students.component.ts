@@ -1927,14 +1927,13 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                                 </button>
                                 <!-- Active Student: Mark Attendance -->
                                 @if (s.isActive !== false) {
-                                  <a
+                                  <button
                                     mat-menu-item
-                                    [routerLink]="['/students/attendance']"
-                                    [queryParams]="{studentId: s.id}"
-                                    >
+                                    type="button"
+                                    (click)="openStudentAttendance(s.id)">
                                     <mat-icon style="color: #059669;">event_available</mat-icon>
                                     <span>View / Mark Attendance</span>
-                                  </a>
+                                  </button>
                                 }
                                 <mat-divider></mat-divider>
                                 <!-- Active Student: Temporary Suspend / Manage / Resume -->
@@ -7322,12 +7321,10 @@ export class StudentsComponent implements OnInit, OnDestroy {
         sortDescending: this.sortDescending
       }));
     } catch { /* ignore storage errors */ }
-    this.router.navigate(['/fees'], {
-      queryParams: {
-        studentId: s.id,
-        studentName: s.studentName || '',
-        from: 'students'
-      }
+    this.secureRoute.navigate(['/fees'], {
+      studentId: s.id,
+      studentName: s.studentName || '',
+      from: 'students'
     });
   }
 
@@ -7567,8 +7564,11 @@ export class StudentsComponent implements OnInit, OnDestroy {
   }
 
   openStudentExams(classId: string): void {
-    const ctx = this.secureRoute.encode({ classId, tab: 'results' });
-    this.router.navigate(['/school/exams'], { queryParams: { ctx } });
+    this.secureRoute.navigate(['/school/exams'], { classId, tab: 'results' });
+  }
+
+  openStudentAttendance(studentId: string): void {
+    this.secureRoute.navigate(['/students/attendance'], { studentId });
   }
 
   openBonafideDialog(student: any): void {
@@ -8572,8 +8572,11 @@ export class StudentsComponent implements OnInit, OnDestroy {
       };
 
       const navigateToCollectFee = (studentId: string, studentName: string) => {
-        this.router.navigate(['/fees'], {
-          queryParams: { studentId, studentName, from: 'students', printAdmissionAfterCollect: '1' }
+        this.secureRoute.navigate(['/fees'], {
+          studentId,
+          studentName,
+          from: 'students',
+          printAdmissionAfterCollect: '1'
         });
       };
 

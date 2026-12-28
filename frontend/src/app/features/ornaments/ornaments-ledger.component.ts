@@ -29,6 +29,7 @@ import { OrnamentsUpiQrBoxComponent } from './ornaments-upi-qr-box.component';
 import { BranchService, BranchDto } from '../../core/services/branch.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { LocalDatetimePipe } from '../../shared/pipes/local-datetime.pipe';
 import { ResizableTableDirective } from '../../shared/directives/resizable-table.directive';
 import { SelectSearchComponent } from '../../shared/components/select-search.component';
@@ -560,6 +561,7 @@ export class OrnamentsLedgerComponent implements OnInit, OnDestroy {
   private confirmDialog = inject(ConfirmDialogService);
   private dialog = inject(MatDialog);
   private route = inject(ActivatedRoute);
+  private secureRoute = inject(SecureRouteStateService);
   private cdr = inject(ChangeDetectorRef);
   private destroy$ = new Subject<void>();
 
@@ -591,8 +593,13 @@ export class OrnamentsLedgerComponent implements OnInit, OnDestroy {
   voucherForm: FormGroup;
 
   constructor() {
-    const prePartyId = this.route.snapshot.queryParamMap.get('partyId') || '';
-    const rawAction = (this.route.snapshot.queryParamMap.get('action') || '').toUpperCase();
+    const decoded = this.secureRoute.readParamMap<{ partyId?: string; action?: string }>(
+      this.route.snapshot.queryParamMap,
+      this.route,
+      ['partyId', 'action']
+    );
+    const prePartyId = decoded?.partyId || '';
+    const rawAction = (decoded?.action || '').toUpperCase();
     if (rawAction === 'RECEIPT' || rawAction === 'PAYMENT') {
       this.pendingAction = rawAction;
     }

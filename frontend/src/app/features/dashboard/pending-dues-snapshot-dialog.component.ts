@@ -17,6 +17,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { AuthService } from '../../core/services/auth.service';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { StudentProfile360DialogComponent } from '../students/student-profile-360-dialog.component';
 import { FeeDueReceiptDialogComponent } from '../fees/fee-due-receipt-dialog.component';
@@ -727,6 +728,7 @@ export class PendingDuesSnapshotDialogComponent implements OnInit, OnDestroy {
   private http = inject(HttpClient);
   private fb = inject(FormBuilder);
   private router = inject(Router);
+  private secureRoute = inject(SecureRouteStateService);
   private dialog = inject(MatDialog);
   private dialogRef = inject(MatDialogRef<PendingDuesSnapshotDialogComponent>);
   private authService = inject(AuthService);
@@ -997,7 +999,11 @@ export class PendingDuesSnapshotDialogComponent implements OnInit, OnDestroy {
 
   openStudentInFees(s: PendingDueStudentRow): void {
     this.dialogRef.close();
-    this.router.navigate(['/fees'], { queryParams: { studentId: s.id, studentName: s.studentName, from: 'dashboard' } });
+    this.secureRoute.navigate(['/fees'], {
+      studentId: s.id,
+      studentName: s.studentName,
+      from: 'dashboard'
+    });
   }
 
   navigateTo(path: string): void {

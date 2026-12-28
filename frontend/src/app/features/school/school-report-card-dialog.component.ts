@@ -24,6 +24,7 @@ import {
 import { AuthService } from '../../core/services/auth.service';
 import { CoachingService } from '../../core/services/coaching.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 
 export interface SchoolReportCardDialogData {
   mode: 'single' | 'bulk' | 'certificate' | 'admit_card' | 'result_card' | 'bseb_marksheet';
@@ -71,6 +72,7 @@ export interface ExamRoutineItem {
   styleUrls: ['./school-report-card-dialog.component.scss']
 })
 export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
+  private readonly secureRoute = inject(SecureRouteStateService);
   currentView: 'bseb_marksheet' | 'marksheet' | 'admit_card' | 'result_card' | 'certificate' = 'bseb_marksheet';
   isBulkMode = false;
   activeStudent: ConsolidatedStudentResultDto | null = null;
@@ -357,8 +359,9 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
 
   openFeeCounter(st: ConsolidatedStudentResultDto): void {
     this.dialogRef.close();
-    this.router.navigate(['/fees'], {
-      queryParams: { studentId: st.studentId, studentName: st.studentName }
+    this.secureRoute.navigate(['/fees'], {
+      studentId: st.studentId,
+      studentName: st.studentName
     });
   }
 

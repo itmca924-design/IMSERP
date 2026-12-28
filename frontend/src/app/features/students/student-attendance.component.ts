@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, ElementRef, ViewChild, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, OnDestroy, ElementRef, ViewChild, ChangeDetectionStrategy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
@@ -23,6 +23,7 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
 import { CoachingService } from '../../core/services/coaching.service';
 import { SchoolService, SchoolClassDto, SchoolSectionDto } from '../../core/services/school.service';
 import { AuthService } from '../../core/services/auth.service';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { ApplyStudentRegularizationDialogComponent, ReviewStudentRegularizationDialogComponent, StudentAttendanceRegularizationDto } from './student-regularization-dialog.component';
 import { AttendanceShiftSettingsDialogComponent } from '../../shared/components/attendance-shift-settings-dialog.component';
 import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.directive';
@@ -4150,6 +4151,8 @@ interface CalendarDay {
   `]
 })
 export class StudentAttendanceComponent implements OnInit, OnDestroy {
+  private readonly secureRoute = inject(SecureRouteStateService);
+  private routeContext: { tab?: string; studentId?: string; classId?: string; sectionId?: string; batchId?: string; scope?: string } | null = null;
   // Agentic AI Voice Attendance Marker Properties (defaults to hidden on page load)
   isAiAttendanceOpen = false;
   isAiAttendanceListening = false;
@@ -4427,8 +4430,17 @@ export class StudentAttendanceComponent implements OnInit, OnDestroy {
 
     this.loadRegularizationStats();
 
-    const requestedTab = this.route.snapshot.queryParamMap.get('tab');
-    const requestedStudentId = this.route.snapshot.queryParamMap.get('studentId');
+    this.routeContext = this.secureRoute.readParamMap<{
+      tab?: string;
+      studentId?: string;
+      classId?: string;
+      sectionId?: string;
+      batchId?: string;
+      scope?: string;
+    }>(this.route.snapshot.queryParamMap, this.route, ['tab', 'studentId', 'classId', 'sectionId', 'batchId', 'scope']);
+
+    const requestedTab = this.routeContext?.tab || null;
+    const requestedStudentId = this.routeContext?.studentId || null;
 
     if (requestedTab === 'regularization') {
       this.activeTab = 'regularization';
@@ -5059,8 +5071,8 @@ export class StudentAttendanceComponent implements OnInit, OnDestroy {
         this.schoolLoading = false;
         this.pageLoading = false;
         this.schoolClasses = classes || [];
-        const requestedClassId = this.route.snapshot.queryParamMap.get('classId');
-        const requestedSectionId = this.route.snapshot.queryParamMap.get('sectionId');
+        const requestedClassId = this.routeContext?.classId || null;
+        const requestedSectionId = this.routeContext?.sectionId || null;
 
         // If teacher is a class teacher, lock to their assigned class/section
         if (this.isTeacher) {
@@ -5229,7 +5241,7 @@ export class StudentAttendanceComponent implements OnInit, OnDestroy {
         this.batchLoading = false;
         this.pageLoading = false;
         this.batches = batches || [];
-        const requestedBatchId = this.route.snapshot.queryParamMap.get('batchId');
+        const requestedBatchId = this.routeContext?.batchId || null;
         if (requestedBatchId && this.batches.some(b => b.id === requestedBatchId)) {
           this.rollCallScope = 'coaching';
           this.selectedBatchId = requestedBatchId;
@@ -5453,7 +5465,7 @@ export class StudentAttendanceComponent implements OnInit, OnDestroy {
           isCoachingStudent: s.isCoachingStudent,
           joiningDate: s.joiningDate || s.JoiningDate || ''
         }));
-        const requestedStudentId = this.route.snapshot.queryParamMap.get('studentId');
+        const requestedStudentId = this.routeContext?.studentId || null;
         this.singleStreamFilter = 'school';
         if (requestedStudentId && this.students.some(s => s.id === requestedStudentId && s.isSchoolStudent)) {
           this.activeTab = 'single';

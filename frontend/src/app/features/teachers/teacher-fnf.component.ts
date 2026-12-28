@@ -1,8 +1,9 @@
-import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, ChangeDetectionStrategy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute, RouterModule } from '@angular/router';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -1171,6 +1172,7 @@ import { AuthService } from '../../core/services/auth.service';
   `]
 })
 export class TeacherFnFComponent implements OnInit {
+  private readonly secureRoute = inject(SecureRouteStateService);
   api = API_BASE;
   loading = false;
   saving = false;
@@ -1243,11 +1245,16 @@ export class TeacherFnFComponent implements OnInit {
     this.loadActiveTeachers();
 
     this.route.queryParams.subscribe(params => {
-      if (params['viewSettlementTeacherId']) {
-        this.pendingViewTeacherId = params['viewSettlementTeacherId'];
+      const decoded = this.secureRoute.readParams<{ viewSettlementTeacherId?: string; teacherId?: string }>(
+        params,
+        this.route,
+        ['viewSettlementTeacherId', 'teacherId']
+      );
+      if (decoded?.viewSettlementTeacherId) {
+        this.pendingViewTeacherId = decoded.viewSettlementTeacherId;
         this.checkPendingQueryTeacherAction();
-      } else if (params['teacherId']) {
-        this.pendingTeacherId = params['teacherId'];
+      } else if (decoded?.teacherId) {
+        this.pendingTeacherId = decoded.teacherId;
         this.checkPendingQueryTeacherAction();
       }
     });

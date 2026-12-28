@@ -1,4 +1,4 @@
-import { Component, OnInit, Inject, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, Inject, ChangeDetectionStrategy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, FormGroup, ReactiveFormsModule, FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
@@ -14,6 +14,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatDividerModule } from '@angular/material/divider';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { AuthService } from '../../core/services/auth.service';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { RequestStudentLeaveCancellationDialogComponent, ReviewStudentLeaveCancellationDialogComponent } from './student-leave-cancel-dialog.component';
 import { environment } from '../../../environments/environment';
 import { AttendanceSettingsDto } from '../teachers/teacher.models';
@@ -786,6 +787,7 @@ export interface StudentLeaveStatsDto {
   `]
 })
 export class StudentLeavesComponent implements OnInit {
+  private readonly secureRoute = inject(SecureRouteStateService);
   leaves: StudentLeaveDto[] = [];
   classes: any[] = [];
   batches: any[] = [];
@@ -858,18 +860,19 @@ export class StudentLeavesComponent implements OnInit {
     this.loadStats();
 
     this.route.queryParams.subscribe(params => {
-      let changed = false;
-      if (params['scope']) {
-        this.filterForm.patchValue({ academicScope: params['scope'] }, { emitEvent: false });
-        changed = true;
+      const decoded = this.secureRoute.readParams<{
+        scope?: string;
+        classId?: string;
+        batchId?: string;
+      }>(params, this.route, ['scope', 'classId', 'batchId']);
+      if (decoded?.scope) {
+        this.filterForm.patchValue({ academicScope: decoded.scope }, { emitEvent: false });
       }
-      if (params['classId']) {
-        this.filterForm.patchValue({ classId: params['classId'] }, { emitEvent: false });
-        changed = true;
+      if (decoded?.classId) {
+        this.filterForm.patchValue({ classId: decoded.classId }, { emitEvent: false });
       }
-      if (params['batchId']) {
-        this.filterForm.patchValue({ batchId: params['batchId'] }, { emitEvent: false });
-        changed = true;
+      if (decoded?.batchId) {
+        this.filterForm.patchValue({ batchId: decoded.batchId }, { emitEvent: false });
       }
       this.loadLeaves();
     });

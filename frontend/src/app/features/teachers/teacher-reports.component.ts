@@ -1,8 +1,9 @@
-import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, ChangeDetectionStrategy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ActivatedRoute } from '@angular/router';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -2643,6 +2644,7 @@ import { isWeeklyOffDate } from '../../shared/utils/weekly-off.util';
   `]
 })
 export class TeacherReportsComponent implements OnInit {
+  private readonly secureRoute = inject(SecureRouteStateService);
   private api = API_BASE;
   loading = false;
   selectedTab: 'workload' | 'attendance' | 'payroll' | 'master_timetable' = 'workload';
@@ -2817,7 +2819,8 @@ export class TeacherReportsComponent implements OnInit {
     });
     this.loadTeacherPhotosMap();
     this.route.queryParams.subscribe(params => {
-      const tabParam = params['tab'];
+      const decoded = this.secureRoute.readParams<{ tab?: string }>(params, this.route, ['tab']);
+      const tabParam = decoded?.tab;
       if (tabParam === 'workload' || tabParam === 'attendance' || tabParam === 'payroll' || tabParam === 'master_timetable') {
         this.selectedTab = tabParam;
       }

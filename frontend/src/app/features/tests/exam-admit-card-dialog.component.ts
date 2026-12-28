@@ -15,6 +15,7 @@ import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { CoachingService, ExamAdmitCardDto, StudentAdmitCardItemDto } from '../../core/services/coaching.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 
 export interface ExamAdmitCardDialogData {
   testId: string;
@@ -1273,6 +1274,7 @@ export interface ExamAdmitCardDialogData {
   `]
 })
 export class ExamAdmitCardDialogComponent implements OnInit {
+  private readonly secureRoute = inject(SecureRouteStateService);
   loading = true;
   admitCardData?: ExamAdmitCardDto;
 
@@ -1478,11 +1480,9 @@ export class ExamAdmitCardDialogComponent implements OnInit {
 
   openFeeCollectionForStudent(student: StudentAdmitCardItemDto): void {
     this.dialogRef.close();
-    this.router.navigate(['/fees'], {
-      queryParams: {
-        studentId: student.studentId,
-        studentName: student.studentName
-      }
+    this.secureRoute.navigate(['/fees'], {
+      studentId: student.studentId,
+      studentName: student.studentName
     });
   }
 

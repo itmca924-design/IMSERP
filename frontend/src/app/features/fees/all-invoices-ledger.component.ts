@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
+import { Component, OnInit, OnDestroy, ChangeDetectionStrategy, ChangeDetectorRef, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute } from '@angular/router';
 import { ReactiveFormsModule, FormGroup, FormControl } from '@angular/forms';
@@ -26,6 +26,7 @@ import {
 import { SchoolService, SchoolClassDto, SchoolSectionDto } from '../../core/services/school.service';
 import { BatchesService, BatchDto } from '../../core/services/batches.service';
 import { AuthService } from '../../core/services/auth.service';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.directive';
 import { FeeCollectionDialogComponent } from './fee-collection-dialog.component';
@@ -1278,6 +1279,7 @@ interface PaymentDateGroup {
   `]
 })
 export class AllInvoicesLedgerComponent implements OnInit, OnDestroy {
+  private readonly secureRoute = inject(SecureRouteStateService);
   filterForm!: FormGroup;
   loading = false;
   students: StudentInvoiceLedgerGroup[] = [];
@@ -1432,7 +1434,8 @@ export class AllInvoicesLedgerComponent implements OnInit, OnDestroy {
     const hasSchool = this.authService.hasSchoolModule();
     const hasCoaching = this.authService.hasCoachingModule();
     const routeMode = this.route.snapshot.data['divisionMode'] as string | undefined;
-    const queryScope = this.route.snapshot.queryParamMap.get('scope');
+    const decodedScope = this.secureRoute.readParamMap<{ scope?: string }>(this.route.snapshot.queryParamMap, this.route, ['scope']);
+    const queryScope = decodedScope?.scope;
 
     if (routeMode === 'coaching' || queryScope === 'coaching' || (!hasSchool && hasCoaching)) {
       this.currentScope = 'coaching';

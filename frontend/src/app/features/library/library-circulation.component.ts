@@ -1,6 +1,7 @@
-import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, ChangeDetectionStrategy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule, ActivatedRoute } from '@angular/router';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { MatCardModule } from '@angular/material/card';
@@ -1487,6 +1488,7 @@ import { environment } from '../../../environments/environment';
   `]
 })
 export class LibraryCirculationComponent implements OnInit {
+  private readonly secureRoute = inject(SecureRouteStateService);
   activeDeskTab: 'issue' | 'return' | 'ledger' = 'issue';
 
   circulations: LibraryCirculationDto[] = [];
@@ -1561,9 +1563,10 @@ export class LibraryCirculationComponent implements OnInit {
     this.loadBatches();
 
     this.route.queryParams.subscribe(params => {
-      if (params['teacherId']) {
+      const decoded = this.secureRoute.readParams<{ teacherId?: string }>(params, this.route, ['teacherId']);
+      if (decoded?.teacherId) {
         this.setIssueMemberType('Teacher');
-        this.issueTeacherId = params['teacherId'];
+        this.issueTeacherId = decoded.teacherId;
       }
     });
   }

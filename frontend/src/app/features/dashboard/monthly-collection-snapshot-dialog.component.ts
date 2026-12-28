@@ -17,6 +17,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { AuthService } from '../../core/services/auth.service';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { StudentProfile360DialogComponent } from '../students/student-profile-360-dialog.component';
 import { environment } from '../../../environments/environment';
@@ -647,6 +648,7 @@ export class MonthlyCollectionSnapshotDialogComponent implements OnInit, OnDestr
   private http = inject(HttpClient);
   private fb = inject(FormBuilder);
   private router = inject(Router);
+  private secureRoute = inject(SecureRouteStateService);
   private dialog = inject(MatDialog);
   private dialogRef = inject(MatDialogRef<MonthlyCollectionSnapshotDialogComponent>);
   private authService = inject(AuthService);
@@ -885,7 +887,11 @@ export class MonthlyCollectionSnapshotDialogComponent implements OnInit, OnDestr
 
   openStudentInFees(r: CollectionReceiptItem): void {
     this.dialogRef.close();
-    this.router.navigate(['/fees'], { queryParams: { studentId: r.studentId, studentName: r.studentName, from: 'dashboard' } });
+    this.secureRoute.navigate(['/fees'], {
+      studentId: r.studentId,
+      studentName: r.studentName,
+      from: 'dashboard'
+    });
   }
 
   navigateTo(path: string): void {

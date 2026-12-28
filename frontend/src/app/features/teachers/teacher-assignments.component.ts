@@ -1,8 +1,9 @@
-import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, ChangeDetectionStrategy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute, RouterModule } from '@angular/router';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -1100,12 +1101,12 @@ export interface AssignmentSlot {
           </div>
           <!-- Card Bottom Shortcuts -->
           <div class="sec-card-actions">
-            <a matButton="filled" class="sec-act-btn" [routerLink]="['/students']" [queryParams]="{classId: sec.classId, sectionId: sec.sectionId}" matTooltip="View students enrolled in this section">
+            <button type="button" matButton="filled" class="sec-act-btn" (click)="openSectionStudents(sec.classId, sec.sectionId)" matTooltip="View students enrolled in this section">
               <mat-icon>groups</mat-icon> Students
-            </a>
-            <a matButton="filled" class="sec-act-btn" [routerLink]="['/students/attendance']" [queryParams]="{scope: 'school', classId: sec.classId, sectionId: sec.sectionId}" matTooltip="Take roll call attendance for this section">
+            </button>
+            <button type="button" matButton="filled" class="sec-act-btn" (click)="openSectionRollCall(sec.classId, sec.sectionId)" matTooltip="Take roll call attendance for this section">
               <mat-icon>event_available</mat-icon> Roll Call
-            </a>
+            </button>
             <button class="sec-act-btn routine-btn" (click)="openSectionRoutineDialog(sec)" matTooltip="Configure subjects, weekly routine & period timing" matButton="filled">
               <mat-icon>calendar_view_week</mat-icon> Routine
             </button>
@@ -1223,12 +1224,12 @@ export interface AssignmentSlot {
                 </div>
                 <!-- Card Bottom Shortcuts -->
                 <div class="sec-card-actions">
-                  <a matButton="filled" class="sec-act-btn" [routerLink]="['/students']" [queryParams]="{classId: sec.classId, sectionId: sec.sectionId}" matTooltip="View students enrolled in this section">
+                  <button type="button" matButton="filled" class="sec-act-btn" (click)="openSectionStudents(sec.classId, sec.sectionId)" matTooltip="View students enrolled in this section">
                     <mat-icon>groups</mat-icon> Students
-                  </a>
-                  <a matButton="filled" class="sec-act-btn" [routerLink]="['/students/attendance']" [queryParams]="{scope: 'school', classId: sec.classId, sectionId: sec.sectionId}" matTooltip="Take roll call attendance for this section">
+                  </button>
+                  <button type="button" matButton="filled" class="sec-act-btn" (click)="openSectionRollCall(sec.classId, sec.sectionId)" matTooltip="Take roll call attendance for this section">
                     <mat-icon>event_available</mat-icon> Roll Call
-                  </a>
+                  </button>
                   <button class="sec-act-btn routine-btn" (click)="openSectionRoutineDialog(sec)" matTooltip="Configure subjects, weekly routine & period timing" matButton="filled">
                     <mat-icon>calendar_view_week</mat-icon> Routine
                   </button>
@@ -1323,12 +1324,12 @@ export interface AssignmentSlot {
                     <button color="primary" (click)="openSectionRoutineDialog(sec)" matTooltip="Class Routine & Period Timetable" mat-icon-button>
                       <mat-icon>calendar_view_week</mat-icon>
                     </button>
-                    <a mat-icon-button color="primary" [routerLink]="['/students']" [queryParams]="{classId: sec.classId, sectionId: sec.sectionId}" matTooltip="View Students">
+                    <button type="button" mat-icon-button color="primary" (click)="openSectionStudents(sec.classId, sec.sectionId)" matTooltip="View Students">
                       <mat-icon>people</mat-icon>
-                    </a>
-                    <a mat-icon-button color="primary" [routerLink]="['/students/attendance']" [queryParams]="{scope: 'school', classId: sec.classId, sectionId: sec.sectionId}" matTooltip="Take Roll Call">
+                    </button>
+                    <button type="button" mat-icon-button color="primary" (click)="openSectionRollCall(sec.classId, sec.sectionId)" matTooltip="Take Roll Call">
                       <mat-icon>event_available</mat-icon>
-                    </a>
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -3666,7 +3667,16 @@ export interface AssignmentSlot {
   `]
 })
 export class TeacherAssignmentsComponent implements OnInit {
+  private readonly secureRoute = inject(SecureRouteStateService);
   private api = API_BASE;
+
+  openSectionStudents(classId: string, sectionId: string): void {
+    this.secureRoute.navigate(['/students'], { classId, sectionId });
+  }
+
+  openSectionRollCall(classId: string, sectionId: string): void {
+    this.secureRoute.navigate(['/students/attendance'], { scope: 'school', classId, sectionId });
+  }
   selectedTeacher: TeacherDto | null = null;
   preSelectId: string | null = null;
   assignments: BatchAssignmentDto[] = [];
@@ -3836,10 +3846,11 @@ export class TeacherAssignmentsComponent implements OnInit {
     }
 
     this.route.queryParams.subscribe(p => {
-      if (p['teacherId']) this.preSelectId = p['teacherId'];
-      if (p['tab'] === 'timetable') {
+      const decoded = this.secureRoute.readParams<{ teacherId?: string; tab?: string }>(p, this.route, ['teacherId', 'tab']);
+      if (decoded?.teacherId) this.preSelectId = decoded.teacherId;
+      if (decoded?.tab === 'timetable') {
         this.setMainTab('TIMETABLE');
-      } else if (p['tab'] === 'class-teachers' && this.authService.hasSchoolModule() && this.canManage) {
+      } else if (decoded?.tab === 'class-teachers' && this.authService.hasSchoolModule() && this.canManage) {
         this.setMainTab('CLASS_TEACHER');
       }
     });

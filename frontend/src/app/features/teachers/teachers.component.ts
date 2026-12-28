@@ -1,4 +1,5 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, inject } from '@angular/core';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { CommonModule } from '@angular/common';
 import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { HttpClient, HttpParams } from '@angular/common/http';
@@ -195,9 +196,9 @@ interface BatchDto { id: string; name: string; subject: string; academicYear: st
         <div class="stat-box"><span class="stat-val">{{pendingLeaveCount}}</span><span class="stat-lbl">Leaves Pending</span></div>
       </div>
       <div class="profile-actions">
-        <a matButton="filled" color="warn" [routerLink]="['/teachers/fnf']" [queryParams]="{teacherId: selectedTeacher.id}" *ngIf="selectedTeacher.isActive">
+        <button type="button" matButton="filled" color="warn" (click)="openTeacherFnF(selectedTeacher.id)" *ngIf="selectedTeacher.isActive">
           <mat-icon>exit_to_app</mat-icon> Exit / FNF
-        </a>
+        </button>
         <button color="primary" (click)="editTeacher(selectedTeacher)" matButton="filled" class="app-button-update"><mat-icon>edit</mat-icon> Edit</button>
         <button color="warn" (click)="deleteTeacher(selectedTeacher.id)" matButton="filled" class="app-button-delete" *ngIf="canShowRemoveButton(selectedTeacher)"><mat-icon>delete</mat-icon> Remove</button>
         <button (click)="selectedTeacher = null" matButton="filled" class="app-button-cancel"><mat-icon>arrow_back</mat-icon> Back</button>
@@ -665,7 +666,12 @@ interface BatchDto { id: string; name: string; subject: string; academicYear: st
   `]
 })
 export class TeachersComponent implements OnInit {
+  private readonly secureRoute = inject(SecureRouteStateService);
   private api = environment.apiUrl;
+
+  openTeacherFnF(teacherId: string): void {
+    this.secureRoute.navigate(['/teachers/fnf'], { teacherId });
+  }
 
   teachers: TeacherDto[] = [];
   selectedTeacher: TeacherDto | null = null;

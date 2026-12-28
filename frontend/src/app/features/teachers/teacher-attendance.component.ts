@@ -1,8 +1,9 @@
-import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, ChangeDetectionStrategy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute } from '@angular/router';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -1732,6 +1733,7 @@ export interface CalendarDayItem {
   `]
 })
 export class TeacherAttendanceComponent implements OnInit {
+  private readonly secureRoute = inject(SecureRouteStateService);
   private api = API_BASE;
   selectedTeacher: TeacherDto | null = null;
   preSelectId: string | null = null;
@@ -2170,7 +2172,10 @@ export class TeacherAttendanceComponent implements OnInit {
   ngOnInit() {
     this.loadAttendanceSettings();
     this.http.get<AttendancePermissionsDto>(`${this.api}/attendance/permissions`).subscribe({ next: permissions => this.attendancePermissions = permissions });
-    this.route.queryParams.subscribe(p => { if (p['teacherId']) this.preSelectId = p['teacherId']; });
+    this.route.queryParams.subscribe(p => {
+      const decoded = this.secureRoute.readParams<{ teacherId?: string }>(p, this.route, ['teacherId']);
+      if (decoded?.teacherId) this.preSelectId = decoded.teacherId;
+    });
   }
 
   loadAttendanceSettings() {

@@ -1,8 +1,9 @@
-import { Component, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, OnDestroy, ChangeDetectionStrategy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators, AbstractControl, ValidationErrors } from '@angular/forms';
 import { HttpClient, HttpBackend, HttpParams } from '@angular/common/http';
 import { RouterModule, ActivatedRoute } from '@angular/router';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { Subscription } from 'rxjs';
 import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
 import { MatCardModule } from '@angular/material/card';
@@ -674,9 +675,9 @@ const RBI_BANK_RULES: Record<string, { name: string; lengths: number[]; short: s
               <span class="banner-sub">Full &amp; Final Settlement (FNF) has been finalized. ERP portal login, monthly payroll, and operational allocations are deactivated.</span>
             </div>
           </div>
-          <a matButton="filled" color="primary" class="banner-btn" [routerLink]="['/teachers/fnf']" [queryParams]="{viewSettlementTeacherId: selectedTeacher.id}">
+          <button type="button" matButton="filled" color="primary" class="banner-btn" (click)="openTeacherSubPage('/teachers/fnf', { viewSettlementTeacherId: selectedTeacher.id })">
             <mat-icon>receipt_long</mat-icon> View FNF Statement &amp; Certificate
-          </a>
+          </button>
         </div>
       }
       <mat-divider></mat-divider>
@@ -777,7 +778,7 @@ const RBI_BANK_RULES: Record<string, { name: string; lengths: number[]; short: s
                 <span class="leave-sub-title">Session entitlement &amp; monthly auto-accrual ledger</span>
               </div>
             </div>
-            <a [routerLink]="['/teachers/leaves']" [queryParams]="{teacherId: selectedTeacher.id}" class="apply-leave-link">
+            <a (click)="$event.preventDefault(); openTeacherSubPage('/teachers/leaves', { teacherId: selectedTeacher.id })" href="javascript:void(0)" class="apply-leave-link">
               <mat-icon>event_available</mat-icon> Apply / Manage Leave
             </a>
           </div>
@@ -814,39 +815,39 @@ const RBI_BANK_RULES: Record<string, { name: string; lengths: number[]; short: s
         <p class="quick-nav-title">{{ isSelf(selectedTeacher) ? 'My Self-Service Actions →' : 'Directly Jaao →' }}</p>
         <div class="quick-nav-grid">
           @if (isTeachingStaff(selectedTeacher) && (canManageStaff || isSelf(selectedTeacher))) {
-            <a matButton="filled" [routerLink]="['/teachers/assignments']" [queryParams]="{teacherId: selectedTeacher.id}">
+            <button type="button" matButton="filled" (click)="openTeacherSubPage('/teachers/assignments', { teacherId: selectedTeacher.id })">
               <mat-icon>class</mat-icon> {{ isSelf(selectedTeacher) ? 'My Teaching Schedule' : 'Batch Assignments' }}
-            </a>
+            </button>
           }
           <!-- Attendance: Self or Admin/HR can view logs -->
           @if (canManageStaff || isSelf(selectedTeacher)) {
-            <a matButton="filled" [routerLink]="['/teachers/attendance']" [queryParams]="{teacherId: selectedTeacher.id}">
+            <button type="button" matButton="filled" (click)="openTeacherSubPage('/teachers/attendance', { teacherId: selectedTeacher.id })">
               <mat-icon>event_available</mat-icon> {{ isSelf(selectedTeacher) ? 'My Attendance' : 'Attendance' }}
-            </a>
+            </button>
           }
           <!-- Salary Structure: Admin/HR only -->
           @if (canManageStaff) {
-            <a matButton="filled" [routerLink]="['/teachers/salary']" [queryParams]="{teacherId: selectedTeacher.id}">
+            <button type="button" matButton="filled" (click)="openTeacherSubPage('/teachers/salary', { teacherId: selectedTeacher.id })">
               <mat-icon>account_balance_wallet</mat-icon> Salary Structure
-            </a>
+            </button>
           }
           <!-- Salary Payments: Admin/HR or Self only -->
           @if (canViewFinancials(selectedTeacher)) {
-            <a matButton="filled" [routerLink]="['/teachers/payments']" [queryParams]="{teacherId: selectedTeacher.id}">
+            <button type="button" matButton="filled" (click)="openTeacherSubPage('/teachers/payments', { teacherId: selectedTeacher.id })">
               <mat-icon>payments</mat-icon> {{ isSelf(selectedTeacher) ? 'My Salary Slips' : 'Salary Payments' }}
-            </a>
+            </button>
           }
           <!-- Advances: Admin/HR or Self only -->
           @if (canViewFinancials(selectedTeacher)) {
-            <a matButton="filled" [routerLink]="['/teachers/advances']" [queryParams]="{teacherId: selectedTeacher.id}">
+            <button type="button" matButton="filled" (click)="openTeacherSubPage('/teachers/advances', { teacherId: selectedTeacher.id })">
               <mat-icon>currency_rupee</mat-icon> {{ isSelf(selectedTeacher) ? 'My Advances' : 'Advances' }}
-            </a>
+            </button>
           }
           <!-- Leaves: Self or Admin/HR only -->
           @if (canManageStaff || isSelf(selectedTeacher)) {
-            <a matButton="filled" [routerLink]="['/teachers/leaves']" [queryParams]="{teacherId: selectedTeacher.id}">
+            <button type="button" matButton="filled" (click)="openTeacherSubPage('/teachers/leaves', { teacherId: selectedTeacher.id })">
               <mat-icon>beach_access</mat-icon> {{ isSelf(selectedTeacher) ? 'My Leaves' : 'Leave Management' }}
-            </a>
+            </button>
           }
           <!-- Proxy & Substitution: Academic coordination -->
           @if (isTeachingStaff(selectedTeacher)) {
@@ -856,9 +857,9 @@ const RBI_BANK_RULES: Record<string, { name: string; lengths: number[]; short: s
           }
           <!-- Lesson Diary: Academic planning -->
           @if (isTeachingStaff(selectedTeacher)) {
-            <a matButton="filled" [routerLink]="['/teachers/lesson-plans']" [queryParams]="{teacherId: selectedTeacher.id}">
+            <button type="button" matButton="filled" (click)="openTeacherSubPage('/teachers/lesson-plans', { teacherId: selectedTeacher.id })">
               <mat-icon>menu_book</mat-icon> Lesson Diary
-            </a>
+            </button>
           }
           <!-- Transport Pass: shown if transport module is on -->
           @if (authService.hasTransportModule() && (canManageStaff || isSelf(selectedTeacher))) {
@@ -874,27 +875,27 @@ const RBI_BANK_RULES: Record<string, { name: string; lengths: number[]; short: s
           }
           <!-- Library Account: shown if library module is on -->
           @if (authService.hasLibraryModule() && (canManageStaff || isSelf(selectedTeacher))) {
-            <a matButton="filled" [routerLink]="['/library/circulation']" [queryParams]="{teacherId: selectedTeacher.id}" style="color: #059669; border-color: #a7f3d0;">
+            <button type="button" matButton="filled" (click)="openTeacherSubPage('/library/circulation', { teacherId: selectedTeacher.id })" style="color: #059669; border-color: #a7f3d0;">
               <mat-icon style="color: #059669;">local_library</mat-icon> Library Account
-            </a>
+            </button>
           }
           <!-- Promotion & Appraisals: Admin/HR only -->
           @if (canManageStaff) {
-            <a matButton="filled" [routerLink]="['/teachers/promotions']" [queryParams]="{teacherId: selectedTeacher.id}" style="color: #7c3aed; border-color: #ddd6fe;">
+            <button type="button" matButton="filled" (click)="openTeacherSubPage('/teachers/promotions', { teacherId: selectedTeacher.id })" style="color: #7c3aed; border-color: #ddd6fe;">
               <mat-icon style="color: #7c3aed;">military_tech</mat-icon> Promotion &amp; Appraisal
-            </a>
+            </button>
           }
           <!-- Exit/FNF: Admin/HR only -->
           @if (canManageStaff && selectedTeacher.isActive) {
-            <a matButton="filled" [routerLink]="['/teachers/fnf']" [queryParams]="{teacherId: selectedTeacher.id}" style="color: #dc2626; border-color: #fca5a5;">
+            <button type="button" matButton="filled" (click)="openTeacherSubPage('/teachers/fnf', { teacherId: selectedTeacher.id })" style="color: #dc2626; border-color: #fca5a5;">
               <mat-icon style="color: #dc2626;">exit_to_app</mat-icon> Exit / FNF
-            </a>
+            </button>
           }
           <!-- Relieved/Inactive Teacher: View Settled FNF Statement -->
           @if (canManageStaff && !selectedTeacher.isActive) {
-            <a matButton="filled" [routerLink]="['/teachers/fnf']" [queryParams]="{viewSettlementTeacherId: selectedTeacher.id}" style="color: #1e40af; border-color: #93c5fd; background: #eff6ff;">
+            <button type="button" matButton="filled" (click)="openTeacherSubPage('/teachers/fnf', { viewSettlementTeacherId: selectedTeacher.id })" style="color: #1e40af; border-color: #93c5fd; background: #eff6ff;">
               <mat-icon style="color: #2563eb;">receipt_long</mat-icon> FNF Statement
-            </a>
+            </button>
           }
         </div>
       </div>
@@ -929,15 +930,15 @@ const RBI_BANK_RULES: Record<string, { name: string; lengths: number[]; short: s
         }
         <!-- Exit / FNF Settlement: Admin/HR only -->
         @if (canManageStaff && selectedTeacher.isActive) {
-          <a matButton="filled" color="warn" [routerLink]="['/teachers/fnf']" [queryParams]="{teacherId: selectedTeacher.id}">
+          <button type="button" matButton="filled" color="warn" (click)="openTeacherSubPage('/teachers/fnf', { teacherId: selectedTeacher.id })">
             <mat-icon>exit_to_app</mat-icon> Exit / FNF Settlement
-          </a>
+          </button>
         }
         <!-- Offboarded / Relieved Teacher: View FNF Statement & Certificate -->
         @if (canManageStaff && !selectedTeacher.isActive) {
-          <a matButton="filled" style="color: #1e40af; border-color: #93c5fd; background: #eff6ff;" [routerLink]="['/teachers/fnf']" [queryParams]="{viewSettlementTeacherId: selectedTeacher.id}">
+          <button type="button" matButton="filled" style="color: #1e40af; border-color: #93c5fd; background: #eff6ff;" (click)="openTeacherSubPage('/teachers/fnf', { viewSettlementTeacherId: selectedTeacher.id })">
             <mat-icon style="color: #2563eb;">receipt_long</mat-icon> View FNF Statement
-          </a>
+          </button>
         }
         <!-- Edit Profile: Dynamic Create/Edit permission driven -->
         @if (canEditStaff && selectedTeacher.isActive) {
@@ -2393,7 +2394,12 @@ const RBI_BANK_RULES: Record<string, { name: string; lengths: number[]; short: s
   `]
 })
 export class TeacherProfilesComponent implements OnInit, OnDestroy {
+  private readonly secureRoute = inject(SecureRouteStateService);
   private api = API_BASE;
+
+  openTeacherSubPage(routePath: string, payload: Record<string, unknown>): void {
+    this.secureRoute.navigate([routePath], payload);
+  }
   teachers: TeacherDto[] = [];
   selectedTeacher: TeacherDto | null = null;
   selectedTeacherLeaveBalances: TeacherLeaveBalancesSummaryDto | null = null;
@@ -2567,7 +2573,8 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
     this.loadDepartments();
     this.loadDesignations();
     this.route.queryParams.subscribe(params => {
-      const tid = params['teacherId'];
+      const decoded = this.secureRoute.readParams<{ teacherId?: string }>(params, this.route, ['teacherId']);
+      const tid = decoded?.teacherId;
       if (tid && this.teachers.length > 0) {
         const found = this.teachers.find(t => t.id === tid);
         if (found) {
@@ -3223,7 +3230,8 @@ export class TeacherProfilesComponent implements OnInit, OnDestroy {
             this.loadTeacherLeaveBalances(updated.id);
           }
         } else {
-          const tid = this.route.snapshot.queryParams['teacherId'];
+          const decoded = this.secureRoute.readParamMap<{ teacherId?: string }>(this.route.snapshot.queryParamMap, this.route, ['teacherId']);
+          const tid = decoded?.teacherId;
           if (tid) {
             const found = this.teachers.find(t => t.id === tid);
             if (found) {

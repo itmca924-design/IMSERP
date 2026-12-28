@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, ViewChild, ChangeDetectionStrategy, effect } from '@angular/core';
+import { Component, OnInit, OnDestroy, ViewChild, ChangeDetectionStrategy, effect, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ReactiveFormsModule, FormBuilder, FormGroup } from '@angular/forms';
 import { MatCardModule } from '@angular/material/card';
@@ -23,6 +23,7 @@ import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
 import { CoachingService } from '../../core/services/coaching.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.directive';
 import { LocalDatetimePipe } from '../../shared/pipes/local-datetime.pipe';
 import { environment } from '../../../environments/environment';
@@ -1350,6 +1351,7 @@ interface ClassOption {
   `]
 })
 export class WhatsAppLogsComponent implements OnInit, OnDestroy {
+  private readonly secureRoute = inject(SecureRouteStateService);
   logs: any[] = [];
   displayedColumns = ['sentAt', 'studentName', 'content', 'status'];
   mobileIssues: any[] = [];
@@ -1491,7 +1493,7 @@ export class WhatsAppLogsComponent implements OnInit, OnDestroy {
   }
 
   openStudentDirectory(studentName: string): void {
-    this.router.navigate(['/students'], { queryParams: { search: studentName } });
+    this.secureRoute.navigate(['/students'], { search: studentName });
   }
 
   activateLiveWebhook(): void {

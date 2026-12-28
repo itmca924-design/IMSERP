@@ -1,8 +1,9 @@
-import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, ChangeDetectionStrategy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule, ReactiveFormsModule, FormBuilder, FormControl, FormGroup, Validators } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute, RouterModule, Router } from '@angular/router';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -2421,6 +2422,7 @@ import { SalaryUpiQrDialogComponent, SalaryUpiQrDialogData } from './salary-upi-
   `]
 })
 export class TeacherPaymentsComponent implements OnInit {
+  private readonly secureRoute = inject(SecureRouteStateService);
   private api = API_BASE;
 
   // View Mode: 'single' (individual faculty) vs 'bulk' (monthly payroll run)
@@ -2578,8 +2580,8 @@ export class TeacherPaymentsComponent implements OnInit {
 
   goToSalaryStructure() {
     if (!this.selectedTeacher) return;
-    this.router.navigate(['/teachers/salary'], {
-      queryParams: { teacherId: this.selectedTeacher.id }
+    this.secureRoute.navigate(['/teachers/salary'], {
+      teacherId: this.selectedTeacher.id
     });
   }
 
@@ -2595,11 +2597,12 @@ export class TeacherPaymentsComponent implements OnInit {
 
   ngOnInit() {
     this.route.queryParams.subscribe(p => {
-      if (p['teacherId']) {
-        this.preSelectId = p['teacherId'];
+      const decoded = this.secureRoute.readParams<{ teacherId?: string; mode?: string }>(p, this.route, ['teacherId', 'mode']);
+      if (decoded?.teacherId) {
+        this.preSelectId = decoded.teacherId;
         this.viewMode = 'single';
       }
-      if (p['mode'] === 'bulk') {
+      if (decoded?.mode === 'bulk') {
         this.viewMode = 'bulk';
       }
     });

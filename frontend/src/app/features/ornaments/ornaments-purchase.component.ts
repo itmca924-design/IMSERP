@@ -1,6 +1,7 @@
 import { Component, OnInit, OnDestroy, ChangeDetectionStrategy, ChangeDetectorRef, inject, effect } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Router } from '@angular/router';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { FormArray, FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Observable, Subject, debounceTime, takeUntil } from 'rxjs';
 import { MatCardModule } from '@angular/material/card';
@@ -976,6 +977,7 @@ export class OrnamentsPurchaseComponent implements OnInit, OnDestroy {
   private confirmDialog = inject(ConfirmDialogService);
   private dialog = inject(MatDialog);
   private router = inject(Router);
+  private secureRoute = inject(SecureRouteStateService);
   private cdr = inject(ChangeDetectorRef);
   private destroy$ = new Subject<void>();
 
@@ -1384,14 +1386,15 @@ export class OrnamentsPurchaseComponent implements OnInit, OnDestroy {
   removeLine(idx: number): void { this.lineArray.removeAt(idx); }
 
   openPaySupplier(po: OrnamentPurchaseOrderDto): void {
-    this.router.navigate(['/ornaments/ledger'], {
-      queryParams: { partyId: po.supplierId, action: 'PAYMENT' }
+    this.secureRoute.navigate(['/ornaments/ledger'], {
+      partyId: po.supplierId,
+      action: 'PAYMENT'
     });
   }
 
   openSupplierLedger(supplierId: string): void {
-    this.router.navigate(['/ornaments/ledger'], {
-      queryParams: { partyId: supplierId }
+    this.secureRoute.navigate(['/ornaments/ledger'], {
+      partyId: supplierId
     });
   }
 

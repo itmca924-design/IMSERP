@@ -2,6 +2,7 @@ import { Component, OnInit, inject, ChangeDetectionStrategy } from '@angular/cor
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterModule, ActivatedRoute } from '@angular/router';
+import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
@@ -664,7 +665,7 @@ import { API_BASE, TeacherDto, StaffPromotionIncrementDto, CreateStaffPromotionI
                       <div class="prof-salary-missing-row">
                         <mat-icon class="warn-icon">warning_amber</mat-icon>
                         <span>Salary Structure not configured yet (संरचना नहीं बनी है).</span>
-                        <a [routerLink]="['/teachers/salary']" [queryParams]="{ teacherId: selectedTeacher.id }" target="_blank" class="configure-link">
+                        <a (click)="$event.preventDefault(); openSalaryStructure(selectedTeacher.id)" href="javascript:void(0)" class="configure-link">
                           Define Salary Structure &rarr;
                         </a>
                       </div>
@@ -3975,6 +3976,12 @@ import { API_BASE, TeacherDto, StaffPromotionIncrementDto, CreateStaffPromotionI
   `]
 })
 export class StaffPromotionsComponent implements OnInit {
+  private readonly secureRoute = inject(SecureRouteStateService);
+
+  openSalaryStructure(teacherId: string): void {
+    const ctx = this.secureRoute.encode({ teacherId });
+    window.open(`/teachers/salary?ctx=${encodeURIComponent(ctx)}`, '_blank');
+  }
   private api = API_BASE;
   targetTeacherIdFromRoute: string | null = null;
 
@@ -4209,8 +4216,9 @@ export class StaffPromotionsComponent implements OnInit {
 
   ngOnInit() {
     this.route.queryParams.subscribe(params => {
-      if (params['teacherId']) {
-        this.targetTeacherIdFromRoute = params['teacherId'];
+      const decoded = this.secureRoute.readParams<{ teacherId?: string }>(params, this.route, ['teacherId']);
+      if (decoded?.teacherId) {
+        this.targetTeacherIdFromRoute = decoded.teacherId;
       }
     });
     this.loadPolicy();
