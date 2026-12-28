@@ -1,10 +1,13 @@
 import { Component, HostListener, OnInit, inject, ChangeDetectionStrategy, effect } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormControl, ReactiveFormsModule } from '@angular/forms';
+import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterModule, Router } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatSelectModule } from '@angular/material/select';
+import { MatInputModule } from '@angular/material/input';
 import { QuickSettingsService, ErpThemeMode, ErpAccentColor, ErpDensity, ErpHeaderTheme } from '../../core/services/quick-settings.service';
 import { AuthService } from '../../core/services/auth.service';
 import { TenantService } from '../../core/services/tenant.service';
@@ -21,7 +24,10 @@ import { RolesService, UserPermissionSummary } from '../../core/services/roles.s
     RouterModule,
     MatIconModule,
     MatButtonModule,
-    MatTooltipModule
+    MatTooltipModule,
+    MatFormFieldModule,
+    MatSelectModule,
+    MatInputModule
   ],
   templateUrl: './quick-settings-drawer.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -307,29 +313,75 @@ export class QuickSettingsDrawerComponent implements OnInit {
   runningJob: string | null = null;
   jobMessage: string | null = null;
   jobSuccess: boolean = true;
-  readonly autoPilotTimeControl = new FormControl<string>('22:00', { nonNullable: true });
+  savingAutoPilotSchedule = false;
+  readonly monthDays = Array.from({ length: 28 }, (_, i) => i + 1);
+  readonly autoPilotScheduleForm = new FormGroup({
+    dayOfMonth: new FormControl<number>(25, {
+      nonNullable: true,
+      validators: [Validators.required, Validators.min(1), Validators.max(28)]
+    }),
+    runTime: new FormControl<string>('22:00', {
+      nonNullable: true,
+      validators: [Validators.required]
+    })
+  });
 
-  private readonly syncAutoPilotTimeEffect = effect(() => {
-    const t = this.settingsService.autoPilotInvoicingTime();
-    if (t && this.autoPilotTimeControl.value !== t) {
-      this.autoPilotTimeControl.setValue(t, { emitEvent: false });
+  private readonly syncAutoPilotScheduleEffect = effect(() => {
+    const day = this.settingsService.autoPilotInvoicingDay() || 25;
+    const t = this.settingsService.autoPilotInvoicingTime() || '22:00';
+    if (
+      this.autoPilotScheduleForm.controls.dayOfMonth.value !== day ||
+      this.autoPilotScheduleForm.controls.runTime.value !== t
+    ) {
+      this.autoPilotScheduleForm.patchValue({ dayOfMonth: day, runTime: t }, { emitEvent: false });
+      this.autoPilotScheduleForm.markAsPristine();
     }
   });
 
-  onAutoPilotTimeChange(): void {
-    const val = this.autoPilotTimeControl.value;
-    if (val) {
-      this.settingsService.setAutoPilotInvoicingTime(val);
-    }
+  get hasAutoPilotScheduleChanges(): boolean {
+    const day = Number(this.autoPilotScheduleForm.controls.dayOfMonth.value);
+    const t = this.autoPilotScheduleForm.controls.runTime.value;
+    return (
+      day !== (this.settingsService.autoPilotInvoicingDay() || 25) ||
+      t !== (this.settingsService.autoPilotInvoicingTime() || '22:00')
+    );
+  }
+
+  onSaveAutoPilotSchedule(): void {
+    if (this.autoPilotScheduleForm.invalid || this.savingAutoPilotSchedule) return;
+    const { dayOfMonth, runTime } = this.autoPilotScheduleForm.getRawValue();
+    this.savingAutoPilotSchedule = true;
+    this.settingsService.saveAutoPilotSchedule(dayOfMonth, runTime).subscribe({
+      next: () => {
+        this.savingAutoPilotSchedule = false;
+        this.autoPilotScheduleForm.markAsPristine();
+        const dayOrd = this.settingsService.formatOrdinalDay(dayOfMonth);
+        const timeFormatted = this.settingsService.getAutoPilotTimeFormatted();
+        this.confirmDialog.alert(
+          'Auto-Pilot Schedule Saved',
+          `Auto-Pilot Monthly Fee Invoicing is now scheduled for the ${dayOrd} of every month at ${timeFormatted} IST.\n\nNext month's invoices will automatically generate on that date & time.`,
+          'success'
+        );
+      },
+      error: (err) => {
+        this.savingAutoPilotSchedule = false;
+        this.confirmDialog.alert(
+          'Save Schedule Failed',
+          err?.error?.message || 'Unable to update Auto-Pilot schedule. Please try again.',
+          'danger'
+        );
+      }
+    });
   }
 
   onRunJob(jobName: string, event: MouseEvent): void {
     event.stopPropagation();
     if (jobName === 'autopilot') {
+      const schedDay = this.settingsService.getAutoPilotDayOrdinal();
       const schedTime = this.settingsService.getAutoPilotTimeFormatted();
       this.confirmDialog.confirm(
         'Run Auto-Pilot Right Now?',
-        `Auto-Pilot is already scheduled to run automatically on the 25th night at ${schedTime} IST.\n\nIf you click "Force Run Now", it will IMMEDIATELY generate NEXT month's invoices right now without waiting for tonight.`,
+        `Auto-Pilot is already scheduled to run automatically on the ${schedDay} night at ${schedTime} IST.\n\nIf you click "Force Run Now", it will IMMEDIATELY generate NEXT month's invoices right now without waiting for the scheduled run.`,
         'Force Run Now',
         'Cancel',
         'warning'

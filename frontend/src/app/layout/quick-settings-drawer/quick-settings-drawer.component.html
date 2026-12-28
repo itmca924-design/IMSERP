@@ -591,15 +591,36 @@
                               <div class="toggle-title-row">
                                 <span class="toggle-title">Auto-Pilot Fee Invoicing (Pro)</span>
                                 <span class="status-pill green" [class.paused]="!settingsService.autoPilotInvoicing()">
-                                  {{ settingsService.autoPilotInvoicing() ? ('25th @ ' + settingsService.getAutoPilotTimeFormatted() + ' IST') : 'Disabled' }}
+                                  {{ settingsService.autoPilotInvoicing() ? (settingsService.getAutoPilotDayOrdinal() + ' @ ' + settingsService.getAutoPilotTimeFormatted() + ' IST') : 'Disabled' }}
                                 </span>
                               </div>
-                              <p class="toggle-desc">Automatically generates next month's invoices on the 25th night ({{ settingsService.getAutoPilotTimeFormatted() }} IST) with a {{ settingsService.lateFineDueCutoffDay() || 10 }}th-day due date.</p>
+                              <p class="toggle-desc">Automatically generates next month's invoices on the {{ settingsService.getAutoPilotDayOrdinal() }} night ({{ settingsService.getAutoPilotTimeFormatted() }} IST) with a {{ settingsService.lateFineDueCutoffDay() || 10 }}th-day due date.</p>
+                              <div [formGroup]="autoPilotScheduleForm" class="autopilot-schedule-deck">
+                                <mat-form-field appearance="outline" subscriptSizing="dynamic" class="autopilot-field day-field">
+                                  <mat-label>Run Date (1–28)</mat-label>
+                                  <mat-select formControlName="dayOfMonth">
+                                    @for (d of monthDays; track d) {
+                                      <mat-option [value]="d">{{ settingsService.formatOrdinalDay(d) }} of month</mat-option>
+                                    }
+                                  </mat-select>
+                                </mat-form-field>
+                                <mat-form-field appearance="outline" subscriptSizing="dynamic" class="autopilot-field time-field">
+                                  <mat-label>Run Time (IST)</mat-label>
+                                  <input matInput type="time" formControlName="runTime" />
+                                </mat-form-field>
+                              </div>
                               <div class="toggle-actions-row" style="display: flex; align-items: center; flex-wrap: wrap; gap: 8px;">
-                                <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.74rem; font-weight: 600; color: #334155; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 3px 8px;">
-                                  <span>Run Time (IST):</span>
-                                  <input type="time" [formControl]="autoPilotTimeControl" (change)="onAutoPilotTimeChange()" style="border: none; background: transparent; font-size: 0.75rem; font-weight: 700; color: #1e3a8a; outline: none; cursor: pointer;" />
-                                </label>
+                                <button
+                                  type="button"
+                                  color="primary"
+                                  class="action-btn save-sched-btn"
+                                  (click)="onSaveAutoPilotSchedule()"
+                                  [disabled]="savingAutoPilotSchedule || autoPilotScheduleForm.invalid || !hasAutoPilotScheduleChanges"
+                                  matTooltip="Save chosen monthly run date & time for Auto-Pilot"
+                                  matButton="filled">
+                                  <mat-icon [class.spinning]="savingAutoPilotSchedule">{{ savingAutoPilotSchedule ? 'sync' : 'event_available' }}</mat-icon>
+                                  <span>{{ savingAutoPilotSchedule ? 'Saving...' : 'Save Schedule' }}</span>
+                                </button>
                                 <button
                                   type="button"
                                   class="run-test-btn"

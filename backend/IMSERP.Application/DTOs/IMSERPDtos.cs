@@ -3953,7 +3953,13 @@ public record PromotionCandidateDto(
     decimal? ExamPercentage = null,
     string? ExamResultStatus = null, // "Passed", "Failed", "Absent", "No Exam Record"
     string? ExamGrade = null, // "A+", "A", "B", "C", "D", "F"
-    string? SuggestedStatus = "Promoted" // "Promoted", "Detained"
+    string? SuggestedStatus = "Promoted", // "Promoted", "Detained", "Passed with Grace", "Compartment Hold", "Hold (Suspended)", "Already Promoted"
+    bool IsSuspended = false,
+    string? SuspensionReason = null,
+    bool AlreadyPromotedInSession = false,
+    string? PreviousPromotedTo = null,
+    int? FailedSubjectCount = null,
+    bool HasUnlockedMarks = false
 );
 
 public record ClassExamDto(
@@ -3989,7 +3995,8 @@ public record ExecutePromotionRequestDto(
     List<StudentPromotionItemDto> Promotions,
     string Scope = "School", // "School" or "Coaching"
     Guid? FromBatchId = null,
-    Guid? ToBatchId = null
+    Guid? ToBatchId = null,
+    bool GraduateMode = false
 );
 
 public record PromotionExecutionResultDto(
@@ -4304,7 +4311,13 @@ public record ConsolidatedClassResultDto(
     int CompartmentCount,
     int FailedCount,
     ExamSettingDto Settings,
-    List<ConsolidatedStudentResultDto> Students
+    List<ConsolidatedStudentResultDto> Students,
+    int Page = 1,
+    int PageSize = 0,
+    int TotalFilteredCount = 0,
+    int ClearedCount = 0,
+    int FeeHeldCount = 0,
+    int SuspendedCount = 0
 );
 
 public record SendAnnualResultWhatsAppDto(

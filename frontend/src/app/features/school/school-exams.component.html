@@ -91,10 +91,20 @@
 
             <mat-form-field appearance="outline" class="compact-field">
               <mat-label>Exam Type</mat-label>
-              <mat-select [(value)]="filterExamType" (selectionChange)="loadExams()">
+              <mat-select [(value)]="filterExamType" (selectionChange)="loadExams()" panelClass="exam-type-select-panel">
+                <mat-select-trigger>
+                  {{ filterExamType ? getExamTypeDisplayLabel(filterExamType, filterClassId) : (isTeacher ? 'All Assigned Exam Types' : 'All Exam Types') }}
+                </mat-select-trigger>
                 <mat-option value="">{{ isTeacher ? 'All Assigned Exam Types' : 'All Exam Types' }}</mat-option>
                 @for (et of filterExamTypeOptions; track et) {
-                  <mat-option [value]="et">{{ et }}</mat-option>
+                  <mat-option [value]="et">
+                    <span class="exam-opt-row">
+                      <span>{{ et }}</span>
+                      @if (getExamTypeMonthLabel(et, filterClassId)) {
+                        <span class="exam-opt-month">{{ getExamTypeMonthLabel(et, filterClassId) }}</span>
+                      }
+                    </span>
+                  </mat-option>
                 }
               </mat-select>
             </mat-form-field>
@@ -471,7 +481,7 @@
                 </mat-form-field>
                 <mat-form-field appearance="outline">
                   <mat-label>Exam Type / Term (Fee Matrix) *</mat-label>
-                  <mat-select formControlName="examType" (selectionChange)="onScheduleExamTypeChange()">
+                  <mat-select formControlName="examType" (selectionChange)="onScheduleExamTypeChange()" panelClass="exam-type-select-panel">
                     @for (opt of scheduleExamOptions; track opt.feeHeadId + '_' + (opt.applicableMonth ?? 0)) {
                       <mat-option [value]="opt.examType">
                         <span class="exam-opt-row">
@@ -652,15 +662,37 @@
       </ng-template>
 
       <div class="tab-content">
+        <!-- Class-Wise Live Student Count Pills -->
+        @if (classes.length > 0) {
+          <div class="class-pills-strip">
+            <div class="pills-header-meta">
+              <mat-icon>groups</mat-icon>
+              <span>Total Classes: <strong>{{ classes.length }}</strong> &bull; Active Students: <strong>{{ totalAllClassesStudentCount }}</strong></span>
+            </div>
+            <div class="class-pills-scroll">
+              @for (c of classes; track c.id) {
+                <button
+                  type="button"
+                  class="class-count-pill"
+                  [class.active]="resultClassId === c.id"
+                  (click)="selectResultClass(c.id)">
+                  <span class="cp-name">{{ c.name }}</span>
+                  <span class="cp-badge">{{ c.studentCount || 0 }}</span>
+                </button>
+              }
+            </div>
+          </div>
+        }
+
         <!-- Controls Bar -->
         <mat-card class="filter-card results-filter-card">
           <div class="filter-controls-row">
             <div class="inputs-strip">
               <mat-form-field appearance="outline" subscriptSizing="dynamic" class="filter-input-col">
                 <mat-label>Class *</mat-label>
-                <mat-select [(value)]="resultClassId">
+                <mat-select [(value)]="resultClassId" (selectionChange)="selectResultClass($event.value)">
                   @for (c of classes; track c) {
-                    <mat-option [value]="c.id">{{ c.name }}</mat-option>
+                    <mat-option [value]="c.id">{{ c.name }} ({{ c.studentCount || 0 }})</mat-option>
                   }
                 </mat-select>
               </mat-form-field>
@@ -676,10 +708,20 @@
 
               <mat-form-field appearance="outline" subscriptSizing="dynamic" class="filter-input-col">
                 <mat-label>Exam Type</mat-label>
-                <mat-select [(value)]="resultExamType">
+                <mat-select [(value)]="resultExamType" panelClass="exam-type-select-panel">
+                  <mat-select-trigger>
+                    {{ resultExamType ? getExamTypeDisplayLabel(resultExamType, resultClassId) : 'All Exam Types' }}
+                  </mat-select-trigger>
                   <mat-option value="">All Exam Types</mat-option>
                   @for (et of resultExamTypeOptions; track et) {
-                    <mat-option [value]="et">{{ et }}</mat-option>
+                    <mat-option [value]="et">
+                      <span class="exam-opt-row">
+                        <span>{{ et }}</span>
+                        @if (getExamTypeMonthLabel(et, resultClassId)) {
+                          <span class="exam-opt-month">{{ getExamTypeMonthLabel(et, resultClassId) }}</span>
+                        }
+                      </span>
+                    </mat-option>
                   }
                 </mat-select>
               </mat-form-field>
@@ -691,13 +733,8 @@
                 <span>Evaluation Settings</span>
               </button>
 
-              <button color="primary" class="btn-view-sheet" (click)="loadConsolidatedResults()" [disabled]="loadingResults || !resultClassId" matButton="filled">
-                @if (!loadingResults) {
-                  <mat-icon>table_view</mat-icon>
-                }
-                @if (loadingResults) {
-                  <mat-spinner diameter="18"></mat-spinner>
-                }
+              <button color="primary" class="btn-view-sheet" (click)="resultPageIndex = 0; loadConsolidatedResults()" [disabled]="loadingResults || !resultClassId" matButton="filled">
+                <mat-icon>table_view</mat-icon>
                 <span>View Result Sheet</span>
               </button>
             </div>
@@ -771,6 +808,17 @@
         </mat-card>
 
 
+        <!-- Initial Smart Loader (only on very first class load) -->
+        @if (loadingResults && !consolidatedResult) {
+          <mat-card class="smart-grid-loader-card">
+            <mat-progress-bar mode="indeterminate" color="primary"></mat-progress-bar>
+            <div class="loader-content">
+              <mat-icon class="spin-ic">sync</mat-icon>
+              <span>Loading consolidated evaluation sheet &amp; marks matrix...</span>
+            </div>
+          </mat-card>
+        }
+
         <!-- Initial or Empty State -->
         @if (!loadingResults && !consolidatedResult) {
           <div class="empty-state">
@@ -782,8 +830,8 @@
           </div>
         }
 
-        <!-- Result Sheet Content -->
-        @if (!loadingResults && consolidatedResult) {
+        <!-- Result Sheet Content (Stays mounted cleanly during page/sort/search refresh!) -->
+        @if (consolidatedResult) {
           <div class="result-sheet-container">
             <!-- Summary Metrics -->
             <div class="metrics-grid">
@@ -845,25 +893,74 @@
                   </button>
                 </div>
               </div>
+
+              <!-- Server-Side Search & Filter Deck -->
+              <form [formGroup]="resultFilterForm" class="result-grid-toolbar">
+                <mat-form-field appearance="outline" subscriptSizing="dynamic" class="rg-search-field">
+                  <mat-icon matPrefix>search</mat-icon>
+                  <input matInput formControlName="search" placeholder="Search by Name, Roll #, Adm #, Parent or Mobile..." />
+                  @if (resultFilterForm.get('search')?.value) {
+                    <button type="button" matSuffix mat-icon-button (click)="resultFilterForm.get('search')?.setValue('')" matTooltip="Clear search">
+                      <mat-icon>close</mat-icon>
+                    </button>
+                  }
+                </mat-form-field>
+
+                <mat-form-field appearance="outline" subscriptSizing="dynamic" class="rg-select-field">
+                  <mat-label>Result Status</mat-label>
+                  <mat-select formControlName="resultFilter">
+                    <mat-option value="">All Results</mat-option>
+                    <mat-option value="Passed">Passed</mat-option>
+                    <mat-option value="Passed with Grace">Passed with Grace</mat-option>
+                    <mat-option value="Compartment">Compartment</mat-option>
+                    <mat-option value="Failed">Failed</mat-option>
+                    <mat-option value="Absent">Absent</mat-option>
+                  </mat-select>
+                </mat-form-field>
+
+                <mat-form-field appearance="outline" subscriptSizing="dynamic" class="rg-select-field">
+                  <mat-label>Fee / Clearance Status</mat-label>
+                  <mat-select formControlName="feeFilter">
+                    <mat-option value="">All Students</mat-option>
+                    <mat-option value="cleared">Fee Cleared ({{ consolidatedResult.clearedCount ?? 0 }})</mat-option>
+                    <mat-option value="held">Pending Dues / Held ({{ consolidatedResult.feeHeldCount ?? 0 }})</mat-option>
+                    <mat-option value="override">Undertaking Override</mat-option>
+                    <mat-option value="suspended">Suspended ({{ consolidatedResult.suspendedCount ?? 0 }})</mat-option>
+                  </mat-select>
+                </mat-form-field>
+
+                @if (hasActiveResultGridFilters) {
+                  <button type="button" matButton="filled" class="rg-reset-btn" (click)="resetResultGridFilters()">
+                    <mat-icon>restart_alt</mat-icon>
+                    <span>Reset</span>
+                  </button>
+                }
+              </form>
+
+              <!-- Standard ERP Grid Loader Bar (Non-Blocking, Zero Page Jump) -->
+              @if (loadingResults) {
+                <mat-progress-bar mode="indeterminate" color="primary" class="grid-loader"></mat-progress-bar>
+              }
+
               <!-- Matrix Table -->
-              <div class="matrix-table-wrapper">
-                <table class="marksheet-table">
+              <div class="matrix-table-wrapper" [class.is-refreshing]="loadingResults">
+                <table class="marksheet-table" matSort (matSortChange)="onResultSortChange($event)">
                   <thead>
                     <tr>
-                      <th class="col-rank">Rank</th>
-                      <th class="col-roll">Roll #</th>
-                      <th class="col-adm">Adm #</th>
-                      <th class="col-name">Student Name</th>
+                      <th class="col-rank" mat-sort-header="rank">Rank</th>
+                      <th class="col-roll" mat-sort-header="roll">Roll #</th>
+                      <th class="col-adm" mat-sort-header="adm">Adm #</th>
+                      <th class="col-name" mat-sort-header="name">Student Name</th>
                       <!-- Dynamic Subject Columns -->
                       @for (sub of consolidatedResult.subjects; track sub) {
                         <th class="col-sub">
                           <div class="sub-header-name">{{ sub }}</div>
                         </th>
                       }
-                      <th class="col-total">Total Marks</th>
-                      <th class="col-pct">%</th>
-                      <th class="col-grade">Grade</th>
-                      <th class="col-status">Final Result</th>
+                      <th class="col-total" mat-sort-header="total">Total Marks</th>
+                      <th class="col-pct" mat-sort-header="pct">%</th>
+                      <th class="col-grade" mat-sort-header="grade">Grade</th>
+                      <th class="col-status" mat-sort-header="status">Final Result</th>
                       <th class="col-actions text-center">Reports &amp; Actions</th>
                     </tr>
                   </thead>
@@ -946,7 +1043,24 @@
                     }
                   </tbody>
                 </table>
+                @if (consolidatedResult.students.length === 0) {
+                  <div class="empty-filtered-row">
+                    <mat-icon>filter_alt_off</mat-icon>
+                    <span>No student records match your current search / filters.</span>
+                  </div>
+                }
               </div>
+
+              <!-- Server-Side Paginator -->
+              <mat-paginator
+                [length]="consolidatedResult.totalFilteredCount ?? consolidatedResult.students.length"
+                [pageIndex]="resultPageIndex"
+                [pageSize]="resultPageSize"
+                [pageSizeOptions]="[10, 25, 50, 100]"
+                (page)="onResultPageChange($event)"
+                showFirstLastButtons
+                class="results-paginator">
+              </mat-paginator>
               <!-- Matrix Footer -->
               <div class="matrix-footer-actions">
                 <p class="footer-note">

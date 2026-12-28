@@ -1,6 +1,6 @@
-import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, ChangeDetectionStrategy, effect, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
+import { FormsModule, FormControl, ReactiveFormsModule } from '@angular/forms';
 import { RouterModule, ActivatedRoute } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
@@ -29,12 +29,13 @@ import {
   ConsolidatedStudentResultDto
 } from '../../core/services/school.service';
 import { BatchesService, BatchDto } from '../../core/services/batches.service';
+import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { SchoolReportCardDialogComponent } from '../school/school-report-card-dialog.component';
 
 interface CandidateRow extends PromotionCandidateDto {
   selected: boolean;
-  resultStatus: 'Promoted' | 'Detained' | 'Passed with Grace' | 'Double Promoted' | 'Migrated';
+  resultStatus: 'Promoted' | 'Detained' | 'Passed with Grace' | 'Double Promoted' | 'Migrated' | 'Compartment Hold' | 'Graduated';
   newRollNumber: string;
   remarks: string;
 }
@@ -45,6 +46,7 @@ interface CandidateRow extends PromotionCandidateDto {
   imports: [
     CommonModule,
     FormsModule,
+    ReactiveFormsModule,
     RouterModule,
     MatCardModule,
     MatButtonModule,
@@ -198,15 +200,20 @@ interface CandidateRow extends PromotionCandidateDto {
                     </div>
                   }
     
-                  <!-- Row 2: Exam Selection & Passing Benchmark -->
+                  <!-- Row 2: Exam Selection (Full Term / Subject) & Passing Benchmark -->
                   <div class="form-row exam-config-row">
                     <mat-form-field appearance="outline" class="panel-field exam-select-field">
-                      <mat-label>{{ currentScope === 'school' ? 'Evaluation Exam / Assessment' : 'Batch Test / Assessment' }}</mat-label>
-                      <mat-select [(ngModel)]="selectedExamId">
-                        <mat-option [value]="''">All Session Exams (Aggregate Average)</mat-option>
+                      <mat-label>{{ currentScope === 'school' ? 'Evaluation Exam Term / Paper' : 'Batch Test / Assessment' }}</mat-label>
+                      <mat-select [(ngModel)]="selectedExamScopeKey">
+                        <mat-option value="all">All Session Exams (Full Aggregate)</mat-option>
+                        @for (et of uniqueExamTypes; track et) {
+                          <mat-option [value]="'term:' + et">
+                            Term Aggregate: {{ et }} (All Subjects)
+                          </mat-option>
+                        }
                         @for (ex of availableExams; track ex) {
-                          <mat-option [value]="ex.id">
-                            {{ ex.title }} ({{ ex.subject }} - {{ ex.maxMarks }} Marks)
+                          <mat-option [value]="'exam:' + ex.id">
+                            Single Paper: {{ ex.title }} ({{ ex.subject }} - {{ ex.maxMarks }} Marks)
                           </mat-option>
                         }
                       </mat-select>
@@ -220,7 +227,7 @@ interface CandidateRow extends PromotionCandidateDto {
     
                   <div class="source-hint">
                     <mat-icon>auto_awesome</mat-icon>
-                    <span>Scores &lt; {{ passingPercentage }}% or absent automatically suggest <strong>{{ currentScope === 'school' ? 'Detained (Repeat)' : 'Retained in Batch' }}</strong>.</span>
+                    <span>Passed &rarr; <strong>Promote</strong> &bull; Grace &rarr; <strong>Pass w/ Grace</strong> &bull; 1–2 Subj &rarr; <strong>Compartment Hold</strong> &bull; &lt;{{ passingPercentage }}%/Absent/Pending &rarr; <strong>Detained</strong>.</span>
                   </div>
                 </div>
     
@@ -243,34 +250,47 @@ interface CandidateRow extends PromotionCandidateDto {
                     <div class="form-row">
                       <mat-form-field appearance="outline" class="panel-field">
                         <mat-label>Promote Into Class</mat-label>
-                        <mat-select [(ngModel)]="toClassId" (selectionChange)="onToClassChange($event.value)">
+                        <mat-select [(ngModel)]="toClassId" (selectionChange)="onToClassChange($event.value)" [disabled]="graduateTerminalMode">
                           @if (destinationClasses.length === 0) {
                             <mat-option disabled value="">
-                              No Higher Grade Available (Terminal Class)
+                              No Higher Grade Available (Terminal / Pass-Out Class)
                             </mat-option>
                           }
                           @for (c of destinationClasses; track c) {
                             <mat-option [value]="c.id">
-                              {{ c.name }}
+                              {{ c.name }} ({{ c.studentCount || 0 }} Active)
                             </mat-option>
                           }
                         </mat-select>
                       </mat-form-field>
                       <mat-form-field appearance="outline" class="panel-field">
                         <mat-label>Target Section</mat-label>
-                        <mat-select [(ngModel)]="toSectionId">
+                        <mat-select [(ngModel)]="toSectionId" [disabled]="graduateTerminalMode">
                           @for (s of toSections; track s) {
                             <mat-option [value]="s.id">
-                              {{ s.name }} (Cap: {{ s.maxCapacity || 45 }})
+                              {{ s.name }} ({{ s.studentCount || 0 }}/{{ s.maxCapacity || 45 }} Seated)
                             </mat-option>
                           }
                         </mat-select>
                       </mat-form-field>
                       <mat-form-field appearance="outline" class="panel-field">
                         <mat-label>New Academic Session</mat-label>
-                        <input matInput [(ngModel)]="toAcademicYear" placeholder="e.g. 2026-2027" />
+                        <input matInput [(ngModel)]="toAcademicYear" placeholder="e.g. 2027-2028" />
                       </mat-form-field>
                     </div>
+                    @if (destinationClasses.length === 0 && fromClassId) {
+                      <div class="terminal-graduate-box">
+                        <mat-checkbox [(ngModel)]="graduateTerminalMode" (change)="onTerminalGraduateToggle($event.checked)" color="primary">
+                          <strong>Highest / Terminal Class Pass-Out Mode (Graduation / Alumni &amp; TC Ready)</strong>
+                        </mat-checkbox>
+                      </div>
+                    }
+                    @if (!graduateTerminalMode && isTargetSectionNearCapacity) {
+                      <div class="cap-warn-box">
+                        <mat-icon>warning_amber</mat-icon>
+                        <span>Target section capacity alert: {{ targetSectionOccupancyLabel }}. Check another section if overcrowded.</span>
+                      </div>
+                    }
                   }
     
                   <!-- Coaching Destination Fields -->
@@ -307,10 +327,16 @@ interface CandidateRow extends PromotionCandidateDto {
                     </div>
                   }
     
-                  @if (currentScope === 'school') {
+                  @if (currentScope === 'school' && !graduateTerminalMode) {
                     <div class="dest-hint-box">
                       <mat-icon>verified</mat-icon>
                       <span>Promoted students will roll over to <strong>{{ getToClassName() }}</strong> for session <strong>{{ toAcademicYear }}</strong>.</span>
+                    </div>
+                  }
+                  @if (currentScope === 'school' && graduateTerminalMode) {
+                    <div class="dest-hint-box">
+                      <mat-icon>workspace_premium</mat-icon>
+                      <span>Passed terminal students will be marked <strong>Graduated / Alumni (TC Ready)</strong> for session <strong>{{ fromAcademicYear }}</strong>.</span>
                     </div>
                   }
                   @if (currentScope === 'coaching') {
@@ -338,15 +364,43 @@ interface CandidateRow extends PromotionCandidateDto {
             <!-- Candidates Workspace -->
             @if (candidatesLoaded) {
               <div class="candidates-workspace">
+                @if (hasUnlockedMarksWarning || pendingEvaluationCount > 0 || suspendedHoldCount > 0 || alreadyPromotedCount > 0) {
+                  <div class="promo-guards-strip">
+                    @if (hasUnlockedMarksWarning) {
+                      <div class="guard-pill warn-pill">
+                        <mat-icon>lock_open</mat-icon>
+                        <span>Some exam marks are still unlocked in School Exams — finalize &amp; lock marks before final promotion.</span>
+                      </div>
+                    }
+                    @if (pendingEvaluationCount > 0) {
+                      <div class="guard-pill info-pill">
+                        <mat-icon>hourglass_empty</mat-icon>
+                        <span><strong>{{ pendingEvaluationCount }}</strong> student(s) have Pending Exam Marks (kept unchecked / Detained safely).</span>
+                      </div>
+                    }
+                    @if (suspendedHoldCount > 0) {
+                      <div class="guard-pill hold-pill">
+                        <mat-icon>pause_circle</mat-icon>
+                        <span><strong>{{ suspendedHoldCount }}</strong> Suspended student(s) locked from promotion until resumed.</span>
+                      </div>
+                    }
+                    @if (alreadyPromotedCount > 0) {
+                      <div class="guard-pill done-pill">
+                        <mat-icon>verified_user</mat-icon>
+                        <span><strong>{{ alreadyPromotedCount }}</strong> student(s) already promoted for {{ toAcademicYear }} (Duplicate Shield locked).</span>
+                      </div>
+                    }
+                  </div>
+                }
                 <!-- Toolbar -->
                 <mat-card class="toolbar-card mat-elevation-z1">
                   <div class="tb-left">
                     <mat-checkbox [checked]="isAllSelected()" [indeterminate]="isPartiallySelected()" (change)="toggleSelectAll($event.checked)" color="primary">
-                      <strong>Select All ({{ candidates.length }})</strong>
+                      <strong>Select Eligible ({{ getSelectableCandidates().length }})</strong>
                     </mat-checkbox>
                     <div class="search-wrap">
                       <mat-icon>search</mat-icon>
-                      <input type="text" [(ngModel)]="searchTerm" placeholder="Search student name or SR number..." />
+                      <input type="text" [formControl]="searchControl" placeholder="Search name, SR no, roll or mobile..." />
                     </div>
                   </div>
                   <div class="tb-right">
@@ -389,6 +443,16 @@ interface CandidateRow extends PromotionCandidateDto {
                         <mat-icon style="color:#2563eb">verified</mat-icon>
                         <span>Set All Selected as "Passed with Grace"</span>
                       </button>
+                      <button mat-menu-item (click)="setBulkStatus('Compartment Hold')">
+                        <mat-icon style="color:#d97706">pending</mat-icon>
+                        <span>Set All Selected as "Compartment Hold"</span>
+                      </button>
+                      @if (graduateTerminalMode) {
+                        <button mat-menu-item (click)="setBulkStatus('Graduated')">
+                          <mat-icon style="color:#7c3aed">workspace_premium</mat-icon>
+                          <span>Set All Selected as "Graduated / Pass-Out"</span>
+                        </button>
+                      }
                     </mat-menu>
                   </div>
                 </mat-card>
@@ -410,10 +474,10 @@ interface CandidateRow extends PromotionCandidateDto {
                       </thead>
                       <tbody>
                         @for (s of filteredCandidates; track s) {
-                          <tr [class.row-selected]="s.selected" [class.row-detained]="s.resultStatus === 'Detained'" [class.row-exam-failed]="s.examResultStatus === 'Failed' || s.examResultStatus === 'Absent'">
+                          <tr [class.row-selected]="s.selected" [class.row-detained]="s.resultStatus === 'Detained' || s.resultStatus === 'Compartment Hold'" [class.row-exam-failed]="s.examResultStatus === 'Failed' || s.examResultStatus === 'Absent'" [class.row-locked]="isLockedCandidate(s)">
                             <!-- Checkbox -->
                             <td class="col-chk">
-                              <mat-checkbox [(ngModel)]="s.selected" color="primary"></mat-checkbox>
+                              <mat-checkbox [(ngModel)]="s.selected" [disabled]="isLockedCandidate(s)" color="primary"></mat-checkbox>
                             </td>
                             <!-- Student Info -->
                             <td class="col-student">
@@ -473,16 +537,16 @@ interface CandidateRow extends PromotionCandidateDto {
                                     @if (s.examGrade) {
                                       <span class="grade-chip">Grade: <strong>{{ s.examGrade }}</strong></span>
                                     }
-                                    <span class="status-result-badge" [class.badge-passed]="s.examResultStatus === 'Passed'" [class.badge-failed]="s.examResultStatus === 'Failed'" [class.badge-absent]="s.examResultStatus === 'Absent'">
-                                      <mat-icon class="badge-icon">{{ s.examResultStatus === 'Passed' ? 'check_circle' : 'cancel' }}</mat-icon>
+                                    <span class="status-result-badge" [class.badge-passed]="s.examResultStatus === 'Passed' || s.examResultStatus === 'Passed with Grace'" [class.badge-comp]="s.examResultStatus === 'Compartment'" [class.badge-failed]="s.examResultStatus === 'Failed'" [class.badge-absent]="s.examResultStatus === 'Absent' || s.examResultStatus === 'Pending Evaluation'">
+                                      <mat-icon class="badge-icon">{{ (s.examResultStatus === 'Passed' || s.examResultStatus === 'Passed with Grace') ? 'check_circle' : (s.examResultStatus === 'Compartment' ? 'warning' : 'cancel') }}</mat-icon>
                                       <span>{{ s.examResultStatus }}</span>
                                     </span>
                                   </div>
                                 </div>
                               }
-                              @if (!s.examResultStatus || s.examResultStatus === 'No Exam Record') {
+                              @if (!s.examResultStatus || s.examResultStatus === 'No Exam Record' || s.examResultStatus === 'Pending Evaluation') {
                                 <div class="no-exam-box">
-                                  <span class="no-exam-chip">No Record</span>
+                                  <span class="no-exam-chip">{{ s.examResultStatus || 'Pending Evaluation' }}</span>
                                 </div>
                               }
                             </td>
@@ -505,35 +569,56 @@ interface CandidateRow extends PromotionCandidateDto {
                             </td>
                             <!-- Status Decision -->
                             <td class="col-status">
-                              <select class="custom-select status-select" [(ngModel)]="s.resultStatus" [class.status-promoted]="s.resultStatus === 'Promoted' || s.resultStatus === 'Migrated'" [class.status-detained]="s.resultStatus === 'Detained'" [class.status-grace]="s.resultStatus === 'Passed with Grace'">
-                                @if (currentScope === 'school') {
-                                  <option value="Promoted">Promoted (Pass)</option>
-                                }
-                                @if (currentScope === 'coaching') {
-                                  <option value="Migrated">Migrated (Roll-over)</option>
-                                }
-                                <option value="Passed with Grace">Passed with Grace</option>
-                                @if (currentScope === 'school') {
-                                  <option value="Double Promoted">Double Promoted</option>
-                                }
-                                <option value="Detained">{{ currentScope === 'school' ? 'Detained (Repeat)' : 'Retained in Batch' }}</option>
-                              </select>
+                              @if (s.isSuspended) {
+                                <span class="lock-badge suspended-lock">
+                                  <mat-icon>pause_circle</mat-icon> Held (Suspended)
+                                </span>
+                              } @else if (s.alreadyPromotedInSession) {
+                                <span class="lock-badge already-lock">
+                                  <mat-icon>verified</mat-icon> Promoted ({{ s.previousPromotedTo }})
+                                </span>
+                              } @else {
+                                <select class="custom-select status-select" [(ngModel)]="s.resultStatus" [class.status-promoted]="s.resultStatus === 'Promoted' || s.resultStatus === 'Migrated' || s.resultStatus === 'Graduated'" [class.status-detained]="s.resultStatus === 'Detained'" [class.status-grace]="s.resultStatus === 'Passed with Grace'" [class.status-comp]="s.resultStatus === 'Compartment Hold'">
+                                  @if (currentScope === 'school' && !graduateTerminalMode) {
+                                    <option value="Promoted">Promoted (Pass)</option>
+                                  }
+                                  @if (currentScope === 'school' && graduateTerminalMode) {
+                                    <option value="Graduated">Graduated (Pass-Out)</option>
+                                  }
+                                  @if (currentScope === 'coaching') {
+                                    <option value="Migrated">Migrated (Roll-over)</option>
+                                  }
+                                  <option value="Passed with Grace">Passed with Grace</option>
+                                  @if (currentScope === 'school' && !graduateTerminalMode) {
+                                    <option value="Double Promoted">Double Promoted</option>
+                                  }
+                                  <option value="Compartment Hold">Compartment Hold</option>
+                                  <option value="Detained">{{ currentScope === 'school' ? 'Detained (Repeat)' : 'Retained in Batch' }}</option>
+                                </select>
+                              }
                             </td>
                             <!-- Target Grade / Batch -->
                             <td class="col-dest">
-                              @if (s.resultStatus !== 'Detained' && currentScope === 'school') {
+                              @if (isLockedCandidate(s)) {
+                                <div class="grade-badge detained-grade">
+                                  <span>Locked (No Move)</span>
+                                </div>
+                              } @else if (s.resultStatus === 'Graduated') {
+                                <div class="grade-badge target-grade">
+                                  <span class="grade-name">Graduated / Alumni</span>
+                                  <span class="grade-sec">TC &amp; Pass-Out Ready</span>
+                                </div>
+                              } @else if (s.resultStatus !== 'Detained' && s.resultStatus !== 'Compartment Hold' && currentScope === 'school') {
                                 <div class="grade-badge target-grade">
                                   <span class="grade-name">{{ getToClassName() }}</span>
                                   <span class="grade-sec">{{ getToSectionName() }}</span>
                                 </div>
-                              }
-                              @if (s.resultStatus !== 'Detained' && currentScope === 'coaching') {
+                              } @else if (s.resultStatus !== 'Detained' && s.resultStatus !== 'Compartment Hold' && currentScope === 'coaching') {
                                 <div class="grade-badge target-grade coaching-target">
                                   <span class="grade-name">{{ getToBatchName() }}</span>
                                   <span class="grade-sec">Target Cohort</span>
                                 </div>
-                              }
-                              @if (s.resultStatus === 'Detained') {
+                              } @else {
                                 <div class="grade-badge detained-grade">
                                   <span>Retain in {{ currentScope === 'school' ? s.currentClassName : (s.coachingBatchName || 'Batch') }}</span>
                                 </div>
@@ -546,8 +631,8 @@ interface CandidateRow extends PromotionCandidateDto {
                                 class="roll-input"
                                 [(ngModel)]="s.newRollNumber"
                                 [placeholder]="currentScope === 'school' ? 'Roll No' : 'Batch Roll'"
-                                [disabled]="s.resultStatus === 'Detained'"
-                                [class.input-disabled]="s.resultStatus === 'Detained'"
+                                [disabled]="isLockedCandidate(s) || s.resultStatus === 'Detained' || s.resultStatus === 'Compartment Hold' || s.resultStatus === 'Graduated'"
+                                [class.input-disabled]="isLockedCandidate(s) || s.resultStatus === 'Detained' || s.resultStatus === 'Compartment Hold' || s.resultStatus === 'Graduated'"
                                 />
                             </td>
                           </tr>
@@ -568,19 +653,19 @@ interface CandidateRow extends PromotionCandidateDto {
                     <div class="dock-summary">
                       <span class="dock-stat total">Total: <strong>{{ candidates.length }}</strong></span>
                       <span class="dock-stat selected">Selected: <strong>{{ getSelectedCount() }}</strong></span>
-                      <span class="dock-stat promoted">{{ currentScope === 'school' ? 'Promoted' : 'Migrated' }}: <strong>{{ getPromotedCount() }}</strong></span>
-                      <span class="dock-stat detained">{{ currentScope === 'school' ? 'Detained' : 'Retained' }}: <strong>{{ getDetainedCount() }}</strong></span>
+                      <span class="dock-stat promoted">{{ graduateTerminalMode ? 'Graduated' : (currentScope === 'school' ? 'Promoted' : 'Migrated') }}: <strong>{{ getPromotedCount() }}</strong></span>
+                      <span class="dock-stat detained">{{ currentScope === 'school' ? 'Detained / Hold' : 'Retained' }}: <strong>{{ getDetainedCount() }}</strong></span>
                     </div>
                     <div class="dock-btns">
                       <button type="button" (click)="candidatesLoaded = false" [disabled]="executing" matButton="filled">Reset Selection</button>
-                      <button color="primary" class="execute-btn" (click)="confirmAndExecutePromotion()" [disabled]="getSelectedCount() === 0 || (currentScope === 'school' ? !toClassId : !toBatchId) || executing" matButton="filled">
+                      <button color="primary" class="execute-btn" (click)="confirmAndExecutePromotion()" [disabled]="getSelectedCount() === 0 || (currentScope === 'school' ? (!toClassId && !graduateTerminalMode) : !toBatchId) || executing" matButton="filled">
                         @if (executing) {
                           <mat-spinner diameter="18" class="inline-spinner"></mat-spinner>
                         }
                         @if (!executing) {
-                          <mat-icon>rocket_launch</mat-icon>
+                          <mat-icon>{{ graduateTerminalMode ? 'workspace_premium' : 'rocket_launch' }}</mat-icon>
                         }
-                        <span>Execute {{ currentScope === 'school' ? 'Class Promotion' : 'Batch Migration' }} ({{ getSelectedCount() }})</span>
+                        <span>Execute {{ graduateTerminalMode ? 'Graduation (Pass-Out)' : (currentScope === 'school' ? 'Class Promotion' : 'Batch Migration') }} ({{ getSelectedCount() }})</span>
                       </button>
                     </div>
                   </div>
@@ -1251,6 +1336,77 @@ interface CandidateRow extends PromotionCandidateDto {
       &.status-promoted { background: #f0fdf4; color: #166534; border-color: #86efac; }
       &.status-detained { background: #fef2f2; color: #991b1b; border-color: #fca5a5; }
       &.status-grace { background: #eff6ff; color: #1e40af; border-color: #93c5fd; }
+      &.status-comp { background: #fffbeb; color: #92400e; border-color: #fcd34d; }
+    }
+
+    .lock-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      mat-icon { font-size: 14px; width: 14px; height: 14px; }
+      &.suspended-lock { background: #fff1f2; border: 1px solid #fda4af; color: #9f1239; }
+      &.already-lock { background: #f0fdf4; border: 1px solid #86efac; color: #166534; }
+    }
+
+    .terminal-graduate-box {
+      margin-top: 10px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: #f5f3ff;
+      border: 1px solid #ddd6fe;
+      color: #5b21b6;
+      font-size: 0.8rem;
+    }
+
+    .cap-warn-box {
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      color: #92400e;
+      font-size: 0.76rem;
+      font-weight: 600;
+      mat-icon { font-size: 16px; width: 16px; height: 16px; color: #d97706; }
+    }
+
+    .promo-guards-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 4px;
+      .guard-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 12px;
+        border-radius: 8px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        mat-icon { font-size: 16px; width: 16px; height: 16px; }
+        &.warn-pill { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+        &.info-pill { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; }
+        &.hold-pill { background: #fff1f2; border: 1px solid #fda4af; color: #9f1239; }
+        &.done-pill { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; }
+      }
+    }
+
+    tr.row-locked {
+      opacity: 0.76;
+      background: #f8fafc !important;
+    }
+
+    .badge-comp {
+      background: #fffbeb !important;
+      color: #92400e !important;
+      border: 1px solid #fde68a !important;
     }
 
     .roll-input {
@@ -1497,13 +1653,17 @@ export class StudentPromotionComponent implements OnInit {
   // Exam configuration
   availableExams: ClassExamDto[] = [];
   selectedExamId: string = '';
+  selectedExamScopeKey: string = 'all';
+  preferredExamTypeFromRoute: string = '';
   passingPercentage: number = 33;
+  graduateTerminalMode: boolean = false;
+  readonly searchControl = new FormControl('', { nonNullable: true });
+  private readonly authService = inject(AuthService);
 
   // Candidates
   candidates: CandidateRow[] = [];
   candidatesLoaded = false;
   loadingCandidates = false;
-  searchTerm = '';
   executing = false;
 
   // History Tab
@@ -1521,7 +1681,31 @@ export class StudentPromotionComponent implements OnInit {
     private confirmDialog: ConfirmDialogService,
     private route: ActivatedRoute,
     private dialog: MatDialog
-  ) {}
+  ) {
+    let lastBranch: string | null | undefined = undefined;
+    effect(() => {
+      const b = this.authService.selectedBranchId();
+      if (lastBranch === undefined) {
+        lastBranch = b;
+        return;
+      }
+      if (lastBranch !== b) {
+        lastBranch = b;
+        this.candidatesLoaded = false;
+        this.loadClasses();
+      }
+    });
+  }
+
+  private deriveNextAcademicSession(session: string): string {
+    const m = (session || '').trim().match(/^(\d{4})-(\d{4})$/);
+    if (m) {
+      const start = parseInt(m[1], 10) + 1;
+      return `${start}-${start + 1}`;
+    }
+    const yr = new Date().getFullYear();
+    return `${yr}-${yr + 1}`;
+  }
 
   ngOnInit(): void {
     this.initDefaultAcademicYears();
@@ -1538,6 +1722,10 @@ export class StudentPromotionComponent implements OnInit {
       }
       if (params['academicYear']) {
         this.fromAcademicYear = params['academicYear'];
+        this.toAcademicYear = this.deriveNextAcademicSession(this.fromAcademicYear);
+      }
+      if (params['examType']) {
+        this.preferredExamTypeFromRoute = params['examType'];
       }
       if (params['passingPercentage']) {
         this.passingPercentage = Number(params['passingPercentage']);
@@ -1560,9 +1748,11 @@ export class StudentPromotionComponent implements OnInit {
   setScope(scope: 'school' | 'coaching'): void {
     if (this.currentScope === scope) return;
     this.currentScope = scope;
+    this.graduateTerminalMode = false;
     this.candidatesLoaded = false;
     this.candidates = [];
     this.selectedExamId = '';
+    this.selectedExamScopeKey = 'all';
     if (scope === 'coaching') {
       if (this.fromClassId && this.batches.some(b => (b.classId || '').toLowerCase() === this.fromClassId.toLowerCase())) {
         this.fromCoachingClassId = this.fromClassId;
@@ -1573,9 +1763,10 @@ export class StudentPromotionComponent implements OnInit {
   }
 
   initDefaultAcademicYears(): void {
-    const currentYear = new Date().getFullYear();
-    this.fromAcademicYear = `${currentYear - 1}-${currentYear}`;
-    this.toAcademicYear = `${currentYear}-${currentYear + 1}`;
+    const now = new Date();
+    const startYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+    this.fromAcademicYear = `${startYear}-${startYear + 1}`;
+    this.toAcademicYear = `${startYear + 1}-${startYear + 2}`;
   }
 
   getClassRank(cls: SchoolClassDto | undefined): number {
@@ -1630,16 +1821,63 @@ export class StudentPromotionComponent implements OnInit {
   }
 
   loadClasses(): void {
-    this.schoolService.getClasses(true).subscribe({
+    const branchId = this.authService.selectedBranchId();
+    this.schoolService.getClasses(true, undefined, branchId).subscribe({
       next: (res) => {
         this.classes = res.sort((a, b) => this.getClassRank(a) - this.getClassRank(b));
         // Auto-select first class as From and next higher as To if available
         if (this.classes.length > 0) {
-          if (!this.fromClassId) {
+          if (!this.fromClassId || !this.classes.some(c => c.id === this.fromClassId)) {
             this.fromClassId = this.classes[0].id;
           }
           this.onFromClassChange(this.fromClassId);
         }
+      }
+    });
+  }
+
+  get uniqueExamTypes(): string[] {
+    return Array.from(new Set((this.availableExams || []).map(e => (e.examType || '').trim()).filter(Boolean)));
+  }
+
+  get hasUnlockedMarksWarning(): boolean {
+    return this.candidates.some(c => !!c.hasUnlockedMarks);
+  }
+
+  get pendingEvaluationCount(): number {
+    return this.candidates.filter(c => c.examResultStatus === 'Pending Evaluation' || c.examResultStatus === 'No Exam Record').length;
+  }
+
+  get suspendedHoldCount(): number {
+    return this.candidates.filter(c => !!c.isSuspended).length;
+  }
+
+  get alreadyPromotedCount(): number {
+    return this.candidates.filter(c => !!c.alreadyPromotedInSession).length;
+  }
+
+  get targetSectionOccupancyLabel(): string {
+    const sec = this.toSections.find(s => s.id === this.toSectionId);
+    if (!sec) return '';
+    return `${sec.name}: ${sec.studentCount || 0} seated / ${sec.maxCapacity || 45} cap (+${this.getPromotedCount()} incoming)`;
+  }
+
+  get isTargetSectionNearCapacity(): boolean {
+    const sec = this.toSections.find(s => s.id === this.toSectionId);
+    if (!sec) return false;
+    const cap = sec.maxCapacity || 45;
+    return ((sec.studentCount || 0) + this.getPromotedCount()) > cap;
+  }
+
+  onTerminalGraduateToggle(enabled: boolean): void {
+    this.graduateTerminalMode = enabled;
+    if (!this.candidatesLoaded) return;
+    this.candidates.forEach(c => {
+      if (this.isLockedCandidate(c)) return;
+      if (enabled && (c.resultStatus === 'Promoted' || c.examResultStatus === 'Passed' || c.examResultStatus === 'Passed with Grace')) {
+        c.resultStatus = 'Graduated';
+      } else if (!enabled && c.resultStatus === 'Graduated') {
+        c.resultStatus = 'Promoted';
       }
     });
   }
@@ -1665,6 +1903,8 @@ export class StudentPromotionComponent implements OnInit {
     this.candidatesLoaded = false;
     this.fromSectionId = '';
     this.selectedExamId = '';
+    this.selectedExamScopeKey = 'all';
+    this.graduateTerminalMode = false;
     this.schoolService.getSections(classId).subscribe({
       next: (sections) => {
         this.fromSections = sections;
@@ -1681,6 +1921,7 @@ export class StudentPromotionComponent implements OnInit {
       this.toClassId = '';
       this.toSections = [];
       this.toSectionId = '';
+      this.graduateTerminalMode = true;
     }
   }
 
@@ -1766,18 +2007,21 @@ export class StudentPromotionComponent implements OnInit {
     this.schoolService.getClassExams(classId, this.fromAcademicYear, batchId).subscribe({
       next: (exams) => {
         this.availableExams = exams;
-        const annual = exams.find(e => e.examType?.toLowerCase().includes('annual') || e.title?.toLowerCase().includes('annual') || e.title?.toLowerCase().includes('final'));
-        if (annual) {
-          this.selectedExamId = annual.id;
-        } else if (exams.length > 0) {
-          this.selectedExamId = exams[0].id;
+        const types = Array.from(new Set(exams.map(e => (e.examType || '').trim()).filter(Boolean)));
+        if (this.preferredExamTypeFromRoute && types.some(t => t.toLowerCase() === this.preferredExamTypeFromRoute.toLowerCase())) {
+          const matched = types.find(t => t.toLowerCase() === this.preferredExamTypeFromRoute.toLowerCase())!;
+          this.selectedExamScopeKey = `term:${matched}`;
+          this.preferredExamTypeFromRoute = '';
         } else {
-          this.selectedExamId = '';
+          const annualTerm = types.find(t => t.toLowerCase().includes('annual') || t.toLowerCase().includes('final'));
+          this.selectedExamScopeKey = annualTerm ? `term:${annualTerm}` : (types.length === 1 ? `term:${types[0]}` : 'all');
         }
+        this.selectedExamId = '';
       },
       error: () => {
         this.availableExams = [];
         this.selectedExamId = '';
+        this.selectedExamScopeKey = 'all';
       }
     });
   }
@@ -1806,38 +2050,67 @@ export class StudentPromotionComponent implements OnInit {
     const fromClassId = this.currentScope === 'school' ? this.fromClassId : undefined;
     const fromBatchId = this.currentScope === 'coaching' ? this.fromBatchId : undefined;
     const scope = this.currentScope === 'school' ? 'School' : 'Coaching';
+    const branchId = this.authService.selectedBranchId();
+
+    let examIdParam: string | undefined;
+    let examTypeParam: string | undefined;
+    if (this.selectedExamScopeKey.startsWith('exam:')) {
+      examIdParam = this.selectedExamScopeKey.slice(5);
+    } else if (this.selectedExamScopeKey.startsWith('term:')) {
+      examTypeParam = this.selectedExamScopeKey.slice(5);
+    }
 
     this.schoolService.getPromotionCandidates(
       fromClassId,
       this.fromSectionId || undefined,
       this.fromAcademicYear,
-      this.selectedExamId || undefined,
+      examIdParam,
       this.passingPercentage,
       fromBatchId,
-      scope
+      scope,
+      examTypeParam,
+      this.toAcademicYear,
+      branchId
     ).subscribe({
       next: (res) => {
         this.loadingCandidates = false;
         let rollCounter = 1;
         this.candidates = res.map((c) => {
-          const autoStatus: 'Promoted' | 'Detained' | 'Migrated' = (c.suggestedStatus as any) ||
-            (c.examResultStatus === 'Failed' || c.examResultStatus === 'Absent'
-              ? 'Detained'
-              : (this.currentScope === 'coaching' ? 'Migrated' : 'Promoted'));
-          const isDetained = autoStatus === 'Detained';
+          const isLocked = !!c.isSuspended || !!c.alreadyPromotedInSession;
+          let autoStatus: CandidateRow['resultStatus'] = 'Detained';
+
+          if (!isLocked) {
+            if (c.suggestedStatus === 'Promoted') {
+              autoStatus = this.currentScope === 'coaching'
+                ? 'Migrated'
+                : (this.graduateTerminalMode ? 'Graduated' : 'Promoted');
+            } else if (c.suggestedStatus === 'Passed with Grace') {
+              autoStatus = 'Passed with Grace';
+            } else if (c.suggestedStatus === 'Compartment Hold') {
+              autoStatus = 'Compartment Hold';
+            } else {
+              autoStatus = 'Detained';
+            }
+          }
+
+          const shouldSelectByDefault =
+            !isLocked &&
+            (autoStatus === 'Promoted' || autoStatus === 'Passed with Grace' || autoStatus === 'Migrated' || autoStatus === 'Graduated');
+
           const defaultRoll = this.currentScope === 'coaching'
             ? (c.coachingRollNumber || c.currentRollNumber || '')
             : (c.schoolRollNumber || c.currentRollNumber || '');
-          const roll = isDetained ? defaultRoll : (rollCounter++).toString();
+          const isAdvancing = autoStatus === 'Promoted' || autoStatus === 'Passed with Grace' || autoStatus === 'Migrated';
+          const roll = isAdvancing && !isLocked ? (rollCounter++).toString() : defaultRoll;
 
           return {
             ...c,
-            selected: true,
+            selected: shouldSelectByDefault,
             resultStatus: autoStatus,
             newRollNumber: roll,
-            remarks: c.examResultStatus && c.examResultStatus !== 'No Exam Record'
+            remarks: c.examResultStatus && c.examResultStatus !== 'No Exam Record' && c.examResultStatus !== 'Pending Evaluation'
               ? `Assessment: ${c.examResultStatus} (${c.examPercentage || 0}%, Grade: ${c.examGrade || '-'})`
-              : ''
+              : (c.examResultStatus || '')
           };
         });
         this.candidatesLoaded = true;
@@ -1849,40 +2122,51 @@ export class StudentPromotionComponent implements OnInit {
     });
   }
 
+  isLockedCandidate(c: CandidateRow): boolean {
+    return !!c.isSuspended || !!c.alreadyPromotedInSession;
+  }
+
+  getSelectableCandidates(): CandidateRow[] {
+    return this.candidates.filter(c => !this.isLockedCandidate(c));
+  }
+
   get filteredCandidates(): CandidateRow[] {
-    if (!this.searchTerm.trim()) return this.candidates;
-    const term = this.searchTerm.toLowerCase().trim();
+    const q = (this.searchControl.value || '').toLowerCase().trim();
+    if (!q) return this.candidates;
     return this.candidates.filter(c =>
-      c.studentName.toLowerCase().includes(term) ||
-      c.admissionNumber.toLowerCase().includes(term) ||
-      (c.schoolRollNumber && c.schoolRollNumber.toLowerCase().includes(term)) ||
-      (c.coachingRollNumber && c.coachingRollNumber.toLowerCase().includes(term))
+      c.studentName.toLowerCase().includes(q) ||
+      c.admissionNumber.toLowerCase().includes(q) ||
+      (c.schoolRollNumber && c.schoolRollNumber.toLowerCase().includes(q)) ||
+      (c.coachingRollNumber && c.coachingRollNumber.toLowerCase().includes(q)) ||
+      (c.parentWhatsAppPhone && c.parentWhatsAppPhone.toLowerCase().includes(q))
     );
   }
 
   // Selection helpers
   isAllSelected(): boolean {
-    return this.candidates.length > 0 && this.candidates.every(c => c.selected);
+    const selectable = this.getSelectableCandidates();
+    return selectable.length > 0 && selectable.every(c => c.selected);
   }
 
   isPartiallySelected(): boolean {
-    return this.candidates.some(c => c.selected) && !this.isAllSelected();
+    const selectable = this.getSelectableCandidates();
+    return selectable.some(c => c.selected) && !this.isAllSelected();
   }
 
   toggleSelectAll(checked: boolean): void {
-    this.candidates.forEach(c => c.selected = checked);
+    this.getSelectableCandidates().forEach(c => c.selected = checked);
   }
 
   getSelectedCount(): number {
-    return this.candidates.filter(c => c.selected).length;
+    return this.candidates.filter(c => c.selected && !this.isLockedCandidate(c)).length;
   }
 
   getPromotedCount(): number {
-    return this.candidates.filter(c => c.selected && c.resultStatus !== 'Detained').length;
+    return this.candidates.filter(c => c.selected && !this.isLockedCandidate(c) && c.resultStatus !== 'Detained' && c.resultStatus !== 'Compartment Hold').length;
   }
 
   getDetainedCount(): number {
-    return this.candidates.filter(c => c.selected && c.resultStatus === 'Detained').length;
+    return this.candidates.filter(c => c.selected && !this.isLockedCandidate(c) && (c.resultStatus === 'Detained' || c.resultStatus === 'Compartment Hold')).length;
   }
 
   // Automation
@@ -1891,13 +2175,13 @@ export class StudentPromotionComponent implements OnInit {
       const sorted = [...this.candidates].sort((a, b) => a.studentName.localeCompare(b.studentName));
       let roll = 1;
       sorted.forEach(c => {
-        if (c.resultStatus !== 'Detained') {
+        if (!this.isLockedCandidate(c) && c.resultStatus !== 'Detained' && c.resultStatus !== 'Compartment Hold' && c.resultStatus !== 'Graduated') {
           c.newRollNumber = (roll++).toString();
         }
       });
     } else if (mode === 'retain') {
       this.candidates.forEach(c => {
-        if (c.resultStatus !== 'Detained') {
+        if (!this.isLockedCandidate(c) && c.resultStatus !== 'Detained' && c.resultStatus !== 'Compartment Hold' && c.resultStatus !== 'Graduated') {
           c.newRollNumber = this.currentScope === 'coaching'
             ? (c.coachingRollNumber || c.currentRollNumber || '')
             : (c.schoolRollNumber || c.currentRollNumber || '');
@@ -1906,18 +2190,18 @@ export class StudentPromotionComponent implements OnInit {
     } else if (mode === 'sequential') {
       let roll = 1;
       this.candidates.forEach(c => {
-        if (c.resultStatus !== 'Detained') {
+        if (!this.isLockedCandidate(c) && c.resultStatus !== 'Detained' && c.resultStatus !== 'Compartment Hold' && c.resultStatus !== 'Graduated') {
           c.newRollNumber = (roll++).toString();
         }
       });
     }
   }
 
-  setBulkStatus(status: 'Promoted' | 'Detained' | 'Passed with Grace' | 'Migrated'): void {
+  setBulkStatus(status: CandidateRow['resultStatus']): void {
     this.candidates.forEach(c => {
-      if (c.selected) {
+      if (c.selected && !this.isLockedCandidate(c)) {
         c.resultStatus = status;
-        if (status === 'Detained') {
+        if (status === 'Detained' || status === 'Compartment Hold' || status === 'Graduated') {
           c.newRollNumber = this.currentScope === 'coaching'
             ? (c.coachingRollNumber || c.currentRollNumber || '')
             : (c.schoolRollNumber || c.currentRollNumber || '');
@@ -2020,16 +2304,16 @@ export class StudentPromotionComponent implements OnInit {
       return;
     }
 
-    // Standard School Class Promotion
+    // Standard School Class Promotion & Terminal Graduation
     const fromCls = this.classes.find(c => c.id === this.fromClassId);
     const toCls = this.classes.find(c => c.id === this.toClassId);
 
-    if (!fromCls || !toCls) {
-      this.confirmDialog.alert('Selection Error', 'Please select both Source Class and a valid higher Destination Class.', 'warning');
+    if (!fromCls || (!this.graduateTerminalMode && !toCls)) {
+      this.confirmDialog.alert('Selection Error', 'Please select both Source Class and a valid higher Destination Class (or enable Terminal Pass-Out Mode).', 'warning');
       return;
     }
 
-    if (this.getClassRank(toCls) <= this.getClassRank(fromCls)) {
+    if (!this.graduateTerminalMode && toCls && this.getClassRank(toCls) <= this.getClassRank(fromCls)) {
       this.confirmDialog.alert(
         'Invalid Promotion Target',
         `Destination class "${toCls.name}" must be a higher grade than source class "${fromCls.name}". Promoting to the same or a lower class is strictly not permitted.`,
@@ -2039,21 +2323,26 @@ export class StudentPromotionComponent implements OnInit {
     }
 
     const fromClsName = fromCls.name;
-    const toClsName = toCls.name;
+    const toClsName = this.graduateTerminalMode ? 'Graduated / Alumni' : (toCls?.name || 'Next Class');
     const promotedCnt = this.getPromotedCount();
     const detainedCnt = this.getDetainedCount();
+    const duesCount = selected.filter(c => !this.isLockedCandidate(c) && (c.pendingDues || 0) > 0).length;
+    const duesTotal = selected.filter(c => !this.isLockedCandidate(c)).reduce((acc, c) => acc + Math.max(0, Number(c.pendingDues || 0)), 0);
+    const duesNotice = duesCount > 0
+      ? `\n• Fee Carry-Forward Notice: ${duesCount} student(s) have ₹${duesTotal.toFixed(0)} unpaid dues — arrears stay active in Student Ledger.`
+      : '';
 
     this.confirmDialog.confirm(
-      'Confirm Class Promotion',
-      `Are you sure you want to execute class promotion from "${fromClsName}" to "${toClsName}"?\n\n` +
+      this.graduateTerminalMode ? 'Confirm Terminal Class Graduation' : 'Confirm Class Promotion',
+      `Are you sure you want to execute ${this.graduateTerminalMode ? 'graduation pass-out' : 'class promotion'} from "${fromClsName}" to "${toClsName}"?\n\n` +
       `• Total Selected: ${selected.length} students\n` +
-      `• Promoted to ${toClsName}: ${promotedCnt} students\n` +
-      `• Detained (Retained in ${fromClsName}): ${detainedCnt} students\n` +
-      `• Target Academic Session: ${this.toAcademicYear}\n\n` +
-      `This will update the students' class and section allocations while archiving full transition history.`,
-      'Confirm & Promote Now',
+      `• ${this.graduateTerminalMode ? 'Graduated (TC Ready)' : 'Promoted to ' + toClsName}: ${promotedCnt} students\n` +
+      `• Detained / Compartment Hold (Retained in ${fromClsName}): ${detainedCnt} students\n` +
+      `• Target Academic Session: ${this.toAcademicYear}${duesNotice}\n\n` +
+      `This archives full transition history cleanly.`,
+      this.graduateTerminalMode ? 'Confirm Graduation' : 'Confirm & Promote Now',
       'Cancel',
-      'info'
+      duesCount > 0 ? 'warning' : 'info'
     ).subscribe((confirmed) => {
       if (!confirmed) return;
 
@@ -2063,10 +2352,11 @@ export class StudentPromotionComponent implements OnInit {
         fromClassId: this.fromClassId,
         fromSectionId: this.fromSectionId || undefined,
         fromAcademicYear: this.fromAcademicYear,
-        toClassId: this.toClassId,
-        toSectionId: this.toSectionId || undefined,
+        toClassId: this.graduateTerminalMode ? undefined : this.toClassId,
+        toSectionId: this.graduateTerminalMode ? undefined : (this.toSectionId || undefined),
         toAcademicYear: this.toAcademicYear,
-        promotions: selected.map(c => ({
+        graduateMode: this.graduateTerminalMode,
+        promotions: selected.filter(c => !this.isLockedCandidate(c)).map(c => ({
           studentId: c.studentId,
           resultStatus: c.resultStatus,
           newRollNumber: c.newRollNumber,
@@ -2081,13 +2371,13 @@ export class StudentPromotionComponent implements OnInit {
       this.schoolService.executePromotion(payload).subscribe({
         next: (res) => {
           this.executing = false;
-          this.confirmDialog.alert('Promotion Completed! 🎉', res.message, 'success');
+          this.confirmDialog.alert('Transition Completed! 🎉', res.message, 'success');
           this.candidatesLoaded = false;
           this.loadCandidates();
         },
         error: (err) => {
           this.executing = false;
-          this.confirmDialog.alert('Promotion Failed', err?.error?.message || 'Failed to execute promotion.', 'danger');
+          this.confirmDialog.alert('Transition Failed', err?.error?.message || 'Failed to execute promotion.', 'danger');
         }
       });
     });

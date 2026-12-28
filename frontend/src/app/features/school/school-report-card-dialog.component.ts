@@ -83,6 +83,19 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
   logoImgFailed = false;
   suspendedExcludedFromBulkCount = 0;
   feeBlockedExcludedFromBulkCount = 0;
+  heldStudentsForBulk: ConsolidatedStudentResultDto[] = [];
+  showHeldBulkStudents = false;
+  heldSearchControl = new FormControl('', { nonNullable: true });
+
+  get filteredHeldStudentsForBulk(): ConsolidatedStudentResultDto[] {
+    const q = (this.heldSearchControl.value || '').trim().toLowerCase();
+    if (!q) return this.heldStudentsForBulk;
+    return this.heldStudentsForBulk.filter(s =>
+      (s.studentName || '').toLowerCase().includes(q) ||
+      (s.rollNumber || '').toLowerCase().includes(q) ||
+      (s.admissionNumber || '').toLowerCase().includes(q)
+    );
+  }
   private coachingService = inject(CoachingService);
   private router = inject(Router);
 
@@ -148,24 +161,7 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
     if (this.data.mode === 'bulk') {
       this.isBulkMode = true;
       this.currentView = this.data.initialView || 'bseb_marksheet';
-      const all = this.data.allStudents || [];
-      if (this.currentView === 'admit_card') {
-        this.suspendedExcludedFromBulkCount = all.filter(s => s.isSuspended).length;
-        if (this.isStrictFeeMode) {
-          this.feeBlockedExcludedFromBulkCount = all.filter(s => !s.isSuspended && s.isFeeCleared === false).length;
-          this.studentsToRender = all.filter(s => !s.isSuspended && s.isFeeCleared !== false);
-        } else {
-          this.feeBlockedExcludedFromBulkCount = 0;
-          this.studentsToRender = all.filter(s => !s.isSuspended);
-        }
-      } else {
-        this.suspendedExcludedFromBulkCount = 0;
-        this.feeBlockedExcludedFromBulkCount = 0;
-        this.studentsToRender = all;
-      }
-      if (this.studentsToRender.length > 0) {
-        this.activeStudent = this.studentsToRender[0];
-      }
+      this.refreshBulkStudents();
     } else {
       this.isBulkMode = false;
       if (this.data.initialView) {
@@ -182,12 +178,51 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
         this.currentView = 'bseb_marksheet';
       }
       this.activeStudent = this.data.student || null;
-      if (this.activeStudent) {
-        this.studentsToRender = [this.activeStudent];
-      }
+      this.refreshBulkStudents();
     }
 
     this.loadSyncedExamSeating();
+  }
+
+  setView(view: 'bseb_marksheet' | 'marksheet' | 'admit_card' | 'result_card' | 'certificate'): void {
+    this.currentView = view;
+    this.showHeldBulkStudents = false;
+    this.heldSearchControl.setValue('');
+    this.refreshBulkStudents();
+  }
+
+  refreshBulkStudents(): void {
+    if (!this.isBulkMode) {
+      this.suspendedExcludedFromBulkCount = 0;
+      this.feeBlockedExcludedFromBulkCount = 0;
+      this.heldStudentsForBulk = [];
+      this.studentsToRender = this.activeStudent ? [this.activeStudent] : [];
+      return;
+    }
+
+    const all = this.data.allStudents || [];
+    if (this.currentView === 'admit_card') {
+      this.suspendedExcludedFromBulkCount = all.filter(s => s.isSuspended).length;
+      if (this.isStrictFeeMode) {
+        this.feeBlockedExcludedFromBulkCount = all.filter(s => !s.isSuspended && s.isFeeCleared === false).length;
+        this.studentsToRender = all.filter(s => !s.isSuspended && s.isFeeCleared !== false);
+        this.heldStudentsForBulk = all.filter(s => s.isSuspended || s.isFeeCleared === false);
+      } else {
+        this.feeBlockedExcludedFromBulkCount = 0;
+        this.studentsToRender = all.filter(s => !s.isSuspended);
+        this.heldStudentsForBulk = all.filter(s => s.isSuspended);
+      }
+    } else {
+      this.suspendedExcludedFromBulkCount = 0;
+      this.feeBlockedExcludedFromBulkCount = 0;
+      this.heldStudentsForBulk = [];
+      this.studentsToRender = all;
+    }
+
+    this.activeStudent = this.studentsToRender[0] || null;
+    if (this.currentView === 'admit_card' && this.studentsToRender.length === 0 && this.heldStudentsForBulk.length > 0) {
+      this.showHeldBulkStudents = true;
+    }
   }
 
   private loadSyncedExamSeating(): void {
@@ -296,8 +331,8 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
     this.confirmDialog.bilingualConfirm({
       titleEn: 'Grant Principal Fee Undertaking?',
       titleHi: 'क्या शुल्क अंडरटेकिंग अनुमति (Override) देनी है?',
-      messageEn: `${st.studentName} has ₹${Number(st.outstandingDue ?? 0).toFixed(2)} pending dues. Granting Principal Undertaking unlocks Admit Card printing for 3 days while dues stay active in Fee Ledger.`,
-      messageHi: `${st.studentName} का ₹${Number(st.outstandingDue ?? 0).toFixed(2)} शुल्क बकाया है। प्रधानाचार्य अंडरटेकिंग देने पर 3 दिनों के लिए प्रवेश पत्र प्रिंट की अनुमति मिल जाएगी।`,
+      messageEn: `${st.studentName} has ₹${Number(st.outstandingDue ?? 0).toFixed(2)} pending fee dues. Granting Principal Undertaking unlocks Admit Card printing for 3 days ONLY — pending dues stay active in the Fee Ledger and auto-hold again after 3 days if unpaid.`,
+      messageHi: `${st.studentName} का ₹${Number(st.outstandingDue ?? 0).toFixed(2)} शुल्क बकाया है। प्रधानाचार्य अंडरटेकिंग देने पर केवल 3 दिनों के लिए अस्थायी प्रवेश पत्र प्रिंट की अनुमति मिलेगी — बकाया राशि शुल्क खाते में पहले की तरह दिखती रहेगी और 3 दिन में जमा न होने पर पुनः लॉक हो जाएगी।`,
       confirmTextEn: 'Allow for 3 Days',
       confirmTextHi: '3 दिन की अनुमति दें',
       cancelTextEn: 'Cancel',
@@ -313,6 +348,7 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
           st.hasFeeOverride = true;
           st.feeOverrideUntilDate = res?.feeOverrideUntilDate || null;
           st.feeOverrideRemarks = res?.feeOverrideRemarks || 'Principal Undertaking';
+          this.refreshBulkStudents();
           this.confirmDialog.bilingualAlert({
             titleEn: 'Undertaking Approved',
             titleHi: 'अंडरटेकिंग अनुमति स्वीकृत',
@@ -336,6 +372,9 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
 
   printDocument(): void {
     if (this.currentView === 'admit_card') {
+      if (this.isBulkMode) {
+        this.refreshBulkStudents();
+      }
       if (!this.isBulkMode && this.activeStudent?.isSuspended) {
         this.confirmDialog.bilingualAlert({
           titleEn: 'Admit Card Held (Student Suspended)',

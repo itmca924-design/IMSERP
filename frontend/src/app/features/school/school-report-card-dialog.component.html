@@ -54,23 +54,23 @@
   <!-- Sub-Header Document Navigation Strip (5 Formats) -->
   <div class="doc-nav-toolbar no-print">
     <div class="toolbar-tabs">
-      <button type="button" class="nav-tab-btn" [class.active]="currentView === 'bseb_marksheet'" (click)="currentView = 'bseb_marksheet'" matButton="filled">
+      <button type="button" class="nav-tab-btn" [class.active]="currentView === 'bseb_marksheet'" (click)="setView('bseb_marksheet')" matButton="filled">
         <mat-icon>auto_stories</mat-icon>
         <span>Board Style Marksheet</span>
       </button>
-      <button type="button" class="nav-tab-btn" [class.active]="currentView === 'admit_card'" (click)="currentView = 'admit_card'" matButton="filled">
+      <button type="button" class="nav-tab-btn" [class.active]="currentView === 'admit_card'" (click)="setView('admit_card')" matButton="filled">
         <mat-icon>badge</mat-icon>
         <span>Admit Card</span>
       </button>
-      <button type="button" class="nav-tab-btn" [class.active]="currentView === 'marksheet'" (click)="currentView = 'marksheet'" matButton="filled">
+      <button type="button" class="nav-tab-btn" [class.active]="currentView === 'marksheet'" (click)="setView('marksheet')" matButton="filled">
         <mat-icon>description</mat-icon>
         <span>Progress Report Card</span>
       </button>
-      <button type="button" class="nav-tab-btn" [class.active]="currentView === 'result_card'" (click)="currentView = 'result_card'" matButton="filled">
+      <button type="button" class="nav-tab-btn" [class.active]="currentView === 'result_card'" (click)="setView('result_card')" matButton="filled">
         <mat-icon>analytics</mat-icon>
         <span>Result Card</span>
       </button>
-      <button type="button" class="nav-tab-btn" [class.active]="currentView === 'certificate'" (click)="currentView = 'certificate'" matButton="filled">
+      <button type="button" class="nav-tab-btn" [class.active]="currentView === 'certificate'" (click)="setView('certificate')" matButton="filled">
         <mat-icon>workspace_premium</mat-icon>
         <span>Promotion Certificate</span>
       </button>
@@ -394,14 +394,133 @@
       </div>
 
       @if (suspendedExcludedFromBulkCount > 0 || feeBlockedExcludedFromBulkCount > 0) {
-        <div class="admit-suspended-hold-banner no-print" style="max-width:860px;margin:0 auto 12px;">
-          <mat-icon>info</mat-icon>
-          <span>
-            Excluded from Bulk Class Admit Card Printing:
-            @if (suspendedExcludedFromBulkCount > 0) { <strong>{{ suspendedExcludedFromBulkCount }} Suspended</strong> }
-            @if (suspendedExcludedFromBulkCount > 0 && feeBlockedExcludedFromBulkCount > 0) { &bull; }
-            @if (feeBlockedExcludedFromBulkCount > 0) { <strong>{{ feeBlockedExcludedFromBulkCount }} Pending Fee Dues (Strict Check)</strong> }
-          </span>
+        <div class="admit-bulk-held-panel no-print">
+          <div class="bulk-held-header">
+            <div class="bulk-held-title-group">
+              <div class="held-icon-badge">
+                <mat-icon>lock_clock</mat-icon>
+              </div>
+              <div class="held-text-stack">
+                <div class="held-headline">Held &amp; Excluded from Bulk Admit Card Printing</div>
+                <div class="held-badges-row">
+                  @if (suspendedExcludedFromBulkCount > 0) {
+                    <span class="held-count-chip suspended-chip">
+                      <mat-icon>pause_circle</mat-icon>
+                      <strong>{{ suspendedExcludedFromBulkCount }}</strong> Suspended
+                    </span>
+                  }
+                  @if (feeBlockedExcludedFromBulkCount > 0) {
+                    <span class="held-count-chip due-chip">
+                      <mat-icon>account_balance_wallet</mat-icon>
+                      <strong>{{ feeBlockedExcludedFromBulkCount }}</strong> Pending Fee Dues (Strict Check)
+                    </span>
+                  }
+                  @if (data.className) {
+                    <span class="held-count-chip class-chip">
+                      <mat-icon>school</mat-icon>
+                      Class: <strong>{{ data.className }}</strong>
+                    </span>
+                  }
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              color="primary"
+              matButton="filled"
+              class="toggle-held-btn"
+              (click)="showHeldBulkStudents = !showHeldBulkStudents">
+              <mat-icon>{{ showHeldBulkStudents ? 'expand_less' : 'visibility' }}</mat-icon>
+              <span>{{ showHeldBulkStudents ? 'Hide Held List' : 'View Held (' + heldStudentsForBulk.length + ')' }}</span>
+            </button>
+          </div>
+
+          @if (showHeldBulkStudents && heldStudentsForBulk.length > 0) {
+            <div class="bulk-held-body">
+              <div class="held-search-toolbar">
+                <mat-form-field appearance="outline" subscriptSizing="dynamic" class="held-search-field">
+                  <mat-icon matPrefix>search</mat-icon>
+                  <input matInput [formControl]="heldSearchControl" placeholder="Search held student by name, roll # or admission no..." />
+                  @if (heldSearchControl.value) {
+                    <button type="button" matSuffix mat-icon-button (click)="heldSearchControl.setValue('')" matTooltip="Clear search">
+                      <mat-icon>close</mat-icon>
+                    </button>
+                  }
+                </mat-form-field>
+                <span class="held-showing-count">Showing {{ filteredHeldStudentsForBulk.length }} of {{ heldStudentsForBulk.length }}</span>
+              </div>
+
+              <div class="held-students-list">
+                @for (hs of filteredHeldStudentsForBulk; track hs.studentId) {
+                  <div class="held-student-row">
+                    <div class="held-st-left">
+                      <div class="held-avatar">{{ (hs.studentName || '?').trim().charAt(0) | uppercase }}</div>
+                      <div class="held-st-info">
+                        <div class="held-st-name">{{ hs.studentName }}</div>
+                        <div class="held-st-sub">
+                          <span class="sub-chip">Roll: {{ hs.rollNumber }}</span>
+                          <span class="sub-dot">&bull;</span>
+                          <span class="sub-adm">{{ hs.admissionNumber }}</span>
+                        </div>
+                        @if (hs.fatherName || hs.parentWhatsAppPhone) {
+                          <div class="held-st-guardian">
+                            @if (hs.fatherName) {
+                              <span class="g-item"><mat-icon>person</mat-icon> {{ hs.fatherName }}</span>
+                            }
+                            @if (hs.fatherName && hs.parentWhatsAppPhone) {
+                              <span class="sub-dot">&bull;</span>
+                            }
+                            @if (hs.parentWhatsAppPhone) {
+                              <span class="g-item g-phone"><mat-icon>call</mat-icon> {{ hs.parentWhatsAppPhone }}</span>
+                            }
+                          </div>
+                        }
+                      </div>
+                    </div>
+
+                    <div class="held-st-right">
+                      @if (hs.isSuspended) {
+                        <span class="held-reason-tag suspended-tag">
+                          <mat-icon>pause_circle</mat-icon>
+                          Suspended ({{ hs.suspensionReason || 'Hold' }})
+                        </span>
+                      } @else {
+                        <span class="held-reason-tag due-tag">
+                          <mat-icon>currency_rupee</mat-icon>
+                          Due: ₹{{ (hs.outstandingDue ?? 0) | number:'1.2-2' }}
+                        </span>
+                      }
+
+                      @if (!data.isStudentPortal && !hs.isSuspended) {
+                        <div class="held-st-actions">
+                          <button type="button" matButton="filled" class="held-collect-btn" (click)="openFeeCounter(hs)">
+                            <mat-icon>payments</mat-icon>
+                            <span>Collect Fee</span>
+                          </button>
+                          <button type="button" matButton="filled" color="primary" class="held-undertaking-btn" (click)="grantUndertakingOverride(hs)">
+                            <mat-icon>verified_user</mat-icon>
+                            <span>Allow Undertaking</span>
+                          </button>
+                        </div>
+                      }
+                    </div>
+                  </div>
+                }
+                @if (filteredHeldStudentsForBulk.length === 0) {
+                  <div class="held-no-match">No held student matches "{{ heldSearchControl.value }}".</div>
+                }
+              </div>
+            </div>
+          }
+        </div>
+      }
+
+      @if (studentsToRender.length === 0) {
+        <div class="admit-empty-hold-state no-print" style="max-width:860px;margin:16px auto;padding:28px 20px;background:#fff;border:1.5px dashed #fda4af;border-radius:12px;text-align:center;color:#9f1239;">
+          <mat-icon style="font-size:36px;width:36px;height:36px;color:#e11d48;margin-bottom:8px;">lock</mat-icon>
+          <h3 style="margin:0 0 6px;font-size:1rem;font-weight:700;">No Eligible Admit Cards Ready to Print</h3>
+          <p style="margin:0;font-size:0.84rem;color:#475569;">All students in this class currently have pending fee dues (under Strict Block) or temporary suspension. Use <strong>Collect Fee</strong> or <strong>Allow Undertaking</strong> above to unlock printing.</p>
         </div>
       }
 

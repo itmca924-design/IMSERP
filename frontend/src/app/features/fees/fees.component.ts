@@ -4660,16 +4660,17 @@ export class FeesComponent implements OnInit, OnDestroy {
       return false;
     }
 
-    // Strict IST (Asia/Kolkata) day check: visible ONLY on the 25th of the month (hidden on Days 1-24 and 26-31)
+    const scheduledDay = this.settingsService.autoPilotInvoicingDay() || 25;
+    // Strict IST (Asia/Kolkata) day check: visible ONLY on the configured Auto-Pilot day of the month
     const istDay = Number(
       new Intl.DateTimeFormat('en-IN', { day: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date())
     );
-    return istDay === 25;
+    return istDay === scheduledDay;
   }
 
   getGenerateInvoiceTooltip(): string {
     if (this.isAutoPilotBadgeVisible) {
-      return 'Generate Monthly Fee Invoices (Auto-Pilot Active - Auto-bills on 25th of month)';
+      return `Generate Monthly Fee Invoices (Auto-Pilot Active - Auto-bills on ${this.settingsService.getAutoPilotDayOrdinal()} of month)`;
     }
     return 'Generate Monthly Batch / Class Fee Invoices';
   }

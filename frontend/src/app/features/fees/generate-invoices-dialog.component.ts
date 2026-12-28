@@ -195,11 +195,11 @@ interface BillingCycleOption {
                 </div>
                 <div class="autopilot-body">
                   <div class="autopilot-header">
-                    <strong>Auto-Pilot Active (Scheduled for 25th @ {{ settingsService.getAutoPilotTimeFormatted() }} IST)</strong>
+                    <strong>Auto-Pilot Active (Scheduled for {{ settingsService.getAutoPilotDayOrdinal() }} @ {{ settingsService.getAutoPilotTimeFormatted() }} IST)</strong>
                     <span class="autopilot-badge">🤖 AUTO-PILOT ON</span>
                   </div>
                   <p class="autopilot-desc">
-                    Regular monthly batch billing will automatically execute on the <strong>25th night ({{ settingsService.getAutoPilotTimeFormatted() }} IST)</strong>.
+                    Regular monthly batch billing will automatically execute on the <strong>{{ settingsService.getAutoPilotDayOrdinal() }} night ({{ settingsService.getAutoPilotTimeFormatted() }} IST)</strong>.
                     You can safely use this manual dialog anytime for <strong>New Admissions</strong>, late joiners, or custom billing cycles.
                   </p>
                   <div class="autopilot-foot">

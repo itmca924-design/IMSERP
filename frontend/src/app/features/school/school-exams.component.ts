@@ -1,6 +1,8 @@
-import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, ChangeDetectionStrategy, DestroyRef, inject, effect } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, FormArray, Validators } from '@angular/forms';
+import { FormsModule, ReactiveFormsModule, FormBuilder, FormControl, FormGroup, FormArray, Validators } from '@angular/forms';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
 import { RouterModule, Router, ActivatedRoute } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
@@ -17,6 +19,8 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatDividerModule } from '@angular/material/divider';
+import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
+import { MatSortModule, Sort } from '@angular/material/sort';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import {
   SchoolService,
@@ -76,6 +80,8 @@ import { CoachingExamSeatingDialogComponent } from '../coaching/coaching-exam-se
     MatMenuModule,
     MatChipsModule,
     MatDividerModule,
+    MatPaginatorModule,
+    MatSortModule,
     MatDialogModule
   ],
   templateUrl: './school-exams.component.html',
@@ -117,6 +123,17 @@ export class SchoolExamsComponent implements OnInit {
   resultExamType = '';
   consolidatedResult: ConsolidatedClassResultDto | null = null;
   loadingResults = false;
+  resultPageIndex = 0;
+  resultPageSize = 10;
+  resultSortBy: string | null = null;
+  resultSortDir: 'asc' | 'desc' = 'asc';
+  private resultsLoadSequence = 0;
+  private readonly destroyRef = inject(DestroyRef);
+  readonly resultFilterForm = new FormGroup({
+    search: new FormControl<string>('', { nonNullable: true }),
+    resultFilter: new FormControl<string>('', { nonNullable: true }),
+    feeFilter: new FormControl<string>('', { nonNullable: true })
+  });
 
   // Dynamic Exam Evaluation & Passing Benchmark Settings (GAP 4)
   examSettings: ExamSettingDto | null = null;
@@ -181,6 +198,23 @@ export class SchoolExamsComponent implements OnInit {
       defaultMaxMarks: [100, [Validators.required, Validators.min(1)]],
       defaultPassingMarks: [33, [Validators.required, Validators.min(1)]],
       exams: this.fb.array([])
+    });
+
+    let lastBranchId: string | null | undefined = undefined;
+    effect(() => {
+      const branchId = this.authService.selectedBranchId();
+      if (lastBranchId === undefined) {
+        lastBranchId = branchId;
+        return;
+      }
+      if (lastBranchId !== branchId) {
+        lastBranchId = branchId;
+        this.loadClasses();
+        if (this.resultClassId && this.activeTabIndex === 2) {
+          this.resultPageIndex = 0;
+          this.loadConsolidatedResults();
+        }
+      }
     });
   }
 
@@ -325,6 +359,25 @@ export class SchoolExamsComponent implements OnInit {
     return this.filterExamTypeOptions;
   }
 
+  getExamTypeMonthLabel(examType: string, classId?: string | null): string {
+    const target = (examType || '').trim().toLowerCase();
+    if (!target) return '';
+
+    const classMatches = this.buildFeeMatrixExamOptionsForClass(classId || null)
+      .filter(o => o.examType.toLowerCase() === target && !!o.monthLabel);
+    const resolvedMatches = classMatches.length > 0
+      ? classMatches
+      : this.buildFeeMatrixExamOptionsForClass(null).filter(o => o.examType.toLowerCase() === target && !!o.monthLabel);
+
+    const uniqueMonths = Array.from(new Set(resolvedMatches.map(m => m.monthLabel)));
+    return uniqueMonths.join(', ');
+  }
+
+  getExamTypeDisplayLabel(examType: string, classId?: string | null): string {
+    const month = this.getExamTypeMonthLabel(examType, classId);
+    return month ? `${examType} (${month})` : examType;
+  }
+
   getWorkflowStatus(exam: SchoolExamDto): 'Locked' | 'MarksEntered' | 'CopiesEvaluated' | 'CopyChecking' | 'Conducted' | 'Scheduled' {
     if (exam.isMarksLocked) return 'Locked';
     if (exam.evaluationStatus === 'MarksEntered' || (exam.evaluatedStudents > 0 && exam.evaluatedStudents === exam.totalStudents)) {
@@ -358,6 +411,30 @@ export class SchoolExamsComponent implements OnInit {
     this.loadTeachers();
     this.loadSubjects();
     this.loadExamSettings();
+
+    this.resultFilterForm.controls.search.valueChanges
+      .pipe(debounceTime(350), distinctUntilChanged(), takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        if (!this.resultClassId || !this.consolidatedResult) return;
+        this.resultPageIndex = 0;
+        this.loadConsolidatedResults();
+      });
+
+    this.resultFilterForm.controls.resultFilter.valueChanges
+      .pipe(distinctUntilChanged(), takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        if (!this.resultClassId || !this.consolidatedResult) return;
+        this.resultPageIndex = 0;
+        this.loadConsolidatedResults();
+      });
+
+    this.resultFilterForm.controls.feeFilter.valueChanges
+      .pipe(distinctUntilChanged(), takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        if (!this.resultClassId || !this.consolidatedResult) return;
+        this.resultPageIndex = 0;
+        this.loadConsolidatedResults();
+      });
   }
 
   loadFeeStructures(): void {
@@ -450,16 +527,63 @@ export class SchoolExamsComponent implements OnInit {
   }
 
   loadClasses(): void {
-    this.schoolService.getClasses(true).subscribe({
+    const branchId = this.authService.selectedBranchId();
+    this.schoolService.getClasses(true, undefined, branchId).subscribe({
       next: (res) => {
         this.classes = res;
         if (this.classes.length > 0) {
-          if (!this.resultClassId) this.resultClassId = this.classes[0].id;
+          if (!this.resultClassId || !this.classes.some(c => c.id === this.resultClassId)) {
+            this.resultClassId = this.classes[0].id;
+          }
         }
         this.loadExams();
       },
       error: () => this.loadExams()
     });
+  }
+
+  get totalAllClassesStudentCount(): number {
+    return (this.classes || []).reduce((sum, c) => sum + Number(c.studentCount || 0), 0);
+  }
+
+  selectResultClass(classId: string): void {
+    if (!classId) return;
+    this.resultClassId = classId;
+    this.resultPageIndex = 0;
+    this.loadConsolidatedResults();
+  }
+
+  resetResultGridFilters(): void {
+    this.resultFilterForm.setValue({ search: '', resultFilter: '', feeFilter: '' }, { emitEvent: false });
+    this.resultSortBy = null;
+    this.resultSortDir = 'asc';
+    this.resultPageIndex = 0;
+    if (this.resultClassId) {
+      this.loadConsolidatedResults();
+    }
+  }
+
+  get hasActiveResultGridFilters(): boolean {
+    const v = this.resultFilterForm.getRawValue();
+    return !!(v.search?.trim() || v.resultFilter || v.feeFilter || this.resultSortBy);
+  }
+
+  onResultPageChange(event: PageEvent): void {
+    this.resultPageIndex = event.pageIndex;
+    this.resultPageSize = event.pageSize;
+    this.loadConsolidatedResults();
+  }
+
+  onResultSortChange(sort: Sort): void {
+    if (!sort.direction) {
+      this.resultSortBy = null;
+      this.resultSortDir = 'asc';
+    } else {
+      this.resultSortBy = sort.active;
+      this.resultSortDir = sort.direction;
+    }
+    this.resultPageIndex = 0;
+    this.loadConsolidatedResults();
   }
 
   loadTeachers(): void {
@@ -1457,8 +1581,10 @@ export class SchoolExamsComponent implements OnInit {
   loadConsolidatedResults(): void {
     if (!this.resultClassId) return;
 
+    const seq = ++this.resultsLoadSequence;
     this.loadingResults = true;
-    this.consolidatedResult = null;
+    const filters = this.resultFilterForm.getRawValue();
+    const branchId = this.authService.selectedBranchId();
 
     this.schoolService.getConsolidatedResults(
       this.resultClassId,
@@ -1468,9 +1594,20 @@ export class SchoolExamsComponent implements OnInit {
       this.settingPassingPercentage,
       this.settingMaxCompartment,
       this.settingAllowGrace,
-      this.settingMaxGrace
+      this.settingMaxGrace,
+      {
+        branchId,
+        page: this.resultPageIndex + 1,
+        pageSize: this.resultPageSize,
+        sortBy: this.resultSortBy,
+        sortDir: this.resultSortDir,
+        search: filters.search?.trim() || null,
+        resultFilter: filters.resultFilter || null,
+        feeFilter: filters.feeFilter || null
+      }
     ).subscribe({
       next: (res) => {
+        if (seq !== this.resultsLoadSequence) return;
         this.loadingResults = false;
         this.consolidatedResult = res;
         if (res.settings) {
@@ -1478,6 +1615,7 @@ export class SchoolExamsComponent implements OnInit {
         }
       },
       error: (err) => {
+        if (seq !== this.resultsLoadSequence) return;
         this.loadingResults = false;
         this.confirmDialog.alert('Load Failed', err?.error?.message || 'Failed to load consolidated marksheet.', 'danger');
       }
@@ -1521,7 +1659,7 @@ export class SchoolExamsComponent implements OnInit {
         academicYear: this.resultAcademicYear,
         examType: this.resultExamType,
         student,
-        settings: this.examSettings || this.consolidatedResult.settings,
+        settings: this.consolidatedResult.settings || this.examSettings,
         subjects: this.consolidatedResult.subjects,
         exams: this.exams
       }
@@ -1545,52 +1683,117 @@ export class SchoolExamsComponent implements OnInit {
   }
 
   bulkPrintDocuments(view: 'bseb_marksheet' | 'admit_card' | 'result_card' | 'marksheet' | 'certificate'): void {
-    if (!this.consolidatedResult || !this.consolidatedResult.students.length) {
-      this.confirmDialog.alert('No Student Records', 'No evaluated student records found to print. Please evaluate marks or select a class with student records.', 'warning');
+    if (!this.resultClassId) {
+      this.confirmDialog.alert('Select Class', 'Please select a Class first.', 'warning');
       return;
     }
 
-    this.dialog.open(SchoolReportCardDialogComponent, {
-      width: '96vw',
-      maxWidth: '1280px',
-      height: '92vh',
-      maxHeight: '94vh',
-      panelClass: 'custom-dialog-container',
-      data: {
-        mode: 'bulk',
-        initialView: view,
-        className: this.consolidatedResult.className,
-        academicYear: this.resultAcademicYear,
-        examType: this.resultExamType,
-        allStudents: this.consolidatedResult.students,
-        settings: this.examSettings || this.consolidatedResult.settings,
-        subjects: this.consolidatedResult.subjects,
-        exams: this.exams
+    const openDialogWithResult = (res: ConsolidatedClassResultDto) => {
+      if (!res.students || !res.students.length) {
+        this.confirmDialog.alert('No Student Records', 'No evaluated student records found to print. Please evaluate marks or select a class with student records.', 'warning');
+        return;
+      }
+
+      this.dialog.open(SchoolReportCardDialogComponent, {
+        width: '96vw',
+        maxWidth: '1280px',
+        height: '92vh',
+        maxHeight: '94vh',
+        panelClass: 'custom-dialog-container',
+        data: {
+          mode: 'bulk',
+          initialView: view,
+          className: res.className,
+          academicYear: this.resultAcademicYear,
+          examType: this.resultExamType,
+          allStudents: res.students,
+          settings: res.settings || this.examSettings,
+          subjects: res.subjects,
+          exams: this.exams
+        }
+      });
+    };
+
+    if (
+      this.consolidatedResult &&
+      this.consolidatedResult.classId === this.resultClassId &&
+      !this.hasActiveResultGridFilters &&
+      this.consolidatedResult.students.length >= (this.consolidatedResult.totalStudents || 0)
+    ) {
+      openDialogWithResult(this.consolidatedResult);
+      return;
+    }
+
+    this.loadingResults = true;
+    const branchId = this.authService.selectedBranchId();
+    this.schoolService.getConsolidatedResults(
+      this.resultClassId,
+      this.resultAcademicYear,
+      this.resultExamType || undefined,
+      this.resultSectionId || undefined,
+      this.settingPassingPercentage,
+      this.settingMaxCompartment,
+      this.settingAllowGrace,
+      this.settingMaxGrace,
+      { branchId, page: 1, pageSize: 0 }
+    ).subscribe({
+      next: (fullRes) => {
+        this.loadingResults = false;
+        openDialogWithResult(fullRes);
+      },
+      error: (err) => {
+        this.loadingResults = false;
+        this.confirmDialog.alert('Load Failed', err?.error?.message || 'Failed to load class students for printing.', 'danger');
       }
     });
   }
 
   printClassAdmitCards(): void {
-    const targetClassId = this.filterClassId || (this.classes.length > 0 ? this.classes[0].id : '');
+    const targetClassId = this.filterClassId || this.resultClassId || (this.classes.length > 0 ? this.classes[0].id : '');
     if (!targetClassId) {
       this.confirmDialog.alert('Select Class', 'Please select a Class first to print Admit Cards.', 'info');
       return;
     }
 
-    if (this.consolidatedResult && this.consolidatedResult.classId === targetClassId && this.consolidatedResult.students.length > 0) {
-      this.bulkPrintAdmitCards();
-      return;
-    }
-
     this.resultClassId = targetClassId;
-    this.resultAcademicYear = this.filterAcademicYear || '2025-2026';
-    this.resultExamType = this.filterExamType || this.resultExamTypeOptions[0] || '';
+    if (this.filterAcademicYear) this.resultAcademicYear = this.filterAcademicYear;
+    this.resultExamType = this.filterExamType || this.resultExamType || this.resultExamTypeOptions[0] || '';
     this.loadingResults = true;
-    this.schoolService.getConsolidatedResults(targetClassId, this.resultAcademicYear, this.resultExamType).subscribe({
+    const branchId = this.authService.selectedBranchId();
+    this.schoolService.getConsolidatedResults(
+      targetClassId,
+      this.resultAcademicYear,
+      this.resultExamType || undefined,
+      this.resultSectionId || undefined,
+      this.settingPassingPercentage,
+      this.settingMaxCompartment,
+      this.settingAllowGrace,
+      this.settingMaxGrace,
+      { branchId, page: 1, pageSize: 0 }
+    ).subscribe({
       next: (res) => {
         this.loadingResults = false;
-        this.consolidatedResult = res;
-        this.bulkPrintAdmitCards();
+        if (res.settings) {
+          this.examSettings = res.settings;
+        }
+        this.dialog.open(SchoolReportCardDialogComponent, {
+          width: '96vw',
+          maxWidth: '1280px',
+          height: '92vh',
+          maxHeight: '94vh',
+          panelClass: 'custom-dialog-container',
+          data: {
+            mode: 'bulk',
+            initialView: 'admit_card',
+            className: res.className,
+            academicYear: this.resultAcademicYear,
+            examType: this.resultExamType,
+            allStudents: res.students,
+            settings: res.settings || this.examSettings,
+            subjects: res.subjects,
+            exams: this.exams
+          }
+        });
       },
       error: (err) => {
         this.loadingResults = false;
@@ -1647,11 +1850,12 @@ export class SchoolExamsComponent implements OnInit {
       this.router.navigate(['/students/promotion']);
       return;
     }
-    // Navigate with query params for seamless transition
+    // Navigate with complete exam term + evaluation rules for zero-gap promotion workflow
     this.router.navigate(['/students/promotion'], {
       queryParams: {
         fromClassId: this.resultClassId,
         academicYear: this.resultAcademicYear,
+        examType: this.resultExamType || '',
         passingPercentage: this.settingPassingPercentage
       }
     });

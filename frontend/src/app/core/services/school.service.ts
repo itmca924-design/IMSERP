@@ -153,9 +153,15 @@ export interface PromotionCandidateDto {
   examMarksObtained?: number;
   examMaxMarks?: number;
   examPercentage?: number;
-  examResultStatus?: 'Passed' | 'Failed' | 'Absent' | 'No Exam Record';
+  examResultStatus?: 'Passed' | 'Failed' | 'Absent' | 'No Exam Record' | 'Pending Evaluation' | 'Passed with Grace' | 'Compartment';
   examGrade?: string;
-  suggestedStatus?: 'Promoted' | 'Detained';
+  suggestedStatus?: 'Promoted' | 'Detained' | 'Passed with Grace' | 'Compartment Hold' | 'Hold (Suspended)' | 'Already Promoted';
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
+  alreadyPromotedInSession?: boolean;
+  previousPromotedTo?: string | null;
+  failedSubjectCount?: number | null;
+  hasUnlockedMarks?: boolean;
 }
 
 export interface ClassExamDto {
@@ -172,7 +178,7 @@ export interface ClassExamDto {
 
 export interface StudentPromotionItemDto {
   studentId: string;
-  resultStatus: 'Promoted' | 'Detained' | 'Passed with Grace' | 'Double Promoted' | 'Migrated' | string;
+  resultStatus: 'Promoted' | 'Detained' | 'Passed with Grace' | 'Double Promoted' | 'Migrated' | 'Compartment Hold' | 'Graduated' | string;
   newRollNumber?: string;
   remarks?: string;
   examPercentage?: number;
@@ -192,6 +198,7 @@ export interface ExecutePromotionRequestDto {
   scope?: 'School' | 'Coaching';
   fromBatchId?: string;
   toBatchId?: string;
+  graduateMode?: boolean;
 }
 
 export interface PromotionExecutionResultDto {
@@ -521,6 +528,12 @@ export interface ConsolidatedClassResultDto {
   failedCount: number;
   settings: ExamSettingDto;
   students: ConsolidatedStudentResultDto[];
+  page?: number;
+  pageSize?: number;
+  totalFilteredCount?: number;
+  clearedCount?: number;
+  feeHeldCount?: number;
+  suspendedCount?: number;
 }
 
 export interface SendAnnualResultWhatsAppDto {
@@ -619,9 +632,10 @@ export class SchoolService {
 
   constructor(private http: HttpClient) {}
 
-  getClasses(activeOnly: boolean = false, scope?: string): Observable<SchoolClassDto[]> {
+  getClasses(activeOnly: boolean = false, scope?: string, branchId?: string | null): Observable<SchoolClassDto[]> {
     const params: any = { activeOnly };
     if (scope) params.scope = scope;
+    if (branchId) params.branchId = branchId;
     return this.http.get<SchoolClassDto[]>(`${this.apiUrl}/classes`, { params });
   }
 
@@ -707,7 +721,10 @@ export class SchoolService {
     examId?: string,
     passingPercentage?: number,
     fromBatchId?: string,
-    scope: 'School' | 'Coaching' = 'School'
+    scope: 'School' | 'Coaching' = 'School',
+    examType?: string,
+    targetAcademicYear?: string,
+    branchId?: string | null
   ): Observable<PromotionCandidateDto[]> {
     const params: any = { scope };
     if (fromClassId) params.fromClassId = fromClassId;
@@ -715,8 +732,14 @@ export class SchoolService {
     if (fromBatchId) params.fromBatchId = fromBatchId;
     if (academicYear) params.academicYear = academicYear;
     if (examId) params.examId = examId;
+    if (examType) params.examType = examType;
+    if (targetAcademicYear) params.targetAcademicYear = targetAcademicYear;
+    if (branchId) params.branchId = branchId;
     if (passingPercentage !== undefined && passingPercentage !== null) params.passingPercentage = passingPercentage;
-    return this.http.get<PromotionCandidateDto[]>(`${this.apiUrl}/promotions/candidates`, { params });
+    return this.http.get<PromotionCandidateDto[]>(`${this.apiUrl}/promotions/candidates`, {
+      params,
+      headers: { 'X-Skip-Loader': 'true' }
+    });
   }
 
   executePromotion(dto: ExecutePromotionRequestDto): Observable<PromotionExecutionResultDto> {
@@ -820,7 +843,17 @@ export class SchoolService {
     passingPercentage?: number,
     maxCompartmentSubjects?: number,
     allowGraceMarks?: boolean,
-    maxGraceMarks?: number
+    maxGraceMarks?: number,
+    options?: {
+      branchId?: string | null;
+      page?: number;
+      pageSize?: number;
+      sortBy?: string | null;
+      sortDir?: 'asc' | 'desc';
+      search?: string | null;
+      resultFilter?: string | null;
+      feeFilter?: string | null;
+    }
   ): Observable<ConsolidatedClassResultDto> {
     const params: any = { classId, academicYear };
     if (examType) params.examType = examType;
@@ -829,8 +862,19 @@ export class SchoolService {
     if (maxCompartmentSubjects !== undefined && maxCompartmentSubjects !== null) params.maxCompartmentSubjects = maxCompartmentSubjects;
     if (allowGraceMarks !== undefined && allowGraceMarks !== null) params.allowGraceMarks = allowGraceMarks;
     if (maxGraceMarks !== undefined && maxGraceMarks !== null) params.maxGraceMarks = maxGraceMarks;
+    if (options?.branchId) params.branchId = options.branchId;
+    if (options?.page && options.page > 0) params.page = options.page;
+    if (options?.pageSize !== undefined && options.pageSize >= 0) params.pageSize = options.pageSize;
+    if (options?.sortBy) params.sortBy = options.sortBy;
+    if (options?.sortDir) params.sortDir = options.sortDir;
+    if (options?.search) params.search = options.search;
+    if (options?.resultFilter) params.resultFilter = options.resultFilter;
+    if (options?.feeFilter) params.feeFilter = options.feeFilter;
 
-    return this.http.get<ConsolidatedClassResultDto>(`${this.apiUrl}/exams/consolidated-results`, { params });
+    return this.http.get<ConsolidatedClassResultDto>(`${this.apiUrl}/exams/consolidated-results`, {
+      params,
+      headers: { 'X-Skip-Loader': 'true' }
+    });
   }
 
   deleteSchoolExam(examId: string): Observable<{ message: string }> {

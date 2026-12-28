@@ -42,7 +42,7 @@ public class SchoolController : ControllerBase
 
     [HttpGet("classes")]
     [SkipMenuPermission]
-    public async Task<ActionResult<IEnumerable<SchoolClassDto>>> GetClasses([FromQuery] bool activeOnly = false, [FromQuery] string? scope = null)
+    public async Task<ActionResult<IEnumerable<SchoolClassDto>>> GetClasses([FromQuery] bool activeOnly = false, [FromQuery] string? scope = null, [FromQuery] Guid? branchId = null)
     {
         var tenantId = _currentUser.TenantId;
 
@@ -93,14 +93,21 @@ public class SchoolController : ControllerBase
             .ThenBy(c => c.Name)
             .ToListAsync();
 
-        var studentCountsByClass = await _db.Students.AsNoTracking()
-            .Where(s => s.TenantId == tenantId && s.IsActive && s.ClassId != null)
+        var studentCountsQuery = _db.Students.AsNoTracking()
+            .Where(s => s.TenantId == tenantId && s.IsActive && s.IsSchoolStudent);
+        if (branchId.HasValue && branchId.Value != Guid.Empty)
+        {
+            studentCountsQuery = studentCountsQuery.Where(s => s.BranchId == branchId.Value);
+        }
+
+        var studentCountsByClass = await studentCountsQuery
+            .Where(s => s.ClassId != null)
             .GroupBy(s => s.ClassId!.Value)
             .Select(g => new { ClassId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.ClassId, x => x.Count);
 
-        var studentCountsBySection = await _db.Students.AsNoTracking()
-            .Where(s => s.TenantId == tenantId && s.IsActive && s.SectionId != null)
+        var studentCountsBySection = await studentCountsQuery
+            .Where(s => s.SectionId != null)
             .GroupBy(s => s.SectionId!.Value)
             .Select(g => new { SectionId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.SectionId, x => x.Count);
@@ -1567,9 +1574,13 @@ public class SchoolController : ControllerBase
         [FromQuery] string? academicYear,
         [FromQuery] Guid? examId,
         [FromQuery] decimal? passingPercentage = null,
-        [FromQuery] string scope = "School")
+        [FromQuery] string scope = "School",
+        [FromQuery] string? examType = null,
+        [FromQuery] string? targetAcademicYear = null,
+        [FromQuery] Guid? branchId = null)
     {
         bool isCoaching = string.Equals(scope, "Coaching", StringComparison.OrdinalIgnoreCase) || (fromBatchId.HasValue && fromBatchId.Value != Guid.Empty);
+        var tenantId = _currentUser.TenantId;
 
         if (isCoaching)
         {
@@ -1582,7 +1593,7 @@ public class SchoolController : ControllerBase
                 return BadRequest(new { message = "FromClassId is required." });
         }
 
-        var setting = await _db.ExamSettings.FirstOrDefaultAsync();
+        var setting = await _db.ExamSettings.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId);
         decimal effectivePassingPct = passingPercentage.HasValue && passingPercentage.Value > 0
             ? passingPercentage.Value
             : (setting?.PassingPercentage ?? 33m);
@@ -1597,7 +1608,12 @@ public class SchoolController : ControllerBase
             .Include(s => s.Batch)
             .Include(s => s.FeeInvoices)
             .Include(s => s.Attendances)
-            .Where(s => s.IsActive);
+            .Where(s => s.TenantId == tenantId && s.IsActive);
+
+        if (branchId.HasValue && branchId.Value != Guid.Empty)
+        {
+            query = query.Where(s => s.BranchId == branchId.Value);
+        }
 
         if (isCoaching)
         {
@@ -1619,46 +1635,100 @@ public class SchoolController : ControllerBase
             .ThenBy(s => s.StudentName)
             .ToListAsync();
 
-        // Exam evaluation logic
+        // Check existing promotions for target session (Zero Duplicate Promotion Shield)
+        var studentIdsList = students.Select(s => s.Id).ToList();
+        var scopeName = isCoaching ? "Coaching" : "School";
+        var effectiveTargetSession = !string.IsNullOrWhiteSpace(targetAcademicYear)
+            ? targetAcademicYear.Trim()
+            : null;
+        var priorPromotionsMap = new Dictionary<Guid, string>();
+        if (!string.IsNullOrWhiteSpace(effectiveTargetSession) && studentIdsList.Count > 0)
+        {
+            var priorRecords = await _db.StudentPromotionHistories
+                .AsNoTracking()
+                .Include(h => h.ToClass)
+                .Include(h => h.ToBatch)
+                .Where(h => h.TenantId == tenantId &&
+                            studentIdsList.Contains(h.StudentId) &&
+                            h.Scope == scopeName &&
+                            h.ToAcademicYear == effectiveTargetSession &&
+                            (h.ResultStatus == "Promoted" || h.ResultStatus == "Migrated" || h.ResultStatus == "Passed with Grace" || h.ResultStatus == "Double Promoted" || h.ResultStatus == "Graduated"))
+                .OrderByDescending(h => h.PromotionDate)
+                .ToListAsync();
+            foreach (var pr in priorRecords)
+            {
+                if (!priorPromotionsMap.ContainsKey(pr.StudentId))
+                {
+                    var destLabel = pr.ResultStatus == "Graduated"
+                        ? "Graduated / Alumni"
+                        : (isCoaching ? (pr.ToBatch?.Name ?? "Target Batch") : (pr.ToClass?.Name ?? "Next Class"));
+                    priorPromotionsMap[pr.StudentId] = destLabel;
+                }
+            }
+        }
+
+        // Exam evaluation logic (Term/ExamType multi-subject aware)
         List<Test> evaluatedTests = new();
         if (examId.HasValue && examId.Value != Guid.Empty)
         {
             var test = await _db.Tests
                 .AsNoTracking()
                 .Include(t => t.MarksList)
-                .FirstOrDefaultAsync(t => t.Id == examId.Value);
+                .FirstOrDefaultAsync(t => t.TenantId == tenantId && t.Id == examId.Value);
             if (test != null) evaluatedTests.Add(test);
         }
         else if (!string.IsNullOrWhiteSpace(academicYear))
         {
-            var tQuery = _db.Tests.AsNoTracking().Include(t => t.MarksList).Where(t => t.AcademicYear == academicYear);
+            var tQuery = _db.Tests
+                .AsNoTracking()
+                .Include(t => t.MarksList)
+                .Where(t => t.TenantId == tenantId && t.AcademicYear == academicYear);
             if (isCoaching)
                 tQuery = tQuery.Where(t => t.BatchId == fromBatchId!.Value);
             else
                 tQuery = tQuery.Where(t => t.ClassId == fromClassId!.Value);
+
+            if (!string.IsNullOrWhiteSpace(examType))
+            {
+                tQuery = tQuery.Where(t => t.ExamType == examType);
+            }
 
             evaluatedTests = await tQuery.ToListAsync();
         }
         else
         {
-            var tQuery = _db.Tests.AsNoTracking().Include(t => t.MarksList).AsQueryable();
+            var tQuery = _db.Tests
+                .AsNoTracking()
+                .Include(t => t.MarksList)
+                .Where(t => t.TenantId == tenantId);
             if (isCoaching)
                 tQuery = tQuery.Where(t => t.BatchId == fromBatchId!.Value);
             else
                 tQuery = tQuery.Where(t => t.ClassId == fromClassId!.Value);
 
+            if (!string.IsNullOrWhiteSpace(examType))
+            {
+                tQuery = tQuery.Where(t => t.ExamType == examType);
+            }
+
             evaluatedTests = await tQuery
                 .OrderByDescending(t => t.TestDate)
-                .Take(5)
+                .Take(10)
                 .ToListAsync();
         }
 
+        bool hasUnlockedMarks = evaluatedTests.Any(t => !t.IsMarksLocked);
+
         var result = students.Select(s =>
         {
-            var totalDues = s.FeeInvoices.Sum(f => f.TotalAmount - f.PaidAmount);
+            var totalDues = Math.Max(0m, s.FeeInvoices
+                .Where(f => f.Status != InvoiceStatus.Cancelled && f.InvoiceCategory != "Inventory")
+                .Sum(f => f.TotalAmount - f.PaidAmount));
             var totalAttendances = s.Attendances.Count;
             var presentAttendances = s.Attendances.Count(a => a.Status == TeacherAttendanceStatus.Present);
             var attPct = totalAttendances > 0 ? (int)Math.Round((double)presentAttendances / totalAttendances * 100) : 100;
+
+            bool isAlreadyPromoted = priorPromotionsMap.TryGetValue(s.Id, out var prevPromotedDest);
 
             // Compute exam marks for student
             decimal? examMarksObtained = null;
@@ -1666,7 +1736,8 @@ public class SchoolController : ControllerBase
             decimal? examPercentage = null;
             string? examResultStatus = null;
             string? examGrade = null;
-            string suggestedStatus = "Promoted";
+            int? failedSubjectsOut = null;
+            string suggestedStatus = "Detained";
 
             if (evaluatedTests.Any())
             {
@@ -1694,6 +1765,7 @@ public class SchoolController : ControllerBase
                             }
                         }
                     }
+                    failedSubjectsOut = failedSubjects;
 
                     examMarksObtained = totalObt;
                     examMaxMarks = totalMax;
@@ -1727,7 +1799,7 @@ public class SchoolController : ControllerBase
                         else
                         {
                             examResultStatus = "Compartment";
-                            suggestedStatus = "Detained";
+                            suggestedStatus = "Compartment Hold";
                         }
                     }
                     else
@@ -1738,14 +1810,23 @@ public class SchoolController : ControllerBase
                 }
                 else
                 {
-                    examResultStatus = "No Exam Record";
-                    suggestedStatus = "Promoted";
+                    examResultStatus = "Pending Evaluation";
+                    suggestedStatus = "Detained";
                 }
             }
             else
             {
-                examResultStatus = "No Exam Record";
-                suggestedStatus = "Promoted";
+                examResultStatus = "Pending Evaluation";
+                suggestedStatus = "Detained";
+            }
+
+            if (s.IsSuspended)
+            {
+                suggestedStatus = "Hold (Suspended)";
+            }
+            else if (isAlreadyPromoted)
+            {
+                suggestedStatus = "Already Promoted";
             }
 
             return new PromotionCandidateDto(
@@ -1773,7 +1854,13 @@ public class SchoolController : ControllerBase
                 examPercentage,
                 examResultStatus,
                 examGrade,
-                suggestedStatus
+                suggestedStatus,
+                s.IsSuspended,
+                s.SuspensionReason,
+                isAlreadyPromoted,
+                prevPromotedDest,
+                failedSubjectsOut,
+                hasUnlockedMarks
             );
         }).ToList();
 
@@ -1880,28 +1967,53 @@ public class SchoolController : ControllerBase
             ));
         }
 
-        // Standard School Class Promotion
-        if (!dto.FromClassId.HasValue || dto.FromClassId.Value == Guid.Empty ||
-            !dto.ToClassId.HasValue || dto.ToClassId.Value == Guid.Empty)
+        // Standard School Class Promotion & Terminal Graduation
+        bool isGraduationBatch = dto.GraduateMode || dto.Promotions.All(p => p.ResultStatus == "Graduated");
+        if (!dto.FromClassId.HasValue || dto.FromClassId.Value == Guid.Empty)
         {
-            return BadRequest(new { message = "FromClassId and ToClassId are required." });
+            return BadRequest(new { message = "FromClassId is required." });
         }
 
-        var fromClass = await _db.SchoolClasses.FindAsync(dto.FromClassId.Value);
-        var toClass = await _db.SchoolClasses.FindAsync(dto.ToClassId.Value);
+        if (!isGraduationBatch && (!dto.ToClassId.HasValue || dto.ToClassId.Value == Guid.Empty))
+        {
+            return BadRequest(new { message = "Destination class (ToClassId) is required unless graduating a terminal class." });
+        }
 
-        if (fromClass == null || toClass == null)
+        var fromClass = await _db.SchoolClasses.FirstOrDefaultAsync(c => c.Id == dto.FromClassId.Value && c.TenantId == _currentUser.TenantId);
+        SchoolClass? toClass = (dto.ToClassId.HasValue && dto.ToClassId.Value != Guid.Empty)
+            ? await _db.SchoolClasses.FirstOrDefaultAsync(c => c.Id == dto.ToClassId.Value && c.TenantId == _currentUser.TenantId)
+            : null;
+
+        if (fromClass == null || (!isGraduationBatch && toClass == null))
             return BadRequest(new { message = "Invalid source or destination class." });
 
-        int fromRank = GetClassRank(fromClass);
-        int toRank = GetClassRank(toClass);
-        if (toRank <= fromRank)
+        if (toClass != null)
         {
-            return BadRequest(new { message = $"Destination class '{toClass.Name}' must be a higher grade than source class '{fromClass.Name}'. Promoting into the same or a lower class is not permitted." });
+            int fromRank = GetClassRank(fromClass);
+            int toRank = GetClassRank(toClass);
+            if (toRank <= fromRank)
+            {
+                return BadRequest(new { message = $"Destination class '{toClass.Name}' must be a higher grade than source class '{fromClass.Name}'. Promoting into the same or a lower class is not permitted." });
+            }
         }
+
+        string effectiveToSession = !string.IsNullOrWhiteSpace(dto.ToAcademicYear) ? dto.ToAcademicYear.Trim() : await GetNextAcademicYearAsync();
+        string effectiveFromSession = !string.IsNullOrWhiteSpace(dto.FromAcademicYear) ? dto.FromAcademicYear.Trim() : await GetActiveAcademicYearAsync();
+        var incomingIds = dto.Promotions.Select(x => x.StudentId).ToList();
+        var alreadyPromotedSet = (await _db.StudentPromotionHistories
+            .AsNoTracking()
+            .Where(h => h.TenantId == _currentUser.TenantId &&
+                        incomingIds.Contains(h.StudentId) &&
+                        h.Scope == "School" &&
+                        h.ToAcademicYear == effectiveToSession &&
+                        (h.ResultStatus == "Promoted" || h.ResultStatus == "Passed with Grace" || h.ResultStatus == "Double Promoted" || h.ResultStatus == "Graduated"))
+            .Select(h => h.StudentId)
+            .Distinct()
+            .ToListAsync()).ToHashSet();
 
         int promotedCount = 0;
         int detainedCount = 0;
+        int skippedSuspendedOrDuplicateCount = 0;
         var promotedIds = new List<Guid>();
 
         foreach (var item in dto.Promotions)
@@ -1909,10 +2021,25 @@ public class SchoolController : ControllerBase
             var student = await _db.Students
                 .Include(s => s.Class)
                 .Include(s => s.Section)
-                .FirstOrDefaultAsync(s => s.Id == item.StudentId);
+                .FirstOrDefaultAsync(s => s.Id == item.StudentId && s.TenantId == _currentUser.TenantId);
 
             if (student == null) continue;
 
+            if (student.IsSuspended)
+            {
+                skippedSuspendedOrDuplicateCount++;
+                continue;
+            }
+
+            bool isAdvanceAction = item.ResultStatus == "Promoted" || item.ResultStatus == "Passed with Grace" || item.ResultStatus == "Double Promoted" || item.ResultStatus == "Graduated";
+            if (isAdvanceAction && alreadyPromotedSet.Contains(student.Id))
+            {
+                skippedSuspendedOrDuplicateCount++;
+                continue;
+            }
+
+            bool isGraduatingStudent = item.ResultStatus == "Graduated" || (dto.GraduateMode && isAdvanceAction);
+            var resolvedStatus = isGraduatingStudent ? "Graduated" : (item.ResultStatus ?? "Promoted");
             var oldClassId = student.ClassId ?? dto.FromClassId;
             var oldSectionId = student.SectionId;
             var oldRollNumber = !string.IsNullOrWhiteSpace(student.SchoolRollNumber) ? student.SchoolRollNumber : student.RollNumber;
@@ -1926,15 +2053,17 @@ public class SchoolController : ControllerBase
                 FromClassId = oldClassId,
                 FromSectionId = oldSectionId,
                 FromRollNumber = oldRollNumber,
-                FromAcademicYear = !string.IsNullOrWhiteSpace(dto.FromAcademicYear) ? dto.FromAcademicYear : "2025-2026",
-                ToClassId = dto.ToClassId,
-                ToSectionId = dto.ToSectionId,
-                ToRollNumber = item.NewRollNumber,
-                ToAcademicYear = !string.IsNullOrWhiteSpace(dto.ToAcademicYear) ? dto.ToAcademicYear : "2026-2027",
-                ResultStatus = item.ResultStatus ?? "Promoted",
+                FromAcademicYear = effectiveFromSession,
+                ToClassId = isGraduatingStudent ? null : dto.ToClassId,
+                ToSectionId = isGraduatingStudent ? null : dto.ToSectionId,
+                ToRollNumber = isGraduatingStudent ? oldRollNumber : item.NewRollNumber,
+                ToAcademicYear = effectiveToSession,
+                ResultStatus = resolvedStatus,
                 PromotionDate = DateTime.UtcNow,
                 PromotedBy = User.Identity?.Name ?? _currentUser.UserRole ?? "Administrator",
-                Remarks = !string.IsNullOrWhiteSpace(item.Remarks) ? item.Remarks : $"Promoted from {fromClass.Name} to {toClass.Name}",
+                Remarks = !string.IsNullOrWhiteSpace(item.Remarks)
+                    ? item.Remarks
+                    : (isGraduatingStudent ? $"Graduated / Pass-Out from {fromClass.Name}" : $"Promoted from {fromClass.Name} to {toClass?.Name}"),
                 ExamPercentage = item.ExamPercentage,
                 ExamTotalMarks = item.ExamTotalMarks,
                 ExamGrade = item.ExamGrade,
@@ -1943,7 +2072,15 @@ public class SchoolController : ControllerBase
 
             _db.StudentPromotionHistories.Add(history);
 
-            if (item.ResultStatus == "Promoted" || item.ResultStatus == "Passed with Grace" || item.ResultStatus == "Double Promoted")
+            if (isGraduatingStudent)
+            {
+                student.IsActive = false;
+                student.LeavingDate = DateTime.UtcNow;
+                student.LeavingReason = "Graduated";
+                promotedCount++;
+                promotedIds.Add(student.Id);
+            }
+            else if (resolvedStatus == "Promoted" || resolvedStatus == "Passed with Grace" || resolvedStatus == "Double Promoted")
             {
                 student.ClassId = dto.ToClassId;
                 student.SectionId = dto.ToSectionId;
@@ -1960,7 +2097,7 @@ public class SchoolController : ControllerBase
                 promotedCount++;
                 promotedIds.Add(student.Id);
             }
-            else if (item.ResultStatus == "Detained")
+            else
             {
                 detainedCount++;
             }
@@ -1968,11 +2105,16 @@ public class SchoolController : ControllerBase
 
         await _db.SaveChangesAsync();
 
+        var summaryActionLabel = isGraduationBatch ? $"graduated / passed out from {fromClass.Name}" : $"promoted to {toClass?.Name}";
+        var skippedNote = skippedSuspendedOrDuplicateCount > 0
+            ? $" ({skippedSuspendedOrDuplicateCount} skipped due to active Suspension or Duplicate Session lock)."
+            : "";
+
         return Ok(new PromotionExecutionResultDto(
             dto.Promotions.Count,
             promotedCount,
             detainedCount,
-            $"Promotion successfully executed! {promotedCount} student(s) promoted to {toClass.Name}, {detainedCount} detained.",
+            $"Transition successfully executed! {promotedCount} student(s) {summaryActionLabel}, {detainedCount} retained/held.{skippedNote}",
             promotedIds
         ));
     }
@@ -2094,6 +2236,12 @@ public class SchoolController : ControllerBase
             {
                 history.Student.ClassId = history.FromClassId;
                 history.Student.SectionId = history.FromSectionId;
+                if (history.ResultStatus == "Graduated")
+                {
+                    history.Student.IsActive = true;
+                    history.Student.LeavingDate = null;
+                    history.Student.LeavingReason = null;
+                }
                 if (!string.IsNullOrWhiteSpace(history.FromRollNumber))
                 {
                     history.Student.SchoolRollNumber = history.FromRollNumber;
@@ -3455,17 +3603,26 @@ public class SchoolController : ControllerBase
         [FromQuery] decimal? passingPercentage = null,
         [FromQuery] int? maxCompartmentSubjects = null,
         [FromQuery] bool? allowGraceMarks = null,
-        [FromQuery] int? maxGraceMarks = null)
+        [FromQuery] int? maxGraceMarks = null,
+        [FromQuery] Guid? branchId = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 0,
+        [FromQuery] string? sortBy = null,
+        [FromQuery] string? sortDir = "asc",
+        [FromQuery] string? search = null,
+        [FromQuery] string? resultFilter = null,
+        [FromQuery] string? feeFilter = null)
     {
         if (classId == Guid.Empty)
             return BadRequest(new { message = "ClassId is required." });
 
-        var schoolClass = await _db.SchoolClasses.FindAsync(classId);
+        var tenantId = _currentUser.TenantId;
+        var schoolClass = await _db.SchoolClasses.FirstOrDefaultAsync(c => c.Id == classId && c.TenantId == tenantId);
         if (schoolClass == null)
             return BadRequest(new { message = "Class not found." });
 
         // Retrieve or initialize saved Exam Settings
-        var setting = await _db.ExamSettings.FirstOrDefaultAsync();
+        var setting = await _db.ExamSettings.FirstOrDefaultAsync(s => s.TenantId == tenantId);
         if (setting == null)
         {
             setting = new ExamSetting
@@ -3510,7 +3667,7 @@ public class SchoolController : ControllerBase
         var testsQuery = _db.Tests
             .AsNoTracking()
             .Include(t => t.MarksList)
-            .Where(t => t.ClassId == classId && t.AcademicYear == academicYear);
+            .Where(t => t.TenantId == tenantId && t.ClassId == classId && t.AcademicYear == academicYear);
 
         if (!string.IsNullOrWhiteSpace(examType))
         {
@@ -3528,8 +3685,12 @@ public class SchoolController : ControllerBase
         var studentsQuery = _db.Students
             .AsNoTracking()
             .Include(s => s.Section).ThenInclude(sec => sec!.ClassTeacher)
-            .Include(s => s.Attendances)
-            .Where(s => s.ClassId == classId && s.IsActive && s.IsSchoolStudent);
+            .Where(s => s.TenantId == tenantId && s.ClassId == classId && s.IsActive && s.IsSchoolStudent);
+
+        if (branchId.HasValue && branchId.Value != Guid.Empty)
+        {
+            studentsQuery = studentsQuery.Where(s => s.BranchId == branchId.Value);
+        }
 
         if (sectionId.HasValue && sectionId != Guid.Empty)
         {
@@ -3568,6 +3729,21 @@ public class SchoolController : ControllerBase
                 .GroupBy(i => i.StudentId)
                 .Select(g => new { StudentId = g.Key, TotalDue = g.Sum(i => i.TotalAmount - i.PaidAmount) })
                 .ToDictionaryAsync(x => x.StudentId, x => Math.Max(0m, x.TotalDue));
+
+        var attCountsMap = consStudentIds.Count == 0
+            ? new Dictionary<Guid, (int Total, int Present)>()
+            : (await _db.StudentAttendances
+                .AsNoTracking()
+                .Where(a => a.TenantId == tenantId && consStudentIds.Contains(a.StudentId))
+                .GroupBy(a => a.StudentId)
+                .Select(g => new
+                {
+                    StudentId = g.Key,
+                    Total = g.Count(),
+                    Present = g.Count(a => a.Status == TeacherAttendanceStatus.Present)
+                })
+                .ToListAsync())
+                .ToDictionary(x => x.StudentId, x => (x.Total, x.Present));
 
         decimal totalMaxMarksAll = tests.Sum(t => t.MaxMarks);
         int passedCount = 0;
@@ -3701,9 +3877,10 @@ public class SchoolController : ControllerBase
                 failedCount++;
             }
 
-            // Attendance calculation
-            int totalAttDays = s.Attendances.Count > 0 ? s.Attendances.Count : 220;
-            int presentAttDays = s.Attendances.Count > 0 ? s.Attendances.Count(a => a.Status == TeacherAttendanceStatus.Present) : 206;
+            // Attendance calculation (fast pre-aggregated SQL stats)
+            bool hasAtt = attCountsMap.TryGetValue(s.Id, out var attStats) && attStats.Total > 0;
+            int totalAttDays = hasAtt ? attStats.Total : 220;
+            int presentAttDays = hasAtt ? attStats.Present : 206;
             decimal attPct = totalAttDays > 0 ? Math.Round(((decimal)presentAttDays / totalAttDays) * 100, 1) : 93.6m;
 
             return new
@@ -3821,6 +3998,85 @@ public class SchoolController : ControllerBase
             consIncludeFutureDue
         );
 
+        int clearedCount = studentResults.Count(s => !s.IsSuspended && s.IsFeeCleared);
+        int feeHeldCount = studentResults.Count(s => !s.IsSuspended && !s.IsFeeCleared);
+        int suspendedCount = studentResults.Count(s => s.IsSuspended);
+
+        IEnumerable<ConsolidatedStudentResultDto> filtered = studentResults;
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            filtered = filtered.Where(s =>
+                (s.StudentName?.ToLower().Contains(term) ?? false) ||
+                (s.AdmissionNumber?.ToLower().Contains(term) ?? false) ||
+                (s.RollNumber?.ToLower().Contains(term) ?? false) ||
+                (s.FatherName?.ToLower().Contains(term) ?? false) ||
+                (s.ParentWhatsAppPhone?.ToLower().Contains(term) ?? false));
+        }
+
+        if (!string.IsNullOrWhiteSpace(resultFilter))
+        {
+            var rf = resultFilter.Trim().ToLower();
+            filtered = filtered.Where(s => (s.ResultStatus ?? "").ToLower() == rf);
+        }
+
+        if (!string.IsNullOrWhiteSpace(feeFilter))
+        {
+            var ff = feeFilter.Trim().ToLower();
+            filtered = ff switch
+            {
+                "cleared" => filtered.Where(s => !s.IsSuspended && s.IsFeeCleared),
+                "held" => filtered.Where(s => !s.IsSuspended && !s.IsFeeCleared),
+                "override" => filtered.Where(s => s.HasFeeOverride),
+                "suspended" => filtered.Where(s => s.IsSuspended),
+                _ => filtered
+            };
+        }
+
+        bool desc = string.Equals(sortDir, "desc", StringComparison.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(sortBy))
+        {
+            filtered = sortBy.Trim().ToLower() switch
+            {
+                "rank" => desc
+                    ? filtered.OrderByDescending(s => s.Rank == 0 ? int.MinValue : s.Rank)
+                    : filtered.OrderBy(s => s.Rank == 0 ? int.MaxValue : s.Rank),
+                "roll" => desc
+                    ? filtered.OrderByDescending(s => int.TryParse(s.RollNumber, out var rn) ? rn : int.MinValue).ThenByDescending(s => s.RollNumber)
+                    : filtered.OrderBy(s => int.TryParse(s.RollNumber, out var rn) ? rn : int.MaxValue).ThenBy(s => s.RollNumber),
+                "adm" => desc
+                    ? filtered.OrderByDescending(s => s.AdmissionNumber)
+                    : filtered.OrderBy(s => s.AdmissionNumber),
+                "name" => desc
+                    ? filtered.OrderByDescending(s => s.StudentName)
+                    : filtered.OrderBy(s => s.StudentName),
+                "total" => desc
+                    ? filtered.OrderByDescending(s => s.TotalObtained)
+                    : filtered.OrderBy(s => s.TotalObtained),
+                "pct" => desc
+                    ? filtered.OrderByDescending(s => s.OverallPercentage)
+                    : filtered.OrderBy(s => s.OverallPercentage),
+                "grade" => desc
+                    ? filtered.OrderByDescending(s => s.Grade)
+                    : filtered.OrderBy(s => s.Grade),
+                "status" => desc
+                    ? filtered.OrderByDescending(s => s.ResultStatus)
+                    : filtered.OrderBy(s => s.ResultStatus),
+                "due" => desc
+                    ? filtered.OrderByDescending(s => s.OutstandingDue)
+                    : filtered.OrderBy(s => s.OutstandingDue),
+                _ => filtered
+            };
+        }
+
+        var filteredList = filtered.ToList();
+        int totalFilteredCount = filteredList.Count;
+        int safePage = Math.Max(1, page);
+        var pagedResults = pageSize > 0
+            ? filteredList.Skip((safePage - 1) * pageSize).Take(pageSize).ToList()
+            : filteredList;
+
         return Ok(new ConsolidatedClassResultDto(
             classId,
             schoolClass.Name,
@@ -3833,7 +4089,13 @@ public class SchoolController : ControllerBase
             compartmentCount,
             failedCount,
             settingsDto,
-            studentResults
+            pagedResults,
+            safePage,
+            pageSize,
+            totalFilteredCount,
+            clearedCount,
+            feeHeldCount,
+            suspendedCount
         ));
     }
 

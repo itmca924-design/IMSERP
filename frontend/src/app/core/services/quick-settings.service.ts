@@ -113,6 +113,7 @@ export class QuickSettingsService {
   readonly showFooterNoteOnReceipt = signal<boolean>(true);
   readonly showFooterNoteOnDueSlip = signal<boolean>(true);
   readonly autoPilotInvoicing = signal<boolean>(DEFAULT_SETTINGS.autoPilotInvoicing ?? false);
+  readonly autoPilotInvoicingDay = signal<number>(25);
   readonly autoPilotInvoicingTime = signal<string>('22:00');
   readonly admissionCutoffDay = signal<number>(20);
   readonly admissionRolloverPolicy = signal<string>('NextMonthFull');
@@ -183,6 +184,9 @@ export class QuickSettingsService {
           this.showFooterNoteOnDueSlip.set(res.showFooterNoteOnDueSlip);
         }
         this.autoPilotInvoicing.set(res.autoPilotFeeInvoicingEnabled ?? false);
+        if (res.autoPilotInvoicingDayOfMonth !== undefined && res.autoPilotInvoicingDayOfMonth !== null && res.autoPilotInvoicingDayOfMonth > 0) {
+          this.autoPilotInvoicingDay.set(Math.min(28, Math.max(1, res.autoPilotInvoicingDayOfMonth)));
+        }
         if (res.autoPilotInvoicingTime) {
           this.autoPilotInvoicingTime.set(res.autoPilotInvoicingTime);
         }
@@ -222,7 +226,7 @@ export class QuickSettingsService {
       showFooterNoteOnReceipt: this.showFooterNoteOnReceipt(),
       showFooterNoteOnDueSlip: this.showFooterNoteOnDueSlip(),
       autoPilotFeeInvoicingEnabled: this.autoPilotInvoicing(),
-      autoPilotInvoicingDayOfMonth: 25,
+      autoPilotInvoicingDayOfMonth: Math.min(28, Math.max(1, this.autoPilotInvoicingDay() || 25)),
       autoPilotInvoicingTime: this.autoPilotInvoicingTime() || '22:00',
       admissionCutoffDay: this.admissionCutoffDay(),
       admissionRolloverPolicy: this.admissionRolloverPolicy(),
@@ -240,9 +244,17 @@ export class QuickSettingsService {
     });
   }
 
-  updateBillingCutoffSettings(cutoffDay: number, policy: string = 'NextMonthFull', fyStartMonth: number = 4): Observable<AutomationSettingsDto> {
+  updateBillingCutoffSettings(
+    cutoffDay: number,
+    policy: string = 'NextMonthFull',
+    fyStartMonth: number = 4,
+    autoPilot?: { enabled?: boolean; dayOfMonth?: number; time?: string }
+  ): Observable<AutomationSettingsDto> {
     this.isSyncing.set(true);
     const current = this.backendSettings();
+    const resolvedAutoPilotEnabled = autoPilot?.enabled ?? this.autoPilotInvoicing() ?? current?.autoPilotFeeInvoicingEnabled ?? false;
+    const resolvedAutoPilotDay = Math.min(28, Math.max(1, Number(autoPilot?.dayOfMonth ?? (this.autoPilotInvoicingDay() || current?.autoPilotInvoicingDayOfMonth || 25))));
+    const resolvedAutoPilotTime = autoPilot?.time || this.autoPilotInvoicingTime() || current?.autoPilotInvoicingTime || '22:00';
     const payload = {
       whatsAppFeeReceiptsEnabled: current?.whatsAppFeeReceiptsEnabled ?? this.whatsappFeeAlerts(),
       dailyAbsenteeAlertEnabled: current?.dailyAbsenteeAlertEnabled ?? this.absentSmsAlerts(),
@@ -252,10 +264,17 @@ export class QuickSettingsService {
       biometricSyncEnabled: current?.biometricSyncEnabled ?? this.biometricSync(),
       lateFeeAutoComputeEnabled: current?.lateFeeAutoComputeEnabled ?? this.lateFeeCalc(),
       lateFeeDailyRate: current?.lateFeeDailyRate || 10,
-      lateFeeGraceDays: current?.lateFeeGraceDays || 5,
-      autoPilotFeeInvoicingEnabled: current?.autoPilotFeeInvoicingEnabled ?? this.autoPilotInvoicing(),
-      autoPilotInvoicingDayOfMonth: current?.autoPilotInvoicingDayOfMonth || 25,
-      autoPilotInvoicingTime: current?.autoPilotInvoicingTime || this.autoPilotInvoicingTime() || '22:00',
+      lateFeeGraceDays: current?.lateFeeGraceDays ?? this.lateFeeGraceDays(),
+      lateFineMode: current?.lateFineMode ?? this.lateFineMode(),
+      lateFineDueCutoffDay: current?.lateFineDueCutoffDay ?? this.lateFineDueCutoffDay(),
+      lateFineAmount: current?.lateFineAmount ?? this.lateFineAmount(),
+      receiptFooterNoteEnglish: current?.receiptFooterNoteEnglish ?? this.receiptFooterNoteEnglish(),
+      receiptFooterNoteHindi: current?.receiptFooterNoteHindi ?? this.receiptFooterNoteHindi(),
+      showFooterNoteOnReceipt: current?.showFooterNoteOnReceipt ?? this.showFooterNoteOnReceipt(),
+      showFooterNoteOnDueSlip: current?.showFooterNoteOnDueSlip ?? this.showFooterNoteOnDueSlip(),
+      autoPilotFeeInvoicingEnabled: resolvedAutoPilotEnabled,
+      autoPilotInvoicingDayOfMonth: resolvedAutoPilotDay,
+      autoPilotInvoicingTime: resolvedAutoPilotTime,
       admissionCutoffDay: cutoffDay,
       admissionRolloverPolicy: policy,
       financialYearStartMonth: fyStartMonth
@@ -267,6 +286,13 @@ export class QuickSettingsService {
         this.admissionCutoffDay.set(res.admissionCutoffDay ?? cutoffDay);
         this.admissionRolloverPolicy.set(res.admissionRolloverPolicy ?? policy);
         this.financialYearStartMonth.set(res.financialYearStartMonth ?? fyStartMonth);
+        this.autoPilotInvoicing.set(res.autoPilotFeeInvoicingEnabled ?? resolvedAutoPilotEnabled);
+        if (res.autoPilotInvoicingDayOfMonth && res.autoPilotInvoicingDayOfMonth > 0) {
+          this.autoPilotInvoicingDay.set(Math.min(28, Math.max(1, res.autoPilotInvoicingDayOfMonth)));
+        }
+        if (res.autoPilotInvoicingTime) {
+          this.autoPilotInvoicingTime.set(res.autoPilotInvoicingTime);
+        }
         this.isSyncing.set(false);
       })
     );
@@ -302,9 +328,9 @@ export class QuickSettingsService {
       receiptFooterNoteHindi: policy.receiptFooterNoteHindi,
       showFooterNoteOnReceipt: policy.showFooterNoteOnReceipt,
       showFooterNoteOnDueSlip: policy.showFooterNoteOnDueSlip,
-      autoPilotFeeInvoicingEnabled: current?.autoPilotFeeInvoicingEnabled ?? this.autoPilotInvoicing(),
-      autoPilotInvoicingDayOfMonth: current?.autoPilotInvoicingDayOfMonth || 25,
-      autoPilotInvoicingTime: current?.autoPilotInvoicingTime || this.autoPilotInvoicingTime() || '22:00',
+      autoPilotFeeInvoicingEnabled: this.autoPilotInvoicing(),
+      autoPilotInvoicingDayOfMonth: Math.min(28, Math.max(1, this.autoPilotInvoicingDay() || current?.autoPilotInvoicingDayOfMonth || 25)),
+      autoPilotInvoicingTime: this.autoPilotInvoicingTime() || current?.autoPilotInvoicingTime || '22:00',
       admissionCutoffDay: current?.admissionCutoffDay ?? this.admissionCutoffDay(),
       admissionRolloverPolicy: current?.admissionRolloverPolicy ?? this.admissionRolloverPolicy(),
       financialYearStartMonth: current?.financialYearStartMonth ?? this.financialYearStartMonth()
@@ -413,6 +439,70 @@ export class QuickSettingsService {
     if (!timeStr) return;
     this.autoPilotInvoicingTime.set(timeStr);
     this.syncToBackend();
+  }
+
+  setAutoPilotInvoicingDay(day: number): void {
+    const clamped = Math.min(28, Math.max(1, Math.round(Number(day) || 25)));
+    this.autoPilotInvoicingDay.set(clamped);
+    this.syncToBackend();
+  }
+
+  saveAutoPilotSchedule(dayOfMonth: number, timeStr: string, enabled?: boolean): Observable<AutomationSettingsDto> {
+    const clampedDay = Math.min(28, Math.max(1, Math.round(Number(dayOfMonth) || 25)));
+    const resolvedTime = timeStr?.trim() || this.autoPilotInvoicingTime() || '22:00';
+    const resolvedEnabled = typeof enabled === 'boolean' ? enabled : this.autoPilotInvoicing();
+    this.isSyncing.set(true);
+
+    const current = this.backendSettings();
+    const payload = {
+      whatsAppFeeReceiptsEnabled: this.whatsappFeeAlerts(),
+      dailyAbsenteeAlertEnabled: this.absentSmsAlerts(),
+      dailyAbsenteeAlertTime: current?.dailyAbsenteeAlertTime || '10:30',
+      feeDueRemindersEnabled: this.dueFeeReminders(),
+      feeDueDaysPrior: current?.feeDueDaysPrior || 3,
+      biometricSyncEnabled: this.biometricSync(),
+      lateFeeAutoComputeEnabled: this.lateFeeCalc(),
+      lateFeeDailyRate: current?.lateFeeDailyRate || 10,
+      lateFeeGraceDays: this.lateFeeGraceDays(),
+      lateFineMode: this.lateFineMode(),
+      lateFineDueCutoffDay: this.lateFineDueCutoffDay(),
+      lateFineAmount: this.lateFineAmount(),
+      receiptFooterNoteEnglish: this.receiptFooterNoteEnglish(),
+      receiptFooterNoteHindi: this.receiptFooterNoteHindi(),
+      showFooterNoteOnReceipt: this.showFooterNoteOnReceipt(),
+      showFooterNoteOnDueSlip: this.showFooterNoteOnDueSlip(),
+      autoPilotFeeInvoicingEnabled: resolvedEnabled,
+      autoPilotInvoicingDayOfMonth: clampedDay,
+      autoPilotInvoicingTime: resolvedTime,
+      admissionCutoffDay: this.admissionCutoffDay(),
+      admissionRolloverPolicy: this.admissionRolloverPolicy(),
+      financialYearStartMonth: this.financialYearStartMonth()
+    };
+
+    return this.http.put<AutomationSettingsDto>(this.API_URL, payload).pipe(
+      tap((res) => {
+        this.backendSettings.set(res);
+        this.autoPilotInvoicing.set(res.autoPilotFeeInvoicingEnabled ?? resolvedEnabled);
+        this.autoPilotInvoicingDay.set(Math.min(28, Math.max(1, res.autoPilotInvoicingDayOfMonth || clampedDay)));
+        this.autoPilotInvoicingTime.set(res.autoPilotInvoicingTime || resolvedTime);
+        this.isSyncing.set(false);
+      })
+    );
+  }
+
+  formatOrdinalDay(day: number): string {
+    const d = Math.min(28, Math.max(1, Math.round(Number(day) || 25)));
+    if (d >= 11 && d <= 13) return `${d}th`;
+    switch (d % 10) {
+      case 1: return `${d}st`;
+      case 2: return `${d}nd`;
+      case 3: return `${d}rd`;
+      default: return `${d}th`;
+    }
+  }
+
+  getAutoPilotDayOrdinal(): string {
+    return this.formatOrdinalDay(this.autoPilotInvoicingDay() || 25);
   }
 
   getAutoPilotTimeFormatted(): string {

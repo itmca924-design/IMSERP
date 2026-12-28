@@ -12,6 +12,7 @@ import { MatTableModule } from '@angular/material/table';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatCheckboxModule } from '@angular/material/checkbox';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatSortModule, Sort } from '@angular/material/sort';
 import { MatExpansionModule } from '@angular/material/expansion';
@@ -42,6 +43,7 @@ import { ClassFeeMatrixReportDialogComponent } from './class-fee-matrix-report-d
     MatProgressSpinnerModule,
     MatTooltipModule,
     MatCheckboxModule,
+    MatSlideToggleModule,
     MatPaginatorModule,
     MatSortModule,
     MatExpansionModule
@@ -936,6 +938,52 @@ import { ClassFeeMatrixReportDialogComponent } from './class-fee-matrix-report-d
                 </div>
               </div>
     
+              <!-- Auto-Pilot Monthly Invoice Generation Schedule Card -->
+              <div class="policy-card">
+                <div class="policy-card-header">
+                  <div class="policy-header-icon-box" style="background: #0284c7;">
+                    <mat-icon>bolt</mat-icon>
+                  </div>
+                  <div class="policy-header-text">
+                    <h3 class="policy-card-title">Auto-Pilot Monthly Invoice Schedule (ऑटो-पायलट मासिक बिल तिथि)</h3>
+                    <p class="policy-card-desc">Choose the exact monthly date (1st–28th) and IST night time when Auto-Pilot automatically generates next month's fee invoices.</p>
+                  </div>
+                  <span class="policy-active-badge" [style.background]="policyForm.get('autoPilotFeeInvoicingEnabled')?.value ? '#dcfce7' : '#f1f5f9'" [style.color]="policyForm.get('autoPilotFeeInvoicingEnabled')?.value ? '#166534' : '#64748b'" [style.borderColor]="policyForm.get('autoPilotFeeInvoicingEnabled')?.value ? '#86efac' : '#cbd5e1'">
+                    {{ policyForm.get('autoPilotFeeInvoicingEnabled')?.value ? ('Scheduled: ' + settingsService.formatOrdinalDay(policyForm.get('autoPilotInvoicingDayOfMonth')?.value || 25) + ' @ ' + (policyForm.get('autoPilotInvoicingTime')?.value || '22:00') + ' IST') : 'Auto-Pilot Paused' }}
+                  </span>
+                </div>
+
+                <div class="policy-card-body">
+                  <div style="margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 10px 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px;">
+                    <div style="display: flex; flex-direction: column; gap: 2px;">
+                      <strong style="font-size: 0.84rem; color: #0f172a;">Enable Monthly Auto-Pilot Invoicing</strong>
+                      <span style="font-size: 0.74rem; color: #64748b;">Runs automatically in background at saved date &amp; time (with zero-duplicate &amp; suspended fee-pause protection).</span>
+                    </div>
+                    <mat-slide-toggle color="primary" formControlName="autoPilotFeeInvoicingEnabled">
+                      {{ policyForm.get('autoPilotFeeInvoicingEnabled')?.value ? 'Enabled' : 'Disabled' }}
+                    </mat-slide-toggle>
+                  </div>
+
+                  <div class="policy-input-row">
+                    <mat-form-field appearance="outline" class="cutoff-field">
+                      <mat-label>Auto-Pilot Run Date (1 – 28)</mat-label>
+                      <mat-select formControlName="autoPilotInvoicingDayOfMonth">
+                        @for (d of monthDaysList; track d) {
+                          <mat-option [value]="d">{{ settingsService.formatOrdinalDay(d) }} of every month</mat-option>
+                        }
+                      </mat-select>
+                      <mat-hint>Safe across all months including Feb (1–28)</mat-hint>
+                    </mat-form-field>
+
+                    <mat-form-field appearance="outline" class="cutoff-field">
+                      <mat-label>Execution Time (IST)</mat-label>
+                      <input matInput type="time" formControlName="autoPilotInvoicingTime" />
+                      <mat-hint>Default: 22:00 (10:00 PM IST night)</mat-hint>
+                    </mat-form-field>
+                  </div>
+                </div>
+              </div>
+
               <!-- Session / Financial Year Alignment Card -->
               <div class="policy-card">
                 <div class="policy-card-header">
@@ -3158,24 +3206,50 @@ export class FeeMasterDialogComponent implements OnInit {
     this.updatePagedMatrixRows();
   }
 
+  readonly monthDaysList = Array.from({ length: 28 }, (_, i) => i + 1);
+
   initPolicyForm(): void {
     this.policyForm = this.fb.group({
       admissionCutoffDay: [this.settingsService.admissionCutoffDay() || 20, [Validators.required, Validators.min(1), Validators.max(28)]],
       admissionRolloverPolicy: [this.settingsService.admissionRolloverPolicy() || 'NextMonthFull', Validators.required],
-      financialYearStartMonth: [this.settingsService.financialYearStartMonth() || 4, Validators.required]
+      financialYearStartMonth: [this.settingsService.financialYearStartMonth() || 4, Validators.required],
+      autoPilotFeeInvoicingEnabled: [this.settingsService.autoPilotInvoicing()],
+      autoPilotInvoicingDayOfMonth: [this.settingsService.autoPilotInvoicingDay() || 25, [Validators.required, Validators.min(1), Validators.max(28)]],
+      autoPilotInvoicingTime: [this.settingsService.autoPilotInvoicingTime() || '22:00', Validators.required]
     });
   }
 
   onSavePolicy(): void {
     if (this.policyForm.invalid) return;
     this.savingPolicy = true;
-    const { admissionCutoffDay, admissionRolloverPolicy, financialYearStartMonth } = this.policyForm.value;
-    this.settingsService.updateBillingCutoffSettings(Number(admissionCutoffDay), admissionRolloverPolicy, Number(financialYearStartMonth)).subscribe({
+    const {
+      admissionCutoffDay,
+      admissionRolloverPolicy,
+      financialYearStartMonth,
+      autoPilotFeeInvoicingEnabled,
+      autoPilotInvoicingDayOfMonth,
+      autoPilotInvoicingTime
+    } = this.policyForm.value;
+    const resolvedDay = Math.min(28, Math.max(1, Number(autoPilotInvoicingDayOfMonth) || 25));
+    const resolvedTime = autoPilotInvoicingTime || '22:00';
+    this.settingsService.updateBillingCutoffSettings(
+      Number(admissionCutoffDay),
+      admissionRolloverPolicy,
+      Number(financialYearStartMonth),
+      {
+        enabled: !!autoPilotFeeInvoicingEnabled,
+        dayOfMonth: resolvedDay,
+        time: resolvedTime
+      }
+    ).subscribe({
       next: () => {
         this.savingPolicy = false;
+        const autoPilotStatus = autoPilotFeeInvoicingEnabled
+          ? `Auto-Pilot enabled for the ${this.settingsService.formatOrdinalDay(resolvedDay)} of each month at ${resolvedTime} IST.`
+          : `Auto-Pilot is currently paused (saved run date: ${this.settingsService.formatOrdinalDay(resolvedDay)} @ ${resolvedTime} IST).`;
         this.confirmDialog.alert(
           'Billing Policy Saved',
-          `Admission cutoff day successfully set to Day ${admissionCutoffDay} of each month. Invoicing engine and student fee card passbook are now active with this policy.`,
+          `Admission cutoff day set to Day ${admissionCutoffDay} of each month.\n${autoPilotStatus}`,
           'success'
         );
       },
