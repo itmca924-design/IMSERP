@@ -39,6 +39,7 @@ import { ManageLibraryPlansDialogComponent } from '../library/manage-library-pla
 import { FeeCollectionDialogComponent } from '../fees/fee-collection-dialog.component';
 import { GenerateInvoicesDialogComponent } from '../fees/generate-invoices-dialog.component';
 import { StudentLedgerDialogComponent } from '../fees/student-ledger-dialog.component';
+import { printStudentLedgerStatement } from '../fees/student-ledger-print.util';
 import { StudentIdCardDialogComponent } from './student-id-card-dialog.component';
 import { StudentBonafideDialogComponent } from './student-bonafide-dialog.component';
 import { StudentAdmissionFormDialogComponent } from './student-admission-form-dialog.component';
@@ -1861,6 +1862,12 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                                     (click)="openStudentLedgerForStudent(s)">
                                     <mat-icon style="color: #be123c;">menu_book</mat-icon>
                                     <span>Student Ledger &amp; Passbook</span>
+                                  </button>
+                                  <button
+                                    mat-menu-item
+                                    (click)="printStudentLedgerForStudent(s)">
+                                    <mat-icon style="color: #1e40af;">print</mat-icon>
+                                    <span>Student Ledger Print</span>
                                   </button>
                                 }
                                 <!-- Collect Fee (Only visible when student has pending dues) -->
@@ -7626,6 +7633,21 @@ export class StudentsComponent implements OnInit, OnDestroy {
     dialogRef.afterClosed().subscribe((res) => {
       if (res?.refreshed) {
         this.loadStudents();
+      }
+    });
+  }
+
+  printStudentLedgerForStudent(student: any): void {
+    if (!student?.id) return;
+    this.feesService.getStudentLedger(student.id, { tillCurrentMonth: true }).subscribe({
+      next: (ledger) => {
+        const periodLabel = ledger?.effectiveCutoffLabel
+          ? `Due Till ${ledger.effectiveCutoffLabel}`
+          : undefined;
+        printStudentLedgerStatement(ledger, this.authService, { periodLabel });
+      },
+      error: (err) => {
+        this.confirmDialog.alert('Print Failed', err?.error?.message || 'Unable to load student ledger statement.', 'danger');
       }
     });
   }

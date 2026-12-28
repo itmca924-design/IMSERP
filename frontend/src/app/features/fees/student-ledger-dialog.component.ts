@@ -17,6 +17,7 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
 import { FeeCollectionDialogComponent } from './fee-collection-dialog.component';
 import { FeeReceiptDialogComponent } from './fee-receipt-dialog.component';
 import { FeeDueReceiptDialogComponent } from './fee-due-receipt-dialog.component';
+import { printStudentLedgerStatement } from './student-ledger-print.util';
 
 import { ReactiveFormsModule, FormBuilder, FormControl, FormGroup } from '@angular/forms';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -749,6 +750,13 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
       }
     
       <div class="dialog-actions">
+        @if (ledger) {
+          <button color="primary" (click)="printFullLedger()" class="btn-ledger-print" matButton="filled">
+            <mat-icon>print</mat-icon>
+            <span class="btn-text-full">Student Ledger Print</span>
+            <span class="btn-text-short">Ledger Print</span>
+          </button>
+        }
         @if (ledger && ledger.totalOutstandingDue > 0) {
           <button color="warn" (click)="openDueSlip()" class="btn-due-slip" matButton="filled">
             <mat-icon>receipt_long</mat-icon>
@@ -2203,7 +2211,8 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
       border-top: 1px solid #e2e8f0;
       flex-shrink: 0;
 
-      .btn-due-slip {
+      .btn-due-slip,
+      .btn-ledger-print {
         .btn-text-full { display: inline; }
         .btn-text-short { display: none; }
       }
@@ -2212,7 +2221,8 @@ export type ExtendedStudentLedger = Omit<StudentLedger, 'invoices' | 'payments' 
         gap: 6px;
         padding-top: 10px;
 
-        .btn-due-slip {
+        .btn-due-slip,
+        .btn-ledger-print {
           .btn-text-full { display: none; }
           .btn-text-short { display: inline; }
         }
@@ -2343,7 +2353,7 @@ export class StudentLedgerDialogComponent implements OnInit, OnDestroy {
     public authService: AuthService,
     private dialog: MatDialog,
     private dialogRef: MatDialogRef<StudentLedgerDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: { studentId: string; dueFrom?: string; dueTo?: string; tillCurrentMonth?: boolean },
+    @Inject(MAT_DIALOG_DATA) public data: { studentId: string; dueFrom?: string; dueTo?: string; tillCurrentMonth?: boolean; autoPrint?: boolean },
     private confirmDialog: ConfirmDialogService
   ) {}
 
@@ -2993,6 +3003,17 @@ export class StudentLedgerDialogComponent implements OnInit, OnDestroy {
         dueTo: this.activeRangeFilter.dueTo,
         tillCurrentMonth: this.activeRangeFilter.tillCurrentMonth
       }
+    });
+  }
+
+  printFullLedger(): void {
+    if (!this.ledger) return;
+    const periodLabel = this.isAllPeriodActive
+      ? 'All Generated Months'
+      : (this.ledger.effectiveCutoffLabel ? `Due Till ${this.ledger.effectiveCutoffLabel}` : `Due Till ${this.currentIstMonthLabel}`);
+    printStudentLedgerStatement(this.ledger, this.authService, {
+      branchName: this.effectiveBranchName,
+      periodLabel
     });
   }
 

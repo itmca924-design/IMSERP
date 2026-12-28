@@ -2603,11 +2603,27 @@ mat-sidenav-container {
   }
 }
 
+@keyframes erpConfirmFlipSpinIn {
+  0% {
+    opacity: 0;
+    transform: perspective(1100px) rotateY(-180deg) scale(0.82);
+  }
+  65% {
+    opacity: 1;
+    transform: perspective(1100px) rotateY(10deg) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1100px) rotateY(0deg) scale(1);
+  }
+}
+
 /* Global Confirm / Alert Dialog Panel */
 .erp-confirm-dialog-panel {
   z-index: 1250 !important;
   .mat-mdc-dialog-container {
     padding: 0 !important;
+    perspective: 1100px;
   }
   .mat-mdc-dialog-surface {
     border-radius: 10px !important;
@@ -2616,6 +2632,15 @@ mat-sidenav-container {
     background: #ffffff !important;
     border: 1px solid #bfdbfe !important;
     box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.18), 0 8px 10px -6px rgba(15, 23, 42, 0.12) !important;
+    transform-origin: center center;
+    transform-style: preserve-3d;
+    animation: erpConfirmFlipSpinIn 0.48s cubic-bezier(0.22, 1.12, 0.36, 1) both !important;
+    will-change: transform, opacity;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mat-mdc-dialog-surface {
+      animation: none !important;
+    }
   }
   .mat-mdc-dialog-content {
     padding: 20px 24px !important;

@@ -194,6 +194,17 @@ export interface ConfirmDialogData {
         min-width: 0;
       }
 
+      @keyframes confirmGlyphPop {
+        0% {
+          opacity: 0;
+          transform: scale(0.55);
+        }
+        100% {
+          opacity: 1;
+          transform: scale(1);
+        }
+      }
+
       .header-icon-wrap {
         width: 38px;
         height: 38px;
@@ -210,6 +221,13 @@ export interface ConfirmDialogData {
           font-size: 22px;
           width: 22px;
           height: 22px;
+          animation: confirmGlyphPop 0.32s cubic-bezier(0.22, 1.3, 0.36, 1) 0.18s both;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          mat-icon {
+            animation: none;
+          }
         }
 
         &.danger {

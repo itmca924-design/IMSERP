@@ -1,4 +1,4 @@
-import { Component, Inject, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, Inject, OnInit, ChangeDetectionStrategy, inject } from '@angular/core';
 
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatDialogRef, MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
@@ -8,6 +8,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatIconModule } from '@angular/material/icon';
 import { SubjectDto, SubjectsService } from '../../core/services/subjects.service';
+import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 
 @Component({
   selector: 'app-subject-dialog',
@@ -302,6 +303,7 @@ import { SubjectDto, SubjectsService } from '../../core/services/subjects.servic
   `]
 })
 export class SubjectDialogComponent implements OnInit {
+  private readonly confirmDialog = inject(ConfirmDialogService);
   subjectForm!: FormGroup;
   isEditMode = false;
   saving = false;
@@ -338,7 +340,8 @@ export class SubjectDialogComponent implements OnInit {
         },
         error: (err) => {
           this.saving = false;
-          alert(err?.error?.message || 'Error updating subject.');
+          const msg = err?.error?.message || 'Error updating subject.';
+          this.confirmDialog.alert('Update Subject Failed', msg, msg.toLowerCase().includes('already') ? 'warning' : 'danger');
         }
       });
     } else {
@@ -349,7 +352,8 @@ export class SubjectDialogComponent implements OnInit {
         },
         error: (err) => {
           this.saving = false;
-          alert(err?.error?.message || 'Error creating subject.');
+          const msg = err?.error?.message || 'Error creating subject.';
+          this.confirmDialog.alert('Create Subject Failed', msg, msg.toLowerCase().includes('already') ? 'warning' : 'danger');
         }
       });
     }

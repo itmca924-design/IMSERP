@@ -44,6 +44,7 @@ import { EditInvoiceDialogComponent } from './edit-invoice-dialog.component';
 import { StudentDiscountDialogComponent } from './student-discount-dialog.component';
 import { FeeInvoiceBreakdownDialogComponent, BreakdownDialogResult } from './fee-invoice-breakdown-dialog.component';
 import { BulkFeePrintDialogComponent } from './bulk-fee-print-dialog.component';
+import { printStudentLedgerStatement } from './student-ledger-print.util';
 import { AdvancedFeeFilterDialogComponent, AdvancedFeeFilterResult } from './advanced-fee-filter-dialog.component';
 import { FeeReminderDispatchDialogComponent } from '../dashboard/dialogs/fee-reminder-dispatch-dialog.component';
 import { StudentsComponent } from '../students/students.component';
@@ -540,6 +541,15 @@ export interface UpcomingBillingCycleInfo {
                 @if (hiddenFutureInvoiceCount > 0) {
                   <span class="qsb-fut-count">+{{ hiddenFutureInvoiceCount }}</span>
                 }
+              </button>
+              <button
+                type="button"
+                class="qsb-pill ledger-print-pill"
+                [disabled]="printingStudentLedger"
+                (click)="printStudentLedgerQuick()"
+                matTooltip="Print detailed month-wise Student Fee Ledger (Applied Fee Heads + Paid Receipts) for parents">
+                <mat-icon class="qsb-lp-icon">print</mat-icon>
+                <span>{{ printingStudentLedger ? 'Preparing Print...' : 'Student Ledger Print' }}</span>
               </button>
               @if (hiddenFutureInvoiceCount > 0 && isTillCurrentMonthActive) {
                 <button
@@ -1099,6 +1109,13 @@ export interface UpcomingBillingCycleInfo {
                         (click)="openStudentLedger(inv.studentId)">
                         <mat-icon class="menu-icon-rose">menu_book</mat-icon>
                         <span>Student Ledger & Passbook</span>
+                      </button>
+                      <!-- Student Ledger Print -->
+                      <button
+                        mat-menu-item
+                        (click)="printStudentLedgerQuick(inv.studentId)">
+                        <mat-icon style="color:#1e40af;">print</mat-icon>
+                        <span>Student Ledger Print</span>
                       </button>
                       <!-- Resume Suspended Student -->
                       @if (inv.isStudentSuspended) {
@@ -2952,6 +2969,23 @@ export interface UpcomingBillingCycleInfo {
         box-shadow: 0 2px 6px rgba(79, 70, 229, 0.28);
         .qsb-fut-icon { color: #ffffff; }
         .qsb-fut-count { background: #ffffff; color: #3730a3; border-color: #ffffff; }
+      }
+    }
+    .qsb-pill.ledger-print-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      border-color: #93c5fd;
+      color: #1e3a8a;
+      background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+      font-weight: 700;
+      .qsb-lp-icon { font-size: 15px; width: 15px; height: 15px; color: #2563eb; }
+      &:hover:not(:disabled) {
+        border-color: #2563eb;
+        background: #2563eb;
+        color: #ffffff;
+        box-shadow: 0 2px 6px rgba(37, 99, 235, 0.28);
+        .qsb-lp-icon { color: #ffffff; }
       }
     }
     .qsb-fut-meta {
@@ -4887,6 +4921,7 @@ export class FeesComponent implements OnInit, OnDestroy {
   private routeSub?: Subscription;
   selectedStudentIdFilter = '';
   selectedStudentNameFilter = '';
+  printingStudentLedger = false;
   returnSource = '';
   private location = inject(Location);
 
@@ -6274,6 +6309,45 @@ export class FeesComponent implements OnInit, OnDestroy {
     dialogRef.afterClosed().subscribe((res) => {
       if (res?.refreshed) {
         this.loadInvoices();
+      }
+    });
+  }
+
+  printStudentLedgerQuick(explicitStudentId?: string): void {
+    let targetStudentId = (explicitStudentId || this.selectedStudentIdFilter || '').trim();
+    if (!targetStudentId) {
+      const uniqueIds = Array.from(new Set((this.invoices || []).map(i => i.studentId).filter(Boolean)));
+      if (uniqueIds.length === 1) {
+        targetStudentId = uniqueIds[0];
+      }
+    }
+
+    if (!targetStudentId) {
+      this.confirmDialog.alert(
+        'Select a Student First',
+        'Please search or filter a single student first, or click "Student Ledger Print" from any student row\'s 3-dots menu.',
+        'info'
+      );
+      return;
+    }
+
+    this.printingStudentLedger = true;
+    const periodLabel = this.isIncludeAllPeriodsActive
+      ? 'All Generated Months'
+      : `Due Till ${this.effectiveCutoffLabel || this.currentIstMonthLabel}`;
+
+    this.feesService.getStudentLedger(targetStudentId, {
+      dueFrom: this.dueFromFilter || undefined,
+      dueTo: this.dueToFilter || undefined,
+      tillCurrentMonth: this.effectiveTillCurrentMonthParam
+    }).subscribe({
+      next: (ledger) => {
+        this.printingStudentLedger = false;
+        printStudentLedgerStatement(ledger, this.authService, { periodLabel });
+      },
+      error: (err) => {
+        this.printingStudentLedger = false;
+        this.confirmDialog.alert('Print Failed', err?.error?.message || 'Unable to load student ledger for printing.', 'danger');
       }
     });
   }
