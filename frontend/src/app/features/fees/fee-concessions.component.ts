@@ -913,7 +913,9 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
         <!-- Selectable Students Roster Table -->
         <mat-card class="table-card">
           <div class="ex-history-header">
-            <h3>Students Roster ({{ bulkTotalCount }} Found &bull; Showing {{ bulkStudents.length }} on Page)</h3>
+            <div>
+              <h3>Students Roster ({{ bulkTotalCount }} Found &bull; Showing {{ bulkStudents.length }} on Page)</h3>
+            </div>
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
               <button type="button" color="primary" matButton="filled" class="action-btn" (click)="toggleSelectAllBulkStudents(true)" [disabled]="bulkStudents.length === 0">
                 <mat-icon>select_all</mat-icon> Select Page ({{ bulkStudents.length }})
@@ -922,6 +924,14 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
                 <mat-icon>clear_all</mat-icon> Clear ({{ bulkSelectedCount }})
               </button>
             </div>
+          </div>
+
+          <div class="roster-legend-strip">
+            <span class="legend-item high"><span class="l-dot"></span> 4+ Unpaid Bills (High Pending)</span>
+            <span class="legend-item warn"><span class="l-dot"></span> 1–3 Unpaid Bills (Due)</span>
+            <span class="legend-item clear"><span class="l-dot"></span> Zero Dues (All Paid)</span>
+            <span class="legend-item active-rule"><span class="l-dot"></span> Active Concession / Free-Ship</span>
+            <span class="legend-item no-rule"><span class="l-dot"></span> No Waiver Yet = 100% Full Normal Fee</span>
           </div>
 
           <div class="table-responsive">
@@ -977,24 +987,52 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
                       </td>
                       <td>
                         @if (st.activeHeadRate > 0) {
-                          <span class="discount-badge">₹{{ st.activeHeadRate | number:'1.0-0' }}/mo</span>
+                          <span class="bulk-rate-chip" matTooltip="Monthly rate charged to this student for the selected fee head">
+                            ₹{{ st.activeHeadRate | number:'1.0-0' }}/mo
+                          </span>
                         } @else {
-                          <span class="text-muted">All / Var</span>
+                          <span class="bulk-rate-chip muted">All / Var</span>
                         }
                       </td>
                       <td>
-                        <div class="student-name">{{ st.pendingInvoicesCount }} Pending</div>
-                        <div class="student-meta">Due: ₹{{ st.totalPendingDue | number:'1.0-0' }}</div>
+                        @if (st.pendingInvoicesCount > 0 || st.totalPendingDue > 0) {
+                          <div class="bulk-due-badge"
+                            [class.high]="st.pendingInvoicesCount >= 4 || st.totalPendingDue >= 2000"
+                            [class.warn]="st.pendingInvoicesCount < 4 && st.totalPendingDue < 2000"
+                            [matTooltip]="st.pendingInvoicesCount + ' unpaid fee invoice(s) totaling ₹' + (st.totalPendingDue | number:'1.0-0')">
+                            <span class="due-top-line">
+                              <span class="due-dot"></span>
+                              <strong>{{ st.pendingInvoicesCount }} Pending</strong>
+                            </span>
+                            <span class="due-amt-line">Due: ₹{{ st.totalPendingDue | number:'1.0-0' }}</span>
+                          </div>
+                        } @else {
+                          <span class="bulk-due-badge clear" matTooltip="All generated invoices are fully paid">
+                            <span class="due-top-line"><span class="due-dot"></span><strong>All Paid (₹0 Due)</strong></span>
+                          </span>
+                        }
                       </td>
                       <td>
                         @if (st.existingRuleSummaries.length > 0) {
-                          <div style="display: flex; flex-direction: column; gap: 3px;">
+                          <div class="bulk-concession-stack">
                             @for (r of st.existingRuleSummaries; track r) {
-                              <span class="status-pill active"><span class="dot"></span>{{ r }}</span>
+                              <span class="bulk-concession-pill"
+                                [class.paused]="r.includes('(Paused)')"
+                                [class.active]="!r.includes('(Paused)')"
+                                [matTooltip]="r.includes('(Paused)') ? 'Concession rule is paused for upcoming bills' : 'Discount rule is active on this student'">
+                                <span class="c-dot"></span>
+                                <span>{{ r }}</span>
+                              </span>
                             }
                           </div>
                         } @else {
-                          <span class="text-muted">None</span>
+                          <div class="bulk-no-waiver-wrap" matTooltip="No concession or free-ship rule applied yet — full normal fees are applicable">
+                            <span class="bulk-concession-pill none">
+                              <span class="c-dot"></span>
+                              <span>No Waiver</span>
+                            </span>
+                            <span class="no-waiver-sub">Full Normal Fee</span>
+                          </div>
                         }
                       </td>
                     </tr>
@@ -2104,6 +2142,164 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
 
     .bulk-row-selected {
       background: #f0fdf4 !important;
+    }
+
+    .roster-legend-strip {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      padding: 8px 16px;
+      background: #f8fafc;
+      border-bottom: 1px solid #e2e8f0;
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: #475569;
+
+      .legend-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .l-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex-shrink: 0;
+      }
+      .legend-item.high .l-dot { background: #dc2626; }
+      .legend-item.warn .l-dot { background: #d97706; }
+      .legend-item.clear .l-dot { background: #059669; }
+      .legend-item.active-rule .l-dot { background: #16a34a; }
+      .legend-item.no-rule .l-dot { background: #94a3b8; }
+    }
+
+    .bulk-rate-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1d4ed8;
+      font-size: 0.78rem;
+      font-weight: 700;
+      white-space: nowrap;
+
+      &.muted {
+        background: #f1f5f9;
+        border-color: #cbd5e1;
+        color: #64748b;
+        font-weight: 600;
+      }
+    }
+
+    .bulk-due-badge {
+      display: inline-flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      min-width: 112px;
+
+      .due-top-line {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.8rem;
+        line-height: 1.2;
+      }
+      .due-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex-shrink: 0;
+      }
+      .due-amt-line {
+        font-size: 0.77rem;
+        font-weight: 700;
+        padding-left: 13px;
+      }
+
+      &.high {
+        background: #fef2f2;
+        border-color: #fecaca;
+        color: #b91c1c;
+        .due-dot { background: #dc2626; }
+        .due-amt-line { color: #991b1b; }
+      }
+      &.warn {
+        background: #fffbeb;
+        border-color: #fde68a;
+        color: #b45309;
+        .due-dot { background: #d97706; }
+        .due-amt-line { color: #92400e; }
+      }
+      &.clear {
+        background: #ecfdf5;
+        border-color: #a7f3d0;
+        color: #047857;
+        .due-dot { background: #059669; }
+      }
+    }
+
+    .bulk-concession-stack {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+    }
+
+    .bulk-no-waiver-wrap {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+      .no-waiver-sub {
+        font-size: 0.71rem;
+        color: #64748b;
+        font-weight: 500;
+        padding-left: 4px;
+      }
+    }
+
+    .bulk-concession-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      border: 1px solid transparent;
+
+      .c-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex-shrink: 0;
+      }
+
+      &.active {
+        background: #ecfdf5;
+        border-color: #a7f3d0;
+        color: #047857;
+        .c-dot { background: #16a34a; }
+      }
+      &.paused {
+        background: #fffbeb;
+        border-color: #fde68a;
+        color: #b45309;
+        .c-dot { background: #d97706; }
+      }
+      &.none {
+        background: #f1f5f9;
+        border-color: #cbd5e1;
+        color: #475569;
+        font-weight: 600;
+        .c-dot { background: #94a3b8; }
+      }
     }
 
     .exemption-builder-card {

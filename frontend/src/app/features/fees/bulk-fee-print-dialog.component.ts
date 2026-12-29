@@ -853,21 +853,23 @@ export interface BulkFeePrintDialogData {
             <button id="app-filled-btn" mat-flat-button type="button" class="print-cta-btn"
               [disabled]="isLoading || isPreparingPrint || isPrintDisabled()"
               (click)="executeBulkPrint()">
-              @if (isPreparingPrint) {
-                <mat-spinner diameter="18" class="btn-print-spinner"></mat-spinner>
-                <span>Preparing Print Preview...</span>
-              } @else {
-                <mat-icon>print</mat-icon>
-                <span>
-                  @if (docType === 'dues') {
-                    Print Demand Bills / Slips ({{ getEffectiveSelectedDueCount() }})
-                  } @else if (docType === 'receipts') {
-                    Print Selected Receipts ({{ getEffectiveSelectedReceiptCount() }})
-                  } @else {
-                    Print Consolidated Register ({{ filteredRegisterRows.length }})
-                  }
-                </span>
-              }
+              <span class="print-cta-inner">
+                @if (isPreparingPrint) {
+                  <mat-spinner diameter="18" class="btn-print-spinner"></mat-spinner>
+                  <span>Preparing Print Preview...</span>
+                } @else {
+                  <mat-icon>print</mat-icon>
+                  <span>
+                    @if (docType === 'dues') {
+                      Print Demand Bills / Slips ({{ getEffectiveSelectedDueCount() }})
+                    } @else if (docType === 'receipts') {
+                      Print Selected Receipts ({{ getEffectiveSelectedReceiptCount() }})
+                    } @else {
+                      Print Consolidated Register ({{ filteredRegisterRows.length }})
+                    }
+                  </span>
+                }
+              </span>
             </button>
           }
         </div>
@@ -1912,7 +1914,26 @@ export interface BulkFeePrintDialogData {
       display: inline-flex !important;
       align-items: center !important;
       justify-content: center !important;
+    }
+
+    :host ::ng-deep .print-cta-btn .mdc-button__label,
+    .print-cta-inner {
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
       gap: 8px !important;
+      line-height: 1 !important;
+    }
+
+    .print-cta-inner mat-icon {
+      font-size: 18px !important;
+      width: 18px !important;
+      height: 18px !important;
+      line-height: 18px !important;
+      margin: 0 !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
     }
 
     :host ::ng-deep .btn-print-spinner circle {
