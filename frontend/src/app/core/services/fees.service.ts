@@ -980,6 +980,7 @@ export class FeesService {
     batchId?: string | null;
     branchId?: string | null;
     includeArrears?: boolean;
+    includeSuspended?: boolean;
     searchTerm?: string | null;
     sortBy?: string | null;
     sortDescending?: boolean;
@@ -999,6 +1000,7 @@ export class FeesService {
     if (options.batchId) params = params.set('batchId', options.batchId);
     if (options.branchId) params = params.set('branchId', options.branchId);
     if (options.includeArrears !== undefined) params = params.set('includeArrears', options.includeArrears.toString());
+    if (options.includeSuspended !== undefined) params = params.set('includeSuspended', options.includeSuspended.toString());
     if (options.searchTerm && options.searchTerm.trim()) params = params.set('searchTerm', options.searchTerm.trim());
     if (options.sortBy) params = params.set('sortBy', options.sortBy);
     if (options.sortDescending !== undefined) params = params.set('sortDescending', options.sortDescending.toString());
@@ -1770,6 +1772,8 @@ export interface BulkDueSlipItem {
   paidAmount: number;
   totalBalanceDue: number;
   advanceWalletBalance: number;
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
   siblingDiscountPercent?: number;
   familyGroupKey?: string;
   familyTotalDue?: number;
@@ -1791,6 +1795,8 @@ export interface BulkReceiptItem {
   studentName: string;
   rollNumber: string;
   admissionNumber: string;
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
   className: string;
   sectionName: string;
   batchName: string;
@@ -1829,6 +1835,8 @@ export interface BulkRegisterRow {
   balanceDue: number;
   advanceWalletBalance: number;
   status: 'Paid' | 'Partial' | 'Unpaid' | string;
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
   siblingDiscountPercent?: number;
   familyGroupKey?: string;
   familyTotalDue?: number;
@@ -1846,6 +1854,7 @@ export interface BulkPrintDataResponse {
     totalStudents: number;
     studentsWithDues: number;
     receiptsCount: number;
+    suspendedCount?: number;
     totalInvoiced: number;
     totalAdvanceAdjusted: number;
     totalPaid: number;

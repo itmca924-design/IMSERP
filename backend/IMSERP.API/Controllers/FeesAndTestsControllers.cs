@@ -3956,6 +3956,7 @@ public class FeesController : ControllerBase
         [FromQuery] Guid? batchId = null,
         [FromQuery] Guid? branchId = null,
         [FromQuery] bool includeArrears = true,
+        [FromQuery] bool includeSuspended = false,
         [FromQuery] string? searchTerm = null,
         [FromQuery] string? sortBy = null,
         [FromQuery] bool sortDescending = false,
@@ -4076,12 +4077,17 @@ public class FeesController : ControllerBase
         if (batchId.HasValue)
             studentsQuery = studentsQuery.Where(s => s.BatchId == batchId.Value);
 
-        var students = await studentsQuery
+        var allScopedStudents = await studentsQuery
             .OrderBy(s => s.Class != null ? s.Class.DisplayOrder : 999)
             .ThenBy(s => s.Class != null ? s.Class.Name : "")
             .ThenBy(s => s.Section != null ? s.Section.Name : "")
             .ThenBy(s => s.StudentName)
             .ToListAsync();
+
+        int suspendedStudentsInScope = allScopedStudents.Count(s => s.IsSuspended);
+        var students = includeSuspended
+            ? allScopedStudents
+            : allScopedStudents.Where(s => !s.IsSuspended).ToList();
 
         var studentIds = students.Select(s => s.Id).ToList();
         var studentMap = students.ToDictionary(s => s.Id);
@@ -4098,6 +4104,7 @@ public class FeesController : ControllerBase
                     totalStudents = 0,
                     studentsWithDues = 0,
                     receiptsCount = 0,
+                    suspendedCount = suspendedStudentsInScope,
                     totalInvoiced = 0m,
                     totalAdvanceAdjusted = 0m,
                     totalPaid = 0m,
@@ -4159,7 +4166,7 @@ public class FeesController : ControllerBase
         }
 
         var allTenantActiveStudents = await _dbContext.Students.AsNoTracking()
-            .Where(s => s.TenantId == tenantId && s.IsActive)
+            .Where(s => s.TenantId == tenantId && s.IsActive && (includeSuspended || !s.IsSuspended))
             .Select(s => new
             {
                 s.Id,
@@ -4388,6 +4395,8 @@ public class FeesController : ControllerBase
                 balanceDue = stDue,
                 advanceWalletBalance = st.AdvanceBalance,
                 status = statusStr,
+                isSuspended = st.IsSuspended,
+                suspensionReason = st.SuspensionReason,
                 siblingDiscountPercent = ownDiscountPct,
                 familyGroupKey,
                 familyTotalDue,
@@ -4422,6 +4431,8 @@ public class FeesController : ControllerBase
                     paidAmount = slipPaid,
                     totalBalanceDue = stDue,
                     advanceWalletBalance = st.AdvanceBalance,
+                    isSuspended = st.IsSuspended,
+                    suspensionReason = st.SuspensionReason,
                     siblingDiscountPercent = ownDiscountPct,
                     familyGroupKey,
                     familyTotalDue,
@@ -4528,6 +4539,8 @@ public class FeesController : ControllerBase
                     studentName = st.StudentName,
                     rollNumber = st.RollNumber,
                     admissionNumber = st.AdmissionNumber ?? st.RollNumber,
+                    isSuspended = st.IsSuspended,
+                    suspensionReason = st.SuspensionReason,
                     className = st.Class?.Name ?? "",
                     sectionName = st.Section?.Name ?? "",
                     batchName = st.Batch?.Name ?? "",
@@ -4598,6 +4611,24 @@ public class FeesController : ControllerBase
             registerEntries = registerEntries.OrderByDescending(x => x.BalanceDue).ThenByDescending(x => x.TotalInvoiced).ThenBy(x => x.StudentName).ToList();
         }
         receiptEntries = receiptEntries.OrderByDescending(x => x.RemainingDue).ThenByDescending(x => x.AmountPaid).ThenByDescending(x => x.PaymentDate).ToList();
+
+        // Direct Search Priority: when user searches a name (e.g. "Shivani kumari"), bring direct StudentName matches to the very top above sibling/parent matches
+        if (!string.IsNullOrWhiteSpace(searchTerm))
+        {
+            string qRank = searchTerm.Trim().ToLowerInvariant();
+            int GetNameMatchRank(string? candidateName)
+            {
+                string n = (candidateName ?? "").Trim().ToLowerInvariant();
+                if (n == qRank) return 0;
+                if (n.StartsWith(qRank)) return 1;
+                if (n.Contains(qRank)) return 2;
+                return 3;
+            }
+            dueSlipEntries = dueSlipEntries.OrderBy(x => GetNameMatchRank(x.StudentName)).ToList();
+            registerEntries = registerEntries.OrderBy(x => GetNameMatchRank(x.StudentName)).ToList();
+            receiptEntries = receiptEntries.OrderBy(x => GetNameMatchRank(x.StudentName)).ToList();
+        }
+
         string sortKey = (sortBy ?? "").Trim().ToLowerInvariant();
         if (!string.IsNullOrEmpty(sortKey))
         {
@@ -4725,6 +4756,7 @@ public class FeesController : ControllerBase
                 totalStudents = registerTotalCount,
                 studentsWithDues = dueSlipsTotalCount,
                 receiptsCount = receiptsTotalCount,
+                suspendedCount = suspendedStudentsInScope,
                 totalInvoiced = grandInvoiced,
                 totalAdvanceAdjusted = grandAdvanceAdj,
                 totalPaid = grandPaid,

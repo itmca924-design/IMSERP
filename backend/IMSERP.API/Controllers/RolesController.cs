@@ -49,6 +49,8 @@ public class RolesController : ControllerBase
             }
 
             await MenuController.EnsureCoachingMenuItemsSeededAsync(_dbContext);
+            await MenuController.EnsureAcademicRoutineMenuItemsSeededAsync(_dbContext);
+            await MenuController.EnsureOnlineClassesMenuSeededAsync(_dbContext);
             await MenuController.EnsureQuickSettingsMenuItemsSeededAsync(_dbContext);
             await MenuController.EnsureCoCurricularMenuItemSeededAsync(_dbContext);
 
@@ -138,6 +140,8 @@ public class RolesController : ControllerBase
                 .CountAsync(u => u.RoleId == id);
 
             await MenuController.EnsureCoachingMenuItemsSeededAsync(_dbContext);
+            await MenuController.EnsureAcademicRoutineMenuItemsSeededAsync(_dbContext);
+            await MenuController.EnsureOnlineClassesMenuSeededAsync(_dbContext);
             await MenuController.EnsureQuickSettingsMenuItemsSeededAsync(_dbContext);
             await MenuController.EnsureCoCurricularMenuItemSeededAsync(_dbContext);
 
@@ -147,6 +151,7 @@ public class RolesController : ControllerBase
                 .AsNoTracking()
                 .Where(m => m.IsActive && (!m.TenantId.HasValue || m.TenantId == role.TenantId))
                 .OrderBy(m => m.SortOrder)
+                .ThenBy(m => m.Title)
                 .ToListAsync();
 
             var disabledParentIds = activeMenuItems

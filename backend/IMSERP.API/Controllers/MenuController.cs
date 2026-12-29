@@ -1246,13 +1246,17 @@ public class MenuController : ControllerBase
     }
 
     private static bool _onlineClassesMenuSeeded = false;
+    private static readonly SemaphoreSlim _onlineClassesSeedLock = new(1, 1);
 
     public static async Task EnsureOnlineClassesMenuSeededAsync(IIMSERPDbContext dbContext)
     {
         if (_onlineClassesMenuSeeded) return;
 
+        await _onlineClassesSeedLock.WaitAsync();
         try
         {
+            if (_onlineClassesMenuSeeded) return;
+
             var academicParentId = Guid.Parse("00000000-0000-0000-0000-000000000004");
             var academicParent = await dbContext.MenuItems.IgnoreQueryFilters()
                 .FirstOrDefaultAsync(m => m.Id == academicParentId);
@@ -1265,8 +1269,13 @@ public class MenuController : ControllerBase
 
             if (academicParent == null) return;
 
-            var existing = await dbContext.MenuItems.IgnoreQueryFilters()
-                .FirstOrDefaultAsync(m => m.RouteUrl == "/online-classes");
+            var candidates = await dbContext.MenuItems.IgnoreQueryFilters()
+                .Where(m => m.RouteUrl == "/online-classes" || m.RouteUrl == "/live-classes")
+                .OrderBy(m => m.TenantId == null ? 0 : 1)
+                .ThenBy(m => m.SortOrder)
+                .ToListAsync();
+
+            var existing = candidates.FirstOrDefault();
 
             if (existing == null)
             {
@@ -1279,10 +1288,75 @@ public class MenuController : ControllerBase
                     Icon = "ondemand_video",
                     SortOrder = 2,
                     Module = "Academic",
-                    IsActive = true
+                    IsActive = true,
+                    TenantId = null,
+                    BranchId = null
                 };
                 dbContext.MenuItems.Add(existing);
                 await dbContext.SaveChangesAsync();
+            }
+            else
+            {
+                bool changed = false;
+                if (existing.ParentId != academicParent.Id)
+                {
+                    existing.ParentId = academicParent.Id;
+                    changed = true;
+                }
+                if (!string.Equals(existing.Module, "Academic", StringComparison.Ordinal))
+                {
+                    existing.Module = "Academic";
+                    changed = true;
+                }
+                if (existing.Title != "Online Live Classes")
+                {
+                    existing.Title = "Online Live Classes";
+                    changed = true;
+                }
+                if (existing.RouteUrl != "/online-classes")
+                {
+                    existing.RouteUrl = "/online-classes";
+                    changed = true;
+                }
+                if (existing.Icon != "ondemand_video")
+                {
+                    existing.Icon = "ondemand_video";
+                    changed = true;
+                }
+                if (existing.SortOrder != 2)
+                {
+                    existing.SortOrder = 2;
+                    changed = true;
+                }
+                if (existing.TenantId != null || existing.BranchId != null)
+                {
+                    existing.TenantId = null;
+                    existing.BranchId = null;
+                    changed = true;
+                }
+                if (!existing.IsActive)
+                {
+                    existing.IsActive = true;
+                    changed = true;
+                }
+                if (changed)
+                {
+                    await dbContext.SaveChangesAsync();
+                }
+
+                if (candidates.Count > 1)
+                {
+                    var dupIds = candidates.Skip(1).Select(c => c.Id).ToList();
+                    var dupPerms = await dbContext.RolePermissions.IgnoreQueryFilters()
+                        .Where(rp => dupIds.Contains(rp.MenuItemId))
+                        .ToListAsync();
+                    if (dupPerms.Count > 0)
+                    {
+                        dbContext.RolePermissions.RemoveRange(dupPerms);
+                    }
+                    dbContext.MenuItems.RemoveRange(candidates.Skip(1));
+                    await dbContext.SaveChangesAsync();
+                }
             }
 
             var allRoles = await dbContext.Roles.IgnoreQueryFilters().ToListAsync();
@@ -1315,6 +1389,10 @@ public class MenuController : ControllerBase
         catch (Exception ex)
         {
             Console.WriteLine($"[Menu Warning] Online classes menu auto-seed notice: {ex.Message}");
+        }
+        finally
+        {
+            _onlineClassesSeedLock.Release();
         }
     }
 

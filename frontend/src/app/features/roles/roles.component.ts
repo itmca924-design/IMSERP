@@ -1,6 +1,7 @@
-import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnDestroy, OnInit, ChangeDetectionStrategy } from '@angular/core';
 
-import { FormArray, FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormArray, FormBuilder, FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { Subject, takeUntil } from 'rxjs';
 import { MatCardModule } from '@angular/material/card';
 import { MatTableModule } from '@angular/material/table';
 import { MatCheckboxModule } from '@angular/material/checkbox';
@@ -23,6 +24,7 @@ import { RoleEditDialogComponent } from './role-edit-dialog.component';
 
 interface ModuleGroup {
   moduleName: string;
+  totalPages: number;
   items: { index: number; group: FormGroup }[];
 }
 
@@ -188,9 +190,48 @@ interface ModuleHeaderState {
                   <span>{{ areAllModulesCollapsed ? 'Expand All' : 'Collapse All' }}</span>
                 </button>
               </div>
+              <!-- Reactive Matrix Search Bar -->
+              <div class="matrix-search-bar">
+                <mat-form-field appearance="outline" class="matrix-search-field" subscriptSizing="dynamic">
+                  <mat-label>Search Page, Navigation Route, or Module</mat-label>
+                  <mat-icon matPrefix>search</mat-icon>
+                  <input
+                    matInput
+                    [formControl]="matrixSearchControl"
+                    placeholder="Type page name or route (e.g. online, live classes, /online-classes, fees)..." />
+                  @if (matrixSearchControl.value) {
+                    <button
+                      type="button"
+                      matSuffix
+                      mat-icon-button
+                      (click)="clearMatrixSearch()"
+                      matTooltip="Clear search">
+                      <mat-icon>close</mat-icon>
+                    </button>
+                  }
+                </mat-form-field>
+                @if (isSearchFiltering) {
+                  <span class="matrix-search-badge">
+                    Showing <strong>{{ filteredPagesCount }}</strong> matching {{ filteredPagesCount === 1 ? 'page' : 'pages' }}
+                    in <strong>{{ filteredModuleGroups.length }}</strong> {{ filteredModuleGroups.length === 1 ? 'module' : 'modules' }}
+                  </span>
+                }
+              </div>
+
               <!-- Hierarchical Module & Page Matrix -->
               <div class="hierarchical-matrix-container">
-                @for (mod of moduleGroups; track mod) {
+                @if (filteredModuleGroups.length === 0) {
+                  <div class="empty-search-state">
+                    <mat-icon>search_off</mat-icon>
+                    <h4>No matching pages found for "{{ matrixSearchControl.value }}"</h4>
+                    <p>Try searching a different keyword like online, timetable, fees, or click Clear Search.</p>
+                    <button type="button" color="primary" matButton="filled" class="action-btn" (click)="clearMatrixSearch()">
+                      <mat-icon>clear</mat-icon>
+                      <span>Clear Search</span>
+                    </button>
+                  </div>
+                }
+                @for (mod of filteredModuleGroups; track mod.moduleName) {
                   <div class="module-block" [class.is-collapsed]="isModuleCollapsed(mod.moduleName)">
                     <!-- Module Header Bar -->
                     <div class="module-header" (click)="toggleModuleCollapse(mod.moduleName)">
@@ -200,7 +241,13 @@ interface ModuleHeaderState {
                         </mat-icon>
                         <mat-icon color="primary" class="mod-icon">category</mat-icon>
                         <span class="mod-title-text">{{ mod.moduleName }} Module</span>
-                        <span class="module-items-badge">{{ mod.items.length }} {{ mod.items.length === 1 ? 'Page' : 'Pages' }}</span>
+                        <span class="module-items-badge">
+                          @if (isSearchFiltering && mod.items.length !== mod.totalPages) {
+                            {{ mod.items.length }} / {{ mod.totalPages }} Pages
+                          } @else {
+                            {{ mod.items.length }} {{ mod.items.length === 1 ? 'Page' : 'Pages' }}
+                          }
+                        </span>
                       </div>
                       <div class="module-master-toggles" (click)="$event.stopPropagation()">
                         <span class="mod-toggle-label">Module Toggles:</span>
@@ -629,6 +676,62 @@ interface ModuleHeaderState {
         }
       }
     }
+    .matrix-search-bar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+      width: 100%;
+      min-width: 0;
+    }
+    .matrix-search-field {
+      flex: 1 1 320px;
+      min-width: 0;
+      width: 100%;
+    }
+    .matrix-search-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1e40af;
+      font-size: 0.8rem;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .empty-search-state {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 36px 16px;
+      border: 1px dashed #cbd5e1;
+      border-radius: 10px;
+      background: #f8fafc;
+      gap: 8px;
+      mat-icon {
+        font-size: 36px;
+        width: 36px;
+        height: 36px;
+        color: #94a3b8;
+      }
+      h4 {
+        margin: 0;
+        font-size: 1rem;
+        font-weight: 700;
+        color: #1e293b;
+      }
+      p {
+        margin: 0 0 8px 0;
+        font-size: 0.85rem;
+        color: #64748b;
+      }
+    }
     .hierarchical-matrix-container {
       display: flex;
       flex-direction: column;
@@ -891,12 +994,15 @@ interface ModuleHeaderState {
     }
   `]
 })
-export class RolesComponent implements OnInit {
+export class RolesComponent implements OnInit, OnDestroy {
+  private destroy$ = new Subject<void>();
   roles: RoleDto[] = [];
   selectedRole?: RoleDto;
   roleForm!: FormGroup;
   moduleGroups: ModuleGroup[] = [];
+  filteredModuleGroups: ModuleGroup[] = [];
   moduleHeaderStates = new Map<string, ModuleHeaderState>();
+  matrixSearchControl = new FormControl<string>('', { nonNullable: true });
 
   loading = false;
   saving = false;
@@ -920,6 +1026,12 @@ export class RolesComponent implements OnInit {
   ) {}
 
   ngOnInit(): void {
+    this.matrixSearchControl.valueChanges
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(() => {
+        this.applyMatrixFilter();
+      });
+
     if (this.isSuperAdmin) {
       this.tenantService.getAllTenants().subscribe({
         next: (list: TenantDto[]) => {
@@ -928,6 +1040,11 @@ export class RolesComponent implements OnInit {
       });
     }
     this.loadRoles();
+  }
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
   }
 
   loadRoles(tenantId?: string | null): void {
@@ -1181,20 +1298,62 @@ export class RolesComponent implements OnInit {
 
     this.moduleGroups = Array.from(groupsMap.entries()).map(([moduleName, items]) => ({
       moduleName,
+      totalPages: items.length,
       items
     }));
 
-    this.updateModuleHeaderStates();
+    this.applyMatrixFilter();
 
     // Subscribe to form value changes to keep header states in sync
-    this.permissionsArray.valueChanges.subscribe(() => {
-      this.updateModuleHeaderStates();
-    });
+    this.permissionsArray.valueChanges
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(() => {
+        this.updateModuleHeaderStates();
+      });
+  }
+
+  get isSearchFiltering(): boolean {
+    return (this.matrixSearchControl.value || '').trim().length > 0;
+  }
+
+  get filteredPagesCount(): number {
+    return this.filteredModuleGroups.reduce((sum, m) => sum + m.items.length, 0);
+  }
+
+  clearMatrixSearch(): void {
+    this.matrixSearchControl.setValue('');
+  }
+
+  applyMatrixFilter(): void {
+    const q = (this.matrixSearchControl.value || '').trim().toLowerCase();
+    if (!q) {
+      this.filteredModuleGroups = this.moduleGroups;
+    } else {
+      this.filteredModuleGroups = this.moduleGroups
+        .map(mod => {
+          const modMatches = mod.moduleName.toLowerCase().includes(q);
+          const matchingItems = modMatches
+            ? mod.items
+            : mod.items.filter(item => {
+                const title = String(item.group.get('menuTitle')?.value || '').toLowerCase();
+                const route = String(item.group.get('routeUrl')?.value || '').toLowerCase();
+                const moduleName = String(item.group.get('module')?.value || '').toLowerCase();
+                return title.includes(q) || route.includes(q) || moduleName.includes(q);
+              });
+          return {
+            moduleName: mod.moduleName,
+            totalPages: mod.totalPages,
+            items: matchingItems
+          };
+        })
+        .filter(mod => mod.items.length > 0);
+    }
+    this.updateModuleHeaderStates();
   }
 
   updateModuleHeaderStates(): void {
     const fields: Array<'canView' | 'canCreate' | 'canEdit' | 'canDelete'> = ['canView', 'canCreate', 'canEdit', 'canDelete'];
-    this.moduleGroups.forEach(mod => {
+    this.filteredModuleGroups.forEach(mod => {
       const state: ModuleHeaderState = {
         canView: false, canCreate: false, canEdit: false, canDelete: false,
         indeterminate: { canView: false, canCreate: false, canEdit: false, canDelete: false }
@@ -1261,10 +1420,12 @@ export class RolesComponent implements OnInit {
   expandedModuleName: string | null = null;
 
   isModuleCollapsed(moduleName: string): boolean {
+    if (this.isSearchFiltering) return false;
     return this.expandedModuleName !== moduleName && this.expandedModuleName !== '__ALL__';
   }
 
   isModuleExpanded(moduleName: string): boolean {
+    if (this.isSearchFiltering) return true;
     return this.expandedModuleName === moduleName || this.expandedModuleName === '__ALL__';
   }
 
