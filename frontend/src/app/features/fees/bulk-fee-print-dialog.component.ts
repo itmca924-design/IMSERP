@@ -1,4 +1,4 @@
-import { Component, Inject, OnInit, OnDestroy, inject, ChangeDetectorRef } from '@angular/core';
+import { Component, ElementRef, Inject, OnInit, OnDestroy, ViewChild, inject, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ReactiveFormsModule, FormBuilder, FormGroup, FormControl } from '@angular/forms';
 import { Subject, firstValueFrom } from 'rxjs';
@@ -323,84 +323,109 @@ export interface BulkFeePrintDialogData {
           </div>
         </div>
 
-        <!-- Reusable Grid-Header Server-Side Search Template -->
-        <ng-template #gridSearchTpl>
-          <div class="toolbar-search">
-            <mat-form-field appearance="outline" class="dense-field grid-search-field" subscriptSizing="dynamic">
-              <mat-icon matPrefix class="toolbar-search-ic">search</mat-icon>
-              <input matInput [formControl]="$any(filterForm.get('searchTerm'))" (keyup.enter)="onFilterChange()"
-                placeholder="Search Student, Roll, Adm No, Parent or Receipt..." />
-              @if (filterForm.get('searchTerm')?.value) {
-                <button matSuffix mat-icon-button type="button" (click)="clearSearch()" matTooltip="Clear search">
-                  <mat-icon>close</mat-icon>
-                </button>
+        <!-- 3. Persistent KPI Summary Strip (Never destroyed on reload so layout stays steady) -->
+        <div class="kpi-strip">
+          <div class="kpi-box period-kpi">
+            <span class="kpi-lbl">ACTIVE CYCLE &amp; SCOPE</span>
+            <span class="kpi-val">{{ bulkData?.periodLabel || '—' }}</span>
+            <span class="kpi-sub">{{ getScopeBadgeText() }}</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-lbl">TOTAL FEE BILLED (कुल देय)</span>
+            <span class="kpi-val">₹{{ (bulkData?.summary?.totalInvoiced || 0) | number:'1.0-0' }}</span>
+            <span class="kpi-sub">{{ bulkData?.summary?.totalStudents || 0 }} Active Students</span>
+          </div>
+          <div class="kpi-box adv-kpi">
+            <span class="kpi-lbl">ADVANCE ADJUSTED (अग्रिम समायोजन)</span>
+            <span class="kpi-val">₹{{ (bulkData?.summary?.totalAdvanceAdjusted || 0) | number:'1.0-0' }}</span>
+            <span class="kpi-sub">Auto FIFO Wallet Credit</span>
+          </div>
+          <div class="kpi-box paid-kpi">
+            <span class="kpi-lbl">TOTAL COLLECTED (कुल प्राप्त)</span>
+            <span class="kpi-val">₹{{ (bulkData?.summary?.totalPaid || 0) | number:'1.0-0' }}</span>
+            <span class="kpi-sub">{{ bulkData?.summary?.receiptsCount || 0 }} Paid Receipts</span>
+          </div>
+          <div class="kpi-box due-kpi">
+            <span class="kpi-lbl">NET BALANCE DUE (शुद्ध बकाया)</span>
+            <span class="kpi-val">₹{{ (bulkData?.summary?.totalBalanceDue || 0) | number:'1.0-0' }}</span>
+            <span class="kpi-sub">{{ bulkData?.summary?.studentsWithDues || 0 }} Students with Dues</span>
+          </div>
+        </div>
+
+        <!-- 4. Unified Persistent Table Card & Toolbar (Search input stays mounted during loader/binding so cursor never blurs!) -->
+        <div class="table-card">
+          <div class="table-toolbar">
+            <div class="toolbar-left">
+              @if (docType === 'dues') {
+                <mat-checkbox
+                  color="primary"
+                  [disabled]="isLoading"
+                  [checked]="isAllDueSlipsSelected()"
+                  [indeterminate]="isSomeDueSlipsSelected()"
+                  (change)="toggleAllDueSlips($event.checked)">
+                  @if (getEffectiveSelectedDueCount() > dueSlipsTotalCount) {
+                    <strong>Select All ({{ getEffectiveSelectedDueCount() }} Selected • {{ dueSlipsTotalCount }} Matching)</strong>
+                  } @else {
+                    <strong>Select All ({{ getEffectiveSelectedDueCount() }} / {{ dueSlipsTotalCount }} Students Selected)</strong>
+                  }
+                </mat-checkbox>
+              } @else if (docType === 'receipts') {
+                <mat-checkbox
+                  color="primary"
+                  [disabled]="isLoading"
+                  [checked]="isAllReceiptsSelected()"
+                  [indeterminate]="isSomeReceiptsSelected()"
+                  (change)="toggleAllReceipts($event.checked)">
+                  @if (getEffectiveSelectedReceiptCount() > receiptsTotalCount) {
+                    <strong>Select All ({{ getEffectiveSelectedReceiptCount() }} Selected • {{ receiptsTotalCount }} Matching)</strong>
+                  } @else {
+                    <strong>Select All ({{ getEffectiveSelectedReceiptCount() }} / {{ receiptsTotalCount }} Receipts Selected)</strong>
+                  }
+                </mat-checkbox>
+              } @else {
+                <strong>Consolidated Fee &amp; Dues Register — Showing {{ filteredRegisterRows.length }} of {{ registerTotalCount }} Students</strong>
               }
-            </mat-form-field>
-          </div>
-        </ng-template>
+            </div>
 
-        <!-- 3. Single Prominent Loader (Visible Immediately Until API Response Arrives) -->
-        @if (isLoading) {
-          <div class="single-loader-box">
-            <mat-spinner diameter="44"></mat-spinner>
-            <p>Loading {{ cycleType }} Fee Ledgers, Invoices &amp; Receipts from Server...</p>
-          </div>
-        } @else {
+            <div class="toolbar-search">
+              <mat-form-field appearance="outline" class="dense-field grid-search-field" subscriptSizing="dynamic">
+                <mat-icon matPrefix class="toolbar-search-ic">search</mat-icon>
+                <input #gridSearchInput matInput [formControl]="$any(filterForm.get('searchTerm'))" (keyup.enter)="onFilterChange()"
+                  placeholder="Search Student, Roll, Adm No, Parent or Receipt..." />
+                @if (filterForm.get('searchTerm')?.value) {
+                  <button matSuffix mat-icon-button type="button" (click)="clearSearch()" matTooltip="Clear search">
+                    <mat-icon>close</mat-icon>
+                  </button>
+                }
+              </mat-form-field>
+            </div>
 
-          <!-- 4. KPI Summary Strip -->
-          <div class="kpi-strip">
-            <div class="kpi-box period-kpi">
-              <span class="kpi-lbl">ACTIVE CYCLE &amp; SCOPE</span>
-              <span class="kpi-val">{{ bulkData?.periodLabel || '—' }}</span>
-              <span class="kpi-sub">{{ getScopeBadgeText() }}</span>
-            </div>
-            <div class="kpi-box">
-              <span class="kpi-lbl">TOTAL FEE BILLED (कुल देय)</span>
-              <span class="kpi-val">₹{{ (bulkData?.summary?.totalInvoiced || 0) | number:'1.0-0' }}</span>
-              <span class="kpi-sub">{{ bulkData?.summary?.totalStudents || 0 }} Active Students</span>
-            </div>
-            <div class="kpi-box adv-kpi">
-              <span class="kpi-lbl">ADVANCE ADJUSTED (अग्रिम समायोजन)</span>
-              <span class="kpi-val">₹{{ (bulkData?.summary?.totalAdvanceAdjusted || 0) | number:'1.0-0' }}</span>
-              <span class="kpi-sub">Auto FIFO Wallet Credit</span>
-            </div>
-            <div class="kpi-box paid-kpi">
-              <span class="kpi-lbl">TOTAL COLLECTED (कुल प्राप्त)</span>
-              <span class="kpi-val">₹{{ (bulkData?.summary?.totalPaid || 0) | number:'1.0-0' }}</span>
-              <span class="kpi-sub">{{ bulkData?.summary?.receiptsCount || 0 }} Paid Receipts</span>
-            </div>
-            <div class="kpi-box due-kpi">
-              <span class="kpi-lbl">NET BALANCE DUE (शुद्ध बकाया)</span>
-              <span class="kpi-val">₹{{ (bulkData?.summary?.totalBalanceDue || 0) | number:'1.0-0' }}</span>
-              <span class="kpi-sub">{{ bulkData?.summary?.studentsWithDues || 0 }} Students with Dues</span>
+            <div class="toolbar-right">
+              @if (docType === 'dues') {
+                <span class="selected-total-chip due">
+                  Selected Net Due: <strong>₹{{ getSelectedDueSlipsTotal() | number:'1.0-2' }}</strong>
+                </span>
+              } @else if (docType === 'receipts') {
+                <span class="selected-total-chip paid">
+                  Selected Receipts Paid: <strong>₹{{ getSelectedReceiptsTotal() | number:'1.0-2' }}</strong>
+                </span>
+              } @else {
+                <span class="selected-total-chip paid">Paid: ₹{{ (bulkData?.summary?.totalPaid || 0) | number:'1.0-0' }}</span>
+                <span class="selected-total-chip due">Due: ₹{{ (bulkData?.summary?.totalBalanceDue || 0) | number:'1.0-0' }}</span>
+              }
             </div>
           </div>
+
+          <!-- Single Prominent Loader (Inside table area below persistent toolbar) -->
+          @if (isLoading) {
+            <div class="single-loader-box">
+              <mat-spinner diameter="44"></mat-spinner>
+              <p>Loading {{ cycleType }} Fee Ledgers, Invoices &amp; Receipts from Server...</p>
+            </div>
+          } @else {
 
           <!-- ─── MODE A: BULK DUE SLIPS TABLE ─── -->
           @if (docType === 'dues') {
-            <div class="table-card">
-              <div class="table-toolbar">
-                <div class="toolbar-left">
-                  <mat-checkbox
-                    color="primary"
-                    [checked]="isAllDueSlipsSelected()"
-                    [indeterminate]="isSomeDueSlipsSelected()"
-                    (change)="toggleAllDueSlips($event.checked)">
-                    @if (getEffectiveSelectedDueCount() > dueSlipsTotalCount) {
-                      <strong>Select All ({{ getEffectiveSelectedDueCount() }} Selected • {{ dueSlipsTotalCount }} Matching)</strong>
-                    } @else {
-                      <strong>Select All ({{ getEffectiveSelectedDueCount() }} / {{ dueSlipsTotalCount }} Students Selected)</strong>
-                    }
-                  </mat-checkbox>
-                </div>
-                <ng-container *ngTemplateOutlet="gridSearchTpl"></ng-container>
-                <div class="toolbar-right">
-                  <span class="selected-total-chip due">
-                    Selected Net Due: <strong>₹{{ getSelectedDueSlipsTotal() | number:'1.0-2' }}</strong>
-                  </span>
-                </div>
-              </div>
-
               @if (filteredDueSlips.length === 0) {
                 <div class="empty-state">
                   <mat-icon>verified</mat-icon>
@@ -569,34 +594,10 @@ export interface BulkFeePrintDialogData {
                   (page)="onPageChange($event)">
                 </mat-paginator>
               }
-            </div>
           }
 
           <!-- ─── MODE B: BULK PAID RECEIPTS TABLE ─── -->
           @if (docType === 'receipts') {
-            <div class="table-card">
-              <div class="table-toolbar">
-                <div class="toolbar-left">
-                  <mat-checkbox
-                    color="primary"
-                    [checked]="isAllReceiptsSelected()"
-                    [indeterminate]="isSomeReceiptsSelected()"
-                    (change)="toggleAllReceipts($event.checked)">
-                    @if (getEffectiveSelectedReceiptCount() > receiptsTotalCount) {
-                      <strong>Select All ({{ getEffectiveSelectedReceiptCount() }} Selected • {{ receiptsTotalCount }} Matching)</strong>
-                    } @else {
-                      <strong>Select All ({{ getEffectiveSelectedReceiptCount() }} / {{ receiptsTotalCount }} Receipts Selected)</strong>
-                    }
-                  </mat-checkbox>
-                </div>
-                <ng-container *ngTemplateOutlet="gridSearchTpl"></ng-container>
-                <div class="toolbar-right">
-                  <span class="selected-total-chip paid">
-                    Selected Receipts Paid: <strong>₹{{ getSelectedReceiptsTotal() | number:'1.0-2' }}</strong>
-                  </span>
-                </div>
-              </div>
-
               @if (filteredReceipts.length === 0) {
                 <div class="empty-state">
                   <mat-icon>receipt_long</mat-icon>
@@ -704,23 +705,10 @@ export interface BulkFeePrintDialogData {
                   (page)="onPageChange($event)">
                 </mat-paginator>
               }
-            </div>
           }
 
           <!-- ─── MODE C: CONSOLIDATED CLASS / ALL REGISTER TABLE ─── -->
           @if (docType === 'register') {
-            <div class="table-card">
-              <div class="table-toolbar">
-                <div class="toolbar-left">
-                  <strong>Consolidated Fee &amp; Dues Register — Showing {{ filteredRegisterRows.length }} of {{ registerTotalCount }} Students</strong>
-                </div>
-                <ng-container *ngTemplateOutlet="gridSearchTpl"></ng-container>
-                <div class="toolbar-right">
-                  <span class="selected-total-chip paid">Paid: ₹{{ (bulkData?.summary?.totalPaid || 0) | number:'1.0-0' }}</span>
-                  <span class="selected-total-chip due">Due: ₹{{ (bulkData?.summary?.totalBalanceDue || 0) | number:'1.0-0' }}</span>
-                </div>
-              </div>
-
               @if (filteredRegisterRows.length === 0) {
                 <div class="empty-state">
                   <mat-icon>folder_open</mat-icon>
@@ -834,9 +822,9 @@ export interface BulkFeePrintDialogData {
                   (page)="onPageChange($event)">
                 </mat-paginator>
               }
-            </div>
           }
         }
+        </div>
       </div>
 
       <!-- ─── Sticky Responsive Action Footer ─── -->
@@ -2097,7 +2085,9 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
   allBatches: BatchDto[] = [];
   availableSections: SchoolSectionDto[] = [];
 
+  @ViewChild('gridSearchInput') gridSearchInput?: ElementRef<HTMLInputElement>;
   isLoading = true;
+  private restoreSearchFocusAfterLoad = false;
   isPreparingPrint = false;
   bulkData: BulkPrintDataResponse | null = null;
 
@@ -2367,7 +2357,10 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
     if (hadSearch || this.selectAllDueWasScopedToSearch || this.selectAllReceiptWasScopedToSearch) {
       this.preserveSelectionOnSearchChange();
       this.pageIndex = 0;
+      this.restoreSearchFocusAfterLoad = true;
       this.loadBulkData();
+    } else {
+      this.gridSearchInput?.nativeElement?.focus({ preventScroll: true });
     }
   }
 
@@ -2443,6 +2436,10 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
   }
 
   loadBulkData(): void {
+    const searchEl = this.gridSearchInput?.nativeElement;
+    if (searchEl && document.activeElement === searchEl) {
+      this.restoreSearchFocusAfterLoad = true;
+    }
     this.isLoading = true;
     const raw = this.filterForm.getRawValue();
     const activeBranchId = this.authService.selectedBranchId() || undefined;
@@ -2511,9 +2508,21 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
         }
         this.isLoading = false;
         this.cdr.markForCheck();
+        if (this.restoreSearchFocusAfterLoad) {
+          this.restoreSearchFocusAfterLoad = false;
+          setTimeout(() => {
+            const el = this.gridSearchInput?.nativeElement;
+            if (el && document.activeElement !== el) {
+              el.focus({ preventScroll: true });
+              const len = el.value.length;
+              try { el.setSelectionRange(len, len); } catch (_) {}
+            }
+          });
+        }
       },
       error: (err) => {
         this.isLoading = false;
+        this.restoreSearchFocusAfterLoad = false;
         const msg = err?.status === 404
           ? 'New Bulk Print API endpoint (/api/fees/bulk-print-data) was not found on the running backend server. Please restart the Backend API (Visual Studio / dotnet run) once so the new C# code loads.'
           : (err?.error?.message || 'Unable to load bulk fee records. Please try again.');
