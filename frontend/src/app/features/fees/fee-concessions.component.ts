@@ -75,6 +75,9 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
             </div>
           </div>
           <div class="header-actions">
+            <button type="button" color="primary" (click)="syncActiveConcessionsToInvoices()" [disabled]="loading || saving" class="action-btn" matButton="filled" matTooltip="Apply active concession / waiver rules onto any already-generated unpaid bills (e.g. Auto-Pilot upcoming months)">
+              <mat-icon>sync</mat-icon> Sync Rules to Unpaid Bills
+            </button>
             <button type="button" color="primary" (click)="loadData()" [disabled]="loading" class="action-btn" matButton="filled">
               <mat-icon>refresh</mat-icon> Refresh
             </button>
@@ -2552,7 +2555,7 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
       title: ['Poor / Free-Ship Tuition Waiver', Validators.required],
       pendingBillMode: ['RemoveHead', Validators.required],
       applicationScope: ['PendingAndFuture', Validators.required],
-      validityMode: ['ongoing', Validators.required],
+      validityMode: ['sessionEnd', Validators.required],
       applicableFrom: [this.toIstDateStr(nowIst)],
       applicableTo: [null],
       approvedBy: [authService.currentUser()?.fullName || 'Administration'],
@@ -2693,6 +2696,46 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
     } else if (section === 'bulk-poor-waiver') {
       this.loadBulkPoorRoster(this.bulkFeeHeads.length === 0);
     }
+  }
+
+  syncActiveConcessionsToInvoices(): void {
+    this.confirmDialog.bilingualConfirm({
+      titleEn: 'Sync Active Concession Rules to Unpaid Bills?',
+      titleHi: 'सक्रिय छूट नियमों को बकाया बिलों पर लागू करें?',
+      messageEn: 'This will scan all Active concession / waiver rules and automatically apply them to any already-generated unpaid invoices (such as pre-generated Auto-Pilot upcoming month bills) within each rule\'s validity dates. Bills already discounted or adjusted are safely skipped.',
+      messageHi: 'यह सिस्टम में सेव सभी सक्रिय छूट / वेवर नियमों को उन सभी पहले से बने बकाया बिलों (जैसे Auto-Pilot द्वारा पहले से बने अगले महीने के बिल) पर लागू कर देगा जो नियम की वैधता अवधि में आते हैं। जिन बिलों पर पहले ही छूट लग चुकी है उन्हें सुरक्षित रूप से छोड़ दिया जाएगा।',
+      confirmTextEn: 'Sync Unpaid Bills Now',
+      confirmTextHi: 'अभी सिंक करें',
+      cancelTextEn: 'Cancel',
+      cancelTextHi: 'रद्द करें',
+      type: 'info'
+    }).subscribe(ok => {
+      if (!ok) return;
+      this.loading = true;
+      this.feesService.syncActiveConcessionsToInvoices({
+        branchId: this.authService.selectedBranchId() || null,
+        pendingBillMode: 'Auto'
+      }).subscribe({
+        next: (res) => {
+          this.loading = false;
+          this.confirmDialog.bilingualAlert({
+            titleEn: 'Concession Sync Completed',
+            titleHi: 'छूट नियम सिंक पूर्ण',
+            messageEn: res.message,
+            messageHi: res.messageHi,
+            type: 'success'
+          });
+          this.loadData();
+          if (this.activeSection === 'bulk-poor-waiver') {
+            this.loadBulkPoorRoster();
+          }
+        },
+        error: (err) => {
+          this.loading = false;
+          this.confirmDialog.alert('Sync Failed', err?.error?.message || 'Could not synchronize concession rules.', 'danger');
+        }
+      });
+    });
   }
 
   loadBulkPoorRoster(autoPickTuition: boolean = false): void {
@@ -3194,7 +3237,7 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
       discountValue: 20,
       feeHeadId: null,
       applicableFrom: this.toIstDateStr(new Date()),
-      applicableTo: null,
+      applicableTo: this.sessionInfo?.sessionEndDate || null,
       approvedBy: this.authService.currentUser()?.fullName || 'Administration',
       remarks: '',
       applyToExistingPendingInvoices: true

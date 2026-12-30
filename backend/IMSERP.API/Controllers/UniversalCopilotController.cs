@@ -53,8 +53,57 @@ public class UniversalCopilotController : ControllerBase
 
     private static DateTime GetIstToday()
     {
-        return DateTime.UtcNow.AddHours(5.5).Date;
+        return DateTime.UtcNow.AddMinutes(330).Date;
     }
+
+    private static (bool HasSchool, bool HasCoaching) ResolveDivisionSubscription(Tenant? tenant)
+    {
+        if (tenant == null) return (true, false);
+        var entitlements = MenuController.ResolveTenantModuleEntitlements(
+            tenant.HasSchoolModule,
+            tenant.HasCoachingModule,
+            tenant.HasHostelModule,
+            tenant.HasLibraryModule,
+            tenant.HasTransportModule,
+            tenant.LicensedModules,
+            tenant.HasOrnamentsModule);
+        return (entitlements.HasSchool, entitlements.HasCoaching);
+    }
+
+    private static IQueryable<Student> ScopeStudents(
+        IQueryable<Student> query,
+        Guid tenantId,
+        Guid? effectiveBranchId,
+        bool hasSchool,
+        bool hasCoaching)
+    {
+        query = query.Where(s => s.TenantId == tenantId && s.IsActive && !s.IsDeleted);
+        if (effectiveBranchId.HasValue && effectiveBranchId.Value != Guid.Empty)
+        {
+            query = query.Where(s => !s.BranchId.HasValue || s.BranchId == effectiveBranchId.Value);
+        }
+        if (hasSchool && !hasCoaching)
+        {
+            query = query.Where(s => s.IsSchoolStudent || (!s.IsCoachingStudent && s.BatchId == null));
+        }
+        else if (hasCoaching && !hasSchool)
+        {
+            query = query.Where(s => s.IsCoachingStudent || (!s.IsSchoolStudent && s.ClassId == null));
+        }
+        return query;
+    }
+
+    private static int GetAttendancePriority(TeacherAttendanceStatus status) => status switch
+    {
+        TeacherAttendanceStatus.Present => 6,
+        TeacherAttendanceStatus.Late => 5,
+        TeacherAttendanceStatus.HalfDay => 4,
+        TeacherAttendanceStatus.Absent => 3,
+        TeacherAttendanceStatus.Leave => 2,
+        TeacherAttendanceStatus.Holiday => 1,
+        TeacherAttendanceStatus.WeekOff => 1,
+        _ => 0
+    };
 
     [HttpPost("universal-query")]
     public async Task<ActionResult<UniversalCopilotQueryResponseDto>> ProcessQuery(
@@ -72,6 +121,7 @@ public class UniversalCopilotController : ControllerBase
 
         var tenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId);
         var instituteName = tenant?.Name ?? "Institute";
+        var (hasSchool, hasCoaching) = ResolveDivisionSubscription(tenant);
 
         // ════════════════════════════════════════════════════════════
         // 1. NAVIGATION INTENT
@@ -182,8 +232,8 @@ public class UniversalCopilotController : ControllerBase
 
             if (effectiveBranchId.HasValue && effectiveBranchId.Value != Guid.Empty)
             {
-                payQuery = payQuery.Where(p => p.BranchId == effectiveBranchId);
-                expQuery = expQuery.Where(e => e.BranchId == effectiveBranchId);
+                payQuery = payQuery.Where(p => !p.BranchId.HasValue || p.BranchId == effectiveBranchId.Value);
+                expQuery = expQuery.Where(e => !e.BranchId.HasValue || e.BranchId == effectiveBranchId.Value);
             }
 
             var todayPayments = await payQuery.ToListAsync();
@@ -225,40 +275,106 @@ public class UniversalCopilotController : ControllerBase
         if (q.Contains("attendance") || q.Contains("haziri") || q.Contains("kitne bache") || q.Contains("kitne student aaye") || q.Contains("present") || q.Contains("absent"))
         {
             var todayIst = GetIstToday();
+            var tomorrowIst = todayIst.AddDays(1);
 
-            var stuQuery = _db.Students.AsNoTracking().Where(s => s.TenantId == tenantId && s.IsActive && !s.IsDeleted);
-            if (effectiveBranchId.HasValue && effectiveBranchId.Value != Guid.Empty)
-            {
-                stuQuery = stuQuery.Where(s => s.BranchId == effectiveBranchId);
-            }
-
+            var stuQuery = ScopeStudents(_db.Students.AsNoTracking(), tenantId, effectiveBranchId, hasSchool, hasCoaching);
             var totalEnrolled = await stuQuery.CountAsync();
 
             var attQuery = _db.StudentAttendances.AsNoTracking()
-                .Where(a => a.TenantId == tenantId && a.AttendanceDate == todayIst);
+                .Where(a => a.TenantId == tenantId &&
+                            a.AttendanceDate >= todayIst &&
+                            a.AttendanceDate < tomorrowIst &&
+                            a.Student != null &&
+                            !a.Student.IsDeleted &&
+                            a.Student.IsActive);
 
             if (effectiveBranchId.HasValue && effectiveBranchId.Value != Guid.Empty)
             {
-                attQuery = attQuery.Where(a => a.BranchId == effectiveBranchId);
+                attQuery = attQuery.Where(a => !a.BranchId.HasValue || a.BranchId == effectiveBranchId.Value);
             }
 
-            var todayAttendances = await attQuery.ToListAsync();
-            var presentCount = todayAttendances.Count(a => a.Status == TeacherAttendanceStatus.Present);
-            var absentCount = todayAttendances.Count(a => a.Status == TeacherAttendanceStatus.Absent);
-            var lateCount = todayAttendances.Count(a => a.Status == TeacherAttendanceStatus.Late);
-            var unmarkedCount = totalEnrolled - (presentCount + absentCount + lateCount);
-            if (unmarkedCount < 0) unmarkedCount = 0;
+            // Strictly isolate to licensed division (exclude Coaching attendance when Coaching is not subscribed)
+            if (hasSchool && !hasCoaching)
+            {
+                attQuery = attQuery.Where(a =>
+                    a.Stream != "Coaching" &&
+                    (a.Student!.IsSchoolStudent || (!a.Student.IsCoachingStudent && a.Student.BatchId == null)));
+            }
+            else if (hasCoaching && !hasSchool)
+            {
+                attQuery = attQuery.Where(a =>
+                    a.Stream != "School" &&
+                    (a.Student!.IsCoachingStudent || (!a.Student.IsSchoolStudent && a.Student.ClassId == null)));
+            }
 
-            var pct = totalEnrolled > 0 ? Math.Round((decimal)presentCount / totalEnrolled * 100m, 1) : 0m;
+            var rawAttendances = await attQuery
+                .Select(a => new { a.StudentId, a.Status })
+                .ToListAsync();
 
-            var hindiSpoken = $"Aaj kul {presentCount} vidyarthi present hain, jo kul chhatron ka {pct} pratishat hai. {absentCount} vidyarthi absent hain.";
-            var engSpoken = $"Today, {presentCount} students are marked present, representing {pct}% attendance. {absentCount} students are absent.";
+            // Deduplicate per student using highest presence priority so counts never exceed student roster
+            var studentStatuses = rawAttendances
+                .GroupBy(a => a.StudentId)
+                .Select(g => g.OrderByDescending(x => GetAttendancePriority(x.Status)).First().Status)
+                .ToList();
 
-            var formatted = $"### 📋 Real-time Attendance Snapshot Today\n\n" +
-                            $"- **Total Enrolled Roster:** {totalEnrolled} Students\n" +
-                            $"- **Present Today:** {presentCount} ({pct}%)\n" +
+            var onTimePresentCount = studentStatuses.Count(s => s == TeacherAttendanceStatus.Present);
+            var lateCount = studentStatuses.Count(s => s == TeacherAttendanceStatus.Late);
+            var halfDayCount = studentStatuses.Count(s => s == TeacherAttendanceStatus.HalfDay);
+            var attendedPresentCount = onTimePresentCount + lateCount + halfDayCount;
+            var absentCount = studentStatuses.Count(s => s == TeacherAttendanceStatus.Absent);
+            var leaveHolidayCount = studentStatuses.Count(s =>
+                s == TeacherAttendanceStatus.Leave ||
+                s == TeacherAttendanceStatus.Holiday ||
+                s == TeacherAttendanceStatus.WeekOff);
+            var markedCount = studentStatuses.Count;
+            var unmarkedCount = Math.Max(0, totalEnrolled - markedCount);
+
+            var pct = totalEnrolled > 0 ? Math.Round((decimal)attendedPresentCount / totalEnrolled * 100m, 1) : 0m;
+            var markedPct = markedCount > 0 ? Math.Round((decimal)attendedPresentCount / markedCount * 100m, 1) : 0m;
+
+            string hindiSpoken;
+            string engSpoken;
+            string highlightMetric;
+            string highlightLabel;
+
+            if (markedCount == 0)
+            {
+                hindiSpoken = $"Aaj ki student attendance abhi tak mark nahi hui hai. Kul {totalEnrolled} active vidyarthiyon ki haziri abhi pending hai.";
+                engSpoken = $"Today's student attendance has not been marked yet. All {totalEnrolled} active students are currently pending.";
+                highlightMetric = $"0 / {totalEnrolled}";
+                highlightLabel = "Attendance Pending Today";
+            }
+            else if (attendedPresentCount == 0 && absentCount > 0)
+            {
+                hindiSpoken = $"Aaj kul {totalEnrolled} mein se {markedCount} vidyarthiyon ki haziri mark hui hai, jisme 0 vidyarthi present aur {absentCount} vidyarthi absent hain. {unmarkedCount} vidyarthiyon ki haziri abhi unmarked hai.";
+                engSpoken = $"Today, {markedCount} of {totalEnrolled} students are marked with 0 present and {absentCount} absent. {unmarkedCount} students remain unmarked.";
+                highlightMetric = $"0 / {markedCount} Marked";
+                highlightLabel = $"{absentCount} Marked Absent";
+            }
+            else if (lateCount > 0 || halfDayCount > 0)
+            {
+                var delayedCount = lateCount + halfDayCount;
+                hindiSpoken = $"Aaj kul {totalEnrolled} vidyarthiyon mein se {attendedPresentCount} present hain, jo kul chhatron ka {pct} pratishat hai. Isme {onTimePresentCount} samay par aur {delayedCount} late ya half-day hain. {absentCount} vidyarthi absent aur {unmarkedCount} unmarked hain.";
+                engSpoken = $"Today, {attendedPresentCount} of {totalEnrolled} students are present ({pct}%), including {onTimePresentCount} on-time and {delayedCount} late or half-day. {absentCount} are absent and {unmarkedCount} remain unmarked.";
+                highlightMetric = $"{attendedPresentCount} / {totalEnrolled}";
+                highlightLabel = $"Present Today ({pct}%)";
+            }
+            else
+            {
+                hindiSpoken = $"Aaj kul {totalEnrolled} vidyarthiyon mein se {attendedPresentCount} vidyarthi present hain, jo kul chhatron ka {pct} pratishat hai. {absentCount} vidyarthi absent aur {unmarkedCount} unmarked hain.";
+                engSpoken = $"Today, {attendedPresentCount} of {totalEnrolled} students are marked present ({pct}% of enrolled). {absentCount} students are absent and {unmarkedCount} remain unmarked.";
+                highlightMetric = $"{attendedPresentCount} / {totalEnrolled}";
+                highlightLabel = $"Present Today ({pct}%)";
+            }
+
+            var divisionLabel = (hasSchool && !hasCoaching) ? "School Division" : (!hasSchool && hasCoaching ? "Coaching Division" : "School + Coaching");
+            var formatted = $"### 📋 Real-time Attendance Snapshot Today ({divisionLabel})\n\n" +
+                            $"- **Total Active Enrolled:** {totalEnrolled} Students\n" +
+                            $"- **Marked Today:** {markedCount} ({markedPct}% of marked present)\n" +
+                            $"- **Present Today (On-Time + Late + Half-Day):** {attendedPresentCount} ({pct}%)\n" +
+                            $"  - On-Time Present: {onTimePresentCount} | Late: {lateCount} | Half-Day: {halfDayCount}\n" +
                             $"- **Absent Today:** {absentCount}\n" +
-                            $"- **Late Arrivals:** {lateCount}\n" +
+                            (leaveHolidayCount > 0 ? $"- **On Leave / Holiday:** {leaveHolidayCount}\n" : "") +
                             $"- **Pending / Unmarked:** {unmarkedCount}\n";
 
             return Ok(new UniversalCopilotQueryResponseDto
@@ -268,8 +384,8 @@ public class UniversalCopilotController : ControllerBase
                 SpokenResponseHindi = hindiSpoken,
                 SpokenResponseEnglish = engSpoken,
                 FormattedAnswer = formatted,
-                HighlightMetric = $"{presentCount} / {totalEnrolled}",
-                HighlightLabel = "Present Today",
+                HighlightMetric = highlightMetric,
+                HighlightLabel = highlightLabel,
                 ActionLinks = new()
                 {
                     new() { Label = "Open AI Face Scanner", RouteUrl = "/attendance/ai-scanner", Icon = "camera_indoor" },
@@ -282,7 +398,7 @@ public class UniversalCopilotController : ControllerBase
         // 4. STUDENT SPECIFIC DUES / LOOKUP INTENT
         // ════════════════════════════════════════════════════════════
         // Attempt to find a student name or roll number inside query
-        var candidateStudent = await FindStudentFromQueryAsync(rawQuery, tenantId, effectiveBranchId);
+        var candidateStudent = await FindStudentFromQueryAsync(rawQuery, tenantId, effectiveBranchId, hasSchool, hasCoaching);
 
         if (candidateStudent != null)
         {
@@ -298,7 +414,7 @@ public class UniversalCopilotController : ControllerBase
             var totalDue = totalInvoiced - totalPaid;
             if (totalDue < 0) totalDue = 0;
 
-            var className = s.Class?.Name ?? (s.IsCoachingStudent ? s.Batch?.Name : "General");
+            var className = s.Class?.Name ?? (hasCoaching ? s.Batch?.Name : null) ?? "General";
             var roll = !string.IsNullOrWhiteSpace(s.RollNumber) ? s.RollNumber : s.AdmissionNumber ?? "N/A";
 
             var hindiSpoken = $"{s.StudentName}, {className} ke vidyarthi hain. Inki total pending fees {totalDue:N0} rupaye hai. Roll number {roll} hai.";
@@ -341,11 +457,16 @@ public class UniversalCopilotController : ControllerBase
         // ════════════════════════════════════════════════════════════
         // 5. GENERAL CAMPUS OVERVIEW FALLBACK
         // ════════════════════════════════════════════════════════════
-        var studentCount = await _db.Students.AsNoTracking()
-            .CountAsync(s => s.TenantId == tenantId && s.IsActive && !s.IsDeleted);
+        var studentCount = await ScopeStudents(_db.Students.AsNoTracking(), tenantId, effectiveBranchId, hasSchool, hasCoaching)
+            .CountAsync();
 
-        var teacherCount = await _db.Teachers.AsNoTracking()
-            .CountAsync(t => t.TenantId == tenantId && t.IsActive);
+        var teacherQuery = _db.Teachers.AsNoTracking()
+            .Where(t => t.TenantId == tenantId && t.IsActive);
+        if (effectiveBranchId.HasValue && effectiveBranchId.Value != Guid.Empty)
+        {
+            teacherQuery = teacherQuery.Where(t => !t.BranchId.HasValue || t.BranchId == effectiveBranchId.Value);
+        }
+        var teacherCount = await teacherQuery.CountAsync();
 
         var classCount = await _db.SchoolClasses.AsNoTracking()
             .CountAsync(c => c.TenantId == tenantId);
@@ -377,7 +498,12 @@ public class UniversalCopilotController : ControllerBase
         });
     }
 
-    private async Task<Student?> FindStudentFromQueryAsync(string query, Guid tenantId, Guid? branchId)
+    private async Task<Student?> FindStudentFromQueryAsync(
+        string query,
+        Guid tenantId,
+        Guid? branchId,
+        bool hasSchool,
+        bool hasCoaching)
     {
         var clean = query.ToLower()
             .Replace("ki fees", "")
@@ -394,20 +520,19 @@ public class UniversalCopilotController : ControllerBase
             .Trim();
 
         var words = clean.Split(new[] { ' ', ',', '.', '?' }, StringSplitOptions.RemoveEmptyEntries);
+        var baseQuery = ScopeStudents(_db.Students.AsNoTracking(), tenantId, branchId, hasSchool, hasCoaching)
+            .Include(s => s.Class)
+            .Include(s => s.Section)
+            .Include(s => s.Batch);
 
         foreach (var w in words)
         {
             if (w.Length < 3) continue;
 
-            var found = await _db.Students
-                .Include(s => s.Class)
-                .Include(s => s.Section)
-                .Include(s => s.Batch)
-                .FirstOrDefaultAsync(s => s.TenantId == tenantId &&
-                                          s.IsActive && !s.IsDeleted &&
-                                          (s.StudentName.ToLower().Contains(w) ||
-                                           s.RollNumber.ToLower() == w ||
-                                           (s.AdmissionNumber != null && s.AdmissionNumber.ToLower() == w)));
+            var found = await baseQuery
+                .FirstOrDefaultAsync(s => s.StudentName.ToLower().Contains(w) ||
+                                          s.RollNumber.ToLower() == w ||
+                                          (s.AdmissionNumber != null && s.AdmissionNumber.ToLower() == w));
 
             if (found != null) return found;
         }

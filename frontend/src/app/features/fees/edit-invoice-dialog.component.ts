@@ -3085,11 +3085,8 @@ export class EditInvoiceDialogComponent implements OnInit {
 
     this.initialItemsSnapshot = this.items.map(it => ({ ...it }));
 
-    this.feesService.getStudentDiscountContext(this.data.invoice.studentId, {
-      dueFrom: this.data?.dueFrom,
-      dueTo: this.data?.dueTo,
-      tillCurrentMonth: this.data?.tillCurrentMonth
-    }).subscribe({
+    // Fetch ALL unpaid pending invoices for "All Unpaid Months Sheet" so pre-generated upcoming Auto-Pilot months are never hidden
+    this.feesService.getStudentDiscountContext(this.data.invoice.studentId).subscribe({
       next: (ctx) => {
         const editable = (ctx?.pendingInvoices || []).filter(inv => (inv.paidAmount || 0) <= 0);
         this.editableSiblingInvoices = editable;

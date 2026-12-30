@@ -1069,6 +1069,10 @@ Note: Only include 4 options for MCQ type; for non-MCQ types use empty array [].
             .AsNoTracking()
             .FirstOrDefaultAsync(p => p.TenantId == _currentUser.TenantId && p.TestId == testId);
 
+        var examSetting = await _db.ExamSettings.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.TenantId == _currentUser.TenantId);
+        decimal effectivePassingPct = examSetting?.PassingPercentage > 0m ? examSetting.PassingPercentage : 33m;
+
         var marksList = await _db.TestMarks
             .AsNoTracking()
             .Include(m => m.Student)
@@ -1076,15 +1080,18 @@ Note: Only include 4 options for MCQ type; for non-MCQ types use empty array [].
             .ToListAsync();
 
         var maxMarks = test.MaxMarks > 0 ? test.MaxMarks : (paper?.TotalMarks ?? 100m);
-        var passingMarks = test.PassingMarks > 0 ? test.PassingMarks : Math.Round(maxMarks * 0.33m, 1);
+        var passingMarks = test.PassingMarks > 0 ? test.PassingMarks : Math.Round(maxMarks * (effectivePassingPct / 100m), 1);
         var chapterTitle = !string.IsNullOrWhiteSpace(paper?.ChapterTitle) ? paper.ChapterTitle : test.Title;
 
-        var presentMarks = marksList.Where(m => !m.IsAbsent).OrderByDescending(m => m.MarksObtained).ToList();
+        var presentMarks = marksList
+            .Where(m => !m.IsAbsent && !(m.Student?.IsSuspended ?? false))
+            .OrderByDescending(m => m.MarksObtained)
+            .ToList();
         decimal highest = presentMarks.Count > 0 ? presentMarks.Max(m => m.MarksObtained) : 0m;
         decimal lowest = presentMarks.Count > 0 ? presentMarks.Min(m => m.MarksObtained) : 0m;
         decimal average = presentMarks.Count > 0 ? Math.Round(presentMarks.Average(m => m.MarksObtained), 2) : 0m;
 
-        // Dense-aware standard competition ranking (ties get same rank)
+        // Dense-aware standard competition ranking (ties get same rank, suspended excluded)
         var rankMap = new Dictionary<Guid, int>();
         int currentRank = 0;
         decimal? lastScore = null;
@@ -1099,38 +1106,30 @@ Note: Only include 4 options for MCQ type; for non-MCQ types use empty array [].
             rankMap[m.StudentId] = currentRank;
         }
 
-        static string ComputeGrade(decimal pct, bool isAbsent)
+        string DefaultSmartRemark(decimal pct, bool isAbsent, bool isSuspended, string? reason, string subject, string chapter)
         {
-            if (isAbsent) return "AB";
-            if (pct >= 90) return "A+";
-            if (pct >= 80) return "A";
-            if (pct >= 70) return "B+";
-            if (pct >= 60) return "B";
-            if (pct >= 45) return "C";
-            if (pct >= 33) return "D";
-            return "E";
-        }
-
-        static string DefaultSmartRemark(decimal pct, bool isAbsent, string subject, string chapter)
-        {
+            if (isSuspended) return $"Result held — student enrollment temporarily suspended ({reason ?? "Administrative Hold"}).";
             if (isAbsent) return $"Student was absent for {subject} ({chapter}). Please ensure regular attendance in weekly tests.";
             if (pct >= 90) return $"Outstanding mastery in {subject} ({chapter})! Consistent topper-level performance.";
             if (pct >= 75) return $"Very good grasp of {chapter}. Minor practice on application problems will push to 90%+.";
             if (pct >= 60) return $"Good effort in {subject}. Revise core concepts of {chapter} to boost speed and accuracy.";
-            if (pct >= 33) return $"Satisfactory performance in {chapter}. Needs structured daily practice and doubt clearing.";
+            if (pct >= effectivePassingPct) return $"Satisfactory performance in {chapter}. Needs structured daily practice and doubt clearing.";
             return $"Needs immediate academic attention in {subject} ({chapter}). Recommend 1-on-1 revision with faculty.";
         }
 
         var rows = marksList
-            .OrderBy(m => m.IsAbsent ? 1 : 0)
+            .OrderBy(m => (m.Student?.IsSuspended ?? false) ? 2 : (m.IsAbsent ? 1 : 0))
             .ThenByDescending(m => m.MarksObtained)
             .ThenBy(m => m.Student?.StudentName)
             .Select(m =>
             {
-                var pct = (!m.IsAbsent && maxMarks > 0) ? Math.Round((m.MarksObtained / maxMarks) * 100m, 1) : 0m;
-                var passed = !m.IsAbsent && m.MarksObtained >= passingMarks;
-                var grade = ComputeGrade(pct, m.IsAbsent);
-                var rank = (!m.IsAbsent && rankMap.TryGetValue(m.StudentId, out var r)) ? r : 0;
+                bool isSuspended = m.Student?.IsSuspended ?? false;
+                var pct = (!isSuspended && !m.IsAbsent && maxMarks > 0) ? Math.Round((m.MarksObtained / maxMarks) * 100m, 1) : 0m;
+                var passed = !isSuspended && !m.IsAbsent && m.MarksObtained >= passingMarks;
+                var grade = isSuspended
+                    ? "HOLD"
+                    : (m.IsAbsent ? "AB" : AcademicRuleHelper.ResolveGrade(pct, examSetting?.GradeScaleJson, effectivePassingPct, "E"));
+                var rank = (!isSuspended && !m.IsAbsent && rankMap.TryGetValue(m.StudentId, out var r)) ? r : 0;
                 var roll = isSchoolTest
                     ? (!string.IsNullOrWhiteSpace(m.Student?.SchoolRollNumber)
                         ? m.Student!.SchoolRollNumber
@@ -1147,23 +1146,28 @@ Note: Only include 4 options for MCQ type; for non-MCQ types use empty array [].
                     parentName = m.Student?.ParentName ?? "",
                     parentWhatsAppPhone = m.Student?.ParentWhatsAppPhone ?? "",
                     profilePhoto = m.Student?.ProfilePhoto,
-                    marksObtained = m.MarksObtained,
+                    marksObtained = isSuspended ? 0m : m.MarksObtained,
                     maxMarks,
                     passingMarks,
                     percentage = pct,
                     grade,
                     rank,
                     isAbsent = m.IsAbsent,
+                    isSuspended,
+                    suspensionReason = m.Student?.SuspensionReason,
                     isPassed = passed,
-                    remarks = !string.IsNullOrWhiteSpace(m.Remarks) ? m.Remarks : DefaultSmartRemark(pct, m.IsAbsent, test.Subject ?? "Subject", chapterTitle)
+                    remarks = (!isSuspended && !string.IsNullOrWhiteSpace(m.Remarks))
+                        ? m.Remarks
+                        : DefaultSmartRemark(pct, m.IsAbsent, isSuspended, m.Student?.SuspensionReason, test.Subject ?? "Subject", chapterTitle)
                 };
             })
             .ToList();
 
-        int passedCount = rows.Count(r => r.isPassed);
-        int appearedCount = rows.Count(r => !r.isAbsent);
+        int suspendedCount = rows.Count(r => r.isSuspended);
+        int passedCount = rows.Count(r => !r.isSuspended && r.isPassed);
+        int appearedCount = rows.Count(r => !r.isSuspended && !r.isAbsent);
         decimal passRate = appearedCount > 0 ? Math.Round((passedCount * 100m) / appearedCount, 1) : 0m;
-        var topper = rows.FirstOrDefault(r => !r.isAbsent && r.rank == 1);
+        var topper = rows.FirstOrDefault(r => !r.isSuspended && !r.isAbsent && r.rank == 1);
 
         return Ok(new
         {
@@ -1185,7 +1189,8 @@ Note: Only include 4 options for MCQ type; for non-MCQ types use empty array [].
             {
                 totalStudents = rows.Count,
                 appearedCount,
-                absentCount = rows.Count - appearedCount,
+                absentCount = rows.Count(r => !r.isSuspended && r.isAbsent),
+                suspendedCount,
                 passedCount,
                 passRate,
                 highest,

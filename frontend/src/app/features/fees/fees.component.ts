@@ -41,6 +41,7 @@ import { CancelInvoiceDialogComponent } from './cancel-invoice-dialog.component'
 import { FeeMasterDialogComponent } from './fee-master-dialog.component';
 import { FeePolicyDialogComponent } from './fee-policy-dialog.component';
 import { EditInvoiceDialogComponent } from './edit-invoice-dialog.component';
+import { AddExtraFeeItemDialogComponent } from './add-extra-fee-item-dialog.component';
 import { StudentDiscountDialogComponent } from './student-discount-dialog.component';
 import { FeeInvoiceBreakdownDialogComponent, BreakdownDialogResult } from './fee-invoice-breakdown-dialog.component';
 import { BulkFeePrintDialogComponent } from './bulk-fee-print-dialog.component';
@@ -1133,6 +1134,15 @@ export interface UpcomingBillingCycleInfo {
                           (click)="openEditInvoiceModal(inv)">
                           <mat-icon class="menu-icon-purple">edit_note</mat-icon>
                           <span>Edit / Add Fee Heads</span>
+                        </button>
+                      }
+                      <!-- Add Extra Fee / Charge (+₹) on Paid / Partial Invoice -->
+                      @if (inv.status !== 'Cancelled' && !isKitOrInventoryInvoice(inv) && (inv.paidAmount > 0 || inv.status === 'Paid' || inv.status === 'Partial')) {
+                        <button
+                          mat-menu-item
+                          (click)="openAddExtraFeeModal(inv)">
+                          <mat-icon class="menu-icon-blue">post_add</mat-icon>
+                          <span>Add Extra Fee / Charge (+₹)</span>
                         </button>
                       }
                       <!-- Apply Student Discount / Concession -->
@@ -6581,6 +6591,21 @@ export class FeesComponent implements OnInit, OnDestroy {
 
     dialogRef.afterClosed().subscribe((refreshed) => {
       if (refreshed) {
+        this.loadInvoices();
+        this.loadPendingStudents();
+      }
+    });
+  }
+
+  openAddExtraFeeModal(inv: FeeInvoicePagedItem): void {
+    const dialogRef = this.dialog.open(AddExtraFeeItemDialogComponent, {
+      width: '940px',
+      maxWidth: '96vw',
+      data: { invoice: inv }
+    });
+
+    dialogRef.afterClosed().subscribe((res) => {
+      if (res?.updated) {
         this.loadInvoices();
         this.loadPendingStudents();
       }

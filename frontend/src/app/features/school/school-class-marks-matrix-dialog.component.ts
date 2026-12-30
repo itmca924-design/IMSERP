@@ -105,21 +105,18 @@ interface EditableStudentRow {
         <mat-form-field appearance="outline" subscriptSizing="dynamic" class="ctrl-field">
           <mat-label>Academic Session *</mat-label>
           <mat-select [(value)]="selectedAcademicYear" (selectionChange)="loadMatrix()">
-            <mat-option value="2024-2025">2024-2025</mat-option>
-            <mat-option value="2025-2026">2025-2026</mat-option>
-            <mat-option value="2026-2027">2026-2027</mat-option>
+            @for (yr of availableAcademicYears; track yr) {
+              <mat-option [value]="yr">{{ yr }}</mat-option>
+            }
           </mat-select>
         </mat-form-field>
     
         <mat-form-field appearance="outline" subscriptSizing="dynamic" class="ctrl-field">
           <mat-label>Exam Type / Term *</mat-label>
           <mat-select [(value)]="selectedExamType" (selectionChange)="loadMatrix()">
-            <mat-option value="Annual Exam">Annual Exam (Final)</mat-option>
-            <mat-option value="Half-Yearly Exam">Half-Yearly Exam</mat-option>
-            <mat-option value="Unit Test 1">Unit Test 1</mat-option>
-            <mat-option value="Unit Test 2">Unit Test 2</mat-option>
-            <mat-option value="Quarterly Exam">Quarterly Exam</mat-option>
-            <mat-option value="Pre-Board">Pre-Board Exam</mat-option>
+            @for (et of availableExamTypes; track et) {
+              <mat-option [value]="et">{{ et }}</mat-option>
+            }
           </mat-select>
         </mat-form-field>
     
@@ -762,8 +759,10 @@ interface EditableStudentRow {
 export class SchoolClassMarksMatrixDialogComponent implements OnInit {
   selectedClassId = '';
   selectedSectionId = '';
-  selectedAcademicYear = '2025-2026';
-  selectedExamType = 'Annual Exam';
+  selectedAcademicYear = '';
+  selectedExamType = '';
+  availableAcademicYears: string[] = [];
+  availableExamTypes: string[] = [];
 
   sections: SchoolSectionDto[] = [];
   subjects: ClassExamSubjectHeaderDto[] = [];
@@ -783,10 +782,39 @@ export class SchoolClassMarksMatrixDialogComponent implements OnInit {
   ngOnInit(): void {
     this.selectedClassId = this.data.classId || (this.data.classes.length > 0 ? this.data.classes[0].id : '');
     this.selectedSectionId = this.data.sectionId || '';
-    this.selectedAcademicYear = this.data.academicYear || '2025-2026';
-    this.selectedExamType = this.data.examType || 'Annual Exam';
+    this.selectedAcademicYear = this.data.academicYear || '';
+    this.selectedExamType = this.data.examType || '';
+    if (this.selectedAcademicYear) this.availableAcademicYears = [this.selectedAcademicYear];
+    if (this.selectedExamType) this.availableExamTypes = [this.selectedExamType];
 
-    this.onClassChange();
+    this.schoolService.getAcademicConfig().subscribe({
+      next: (cfg) => {
+        const years = cfg.availableAcademicYears || [];
+        if (this.selectedAcademicYear && !years.includes(this.selectedAcademicYear)) {
+          years.unshift(this.selectedAcademicYear);
+        }
+        this.availableAcademicYears = years.length > 0 ? years : (this.selectedAcademicYear ? [this.selectedAcademicYear] : []);
+        if (!this.selectedAcademicYear && cfg.activeAcademicYear) {
+          this.selectedAcademicYear = cfg.activeAcademicYear;
+        } else if (!this.selectedAcademicYear && this.availableAcademicYears.length > 0) {
+          this.selectedAcademicYear = this.availableAcademicYears[0];
+        }
+
+        const types = cfg.availableExamTypes || [];
+        if (this.selectedExamType && !types.includes(this.selectedExamType)) {
+          types.unshift(this.selectedExamType);
+        }
+        this.availableExamTypes = types.length > 0 ? types : (this.selectedExamType ? [this.selectedExamType] : []);
+        if (!this.selectedExamType && this.availableExamTypes.length > 0) {
+          this.selectedExamType = this.availableExamTypes[0];
+        }
+
+        this.onClassChange();
+      },
+      error: () => {
+        this.onClassChange();
+      }
+    });
   }
 
   getClassName(): string {

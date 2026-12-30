@@ -2240,7 +2240,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       }
     });
 
-    // Server-side debounced search (preserves previously checked/selected students across searches & clear)
+    // Server-side debounced search (preserves header & item selections when typing or clearing search)
     this.filterForm.get('searchTerm')?.valueChanges
       .pipe(
         debounceTime(350),
@@ -2375,8 +2375,8 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
     const hadSearch = !!(this.filterForm.get('searchTerm')?.value || '').trim();
     this.lastSearchedQuery = '';
     this.filterForm.get('searchTerm')?.setValue('', { emitEvent: false });
-    if (hadSearch || this.selectAllDueWasScopedToSearch || this.selectAllReceiptWasScopedToSearch) {
-      this.preserveSelectionOnSearchChange();
+    this.preserveSelectionOnSearchChange();
+    if (hadSearch) {
       this.pageIndex = 0;
       this.restoreSearchFocusAfterLoad = true;
       this.loadBulkData();

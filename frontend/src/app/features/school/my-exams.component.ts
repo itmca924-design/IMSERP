@@ -1,6 +1,6 @@
 import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
+import { ReactiveFormsModule, FormGroup, FormControl } from '@angular/forms';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -27,7 +27,7 @@ import { SchoolReportCardDialogComponent } from './school-report-card-dialog.com
   standalone: true,
   imports: [
     CommonModule,
-    FormsModule,
+    ReactiveFormsModule,
     MatCardModule,
     MatButtonModule,
     MatIconModule,
@@ -98,7 +98,9 @@ import { SchoolReportCardDialogComponent } from './school-report-card-dialog.com
                 <div class="student-details">
                   <div class="st-name-row">
                     <h3 class="st-name">{{ myData.student.studentName }}</h3>
-                    <span class="st-status-chip">Enrolled</span>
+                    <span class="st-status-chip" [style.background]="myData.student.isSuspended ? '#fee2e2' : null" [style.color]="myData.student.isSuspended ? '#b91c1c' : null">
+                      {{ myData.student.isSuspended ? 'Suspended (Hold)' : 'Enrolled' }}
+                    </span>
                     <!-- Dynamic Stream Pills -->
                     @if (isDualStudent) {
                       <span class="st-stream-chip dual">
@@ -243,9 +245,9 @@ import { SchoolReportCardDialogComponent } from './school-report-card-dialog.com
                 </div>
               }
               <div class="filter-item">
-                <mat-form-field appearance="outline" class="dense-field">
+                <mat-form-field appearance="outline" class="dense-field" [formGroup]="filterForm">
                   <mat-label>Academic Session</mat-label>
-                  <mat-select [(ngModel)]="selectedSession" (selectionChange)="onFilterChanged()">
+                  <mat-select formControlName="session" (selectionChange)="onFilterChanged()">
                     @for (s of myData.availableSessions; track s) {
                       <mat-option [value]="s">{{ s }}</mat-option>
                     }
@@ -253,9 +255,9 @@ import { SchoolReportCardDialogComponent } from './school-report-card-dialog.com
                 </mat-form-field>
               </div>
               <div class="filter-item">
-                <mat-form-field appearance="outline" class="dense-field">
+                <mat-form-field appearance="outline" class="dense-field" [formGroup]="filterForm">
                   <mat-label>Exam Type</mat-label>
-                  <mat-select [(ngModel)]="selectedExamType" (selectionChange)="onFilterChanged()">
+                  <mat-select formControlName="examType" (selectionChange)="onFilterChanged()">
                     <mat-option value="All">All Exam Types</mat-option>
                     @for (t of myData.availableExamTypes; track t) {
                       <mat-option [value]="t">{{ t }}</mat-option>
@@ -378,6 +380,17 @@ import { SchoolReportCardDialogComponent } from './school-report-card-dialog.com
                   <span>Marksheet &amp; Results</span>
                 </ng-template>
                 <div class="tab-body-wrap">
+                  @if (myData.student.isSuspended) {
+                    <div class="admit-hold-gate-card" style="margin-bottom: 16px;">
+                      <mat-icon class="hold-gate-icon">pause_circle</mat-icon>
+                      <h3>Marksheet &amp; Results On Hold (Temporary Suspension)</h3>
+                      <p>
+                        Your enrollment is currently under temporary suspension ({{ myData.student.suspensionReason || 'Administrative / Fee Hold' }}).
+                        Examination results, rank cards, and formal marksheet printing are withheld until status is resumed by the school office.
+                      </p>
+                    </div>
+                  }
+                  @if (!myData.student.isSuspended) {
                   <div class="results-header-bar">
                     <div class="res-summary-box">
                       <span class="res-label">Overall Result Status:</span>
@@ -502,6 +515,7 @@ import { SchoolReportCardDialogComponent } from './school-report-card-dialog.com
                       <h3>No Results Available</h3>
                       <p>Examination evaluation is currently in progress or no exams were found for this criteria.</p>
                     </div>
+                  }
                   }
                 </div>
               </mat-tab>
@@ -1997,8 +2011,14 @@ export class MyExamsComponent implements OnInit {
   filteredExams: StudentMyExamItemDto[] = [];
   loading = false;
 
-  selectedSession = '';
-  selectedExamType = 'All';
+  filterForm = new FormGroup({
+    session: new FormControl<string>('', { nonNullable: true }),
+    examType: new FormControl<string>('All', { nonNullable: true })
+  });
+  get selectedSession(): string { return this.filterForm.controls.session.value; }
+  set selectedSession(val: string) { this.filterForm.controls.session.setValue(val || ''); }
+  get selectedExamType(): string { return this.filterForm.controls.examType.value; }
+  set selectedExamType(val: string) { this.filterForm.controls.examType.setValue(val || 'All'); }
   selectedCategory: 'all' | 'school' | 'coaching' = 'all';
   logoImgFailed = false;
   candidatePhotoFailed = false;
@@ -2038,6 +2058,7 @@ export class MyExamsComponent implements OnInit {
   }
 
   get showCategoryFilter(): boolean {
+    if (!this.authService.hasCoachingModule()) return false;
     return this.isDualStudent || (this.hasCoachingPapers && this.hasSchoolPapers);
   }
 
@@ -2268,6 +2289,16 @@ export class MyExamsComponent implements OnInit {
   }
 
   openReportCardDialog(): void {
+    if (this.myData?.student?.isSuspended) {
+      this.confirmDialog.bilingualAlert({
+        titleEn: 'Marksheet Held (Temporary Suspension)',
+        titleHi: 'अंक-तालिका रोकी गई है (अस्थायी निलंबन)',
+        messageEn: `Your enrollment is currently under Temporary Suspension (${this.myData.student.suspensionReason || 'Hold'}). Result viewing and marksheet printing are held until resumed.`,
+        messageHi: `आपका नामांकन अभी अस्थायी निलंबन (${this.myData.student.suspensionReason || 'होल्ड'}) में है। निलंबन हटने तक अंक-तालिका और परीक्षाफल रोका गया है।`,
+        type: 'warning'
+      });
+      return;
+    }
     if (!this.myData || this.filteredExams.length === 0) {
       this.confirmDialog.alert(
         'Scorecard Not Available',

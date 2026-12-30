@@ -34,16 +34,76 @@ public class DashboardController : ControllerBase
 
         bool isSuperAdmin = string.Equals(_currentUser.UserRole, "SuperAdmin", StringComparison.OrdinalIgnoreCase);
 
-        var studentsQuery = isSuperAdmin ? _dbContext.Students.IgnoreQueryFilters() : _dbContext.Students;
+        var tenantEntity = await _dbContext.Tenants
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(t => t.Id == _currentUser.TenantId)
+            .Select(t => new
+            {
+                t.HasSchoolModule,
+                t.HasCoachingModule,
+                t.HasHostelModule,
+                t.HasLibraryModule,
+                t.HasTransportModule,
+                t.HasOrnamentsModule,
+                t.LicensedModules
+            })
+            .FirstOrDefaultAsync();
+
+        var entitlements = MenuController.ResolveTenantModuleEntitlements(
+            tenantEntity?.HasSchoolModule ?? true,
+            tenantEntity?.HasCoachingModule ?? false,
+            tenantEntity?.HasHostelModule ?? false,
+            tenantEntity?.HasLibraryModule ?? false,
+            tenantEntity?.HasTransportModule ?? false,
+            tenantEntity?.LicensedModules,
+            tenantEntity?.HasOrnamentsModule ?? false);
+        bool hasSchool = entitlements.HasSchool;
+        bool hasCoaching = entitlements.HasCoaching;
+
+        var studentsQuery = (isSuperAdmin ? _dbContext.Students.IgnoreQueryFilters() : _dbContext.Students)
+            .Where(s => !s.IsDeleted && s.IsActive);
+        if (hasSchool && !hasCoaching)
+        {
+            studentsQuery = studentsQuery.Where(s => s.IsSchoolStudent || (!s.IsCoachingStudent && s.BatchId == null));
+        }
+        else if (hasCoaching && !hasSchool)
+        {
+            studentsQuery = studentsQuery.Where(s => s.IsCoachingStudent || (!s.IsSchoolStudent && s.ClassId == null));
+        }
+
         var batchesQuery = isSuperAdmin ? _dbContext.Batches.IgnoreQueryFilters() : _dbContext.Batches;
         var feePaymentsQuery = isSuperAdmin ? _dbContext.FeePayments.IgnoreQueryFilters() : _dbContext.FeePayments;
-        var feeInvoicesQuery = isSuperAdmin ? _dbContext.FeeInvoices.IgnoreQueryFilters() : _dbContext.FeeInvoices;
+        var feeInvoicesQuery = (isSuperAdmin ? _dbContext.FeeInvoices.IgnoreQueryFilters() : _dbContext.FeeInvoices)
+            .Where(i => i.Student != null && !i.Student.IsDeleted && i.Student.IsActive);
+        if (hasSchool && !hasCoaching)
+        {
+            feeInvoicesQuery = feeInvoicesQuery.Where(i => i.Student!.IsSchoolStudent || (!i.Student.IsCoachingStudent && i.Student.BatchId == null));
+        }
+        else if (hasCoaching && !hasSchool)
+        {
+            feeInvoicesQuery = feeInvoicesQuery.Where(i => i.Student!.IsCoachingStudent || (!i.Student.IsSchoolStudent && i.Student.ClassId == null));
+        }
+
         var testsQuery = isSuperAdmin ? _dbContext.Tests.IgnoreQueryFilters() : _dbContext.Tests;
         var whatsAppQuery = isSuperAdmin ? _dbContext.WhatsAppLogs.IgnoreQueryFilters() : _dbContext.WhatsAppLogs;
-        var studentAttendancesQuery = isSuperAdmin ? _dbContext.StudentAttendances.IgnoreQueryFilters() : _dbContext.StudentAttendances;
+        var studentAttendancesQuery = (isSuperAdmin ? _dbContext.StudentAttendances.IgnoreQueryFilters() : _dbContext.StudentAttendances)
+            .Where(a => a.Student != null && !a.Student.IsDeleted && a.Student.IsActive);
+        if (hasSchool && !hasCoaching)
+        {
+            studentAttendancesQuery = studentAttendancesQuery.Where(a =>
+                a.Stream != "Coaching" &&
+                (a.Student!.IsSchoolStudent || (!a.Student.IsCoachingStudent && a.Student.BatchId == null)));
+        }
+        else if (hasCoaching && !hasSchool)
+        {
+            studentAttendancesQuery = studentAttendancesQuery.Where(a =>
+                a.Stream != "School" &&
+                (a.Student!.IsCoachingStudent || (!a.Student.IsSchoolStudent && a.Student.ClassId == null)));
+        }
 
-        var totalStudents = await studentsQuery.CountAsync(s => s.IsActive);
-        var activeBatches = await batchesQuery.CountAsync();
+        var totalStudents = await studentsQuery.CountAsync();
+        var activeBatches = hasCoaching ? await batchesQuery.CountAsync() : 0;
         
         var startOfMonth = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
         var totalFeeCollectedThisMonth = await feePaymentsQuery
@@ -221,25 +281,29 @@ public class DashboardController : ControllerBase
             revenueTrends.Add(new MonthlyRevenueTrendItemDto(monthName, year, month, billed, collected));
         }
 
-        // 2. Batch-wise Student Enrollment Distribution (SQL projection without fetching full student rows)
-        var batches = await batchesQuery
-            .AsNoTracking()
-            .Select(b => new { b.Id, b.Name, b.StandardMonthlyFee })
-            .ToListAsync();
-
-        var studentCountsByBatch = await studentsQuery
-            .AsNoTracking()
-            .Where(s => s.IsActive && s.BatchId != null)
-            .GroupBy(s => s.BatchId!.Value)
-            .Select(g => new { BatchId = g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.BatchId, x => x.Count);
-
-        var batchDistributions = batches.Select(b =>
+        // 2. Batch-wise Student Enrollment Distribution (strictly gated by Coaching subscription)
+        var batchDistributions = new List<BatchDistributionItemDto>();
+        if (hasCoaching)
         {
-            int count = studentCountsByBatch.TryGetValue(b.Id, out var c) ? c : 0;
-            decimal potential = count * b.StandardMonthlyFee;
-            return new BatchDistributionItemDto(b.Id, b.Name, count, b.StandardMonthlyFee, potential);
-        }).OrderByDescending(x => x.StudentCount).ToList();
+            var batches = await batchesQuery
+                .AsNoTracking()
+                .Select(b => new { b.Id, b.Name, b.StandardMonthlyFee })
+                .ToListAsync();
+
+            var studentCountsByBatch = await studentsQuery
+                .AsNoTracking()
+                .Where(s => s.BatchId != null)
+                .GroupBy(s => s.BatchId!.Value)
+                .Select(g => new { BatchId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.BatchId, x => x.Count);
+
+            batchDistributions = batches.Select(b =>
+            {
+                int count = studentCountsByBatch.TryGetValue(b.Id, out var c) ? c : 0;
+                decimal potential = count * b.StandardMonthlyFee;
+                return new BatchDistributionItemDto(b.Id, b.Name, count, b.StandardMonthlyFee, potential);
+            }).OrderByDescending(x => x.StudentCount).ToList();
+        }
 
         // 3. Overall Fee Collection & Recovery Breakdown (Single SQL aggregate query)
         var invoiceTotals = await feeInvoicesQuery
@@ -259,46 +323,64 @@ public class DashboardController : ControllerBase
 
         var feeBreakdown = new FeeCollectionBreakdownDto(totalBilledAll, totalPaidAll, totalPendingAll, recoveryRate);
 
-        // 4. Today's Student Attendance Live Summary & Time (SQL group by status + top 1 latest timestamp)
-        var today = DateTime.UtcNow.Date;
-        var attendanceStatusCounts = await studentAttendancesQuery
+        // 4. Today's Student Attendance Live Summary & Time (IST Today Range, subscribed divisions only)
+        var istNowDash = DateTime.UtcNow.AddMinutes(330);
+        var today = istNowDash.Date;
+        var tomorrow = today.AddDays(1);
+
+        var rawTodayAttendance = await studentAttendancesQuery
             .AsNoTracking()
-            .Where(a => a.AttendanceDate == today)
-            .GroupBy(a => a.Status)
-            .Select(g => new { Status = g.Key, Count = g.Count() })
+            .Where(a => a.AttendanceDate >= today && a.AttendanceDate < tomorrow)
+            .Select(a => new
+            {
+                a.StudentId,
+                a.Status,
+                a.CapturedAt,
+                a.CreatedAt,
+                BatchName = hasCoaching && a.Student != null && a.Student.Batch != null ? a.Student.Batch.Name : null
+            })
             .ToListAsync();
 
         TodayAttendanceSummaryDto? todayAttendance = null;
-        if (attendanceStatusCounts.Count > 0)
+        if (rawTodayAttendance.Count > 0)
         {
-            int presentCount = attendanceStatusCounts.Where(x => x.Status == TeacherAttendanceStatus.Present).Sum(x => x.Count);
-            int absentCount = attendanceStatusCounts.Where(x => x.Status == TeacherAttendanceStatus.Absent).Sum(x => x.Count);
-            int lateCount = attendanceStatusCounts.Where(x => x.Status == TeacherAttendanceStatus.Late).Sum(x => x.Count);
-            int halfDayCount = attendanceStatusCounts.Where(x => x.Status == TeacherAttendanceStatus.HalfDay).Sum(x => x.Count);
-            int totalMarked = attendanceStatusCounts.Sum(x => x.Count);
+            static int DashPriority(TeacherAttendanceStatus st) => st switch
+            {
+                TeacherAttendanceStatus.Present => 6,
+                TeacherAttendanceStatus.Late => 5,
+                TeacherAttendanceStatus.HalfDay => 4,
+                TeacherAttendanceStatus.Absent => 3,
+                TeacherAttendanceStatus.Leave => 2,
+                _ => 1
+            };
+
+            var deduped = rawTodayAttendance
+                .GroupBy(x => x.StudentId)
+                .Select(g => g.OrderByDescending(x => DashPriority(x.Status)).First())
+                .ToList();
+
+            int onTimeCount = deduped.Count(x => x.Status == TeacherAttendanceStatus.Present);
+            int lateCount = deduped.Count(x => x.Status == TeacherAttendanceStatus.Late);
+            int halfDayCount = deduped.Count(x => x.Status == TeacherAttendanceStatus.HalfDay);
+            int presentCount = onTimeCount + lateCount + halfDayCount;
+            int absentCount = deduped.Count(x => x.Status == TeacherAttendanceStatus.Absent);
+            int totalMarked = deduped.Count;
             decimal pct = totalMarked > 0 ? Math.Round((decimal)presentCount / totalMarked * 100m, 1) : 0m;
 
-            var latest = await studentAttendancesQuery
-                .AsNoTracking()
-                .Where(a => a.AttendanceDate == today)
+            var latest = rawTodayAttendance
                 .OrderByDescending(a => a.CapturedAt ?? a.CreatedAt)
-                .Select(a => new
-                {
-                    a.CapturedAt,
-                    a.CreatedAt,
-                    BatchName = a.Student != null && a.Student.Batch != null ? a.Student.Batch.Name : null
-                })
-                .FirstOrDefaultAsync();
+                .FirstOrDefault();
 
             string? lastTime = null;
             if (latest != null)
             {
                 var rawDt = latest.CapturedAt ?? latest.CreatedAt;
-                var utcDt = DateTime.SpecifyKind(rawDt, DateTimeKind.Utc);
-                var istTime = utcDt.AddHours(5).AddMinutes(30);
+                var istTime = rawDt > DateTime.UtcNow.AddMinutes(15)
+                    ? rawDt
+                    : DateTime.SpecifyKind(rawDt, DateTimeKind.Utc).AddMinutes(330);
                 lastTime = istTime.ToString("hh:mm tt");
             }
-            string? lastBatch = latest?.BatchName;
+            string? lastBatch = hasCoaching ? latest?.BatchName : null;
 
             todayAttendance = new TodayAttendanceSummaryDto(
                 totalMarked,

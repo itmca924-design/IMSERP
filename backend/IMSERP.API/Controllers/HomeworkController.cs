@@ -1643,6 +1643,12 @@ public class HomeworkController : ControllerBase
 
         foreach (var item in dto.Items)
         {
+            if (studentsDb.TryGetValue(item.StudentId, out var stRec) && stRec.IsSuspended)
+            {
+                skippedList.Add($"{item.StudentName} (Suspended - Held)");
+                continue;
+            }
+
             var phone = item.Phone?.Trim();
             if (string.IsNullOrWhiteSpace(phone) && studentsDb.TryGetValue(item.StudentId, out var st))
             {
@@ -2156,10 +2162,26 @@ public class HomeworkController : ControllerBase
         var tenantId = _currentUser.TenantId;
         var targetDate = (date ?? GetIstToday()).Date;
 
+        var tenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId);
+        var entitlements = MenuController.ResolveTenantModuleEntitlements(
+            tenant?.HasSchoolModule ?? true,
+            tenant?.HasCoachingModule ?? false,
+            tenant?.HasHostelModule ?? false,
+            tenant?.HasLibraryModule ?? false,
+            tenant?.HasTransportModule ?? false,
+            tenant?.LicensedModules,
+            tenant?.HasOrnamentsModule ?? false);
+        bool hasCoaching = entitlements.HasCoaching;
+        if (!hasCoaching && batchId.HasValue && batchId.Value != Guid.Empty)
+            return Ok(new List<DailyStudentBehaviourRowDto>());
+
         var studentsQuery = _db.Students.AsNoTracking()
             .Include(s => s.Class)
             .Include(s => s.Section)
-            .Where(s => s.TenantId == tenantId && s.IsActive != false && (s.JoiningDate == default || s.JoiningDate.Date <= targetDate));
+            .Where(s => s.TenantId == tenantId && !s.IsDeleted && s.IsActive != false && (s.JoiningDate == default || s.JoiningDate.Date <= targetDate));
+
+        if (!hasCoaching)
+            studentsQuery = studentsQuery.Where(s => !s.IsCoachingStudent || s.IsSchoolStudent);
 
         if (batchId.HasValue && batchId.Value != Guid.Empty)
             studentsQuery = studentsQuery.Where(s => s.BatchId == batchId.Value);
@@ -2184,15 +2206,23 @@ public class HomeworkController : ControllerBase
 
         var studentIds = students.Select(s => s.Id).ToList();
 
-        // 1. Fetch attendance records for this date
-        var attendances = await _db.StudentAttendances.AsNoTracking()
+        // 1. Fetch attendance records for this date (deduplicated defensively across streams)
+        var attendanceList = await _db.StudentAttendances.AsNoTracking()
             .Where(a => a.TenantId == tenantId && a.AttendanceDate == targetDate && studentIds.Contains(a.StudentId))
-            .ToDictionaryAsync(a => a.StudentId);
+            .OrderByDescending(a => a.CreatedAt)
+            .ToListAsync();
+        var attendances = attendanceList
+            .GroupBy(a => a.StudentId)
+            .ToDictionary(g => g.Key, g => g.First());
 
         // 2. Fetch existing daily behaviour records for this date
-        var behaviours = await _db.DailyStudentBehaviours.AsNoTracking()
+        var behaviourList = await _db.DailyStudentBehaviours.AsNoTracking()
             .Where(b => b.TenantId == tenantId && b.RecordDate == targetDate && studentIds.Contains(b.StudentId))
-            .ToDictionaryAsync(b => b.StudentId);
+            .OrderByDescending(b => b.UpdatedAt)
+            .ToListAsync();
+        var behaviours = behaviourList
+            .GroupBy(b => b.StudentId)
+            .ToDictionary(g => g.Key, g => g.First());
 
         var result = students.Select(st =>
         {
@@ -2202,7 +2232,12 @@ public class HomeworkController : ControllerBase
             string attendanceStatus;
             bool isAbsent;
 
-            if (att != null)
+            if (st.IsSuspended)
+            {
+                isAbsent = false;
+                attendanceStatus = "Suspended";
+            }
+            else if (att != null)
             {
                 attendanceStatus = att.Status switch
                 {
@@ -2251,7 +2286,9 @@ public class HomeworkController : ControllerBase
                 beh?.TeacherRemarks,
                 beh?.Id,
                 attendanceStatus,
-                st.ParentWhatsAppPhone
+                st.ParentWhatsAppPhone,
+                st.IsSuspended,
+                st.SuspensionReason
             );
         }).ToList();
 
@@ -2268,9 +2305,13 @@ public class HomeworkController : ControllerBase
         var targetDate = dto.RecordDate.Date;
         var studentIds = dto.Items.Select(i => i.StudentId).ToList();
 
-        var existingRecords = await _db.DailyStudentBehaviours
+        var existingList = await _db.DailyStudentBehaviours
             .Where(b => b.TenantId == tenantId && b.RecordDate == targetDate && studentIds.Contains(b.StudentId))
-            .ToDictionaryAsync(b => b.StudentId);
+            .OrderByDescending(b => b.UpdatedAt)
+            .ToListAsync();
+        var existingRecords = existingList
+            .GroupBy(b => b.StudentId)
+            .ToDictionary(g => g.Key, g => g.First());
 
         var students = await _db.Students.AsNoTracking()
             .Where(s => s.TenantId == tenantId && studentIds.Contains(s.Id))
@@ -2280,7 +2321,7 @@ public class HomeworkController : ControllerBase
 
         foreach (var item in dto.Items)
         {
-            if (!students.TryGetValue(item.StudentId, out var student)) continue;
+            if (!students.TryGetValue(item.StudentId, out var student) || student.IsSuspended) continue;
 
             var badgesJson = item.Badges != null && item.Badges.Count > 0 
                 ? JsonSerializer.Serialize(item.Badges) 
@@ -2392,9 +2433,13 @@ public class HomeworkController : ControllerBase
         }
 
         var total = rows.Count;
-        var present = rows.Count(r => !r.IsAbsent);
-        var fiveStars = rows.Count(r => !r.IsAbsent && r.StarRating == 5);
-        var attentionNeeded = rows.Count(r => !r.IsAbsent && (r.StarRating <= 3 || r.UniformCleanliness != "NeatAndClean" || r.DisciplineConduct != "Disciplined" || r.PolitenessRespect != "PoliteAndRespectful" || r.BooksAndDiary != "BroughtAll"));
+        var activeRows = rows.Where(r => !r.IsSuspended).ToList();
+        var suspendedCount = rows.Count(r => r.IsSuspended);
+        var present = activeRows.Count(r => r.AttendanceStatus == "Present" || r.AttendanceStatus == "Late" || r.AttendanceStatus == "HalfDay");
+        var absent = activeRows.Count(r => r.AttendanceStatus == "Absent" || r.AttendanceStatus == "Leave" || r.IsAbsent);
+        var notMarked = activeRows.Count(r => !r.IsAbsent && r.AttendanceStatus == "NotMarked");
+        var fiveStars = activeRows.Count(r => !r.IsAbsent && r.StarRating == 5);
+        var attentionNeeded = activeRows.Count(r => !r.IsAbsent && (r.StarRating <= 3 || r.UniformCleanliness != "NeatAndClean" || r.DisciplineConduct != "Disciplined" || r.PolitenessRespect != "PoliteAndRespectful" || r.BooksAndDiary != "BroughtAll"));
 
         var reportTitle = batchId.HasValue ? "BATCH DAILY GOOD MANNERS & CONDUCT REPORT" : "DAILY GOOD MANNERS & BEHAVIOUR REPORT";
 
@@ -2411,7 +2456,10 @@ public class HomeworkController : ControllerBase
             present,
             fiveStars,
             attentionNeeded,
-            batchName
+            batchName,
+            absent,
+            notMarked,
+            suspendedCount
         );
 
         return Ok(header);
@@ -2439,6 +2487,12 @@ public class HomeworkController : ControllerBase
 
         foreach (var item in dto.Items)
         {
+            if (studentsDb.TryGetValue(item.StudentId, out var stRec) && stRec.IsSuspended)
+            {
+                skippedList.Add($"{item.StudentName} (Suspended - Held)");
+                continue;
+            }
+
             var phone = item.Phone?.Trim();
             if (string.IsNullOrWhiteSpace(phone) && studentsDb.TryGetValue(item.StudentId, out var st))
             {
@@ -2515,9 +2569,22 @@ public class HomeworkController : ControllerBase
         var toDate = fromDate.AddMonths(1).AddDays(-1);
 
         var tenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId);
+        var entitlements = MenuController.ResolveTenantModuleEntitlements(
+            tenant?.HasSchoolModule ?? true,
+            tenant?.HasCoachingModule ?? false,
+            tenant?.HasHostelModule ?? false,
+            tenant?.HasLibraryModule ?? false,
+            tenant?.HasTransportModule ?? false,
+            tenant?.LicensedModules,
+            tenant?.HasOrnamentsModule ?? false);
+        bool hasCoaching = entitlements.HasCoaching;
         var branch = _currentUser.BranchId.HasValue 
             ? await _db.Branches.AsNoTracking().FirstOrDefaultAsync(b => b.Id == _currentUser.BranchId.Value) 
             : null;
+        var examSetting = await _db.ExamSettings.AsNoTracking().FirstOrDefaultAsync(s => s.TenantId == tenantId);
+        var (testW, attW, hwW, behW, zeroPolicy) = AcademicRuleHelper.ResolveMonthlyWeights(examSetting);
+        decimal passPct = examSetting?.PassingPercentage ?? 33m;
+        var formulaSummary = $"Tests {testW:0}% • Att {attW:0}% • HW {hwW:0}% • Manners {behW:0}%";
 
         string? className = null;
         if (classId.HasValue && classId.Value != Guid.Empty)
@@ -2551,10 +2618,31 @@ public class HomeworkController : ControllerBase
                 .FirstOrDefaultAsync();
         }
 
+        var schoolNameInit = !string.IsNullOrWhiteSpace(tenant?.Name)
+            ? tenant.Name
+            : (!string.IsNullOrWhiteSpace(branch?.Name) ? branch.Name : "");
+        var schoolAddressInit = !string.IsNullOrWhiteSpace(branch?.Address)
+            ? branch.Address
+            : (!string.IsNullOrWhiteSpace(tenant?.Address) ? tenant.Address : "");
+        var monthNameInit = new DateTime(targetYear, targetMonth, 1).ToString("MMMM yyyy");
+        var reportTitleInit = batchId.HasValue ? "BATCH MONTHLY PERFORMANCE REPORT" : "MONTHLY STUDENT PERFORMANCE REPORT";
+
+        if (!hasCoaching && batchId.HasValue && batchId.Value != Guid.Empty)
+        {
+            return Ok(new MonthlyPerformanceReportHeaderDto(
+                schoolNameInit, schoolAddressInit, reportTitleInit, targetMonth, targetYear, monthNameInit,
+                className, sectionName, classTeacherName, 0, 0m, 0m, 0m, 0m,
+                new List<MonthlyStudentPerformanceRowDto>(), batchName, 0, formulaSummary, zeroPolicy
+            ));
+        }
+
         var studentsQuery = _db.Students.AsNoTracking()
             .Include(s => s.Class)
             .Include(s => s.Section)
-            .Where(s => s.TenantId == tenantId && s.IsActive != false && (s.JoiningDate == default || s.JoiningDate.Date <= toDate));
+            .Where(s => s.TenantId == tenantId && !s.IsDeleted && s.IsActive != false && (s.JoiningDate == default || s.JoiningDate.Date <= toDate));
+
+        if (!hasCoaching)
+            studentsQuery = studentsQuery.Where(s => !s.IsCoachingStudent || s.IsSchoolStudent);
 
         if (batchId.HasValue && batchId.Value != Guid.Empty)
             studentsQuery = studentsQuery.Where(s => s.BatchId == batchId.Value);
@@ -2600,9 +2688,12 @@ public class HomeworkController : ControllerBase
             .ToListAsync();
         var behaviourByStudent = monthlyBehaviours.GroupBy(b => b.StudentId).ToDictionary(g => g.Key, g => g.ToList());
 
-        // 4. Fetch Month Tests & Marks
+        // 4. Fetch Month Tests & Marks (strictly scoped by Class, Section, Batch)
         var monthlyTests = await _db.Tests.AsNoTracking()
-            .Where(t => t.TenantId == tenantId && t.TestDate >= fromDate && t.TestDate <= toDate && (!classId.HasValue || t.ClassId == classId.Value))
+            .Where(t => t.TenantId == tenantId && t.TestDate >= fromDate && t.TestDate <= toDate
+                && (!classId.HasValue || classId.Value == Guid.Empty || t.ClassId == classId.Value)
+                && (batchId.HasValue && batchId.Value != Guid.Empty ? t.BatchId == batchId.Value : (!hasCoaching ? !t.BatchId.HasValue : true))
+                && (!sectionId.HasValue || sectionId.Value == Guid.Empty || !t.SectionId.HasValue || t.SectionId == sectionId.Value))
             .ToListAsync();
         var testIds = monthlyTests.Select(t => t.Id).ToList();
 
@@ -2614,16 +2705,23 @@ public class HomeworkController : ControllerBase
         var marksByStudent = monthlyMarks.GroupBy(m => m.StudentId).ToDictionary(g => g.Key, g => g.ToList());
 
         // 5. Fetch Persisted Monthly Teacher Remarks
-        var savedEvaluations = await _db.StudentMonthlyEvaluations.AsNoTracking()
+        var savedEvalList = await _db.StudentMonthlyEvaluations.AsNoTracking()
             .Where(e => e.TenantId == tenantId && e.Month == targetMonth && e.Year == targetYear && studentIds.Contains(e.StudentId))
-            .ToDictionaryAsync(e => e.StudentId);
+            .OrderByDescending(e => e.UpdatedAt)
+            .ToListAsync();
+        var savedEvaluations = savedEvalList
+            .GroupBy(e => e.StudentId)
+            .ToDictionary(g => g.Key, g => g.First());
 
         var rows = new List<MonthlyStudentPerformanceRowDto>();
 
         foreach (var st in students)
         {
-            attByStudent.TryGetValue(st.Id, out var studentAtts);
-            studentAtts ??= new();
+            attByStudent.TryGetValue(st.Id, out var rawAtts);
+            var studentAtts = (rawAtts ?? new())
+                .GroupBy(a => a.AttendanceDate.Date)
+                .Select(g => g.OrderByDescending(x => x.CreatedAt).First())
+                .ToList();
 
             int totalWorking = studentAtts.Count;
             int present = studentAtts.Count(a => a.Status == TeacherAttendanceStatus.Present);
@@ -2631,9 +2729,10 @@ public class HomeworkController : ControllerBase
             int late = studentAtts.Count(a => a.Status == TeacherAttendanceStatus.Late);
             int halfDay = studentAtts.Count(a => a.Status == TeacherAttendanceStatus.HalfDay);
 
-            decimal attPercent = totalWorking > 0
+            bool hasAttData = totalWorking > 0;
+            decimal attPercent = hasAttData
                 ? Math.Round(((decimal)present + (decimal)late + 0.5m * (decimal)halfDay) / (decimal)totalWorking * 100m, 1)
-                : 100m;
+                : 0m;
 
             // HW Metrics
             diaryByStudent.TryGetValue(st.Id, out var studentDiaries);
@@ -2656,27 +2755,32 @@ public class HomeworkController : ControllerBase
                 }
             }
 
-            decimal hwRate = totalHw > 0
+            bool hasHwData = totalHw > 0;
+            decimal hwRate = hasHwData
                 ? Math.Round((decimal)completedHw / (decimal)totalHw * 100m, 1)
-                : 100m;
+                : 0m;
 
             // Behaviour Metrics
-            behaviourByStudent.TryGetValue(st.Id, out var studentBehs);
-            studentBehs ??= new();
+            behaviourByStudent.TryGetValue(st.Id, out var rawBehs);
+            var studentBehs = (rawBehs ?? new())
+                .GroupBy(b => b.RecordDate.Date)
+                .Select(g => g.OrderByDescending(x => x.UpdatedAt).First())
+                .ToList();
 
-            int totalBehDays = studentBehs.Count;
+            int totalBehDays = studentBehs.Count(b => !b.IsAbsent);
             int fiveStarDays = studentBehs.Count(b => !b.IsAbsent && b.StarRating == 5);
-            decimal avgStars = totalBehDays > 0
-                ? Math.Round((decimal)studentBehs.Where(b => !b.IsAbsent).Sum(b => b.StarRating) / Math.Max(1, studentBehs.Count(b => !b.IsAbsent)), 1)
-                : 5.0m;
+            bool hasBehData = totalBehDays > 0;
+            decimal avgStars = hasBehData
+                ? Math.Round((decimal)studentBehs.Where(b => !b.IsAbsent).Sum(b => b.StarRating) / totalBehDays, 1)
+                : 0m;
 
-            string dominantUniform = studentBehs.Any(b => b.UniformCleanliness != "NeatAndClean")
-                ? "Needs Attention"
-                : "Neat & Clean";
+            string dominantUniform = !hasBehData
+                ? "Not Rated"
+                : (studentBehs.Any(b => !b.IsAbsent && b.UniformCleanliness != "NeatAndClean") ? "Needs Attention" : "Neat & Clean");
 
-            string dominantDiscipline = studentBehs.Any(b => b.DisciplineConduct == "Talkative" || b.DisciplineConduct == "Restless" || b.DisciplineConduct == "Aggressive")
-                ? "Needs Guidance"
-                : "Disciplined";
+            string dominantDiscipline = !hasBehData
+                ? "Not Rated"
+                : (studentBehs.Any(b => !b.IsAbsent && (b.DisciplineConduct == "Talkative" || b.DisciplineConduct == "Restless" || b.DisciplineConduct == "Aggressive")) ? "Needs Guidance" : "Disciplined");
 
             // Academic Tests
             marksByStudent.TryGetValue(st.Id, out var studentMarksList);
@@ -2693,9 +2797,9 @@ public class HomeworkController : ControllerBase
 
                 var subName = !string.IsNullOrWhiteSpace(test.Subject) ? test.Subject : (!string.IsNullOrWhiteSpace(test.Title) ? test.Title : "General");
                 decimal maxMarks = test.MaxMarks;
-                decimal obtMarks = sm.MarksObtained;
-                decimal pct = maxMarks > 0 ? Math.Round(obtMarks / maxMarks * 100m, 1) : 0;
-                string gr = pct >= 90 ? "A+" : pct >= 75 ? "A" : pct >= 60 ? "B" : pct >= 40 ? "C" : "D";
+                decimal obtMarks = sm.IsAbsent ? 0m : sm.MarksObtained;
+                decimal pct = maxMarks > 0 && !sm.IsAbsent ? Math.Round(obtMarks / maxMarks * 100m, 1) : 0m;
+                string gr = sm.IsAbsent ? "ABS" : AcademicRuleHelper.ResolveGrade(pct, examSetting?.GradeScaleJson, passPct);
 
                 totalTestMax += maxMarks;
                 totalTestObt += obtMarks;
@@ -2703,18 +2807,49 @@ public class HomeworkController : ControllerBase
                 subjectTests.Add(new MonthlySubjectTestMarkDto(subName, maxMarks, obtMarks, pct, gr));
             }
 
-            decimal testAvgPct = totalTestMax > 0
+            bool hasTestData = subjectTests.Count > 0 && totalTestMax > 0;
+            decimal testAvgPct = hasTestData
                 ? Math.Round(totalTestObt / totalTestMax * 100m, 1)
-                : 80m;
+                : 0m;
 
-            // Weighted Overall Score: 40% Tests + 25% Attendance + 20% HW + 15% Behaviour (scaled 5 stars = 100%)
-            decimal behaviourScaled = (avgStars / 5.0m) * 100m;
-            decimal overallScore = Math.Round((testAvgPct * 0.40m) + (attPercent * 0.25m) + (hwRate * 0.20m) + (behaviourScaled * 0.15m), 1);
+            decimal behaviourScaled = hasBehData ? (avgStars / 5.0m) * 100m : 0m;
+            decimal overallScore = 0m;
+            string defaultGrade = "N/A";
 
-            string defaultGrade = overallScore >= 90 ? "A+" : overallScore >= 75 ? "A" : overallScore >= 60 ? "B+" : overallScore >= 50 ? "B" : "C";
+            if (st.IsSuspended)
+            {
+                overallScore = 0m;
+                defaultGrade = "HOLD";
+            }
+            else if (zeroPolicy == "ZeroForMissing")
+            {
+                if (hasTestData || hasAttData || hasHwData || hasBehData)
+                {
+                    decimal totalW = testW + attW + hwW + behW;
+                    overallScore = Math.Round(((testAvgPct * testW) + (attPercent * attW) + (hwRate * hwW) + (behaviourScaled * behW)) / totalW, 1);
+                    defaultGrade = AcademicRuleHelper.ResolveGrade(overallScore, examSetting?.GradeScaleJson, passPct);
+                }
+            }
+            else
+            {
+                decimal activeWeight = 0m;
+                decimal weightedSum = 0m;
+                if (hasTestData) { activeWeight += testW; weightedSum += testAvgPct * testW; }
+                if (hasAttData) { activeWeight += attW; weightedSum += attPercent * attW; }
+                if (hasHwData) { activeWeight += hwW; weightedSum += hwRate * hwW; }
+                if (hasBehData) { activeWeight += behW; weightedSum += behaviourScaled * behW; }
+
+                if (activeWeight > 0m)
+                {
+                    overallScore = Math.Round(weightedSum / activeWeight, 1);
+                    defaultGrade = AcademicRuleHelper.ResolveGrade(overallScore, examSetting?.GradeScaleJson, passPct);
+                }
+            }
 
             savedEvaluations.TryGetValue(st.Id, out var savedEval);
-            string finalGrade = !string.IsNullOrWhiteSpace(savedEval?.OverallGrade) ? savedEval.OverallGrade : defaultGrade;
+            string finalGrade = st.IsSuspended
+                ? "HOLD"
+                : (!string.IsNullOrWhiteSpace(savedEval?.OverallGrade) ? savedEval.OverallGrade : defaultGrade);
             string? remarks = savedEval?.TeacherRemarks;
 
             rows.Add(new MonthlyStudentPerformanceRowDto(
@@ -2750,53 +2885,65 @@ public class HomeworkController : ControllerBase
                 finalGrade,
                 0,
                 remarks,
-                st.ProfilePhoto
+                st.ProfilePhoto,
+                hasAttData,
+                hasHwData,
+                hasBehData,
+                hasTestData,
+                st.IsSuspended,
+                st.SuspensionReason
             ));
         }
 
-        // Compute Class Ranks based on OverallPerformanceScore descending
-        var ranked = rows.OrderByDescending(r => r.OverallPerformanceScore).ToList();
-        var rankedRows = new List<MonthlyStudentPerformanceRowDto>();
-        for (int i = 0; i < ranked.Count; i++)
+        // Compute Class Ranks ONLY for non-suspended students who have at least one evaluated component
+        var eligibleForRank = rows
+            .Where(r => !r.IsSuspended && (r.HasAttendanceData || r.HasHwData || r.HasBehaviourData || r.HasTestData))
+            .OrderByDescending(r => r.OverallPerformanceScore)
+            .ToList();
+
+        var rankById = new Dictionary<Guid, int>();
+        for (int i = 0; i < eligibleForRank.Count; i++)
         {
-            var item = ranked[i];
-            rankedRows.Add(item with { ClassRank = i + 1 });
+            rankById[eligibleForRank[i].StudentId] = i + 1;
         }
 
-        var finalRows = rankedRows.OrderBy(r => r.RollNumber).ThenBy(r => r.StudentName).ToList();
+        var rankedRows = rows
+            .Select(r => r with { ClassRank = rankById.TryGetValue(r.StudentId, out var rk) ? rk : 0 })
+            .OrderBy(r => r.RollNumber)
+            .ThenBy(r => r.StudentName)
+            .ToList();
 
-        var monthName = new DateTime(targetYear, targetMonth, 1).ToString("MMMM yyyy");
-        var avgAtt = finalRows.Count > 0 ? Math.Round(finalRows.Average(r => r.AttendancePercentage), 1) : 0;
-        var avgHw = finalRows.Count > 0 ? Math.Round(finalRows.Average(r => r.HwCompletionRate), 1) : 0;
-        var avgBeh = finalRows.Count > 0 ? Math.Round(finalRows.Average(r => r.BehaviourAvgStars), 1) : 5.0m;
-        var avgTest = finalRows.Count > 0 ? Math.Round(finalRows.Average(r => r.TestAveragePercentage), 1) : 0;
+        var nonSuspended = rankedRows.Where(r => !r.IsSuspended).ToList();
+        var attRows = nonSuspended.Where(r => r.HasAttendanceData).ToList();
+        var hwRows = nonSuspended.Where(r => r.HasHwData).ToList();
+        var behRows = nonSuspended.Where(r => r.HasBehaviourData).ToList();
+        var testRows = nonSuspended.Where(r => r.HasTestData).ToList();
 
-        var schoolName = !string.IsNullOrWhiteSpace(tenant?.Name)
-            ? tenant.Name
-            : (!string.IsNullOrWhiteSpace(branch?.Name) ? branch.Name : "");
-        var schoolAddress = !string.IsNullOrWhiteSpace(branch?.Address)
-            ? branch.Address
-            : (!string.IsNullOrWhiteSpace(tenant?.Address) ? tenant.Address : "");
-
-        var reportTitle = batchId.HasValue ? "BATCH MONTHLY PERFORMANCE REPORT" : "MONTHLY STUDENT PERFORMANCE REPORT";
+        var avgAtt = attRows.Count > 0 ? Math.Round(attRows.Average(r => r.AttendancePercentage), 1) : 0m;
+        var avgHw = hwRows.Count > 0 ? Math.Round(hwRows.Average(r => r.HwCompletionRate), 1) : 0m;
+        var avgBeh = behRows.Count > 0 ? Math.Round(behRows.Average(r => r.BehaviourAvgStars), 1) : 0m;
+        var avgTest = testRows.Count > 0 ? Math.Round(testRows.Average(r => r.TestAveragePercentage), 1) : 0m;
 
         var header = new MonthlyPerformanceReportHeaderDto(
-            schoolName,
-            schoolAddress,
-            reportTitle,
+            schoolNameInit,
+            schoolAddressInit,
+            reportTitleInit,
             targetMonth,
             targetYear,
-            monthName,
+            monthNameInit,
             className,
             sectionName,
             classTeacherName,
-            finalRows.Count,
+            nonSuspended.Count,
             avgAtt,
             avgHw,
             avgBeh,
             avgTest,
-            finalRows,
-            batchName
+            rankedRows,
+            batchName,
+            rankedRows.Count(r => r.IsSuspended),
+            formulaSummary,
+            zeroPolicy
         );
 
         return Ok(header);
@@ -2823,7 +2970,7 @@ public class HomeworkController : ControllerBase
 
         foreach (var item in dto.Items)
         {
-            if (!students.TryGetValue(item.StudentId, out var student)) continue;
+            if (!students.TryGetValue(item.StudentId, out var student) || student.IsSuspended) continue;
 
             if (existing.TryGetValue(item.StudentId, out var eval))
             {

@@ -8032,7 +8032,8 @@ public class FeesController : ControllerBase
     [HttpPost("invoices/{invoiceId}/items")]
     public async Task<ActionResult> AddInvoiceItem(Guid invoiceId, [FromBody] AddFeeInvoiceItemDto dto)
     {
-        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Create))
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Edit) &&
+            !await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Create))
             return Forbid();
 
         if (dto == null || string.IsNullOrWhiteSpace(dto.HeadName) || dto.Amount <= 0)
@@ -8040,89 +8041,267 @@ public class FeesController : ControllerBase
             return BadRequest(new { message = "Valid fee head name and amount greater than 0 are required." });
         }
 
-        var invoice = await _dbContext.FeeInvoices
-            .IgnoreQueryFilters()
-            .Include(i => i.Items)
-            .FirstOrDefaultAsync(i => i.Id == invoiceId && i.TenantId == _currentUser.TenantId);
+        decimal itemAmount = Math.Round(dto.Amount, 2);
+        if (itemAmount <= 0m)
+            return BadRequest(new { message = "Fee amount must be greater than ₹0." });
 
-        if (invoice == null) return NotFound("Invoice not found.");
-
-        if (invoice.Status == InvoiceStatus.Cancelled)
-            return BadRequest(new { message = "Cannot modify a cancelled invoice." });
-
-        var newItem = new FeeInvoiceItem
+        var executionStrategy = _dbContext.Database.CreateExecutionStrategy();
+        return await executionStrategy.ExecuteAsync<ActionResult>(async () =>
         {
-            TenantId = _currentUser.TenantId,
-            InvoiceId = invoice.Id,
-            FeeHeadId = dto.FeeHeadId,
-            HeadName = dto.HeadName.Trim(),
-            Amount = dto.Amount,
-            TargetMonthKey = dto.TargetMonthKey,
-            PaidAmount = 0
-        };
+            await using var transaction = await _dbContext.Database.BeginTransactionAsync();
 
-        invoice.Items.Add(newItem);
-        invoice.TotalAmount = invoice.Items.Sum(x => x.Amount);
+            var invoice = await _dbContext.FeeInvoices
+                .IgnoreQueryFilters()
+                .Include(i => i.Items)
+                .FirstOrDefaultAsync(i => i.Id == invoiceId && i.TenantId == _currentUser.TenantId);
 
-        if (invoice.PaidAmount >= invoice.TotalAmount && invoice.TotalAmount > 0)
-            invoice.Status = InvoiceStatus.Paid;
-        else if (invoice.PaidAmount > 0)
-            invoice.Status = InvoiceStatus.Partial;
-        else
-            invoice.Status = InvoiceStatus.Pending;
+            if (invoice == null) return NotFound(new { message = "Invoice not found." });
 
-        await _dbContext.SaveChangesAsync();
+            if (_currentUser.BranchId.HasValue && invoice.BranchId.HasValue && invoice.BranchId != _currentUser.BranchId.Value)
+                return Forbid();
 
-        return Ok(new
+            if (invoice.Status == InvoiceStatus.Cancelled)
+                return BadRequest(new { message = "Cannot modify a cancelled invoice." });
+
+            Guid? validFeeHeadId = null;
+            if (dto.FeeHeadId.HasValue && dto.FeeHeadId.Value != Guid.Empty)
+            {
+                var headExists = await _dbContext.FeeHeads
+                    .AsNoTracking()
+                    .AnyAsync(h => h.Id == dto.FeeHeadId.Value && h.TenantId == _currentUser.TenantId);
+                if (headExists) validFeeHeadId = dto.FeeHeadId.Value;
+            }
+
+            string trimmedHeadName = dto.HeadName.Trim();
+            var duplicateItem = invoice.Items.FirstOrDefault(it =>
+                it.Amount > 0m && (
+                    (validFeeHeadId.HasValue && it.FeeHeadId == validFeeHeadId.Value) ||
+                    string.Equals(it.HeadName?.Trim(), trimmedHeadName, StringComparison.OrdinalIgnoreCase)
+                ));
+            if (duplicateItem != null)
+            {
+                return BadRequest(new
+                {
+                    message = $"Duplicate fee head not allowed: \"{duplicateItem.HeadName}\" (₹{duplicateItem.Amount:N2}) is already present on invoice {invoice.InvoiceNumber}. Please select a different fee head or remove the unpaid item first.",
+                    code = "DUPLICATE_INVOICE_ITEM"
+                });
+            }
+
+            // Safeguard: ensure already-collected invoice PaidAmount is reflected across existing positive items
+            // before inserting the new unpaid item so Collect Fee allocates new payments strictly to the new charge.
+            ReconcileLegacyItemPaidAmounts(invoice);
+
+            decimal oldTotal = Math.Round(invoice.TotalAmount, 2);
+            decimal beforeItemsSum = Math.Round(invoice.Items.Sum(x => x.Amount), 2);
+
+            var newItem = new FeeInvoiceItem
+            {
+                TenantId = _currentUser.TenantId,
+                InvoiceId = invoice.Id,
+                FeeHeadId = validFeeHeadId,
+                HeadName = trimmedHeadName,
+                Description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description.Trim(),
+                Amount = itemAmount,
+                TargetMonthKey = string.IsNullOrWhiteSpace(dto.TargetMonthKey) ? null : dto.TargetMonthKey.Trim(),
+                PaidAmount = 0m
+            };
+
+            invoice.Items.Add(newItem);
+            _dbContext.FeeInvoiceItems.Add(newItem);
+
+            // Preserve any historical header-level discrepancy while keeping exact item sums when synchronized
+            invoice.TotalAmount = Math.Abs(beforeItemsSum - oldTotal) <= 0.01m
+                ? Math.Max(0m, Math.Round(invoice.Items.Sum(x => x.Amount), 2))
+                : Math.Max(0m, Math.Round(oldTotal + itemAmount, 2));
+
+            UpdateInvoiceStatusFromPaidAndTotal(invoice);
+
+            await _dbContext.SaveChangesAsync();
+            await transaction.CommitAsync();
+
+            return Ok(BuildSingleItemMutationResponse(
+                invoice,
+                $"Added {newItem.HeadName} (₹{newItem.Amount:N2}) to {invoice.InvoiceNumber}. New balance due: ₹{Math.Max(0m, invoice.DueAmount):N2}.",
+                newItem.Id));
+        });
+    }
+
+    [HttpPut("invoices/{invoiceId}/items/{itemId}/amount")]
+    public async Task<ActionResult> UpdateSingleInvoiceItemAmount(Guid invoiceId, Guid itemId, [FromBody] UpdateSingleInvoiceItemDto dto)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Edit))
+            return Forbid();
+
+        if (dto == null || dto.Amount <= 0m)
+            return BadRequest(new { message = "Updated fee amount must be greater than ₹0." });
+
+        decimal newAmount = Math.Round(dto.Amount, 2);
+        if (newAmount <= 0m)
+            return BadRequest(new { message = "Updated fee amount must be greater than ₹0." });
+
+        var executionStrategy = _dbContext.Database.CreateExecutionStrategy();
+        return await executionStrategy.ExecuteAsync<ActionResult>(async () =>
         {
-            message = $"Successfully added {newItem.HeadName} (₹{newItem.Amount:F2}) to invoice {invoice.InvoiceNumber}.",
-            itemId = newItem.Id,
-            invoiceTotal = invoice.TotalAmount,
-            dueAmount = invoice.DueAmount
+            await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+
+            var invoice = await _dbContext.FeeInvoices
+                .IgnoreQueryFilters()
+                .Include(i => i.Items)
+                .FirstOrDefaultAsync(i => i.Id == invoiceId && i.TenantId == _currentUser.TenantId);
+
+            if (invoice == null) return NotFound(new { message = "Invoice not found." });
+
+            if (_currentUser.BranchId.HasValue && invoice.BranchId.HasValue && invoice.BranchId != _currentUser.BranchId.Value)
+                return Forbid();
+
+            if (invoice.Status == InvoiceStatus.Cancelled)
+                return BadRequest(new { message = "Cannot modify a cancelled invoice." });
+
+            ReconcileLegacyItemPaidAmounts(invoice);
+
+            var item = invoice.Items.FirstOrDefault(it => it.Id == itemId);
+            if (item == null) return NotFound(new { message = "Invoice item not found." });
+
+            if (item.Amount <= 0m)
+                return BadRequest(new { message = "Discount or adjustment lines cannot be edited directly here." });
+
+            if (item.PaidAmount > 0m)
+                return BadRequest(new { message = $"\"{item.HeadName}\" has already received ₹{item.PaidAmount:N2} payment and is locked." });
+
+            decimal oldTotal = Math.Round(invoice.TotalAmount, 2);
+            decimal beforeItemsSum = Math.Round(invoice.Items.Sum(x => x.Amount), 2);
+            decimal delta = newAmount - item.Amount;
+            decimal candidateItemsSum = Math.Round(beforeItemsSum + delta, 2);
+            decimal candidateTotal = Math.Abs(beforeItemsSum - oldTotal) <= 0.01m
+                ? Math.Round(candidateItemsSum, 2)
+                : Math.Round(oldTotal + delta, 2);
+
+            if (candidateItemsSum < 0m || candidateTotal < invoice.PaidAmount)
+            {
+                return BadRequest(new
+                {
+                    message = $"Cannot lower \"{item.HeadName}\" to ₹{newAmount:N2} because invoice total (₹{candidateTotal:N2}) cannot be less than already collected ₹{invoice.PaidAmount:N2}."
+                });
+            }
+
+            decimal oldAmount = item.Amount;
+            item.Amount = newAmount;
+            if (!string.IsNullOrWhiteSpace(dto.Description))
+                item.Description = dto.Description.Trim();
+
+            invoice.TotalAmount = Math.Max(0m, candidateTotal);
+            UpdateInvoiceStatusFromPaidAndTotal(invoice);
+
+            await _dbContext.SaveChangesAsync();
+            await transaction.CommitAsync();
+
+            return Ok(BuildSingleItemMutationResponse(
+                invoice,
+                $"Updated \"{item.HeadName}\" from ₹{oldAmount:N2} to ₹{newAmount:N2}. New balance due: ₹{Math.Max(0m, invoice.DueAmount):N2}.",
+                item.Id));
         });
     }
 
     [HttpDelete("invoices/{invoiceId}/items/{itemId}")]
     public async Task<ActionResult> DeleteInvoiceItem(Guid invoiceId, Guid itemId)
     {
-        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Delete))
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Edit) &&
+            !await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Delete))
             return Forbid();
 
-        var invoice = await _dbContext.FeeInvoices
-            .IgnoreQueryFilters()
-            .Include(i => i.Items)
-            .FirstOrDefaultAsync(i => i.Id == invoiceId && i.TenantId == _currentUser.TenantId);
+        var executionStrategy = _dbContext.Database.CreateExecutionStrategy();
+        return await executionStrategy.ExecuteAsync<ActionResult>(async () =>
+        {
+            await using var transaction = await _dbContext.Database.BeginTransactionAsync();
 
-        if (invoice == null) return NotFound("Invoice not found.");
+            var invoice = await _dbContext.FeeInvoices
+                .IgnoreQueryFilters()
+                .Include(i => i.Items)
+                .FirstOrDefaultAsync(i => i.Id == invoiceId && i.TenantId == _currentUser.TenantId);
 
-        if (invoice.Status == InvoiceStatus.Cancelled)
-            return BadRequest(new { message = "Cannot modify a cancelled invoice." });
+            if (invoice == null) return NotFound(new { message = "Invoice not found." });
 
-        var item = invoice.Items.FirstOrDefault(it => it.Id == itemId);
-        if (item == null) return NotFound("Invoice item not found.");
+            if (_currentUser.BranchId.HasValue && invoice.BranchId.HasValue && invoice.BranchId != _currentUser.BranchId.Value)
+                return Forbid();
 
-        if (item.PaidAmount > 0)
-            return BadRequest(new { message = "Cannot delete a fee item that has already received payments." });
+            if (invoice.Status == InvoiceStatus.Cancelled)
+                return BadRequest(new { message = "Cannot modify a cancelled invoice." });
 
-        invoice.Items.Remove(item);
-        _dbContext.FeeInvoiceItems.Remove(item);
-        invoice.TotalAmount = invoice.Items.Sum(x => x.Amount);
+            ReconcileLegacyItemPaidAmounts(invoice);
 
-        if (invoice.PaidAmount >= invoice.TotalAmount && invoice.TotalAmount > 0)
+            var item = invoice.Items.FirstOrDefault(it => it.Id == itemId);
+            if (item == null) return NotFound(new { message = "Invoice item not found." });
+
+            if (item.PaidAmount > 0m)
+                return BadRequest(new { message = "Cannot delete a fee item that has already received payments." });
+
+            decimal oldTotal = Math.Round(invoice.TotalAmount, 2);
+            decimal beforeItemsSum = Math.Round(invoice.Items.Sum(x => x.Amount), 2);
+            decimal candidateTotal = Math.Abs(beforeItemsSum - oldTotal) <= 0.01m
+                ? Math.Max(0m, Math.Round(beforeItemsSum - item.Amount, 2))
+                : Math.Max(0m, Math.Round(oldTotal - item.Amount, 2));
+
+            if (candidateTotal < invoice.PaidAmount)
+                return BadRequest(new { message = $"Cannot remove '{item.HeadName}' because remaining total (₹{candidateTotal:N2}) cannot be less than already collected ₹{invoice.PaidAmount:N2}." });
+
+            invoice.Items.Remove(item);
+            _dbContext.FeeInvoiceItems.Remove(item);
+            invoice.TotalAmount = candidateTotal;
+            UpdateInvoiceStatusFromPaidAndTotal(invoice);
+
+            await _dbContext.SaveChangesAsync();
+            await transaction.CommitAsync();
+
+            return Ok(BuildSingleItemMutationResponse(
+                invoice,
+                $"Item {item.HeadName} removed successfully."));
+        });
+    }
+
+    private static void ReconcileLegacyItemPaidAmounts(FeeInvoice invoice)
+    {
+        if (invoice.PaidAmount <= 0m || invoice.Items.Count == 0) return;
+        decimal alreadyItemAllocated = invoice.Items.Where(x => x.Amount > 0m).Sum(x => Math.Max(0m, x.PaidAmount));
+        decimal unallocatedPaid = Math.Round(invoice.PaidAmount - alreadyItemAllocated, 2);
+        if (unallocatedPaid <= 0.01m) return;
+
+        foreach (var existingItem in invoice.Items.Where(x => x.Amount > 0m))
+        {
+            if (unallocatedPaid <= 0m) break;
+            decimal cap = Math.Max(0m, existingItem.Amount - existingItem.PaidAmount);
+            if (cap <= 0m) continue;
+            decimal alloc = Math.Round(Math.Min(unallocatedPaid, cap), 2);
+            existingItem.PaidAmount = Math.Round(existingItem.PaidAmount + alloc, 2);
+            unallocatedPaid = Math.Round(unallocatedPaid - alloc, 2);
+        }
+    }
+
+    private static void UpdateInvoiceStatusFromPaidAndTotal(FeeInvoice invoice)
+    {
+        if (invoice.PaidAmount >= invoice.TotalAmount && invoice.TotalAmount > 0m)
             invoice.Status = InvoiceStatus.Paid;
-        else if (invoice.PaidAmount > 0)
+        else if (invoice.PaidAmount > 0m)
             invoice.Status = InvoiceStatus.Partial;
         else
             invoice.Status = InvoiceStatus.Pending;
+    }
 
-        await _dbContext.SaveChangesAsync();
+    private static object BuildSingleItemMutationResponse(FeeInvoice invoice, string message, Guid? itemId = null)
+    {
+        var updatedItems = invoice.Items
+            .Select(it => new FeeInvoiceItemDto(it.Id, it.InvoiceId, it.FeeHeadId, it.HeadName, it.Amount, it.PaidAmount, it.Description, it.TargetMonthKey))
+            .ToList();
 
-        return Ok(new
+        return new
         {
-            message = $"Item {item.HeadName} removed successfully.",
+            message,
+            itemId,
             invoiceTotal = invoice.TotalAmount,
-            dueAmount = invoice.DueAmount
-        });
+            paidAmount = invoice.PaidAmount,
+            dueAmount = Math.Max(0m, invoice.DueAmount),
+            status = invoice.Status.ToString(),
+            items = updatedItems
+        };
     }
 
     private static string? ResolvePreservedItemDescription(
@@ -8561,6 +8740,34 @@ public class FeesController : ControllerBase
         ));
     }
 
+    private async Task<IQueryable<FeeHead>> FilterFeeHeadsByLicensedModulesAsync(IQueryable<FeeHead> query)
+    {
+        var tenant = await _dbContext.Tenants
+            .AsNoTracking()
+            .Where(t => t.Id == _currentUser.TenantId)
+            .Select(t => new { t.HasSchoolModule, t.HasCoachingModule })
+            .FirstOrDefaultAsync();
+
+        bool hasSchool = tenant?.HasSchoolModule ?? true;
+        bool hasCoaching = tenant?.HasCoachingModule ?? true;
+
+        if (!hasCoaching)
+        {
+            query = query.Where(h =>
+                (h.ApplicableTo == null || h.ApplicableTo != "Coaching") &&
+                h.Code != "COACH" &&
+                h.Code != "COACHING" &&
+                !h.Code.StartsWith("COACH_"));
+        }
+        if (!hasSchool)
+        {
+            query = query.Where(h =>
+                (h.ApplicableTo == null || h.ApplicableTo != "School") &&
+                !h.Code.StartsWith("SCH_"));
+        }
+        return query;
+    }
+
     // ─── Fee Heads Master Endpoints ──────────────────────────────────────────
 
     [HttpGet("heads/paged")]
@@ -8574,7 +8781,7 @@ public class FeesController : ControllerBase
         [FromQuery] string? sortBy = "sortOrder",
         [FromQuery] bool sortDescending = false)
     {
-        var query = _dbContext.FeeHeads.AsNoTracking().AsQueryable();
+        var query = await FilterFeeHeadsByLicensedModulesAsync(_dbContext.FeeHeads.AsNoTracking().AsQueryable());
 
         if (!string.IsNullOrWhiteSpace(searchTerm))
         {
@@ -8643,7 +8850,7 @@ public class FeesController : ControllerBase
     [SkipMenuPermission]
     public async Task<ActionResult<IEnumerable<FeeHeadDto>>> GetFeeHeads([FromQuery] bool activeOnly = true)
     {
-        var query = _dbContext.FeeHeads.AsNoTracking().AsQueryable();
+        var query = await FilterFeeHeadsByLicensedModulesAsync(_dbContext.FeeHeads.AsNoTracking().AsQueryable());
 
         if (activeOnly)
             query = query.Where(h => h.IsActive);
@@ -10940,7 +11147,9 @@ public class TestsController : ControllerBase
                 m.Student != null && m.Student.IsCoachingStudent,
                 (m.Student != null && m.Student.IsSchoolStudent && m.Student.IsCoachingStudent) ? "School + Coaching" :
                 (m.Student != null && m.Student.IsSchoolStudent) ? "School" :
-                (m.Student != null && m.Student.IsCoachingStudent) ? "Coaching" : "General"
+                (m.Student != null && m.Student.IsCoachingStudent) ? "Coaching" : "General",
+                m.Student != null && m.Student.IsSuspended,
+                m.Student != null ? m.Student.SuspensionReason : null
             ))
             .ToListAsync();
 
@@ -10998,9 +11207,17 @@ public class TestsController : ControllerBase
             .FirstOrDefaultAsync(t => t.Id == testId);
         if (test == null) return NotFound("Test not found");
 
-        var rankedList = test.MarksList
-            .OrderByDescending(m => m.MarksObtained)
-            .Select((m, index) =>
+        var activeMarks = test.MarksList
+            .Where(m => m.Student?.IsSuspended != true)
+            .OrderByDescending(m => m.IsAbsent ? decimal.MinValue : m.MarksObtained)
+            .ToList();
+        var suspendedMarks = test.MarksList
+            .Where(m => m.Student?.IsSuspended == true)
+            .ToList();
+
+        int rankCounter = 0;
+        var rankedList = activeMarks
+            .Select(m =>
             {
                 var s = m.Student;
                 var isSchool = s?.IsSchoolStudent ?? false;
@@ -11015,13 +11232,15 @@ public class TestsController : ControllerBase
                         ? s.RollNumber
                         : (!string.IsNullOrWhiteSpace(s?.AdmissionNumber) ? s.AdmissionNumber : "—"));
 
+                int assignedRank = m.IsAbsent ? 0 : ++rankCounter;
+
                 return new StudentRankItem(
                     m.StudentId,
                     s?.StudentName ?? "",
                     displayRoll,
                     m.MarksObtained,
-                    test.MaxMarks > 0 ? (m.MarksObtained / test.MaxMarks) * 100 : 0,
-                    index + 1,
+                    test.MaxMarks > 0 && !m.IsAbsent ? (m.MarksObtained / test.MaxMarks) * 100 : 0,
+                    assignedRank,
                     m.IsAbsent,
                     m.Remarks ?? "",
                     s?.ParentWhatsAppPhone ?? "",
@@ -11033,9 +11252,49 @@ public class TestsController : ControllerBase
                     isCoaching,
                     enrollmentType,
                     s?.SchoolRollNumber ?? "",
-                    s?.CoachingRollNumber ?? ""
+                    s?.CoachingRollNumber ?? "",
+                    false,
+                    null
                 );
-            }).ToList();
+            })
+            .Concat(suspendedMarks.Select(m =>
+            {
+                var s = m.Student;
+                var isSchool = s?.IsSchoolStudent ?? false;
+                var isCoaching = s?.IsCoachingStudent ?? false;
+                string enrollmentType = (isSchool && isCoaching) ? "School + Coaching" :
+                                        isSchool ? "School" :
+                                        isCoaching ? "Coaching" : "General";
+                var displayRoll = !string.IsNullOrWhiteSpace(s?.SchoolRollNumber)
+                    ? s.SchoolRollNumber
+                    : (!string.IsNullOrWhiteSpace(s?.RollNumber)
+                        ? s.RollNumber
+                        : (!string.IsNullOrWhiteSpace(s?.AdmissionNumber) ? s.AdmissionNumber : "—"));
+
+                return new StudentRankItem(
+                    m.StudentId,
+                    s?.StudentName ?? "",
+                    displayRoll,
+                    0m,
+                    0m,
+                    0,
+                    false,
+                    "Withheld (Suspended)",
+                    s?.ParentWhatsAppPhone ?? "",
+                    s?.ParentName ?? "",
+                    s?.Class?.Name ?? "",
+                    s?.Section?.Name ?? "",
+                    s?.Batch?.Name ?? test.Batch?.Name ?? "",
+                    isSchool,
+                    isCoaching,
+                    enrollmentType,
+                    s?.SchoolRollNumber ?? "",
+                    s?.CoachingRollNumber ?? "",
+                    true,
+                    s?.SuspensionReason
+                );
+            }))
+            .ToList();
 
         return Ok(new TestReportCardDto(
             test.Id,

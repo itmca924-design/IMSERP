@@ -38,6 +38,8 @@ interface MarksheetRow {
   isAbsent: boolean;
   isPassed: boolean;
   remarks: string;
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
 }
 
 @Component({
@@ -147,8 +149,8 @@ interface MarksheetRow {
               <button type="button" mat-stroked-button (click)="printMeritList()" [disabled]="loading">
                 <mat-icon>emoji_events</mat-icon> Print Merit List
               </button>
-              <button type="button" mat-flat-button color="primary" (click)="printMarksheets(filteredRows)" [disabled]="loading || filteredRows.length === 0">
-                <mat-icon>print</mat-icon> Print All A4 Marksheets ({{ filteredRows.length }})
+              <button type="button" mat-flat-button color="primary" (click)="printMarksheets(eligiblePrintRows)" [disabled]="loading || eligiblePrintRows.length === 0">
+                <mat-icon>print</mat-icon> Print All A4 Marksheets ({{ eligiblePrintRows.length }})
               </button>
             </div>
           </div>
@@ -169,9 +171,11 @@ interface MarksheetRow {
               </thead>
               <tbody>
                 @for (r of filteredRows; track r.studentId) {
-                  <tr>
+                  <tr [style.background]="r.isSuspended ? '#fff1f2' : null">
                     <td>
-                      @if (r.isAbsent) {
+                      @if (r.isSuspended) {
+                        <span class="rank-badge absent">HOLD</span>
+                      } @else if (r.isAbsent) {
                         <span class="rank-badge absent">AB</span>
                       } @else if (r.rank === 1) {
                         <span class="rank-badge gold">#1</span>
@@ -185,30 +189,37 @@ interface MarksheetRow {
                     </td>
                     <td><code>{{ r.rollNumber }}</code></td>
                     <td>
-                      <div class="st-name">{{ r.studentName }}</div>
+                      <div class="st-name">
+                        {{ r.studentName }}
+                        @if (r.isSuspended) {
+                          <span style="margin-left:6px;padding:1px 7px;border-radius:10px;background:#fee2e2;color:#b91c1c;font-size:10px;font-weight:700;">SUSPENDED</span>
+                        }
+                      </div>
                       @if (r.parentWhatsAppPhone) {
                         <div class="st-sub">Parent: {{ r.parentWhatsAppPhone }}</div>
                       }
                     </td>
                     <td>
-                      @if (r.isAbsent) {
+                      @if (r.isSuspended) {
+                        <span class="absent-txt">Held (Suspended)</span>
+                      } @else if (r.isAbsent) {
                         <span class="absent-txt">Absent</span>
                       } @else {
                         <strong>{{ r.marksObtained }}</strong> / {{ r.maxMarks }}
                       }
                     </td>
                     <td>
-                      <span class="grade-pill" [class.pass]="r.isPassed" [class.fail]="!r.isPassed && !r.isAbsent" [class.ab]="r.isAbsent">
-                        {{ r.isAbsent ? 'AB' : (r.percentage + '% (' + r.grade + ')') }}
+                      <span class="grade-pill" [class.pass]="!r.isSuspended && r.isPassed" [class.fail]="r.isSuspended || (!r.isPassed && !r.isAbsent)" [class.ab]="r.isAbsent">
+                        {{ r.isSuspended ? 'HOLD' : (r.isAbsent ? 'AB' : (r.percentage + '% (' + r.grade + ')')) }}
                       </span>
                     </td>
                     <td class="remark-col">{{ r.remarks }}</td>
                     <td class="text-center">
                       <div class="row-actions">
-                        <button type="button" mat-icon-button color="primary" (click)="printMarksheets([r])" matTooltip="Print A4 Marksheet for {{ r.studentName }}">
+                        <button type="button" mat-icon-button color="primary" [disabled]="!!r.isSuspended" (click)="printMarksheets([r])" [matTooltip]="r.isSuspended ? 'Suspended — Print Held' : ('Print A4 Marksheet for ' + r.studentName)">
                           <mat-icon>print</mat-icon>
                         </button>
-                        <button type="button" mat-icon-button class="wa-btn" (click)="shareOnWhatsApp(r)" matTooltip="Send Result to Parent on WhatsApp">
+                        <button type="button" mat-icon-button class="wa-btn" [disabled]="!!r.isSuspended" (click)="shareOnWhatsApp(r)" [matTooltip]="r.isSuspended ? 'Suspended — WhatsApp Held' : 'Send Result to Parent on WhatsApp'">
                           <mat-icon>chat</mat-icon>
                         </button>
                       </div>
@@ -374,6 +385,10 @@ export class CoachingWeeklyMarksheetDialogComponent implements OnInit {
 
   get isSchoolMode(): boolean {
     return this.data.divisionMode === 'school' || !!this.sheetData?.isSchoolTest;
+  }
+
+  get eligiblePrintRows(): MarksheetRow[] {
+    return this.filteredRows.filter(r => !r.isSuspended);
   }
 
   loadMarksheet(): void {

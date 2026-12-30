@@ -243,6 +243,8 @@ export interface StudentDiscountDialogData {
                   <div class="mh-chips-grid">
                     @for (h of activeBilledFeeHeads; track getHeadOptionKey(h)) {
                       @let k = getHeadOptionKey(h);
+                      @let hasActive = isActiveRuleHead(h);
+                      @let rateVal = h.currentAmount > 0 ? h.currentAmount : (h.matrixAmount || 0);
                       <button
                         type="button"
                         class="mh-chip"
@@ -251,8 +253,15 @@ export interface StudentDiscountDialogData {
                         <span class="mh-left">
                           <mat-icon>{{ isMultiHeadSelected(k) ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
                           <span class="mh-name">{{ h.headName }}</span>
+                          @if (hasActive) {
+                            <span style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;background:#dcfce7;color:#15803d;font-size:10px;font-weight:700;">Active Rule</span>
+                          }
                         </span>
-                        <span class="mh-rate">₹{{ h.currentAmount | number:'1.0-0' }}/mo</span>
+                        @if (rateVal > 0) {
+                          <span class="mh-rate">₹{{ rateVal | number:'1.0-0' }}/mo</span>
+                        } @else {
+                          <span class="mh-rate">Future Rule</span>
+                        }
                       </button>
                     }
                   </div>
@@ -678,7 +687,12 @@ export interface StudentDiscountDialogData {
                             </mat-checkbox>
                           </td>
                           <td>
-                            <div class="inv-no-txt">{{ inv.invoiceNumber }}</div>
+                            <div class="inv-no-txt">
+                              {{ inv.invoiceNumber }}
+                              @if (isUpcomingFutureInvoice(inv)) {
+                                <span style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;background:#e0f2fe;color:#0369a1;font-size:10px;font-weight:700;">Upcoming / Future</span>
+                              }
+                            </div>
                             <div class="inv-title-txt">{{ inv.title }}</div>
                             <div class="inv-date-txt">Due: <span [appIstDatetime]="inv.dueDate" format="date"></span></div>
                           </td>
@@ -1569,7 +1583,7 @@ export class StudentDiscountDialogComponent implements OnInit {
       title: ['Tuition Fee Concession', Validators.required],
       applicationScope: ['PendingAndFuture', Validators.required],
       pendingBillMode: ['ConcessionItem'],
-      validityMode: ['ongoing', Validators.required],
+      validityMode: ['sessionEnd', Validators.required],
       applicableFromDate: [todayDate],
       applicableToDate: [null],
       approvedBy: [approver],
@@ -1684,6 +1698,8 @@ export class StudentDiscountDialogComponent implements OnInit {
         targetPayableAmount: null,
         fixedDiscountAmount: null,
         percentDiscountValue: null,
+        validityMode: this.context.currentSessionEnd ? 'sessionEnd' : 'ongoing',
+        applicableToDate: null,
         remarks: ''
       }, { emitEvent: false });
     }
@@ -1698,12 +1714,8 @@ export class StudentDiscountDialogComponent implements OnInit {
 
   private reloadContext(initialLoad: boolean = false): void {
     if (initialLoad) this.loading = true;
-    const rangeFilter = {
-      dueFrom: this.data?.dueFrom,
-      dueTo: this.data?.dueTo,
-      tillCurrentMonth: this.data?.tillCurrentMonth
-    };
-    this.feesService.getStudentDiscountContext(this.data.studentId, rangeFilter).subscribe({
+    // Always fetch ALL unpaid pending invoices (never hide pre-generated upcoming Auto-Pilot bills like Jan/next-month behind counter cutoff)
+    this.feesService.getStudentDiscountContext(this.data.studentId).subscribe({
       next: ctx => {
         this.context = ctx;
         if (initialLoad) {
@@ -1716,10 +1728,7 @@ export class StudentDiscountDialogComponent implements OnInit {
             ? ctx.availableFeeHeads.find(h => h.feeHeadId === initId)
             : (initName ? ctx.availableFeeHeads.find(h => h.headName.trim().toLowerCase() === initName) : null);
 
-          this.selectedHeadKeys.clear();
-          if (initialOpt) {
-            this.selectedHeadKeys.add(this.getHeadOptionKey(initialOpt));
-          }
+          this.populateMultiHeadFromContext(initialOpt);
 
           // Prefer explicitly requested head from Breakdown, then active rule head, then Tuition Fee head
           const ruleHeadId = ctx.activeConcessions?.[0]?.feeHeadId;
@@ -1730,7 +1739,7 @@ export class StudentDiscountDialogComponent implements OnInit {
             || matchedRuleOpt
             || ctx.availableFeeHeads.find(h => /tuition/i.test(h.headName) && h.currentAmount > 0)
             || ctx.availableFeeHeads.find(h => h.currentAmount > 0);
-          if (tuitionOpt) {
+          if (tuitionOpt && this.actionMode !== 'RemoveHeads') {
             this.discountForm.patchValue({
               headKey: this.getHeadOptionKey(tuitionOpt),
               title: `${tuitionOpt.headName} Concession`
@@ -1747,12 +1756,7 @@ export class StudentDiscountDialogComponent implements OnInit {
           }
 
           if (this.actionMode === 'RemoveHeads') {
-            this.discountForm.patchValue({
-              pendingBillMode: 'RemoveHead',
-              concessionType: 'EWS_RTE',
-              applicationScope: ctx.pendingInvoices.length > 0 ? 'SelectedPendingInvoices' : 'FutureOnly',
-              title: initialOpt ? `${initialOpt.headName} Waiver` : 'Fee Heads Waiver'
-            }, { emitEvent: false });
+            this.applyMultiHeadDefaults(initialOpt);
           }
         }
 
@@ -1950,16 +1954,79 @@ export class StudentDiscountDialogComponent implements OnInit {
   switchActionMode(mode: 'RemoveHeads' | 'CustomDiscount'): void {
     this.actionMode = mode;
     if (mode === 'RemoveHeads') {
-      this.discountForm.patchValue({
-        pendingBillMode: 'RemoveHead',
-        concessionType: 'EWS_RTE',
-        title: this.selectedMultiHeads.length === 1 ? `${this.selectedMultiHeads[0].headName} Waiver` : 'Fee Heads Waiver'
-      }, { emitEvent: false });
+      if (this.selectedHeadKeys.size === 0) {
+        this.populateMultiHeadFromContext(null);
+      }
+      this.applyMultiHeadDefaults(null);
       this.selectAllInvoices(true);
     } else {
       this.discountForm.patchValue({ pendingBillMode: 'ConcessionItem' }, { emitEvent: false });
       this.applyPrePopulationForSelectedHead();
     }
+  }
+
+  private populateMultiHeadFromContext(initialOpt?: StudentDiscountHeadOption | null): void {
+    this.selectedHeadKeys.clear();
+    if (!this.context) return;
+
+    if (initialOpt) {
+      this.selectedHeadKeys.add(this.getHeadOptionKey(initialOpt));
+      return;
+    }
+
+    const activeRules = (this.context.activeConcessions || []).filter(ac => ac.status === 'Active' && ac.feeHeadId);
+    const preferredRules = activeRules.filter(ac => ac.discountMode === 'Percentage' && ac.discountValue >= 100);
+    const rulesToApply = preferredRules.length > 0 ? preferredRules : activeRules;
+
+    for (const rule of rulesToApply) {
+      const opt = this.context.availableFeeHeads.find(h => h.feeHeadId === rule.feeHeadId);
+      if (opt) {
+        this.selectedHeadKeys.add(this.getHeadOptionKey(opt));
+      }
+    }
+  }
+
+  private applyMultiHeadDefaults(initialOpt?: StudentDiscountHeadOption | null): void {
+    if (!this.context) return;
+    const activeRules = (this.context.activeConcessions || []).filter(ac => ac.status === 'Active');
+    const primaryRule = this.selectedMultiHeads.length > 0
+      ? activeRules.find(ac => this.selectedMultiHeads.some(h => h.feeHeadId && h.feeHeadId === ac.feeHeadId))
+      : activeRules[0];
+
+    let title = 'Fee Heads Waiver';
+    if (initialOpt) {
+      title = `${initialOpt.headName} Waiver`;
+    } else if (this.selectedMultiHeads.length === 1) {
+      title = primaryRule?.title || `${this.selectedMultiHeads[0].headName} Waiver`;
+    } else if (this.selectedMultiHeads.length > 1) {
+      title = 'Multi-Head Fee Waiver';
+    }
+
+    const sessionEndStr = this.toIstDateString(this.context.currentSessionEnd);
+    const ruleToStr = this.toIstDateString(primaryRule?.applicableTo);
+    const vMode: 'ongoing' | 'sessionEnd' | 'custom' = !primaryRule
+      ? (sessionEndStr ? 'sessionEnd' : 'ongoing')
+      : (!ruleToStr ? 'ongoing' : (sessionEndStr && ruleToStr === sessionEndStr ? 'sessionEnd' : 'custom'));
+
+    const scope: 'PendingAndFuture' | 'SelectedPendingInvoices' | 'FutureOnly' =
+      this.context.pendingInvoices.length === 0
+        ? 'FutureOnly'
+        : (primaryRule ? 'PendingAndFuture' : 'SelectedPendingInvoices');
+
+    this.discountForm.patchValue({
+      pendingBillMode: 'RemoveHead',
+      concessionType: primaryRule?.concessionType || 'EWS_RTE',
+      applicationScope: scope,
+      validityMode: vMode,
+      applicableToDate: vMode === 'custom' ? this.toPickerDate(ruleToStr) : null,
+      title
+    }, { emitEvent: false });
+  }
+
+  isActiveRuleHead(h: StudentDiscountHeadOption): boolean {
+    if (h.hasActiveRule) return true;
+    if (!h.feeHeadId || !this.context?.activeConcessions) return false;
+    return this.context.activeConcessions.some(ac => ac.status === 'Active' && ac.feeHeadId === h.feeHeadId);
   }
 
   isMultiHeadSelected(key: string): boolean {
@@ -1996,12 +2063,12 @@ export class StudentDiscountDialogComponent implements OnInit {
 
   get activeBilledFeeHeads(): StudentDiscountHeadOption[] {
     if (!this.context) return [];
-    return this.context.availableFeeHeads.filter(h => h.currentAmount > 0);
+    return this.context.availableFeeHeads.filter(h => h.currentAmount > 0 || this.isActiveRuleHead(h));
   }
 
   get unusedMasterFeeHeads(): StudentDiscountHeadOption[] {
     if (!this.context) return [];
-    return this.context.availableFeeHeads.filter(h => h.currentAmount <= 0);
+    return this.context.availableFeeHeads.filter(h => h.currentAmount <= 0 && !this.isActiveRuleHead(h));
   }
 
   get filteredUnusedMasterFeeHeads(): StudentDiscountHeadOption[] {
@@ -2015,7 +2082,7 @@ export class StudentDiscountDialogComponent implements OnInit {
   }
 
   get selectedHeadsMonthlyTotal(): number {
-    return this.selectedMultiHeads.reduce((sum, h) => sum + (h.currentAmount || 0), 0);
+    return this.selectedMultiHeads.reduce((sum, h) => sum + ((h.currentAmount > 0 ? h.currentAmount : h.matrixAmount) || 0), 0);
   }
 
   toggleOtherMasterHeads(): void {
@@ -2023,6 +2090,15 @@ export class StudentDiscountDialogComponent implements OnInit {
     if (!this.showOtherMasterHeads) {
       this.discountForm.patchValue({ headSearchTerm: '' }, { emitEvent: false });
     }
+  }
+
+  isUpcomingFutureInvoice(inv: StudentDiscountInvoiceOption): boolean {
+    if (!inv?.dueDate) return false;
+    const d = new Date(inv.dueDate);
+    if (isNaN(d.getTime())) return false;
+    const dueMonth = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d).slice(0, 7);
+    const curMonth = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
+    return dueMonth > curMonth;
   }
 
   getInvoiceMonthLabel(inv: StudentDiscountInvoiceOption): string {

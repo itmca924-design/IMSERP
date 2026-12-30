@@ -966,14 +966,14 @@
                   </thead>
                   <tbody>
                     @for (s of consolidatedResult.students; track s) {
-                      <tr [class.row-failed]="s.resultStatus === 'Failed'">
+                      <tr [class.row-failed]="s.resultStatus === 'Failed'" [class.row-suspended-hold]="!!s.isSuspended">
                         <td class="col-rank">
-                          @if (s.rank > 0) {
+                          @if (!s.isSuspended && s.rank > 0) {
                             <span class="rank-badge" [class.gold]="s.rank === 1" [class.silver]="s.rank === 2" [class.bronze]="s.rank === 3">
                               {{ s.rank === 1 ? '🥇' : (s.rank === 2 ? '🥈' : (s.rank === 3 ? '🥉' : '#' + s.rank)) }}
                             </span>
                           }
-                          @if (s.rank === 0) {
+                          @if (s.isSuspended || s.rank === 0) {
                             <span class="text-muted">-</span>
                           }
                         </td>
@@ -981,6 +981,11 @@
                         <td class="col-adm">{{ s.admissionNumber }}</td>
                         <td class="col-name">
                           <strong>{{ s.studentName }}</strong>
+                          @if (s.isSuspended) {
+                            <span class="badge-suspended-hold" [matTooltip]="'Temporary Suspension (' + (s.suspensionReason || 'Hold') + ') — Marksheet & Rank Held'">
+                              SUSPENDED &bull; HOLD
+                            </span>
+                          }
                           @if (s.sectionName) {
                             <span class="sec-label">({{ s.sectionName }})</span>
                           }
@@ -1009,9 +1014,10 @@
                           <span class="status-badge"
                             [class.status-pass]="s.resultStatus === 'Passed' || s.resultStatus === 'Passed with Grace'"
                             [class.status-comp]="s.resultStatus === 'Compartment'"
-                            [class.status-fail]="s.resultStatus === 'Failed' || s.resultStatus === 'Absent'">
+                            [class.status-hold]="s.isSuspended || s.resultStatus === 'Withheld (Suspended)'"
+                            [class.status-fail]="!s.isSuspended && (s.resultStatus === 'Failed' || s.resultStatus === 'Absent')">
                             <mat-icon class="status-icon">
-                              {{ (s.resultStatus === 'Passed' || s.resultStatus === 'Passed with Grace') ? 'check_circle' : (s.resultStatus === 'Compartment' ? 'warning' : 'cancel') }}
+                              {{ (s.isSuspended || s.resultStatus === 'Withheld (Suspended)') ? 'pause_circle' : ((s.resultStatus === 'Passed' || s.resultStatus === 'Passed with Grace') ? 'check_circle' : (s.resultStatus === 'Compartment' ? 'warning' : 'cancel')) }}
                             </mat-icon>
                             {{ s.resultStatus }}
                           </span>

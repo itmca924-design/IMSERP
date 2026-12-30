@@ -2537,9 +2537,20 @@ public class SchoolController : ControllerBase
             return NotFound(new { message = "No active student record linked to this account." });
         }
 
-        // 2. Resolve Dynamic Academic Sessions from ExamSettings, Tests, and Batches
-        var examSetting = await _db.ExamSettings.AsNoTracking().FirstOrDefaultAsync(s => s.TenantId == tenantId)
-            ?? await _db.ExamSettings.AsNoTracking().FirstOrDefaultAsync();
+        var tenantEntity = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId);
+        var entitlements = MenuController.ResolveTenantModuleEntitlements(
+            tenantEntity?.HasSchoolModule ?? true,
+            tenantEntity?.HasCoachingModule ?? false,
+            tenantEntity?.HasHostelModule ?? false,
+            tenantEntity?.HasLibraryModule ?? false,
+            tenantEntity?.HasTransportModule ?? false,
+            tenantEntity?.LicensedModules,
+            tenantEntity?.HasOrnamentsModule ?? false);
+        bool hasSchool = entitlements.HasSchool;
+        bool hasCoaching = entitlements.HasCoaching;
+
+        // 2. Resolve Dynamic Academic Sessions from ExamSettings, Tests, and subscribed Batches
+        var examSetting = await _db.ExamSettings.AsNoTracking().FirstOrDefaultAsync(s => s.TenantId == tenantId);
 
         var activeSession = !string.IsNullOrWhiteSpace(examSetting?.ActiveAcademicYear)
             ? examSetting.ActiveAcademicYear.Trim()
@@ -2556,21 +2567,26 @@ public class SchoolController : ControllerBase
         }
 
         var testSessions = await _db.Tests.AsNoTracking()
-            .Where(t => t.TenantId == tenantId && !string.IsNullOrWhiteSpace(t.AcademicYear))
+            .Where(t => t.TenantId == tenantId &&
+                        !string.IsNullOrWhiteSpace(t.AcademicYear) &&
+                        (hasCoaching || !t.BatchId.HasValue))
             .Select(t => t.AcademicYear!)
             .Distinct()
             .ToListAsync();
         foreach (var s in testSessions) dynamicSessionsSet.Add(s.Trim());
 
-        var batchSessions = await _db.Batches.AsNoTracking()
-            .Where(b => b.TenantId == tenantId && !string.IsNullOrWhiteSpace(b.AcademicYear))
-            .Select(b => b.AcademicYear!)
-            .Distinct()
-            .ToListAsync();
-        foreach (var s in batchSessions) dynamicSessionsSet.Add(s.Trim());
+        if (hasCoaching)
+        {
+            var batchSessions = await _db.Batches.AsNoTracking()
+                .Where(b => b.TenantId == tenantId && !string.IsNullOrWhiteSpace(b.AcademicYear))
+                .Select(b => b.AcademicYear!)
+                .Distinct()
+                .ToListAsync();
+            foreach (var s in batchSessions) dynamicSessionsSet.Add(s.Trim());
+            if (!string.IsNullOrWhiteSpace(student.Batch?.AcademicYear)) dynamicSessionsSet.Add(student.Batch.AcademicYear.Trim());
+        }
 
         if (!string.IsNullOrWhiteSpace(activeSession)) dynamicSessionsSet.Add(activeSession);
-        if (!string.IsNullOrWhiteSpace(student.Batch?.AcademicYear)) dynamicSessionsSet.Add(student.Batch.AcademicYear.Trim());
 
         if (dynamicSessionsSet.Count == 0)
         {
@@ -2584,37 +2600,50 @@ public class SchoolController : ControllerBase
             ? academicYear.Trim()
             : (availableSessionsList.Contains(activeSession) ? activeSession : availableSessionsList.FirstOrDefault() ?? activeSession);
 
-        // 3. Resolve Dynamic Exam Types
+        // 3. Resolve Dynamic Exam Types strictly from UI-configured ExamSettings + active DB Tests (zero forced hardcodes)
         var examTypesSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var t in DefaultStandardExamTypes.Split(',')) examTypesSet.Add(t.Trim());
 
         if (!string.IsNullOrWhiteSpace(examSetting?.AvailableExamTypes))
         {
             foreach (var t in examSetting.AvailableExamTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
+                if (!hasCoaching && AcademicRuleHelper.IsCoachingOnlyExamType(t)) continue;
                 examTypesSet.Add(t);
             }
         }
 
         var dbExamTypes = await _db.Tests.AsNoTracking()
-            .Where(t => t.TenantId == tenantId && !string.IsNullOrWhiteSpace(t.ExamType))
+            .Where(t => t.TenantId == tenantId &&
+                        !string.IsNullOrWhiteSpace(t.ExamType) &&
+                        (hasCoaching || !t.BatchId.HasValue))
             .Select(t => t.ExamType!)
             .Distinct()
             .ToListAsync();
-        foreach (var t in dbExamTypes) examTypesSet.Add(t.Trim());
+        foreach (var t in dbExamTypes)
+        {
+            var trimmed = t.Trim();
+            if (!hasCoaching && AcademicRuleHelper.IsCoachingOnlyExamType(trimmed)) continue;
+            examTypesSet.Add(trimmed);
+        }
+
+        if (examTypesSet.Count == 0)
+        {
+            foreach (var t in DefaultStandardExamTypes.Split(',')) examTypesSet.Add(t.Trim());
+        }
 
         var availableExamTypesList = examTypesSet.OrderBy(t => t).ToList();
 
-        // 4. Query tests relevant to student's school class, section, or coaching batch
+        // 4. Query tests relevant to student's school class, section, or (when licensed) coaching batch
         var testsQuery = _db.Tests
             .AsNoTracking()
             .Include(t => t.EvaluatorTeacher)
             .Include(t => t.MarksList)
             .Include(t => t.Class)
             .Include(t => t.Batch)
-            .Where(t => t.TenantId == tenantId && (
+            .Where(t => t.TenantId == tenantId &&
+                        (hasCoaching || !t.BatchId.HasValue) && (
                 (student.ClassId != null && t.ClassId == student.ClassId && (t.SectionId == null || t.SectionId == student.SectionId)) ||
-                (student.BatchId != null && t.BatchId == student.BatchId) ||
+                (hasCoaching && student.BatchId != null && t.BatchId == student.BatchId) ||
                 t.MarksList.Any(m => m.StudentId == student.Id)
             ));
 
@@ -2645,7 +2674,12 @@ public class SchoolController : ControllerBase
             .ThenBy(t => t.Subject)
             .ToListAsync();
 
-        var today = DateTime.UtcNow.Date;
+        var today = AcademicRuleHelper.GetIstToday();
+        decimal effectivePassPct = examSetting?.PassingPercentage > 0m ? examSetting.PassingPercentage : 33m;
+        string? gradeScaleJson = examSetting?.GradeScaleJson;
+        var defaultFallbackExamType = availableExamTypesList.LastOrDefault(t =>
+            t.Contains("Annual", StringComparison.OrdinalIgnoreCase) || t.Contains("Final", StringComparison.OrdinalIgnoreCase))
+            ?? availableExamTypesList.FirstOrDefault() ?? "Annual Exam";
 
         var examItems = new List<StudentMyExamItemDto>();
         decimal totalMaxMarks = 0;
@@ -2657,17 +2691,17 @@ public class SchoolController : ControllerBase
         foreach (var t in tests)
         {
             var mark = t.MarksList.FirstOrDefault(m => m.StudentId == student.Id);
-            decimal? obtained = mark != null && !mark.IsAbsent ? mark.MarksObtained : null;
+            decimal? obtained = (!student.IsSuspended && mark != null && !mark.IsAbsent) ? mark.MarksObtained : null;
             bool isAbsent = mark?.IsAbsent ?? false;
-            string? remarks = mark?.Remarks;
-            int? rank = mark != null && mark.Rank > 0 ? mark.Rank : null;
+            string? remarks = student.IsSuspended ? "Result Held — Enrollment Temporarily Suspended" : mark?.Remarks;
+            int? rank = (!student.IsSuspended && mark != null && mark.Rank > 0) ? mark.Rank : null;
 
-            decimal passMark = t.PassingMarks > 0 ? t.PassingMarks : Math.Round(t.MaxMarks * 0.33m, 1);
+            decimal passMark = t.PassingMarks > 0 ? t.PassingMarks : Math.Round(t.MaxMarks * (effectivePassPct / 100m), 1);
             bool? isPassed = null;
             decimal? pct = null;
             string? grade = null;
 
-            if (mark != null)
+            if (mark != null && !student.IsSuspended)
             {
                 evaluatedCount++;
                 totalMaxMarks += t.MaxMarks;
@@ -2677,14 +2711,7 @@ public class SchoolController : ControllerBase
                     totalMarksObtained += mark.MarksObtained;
                     pct = t.MaxMarks > 0 ? Math.Round((mark.MarksObtained / t.MaxMarks) * 100, 1) : 0;
                     isPassed = mark.MarksObtained >= passMark;
-
-                    if (pct >= 90) grade = "A+";
-                    else if (pct >= 80) grade = "A";
-                    else if (pct >= 70) grade = "B+";
-                    else if (pct >= 60) grade = "B";
-                    else if (pct >= 50) grade = "C";
-                    else if (pct >= 33) grade = "D";
-                    else grade = "F";
+                    grade = AcademicRuleHelper.ResolveGrade(pct.Value, gradeScaleJson, effectivePassPct);
 
                     if (isPassed.Value) passedCount++; else failedCount++;
                 }
@@ -2695,23 +2722,27 @@ public class SchoolController : ControllerBase
                     failedCount++;
                 }
             }
+            else if (mark != null && student.IsSuspended)
+            {
+                grade = "HOLD";
+            }
 
             int daysRemaining = (int)(t.TestDate.Date - today).TotalDays;
 
-            string itemCategory = t.BatchId.HasValue ? "Coaching" : "School";
-            string? itemBatchName = t.Batch?.Name ?? (t.BatchId.HasValue ? student.Batch?.Name : null);
+            string itemCategory = (hasCoaching && t.BatchId.HasValue) ? "Coaching" : "School";
+            string? itemBatchName = hasCoaching ? (t.Batch?.Name ?? (t.BatchId.HasValue ? student.Batch?.Name : null)) : null;
             string? itemClassName = t.Class?.Name ?? (t.ClassId.HasValue ? student.Class?.Name : null);
 
             examItems.Add(new StudentMyExamItemDto(
                 t.Id,
                 t.Title,
                 t.Subject,
-                t.ExamType ?? "Annual Exam",
+                !string.IsNullOrWhiteSpace(t.ExamType) ? t.ExamType : defaultFallbackExamType,
                 !string.IsNullOrEmpty(t.AcademicYear) ? t.AcademicYear : selectedSession,
                 t.TestDate,
                 t.MaxMarks,
                 passMark,
-                t.EvaluationStatus ?? (mark != null ? "MarksEntered" : "Scheduled"),
+                student.IsSuspended ? "Withheld" : (t.EvaluationStatus ?? (mark != null ? "MarksEntered" : "Scheduled")),
                 t.IsMarksLocked,
                 obtained,
                 isAbsent,
@@ -2729,22 +2760,17 @@ public class SchoolController : ControllerBase
         }
 
         int upcomingCount = examItems.Count(e => e.DaysRemaining >= 0 && e.MarksObtained == null && !e.IsAbsent);
-        decimal overallPct = totalMaxMarks > 0 ? Math.Round((totalMarksObtained / totalMaxMarks) * 100, 1) : 0;
-        string overallGrade = "N/A";
-        if (evaluatedCount > 0)
-        {
-            if (overallPct >= 90) overallGrade = "A+";
-            else if (overallPct >= 80) overallGrade = "A";
-            else if (overallPct >= 70) overallGrade = "B+";
-            else if (overallPct >= 60) overallGrade = "B";
-            else if (overallPct >= 50) overallGrade = "C";
-            else if (overallPct >= 33) overallGrade = "D";
-            else overallGrade = "F";
-        }
+        decimal overallPct = (!student.IsSuspended && totalMaxMarks > 0) ? Math.Round((totalMarksObtained / totalMaxMarks) * 100, 1) : 0;
+        string overallGrade = student.IsSuspended
+            ? "HOLD"
+            : (evaluatedCount > 0 ? AcademicRuleHelper.ResolveGrade(overallPct, gradeScaleJson, effectivePassPct) : "N/A");
 
-        string resultStatus = evaluatedCount == 0 
-            ? "Scheduled" 
-            : (failedCount == 0 ? "Passed" : (failedCount <= 2 ? "Compartment" : "Failed"));
+        int maxCompAllowed = examSetting?.MaxCompartmentSubjects >= 0 ? examSetting.MaxCompartmentSubjects : 2;
+        string resultStatus = student.IsSuspended
+            ? "Withheld (Suspended)"
+            : (evaluatedCount == 0
+                ? "Scheduled"
+                : (failedCount == 0 ? "Passed" : (failedCount <= maxCompAllowed ? "Compartment" : "Failed")));
 
         var summary = new StudentExamPerformanceSummaryDto(
             tests.Count,
@@ -2759,7 +2785,7 @@ public class SchoolController : ControllerBase
             resultStatus
         );
 
-        string displayClassName = student.Class?.Name ?? (student.IsCoachingStudent && !student.IsSchoolStudent ? (student.Batch?.Name ?? "Coaching Batch") : "General");
+        string displayClassName = student.Class?.Name ?? (hasCoaching && student.IsCoachingStudent && !student.IsSchoolStudent ? (student.Batch?.Name ?? "Coaching Batch") : "General");
 
         TimeZoneInfo myIstZone;
         try { myIstZone = TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "India Standard Time" : "Asia/Kolkata"); }
@@ -2794,7 +2820,7 @@ public class SchoolController : ControllerBase
             displayClassName,
             student.SectionId,
             student.Section?.Name,
-            student.Batch?.Name,
+            hasCoaching ? student.Batch?.Name : null,
             student.Branch?.Name,
             selectedSession,
             student.ParentName,
@@ -2804,10 +2830,10 @@ public class SchoolController : ControllerBase
             student.Gender,
             student.DateOfBirth,
             student.IsSchoolStudent,
-            student.IsCoachingStudent,
-            student.CoachingRollNumber,
-            student.BatchId,
-            student.Batch?.Subject,
+            hasCoaching && student.IsCoachingStudent,
+            hasCoaching ? student.CoachingRollNumber : null,
+            hasCoaching ? student.BatchId : null,
+            hasCoaching ? student.Batch?.Subject : null,
             student.ProfilePhoto,
             student.IsSuspended,
             student.SuspensionReason,
@@ -2826,10 +2852,15 @@ public class SchoolController : ControllerBase
         {
             try
             {
+                var targetConsExamType = !string.IsNullOrWhiteSpace(examType) && examType != "All"
+                    ? examType
+                    : (availableExamTypesList.LastOrDefault(t => t.Contains("Annual", StringComparison.OrdinalIgnoreCase) || t.Contains("Final", StringComparison.OrdinalIgnoreCase))
+                        ?? availableExamTypesList.LastOrDefault()
+                        ?? "Annual Exam");
                 var consRes = await GetConsolidatedResults(
-                    student.ClassId.Value, 
-                    selectedSession, 
-                    !string.IsNullOrWhiteSpace(examType) && examType != "All" ? examType : "Annual Exam", 
+                    student.ClassId.Value,
+                    selectedSession,
+                    targetConsExamType,
                     student.SectionId
                 );
 
@@ -3585,7 +3616,13 @@ public class SchoolController : ControllerBase
             effectiveSign,
             !string.IsNullOrWhiteSpace(setting.AdmitCardFeePolicy) ? setting.AdmitCardFeePolicy : "StrictBlock",
             setting.AdmitCardMaxAllowedDue,
-            setting.IncludeFutureInvoicesInAdmitCardDue
+            setting.IncludeFutureInvoicesInAdmitCardDue,
+            setting.MonthlyTestWeightPercent,
+            setting.MonthlyAttendanceWeightPercent,
+            setting.MonthlyHomeworkWeightPercent,
+            setting.MonthlyBehaviourWeightPercent,
+            !string.IsNullOrWhiteSpace(setting.MonthlyZeroDataPolicy) ? setting.MonthlyZeroDataPolicy : "ExcludeAndNormalize",
+            setting.GradeScaleJson
         ));
     }
 
@@ -3651,6 +3688,25 @@ public class SchoolController : ControllerBase
             setting.IncludeFutureInvoicesInAdmitCardDue = dto.IncludeFutureInvoicesInAdmitCardDue.Value;
         }
 
+        if (dto.MonthlyTestWeightPercent.HasValue && dto.MonthlyTestWeightPercent.Value >= 0)
+            setting.MonthlyTestWeightPercent = dto.MonthlyTestWeightPercent.Value;
+        if (dto.MonthlyAttendanceWeightPercent.HasValue && dto.MonthlyAttendanceWeightPercent.Value >= 0)
+            setting.MonthlyAttendanceWeightPercent = dto.MonthlyAttendanceWeightPercent.Value;
+        if (dto.MonthlyHomeworkWeightPercent.HasValue && dto.MonthlyHomeworkWeightPercent.Value >= 0)
+            setting.MonthlyHomeworkWeightPercent = dto.MonthlyHomeworkWeightPercent.Value;
+        if (dto.MonthlyBehaviourWeightPercent.HasValue && dto.MonthlyBehaviourWeightPercent.Value >= 0)
+            setting.MonthlyBehaviourWeightPercent = dto.MonthlyBehaviourWeightPercent.Value;
+        if (!string.IsNullOrWhiteSpace(dto.MonthlyZeroDataPolicy))
+        {
+            var zPol = dto.MonthlyZeroDataPolicy.Trim();
+            if (zPol == "ExcludeAndNormalize" || zPol == "ZeroForMissing")
+                setting.MonthlyZeroDataPolicy = zPol;
+        }
+        if (dto.GradeScaleJson != null)
+        {
+            setting.GradeScaleJson = string.IsNullOrWhiteSpace(dto.GradeScaleJson) ? null : dto.GradeScaleJson.Trim();
+        }
+
         // Synchronize with tenant record
         var currentTenant = await _db.Tenants.FirstOrDefaultAsync(t => t.Id == _currentUser.TenantId);
         if (currentTenant != null)
@@ -3682,7 +3738,13 @@ public class SchoolController : ControllerBase
             setting.PrincipalSignatureUrl ?? currentTenant?.DigitalSignature,
             !string.IsNullOrWhiteSpace(setting.AdmitCardFeePolicy) ? setting.AdmitCardFeePolicy : "StrictBlock",
             setting.AdmitCardMaxAllowedDue,
-            setting.IncludeFutureInvoicesInAdmitCardDue
+            setting.IncludeFutureInvoicesInAdmitCardDue,
+            setting.MonthlyTestWeightPercent,
+            setting.MonthlyAttendanceWeightPercent,
+            setting.MonthlyHomeworkWeightPercent,
+            setting.MonthlyBehaviourWeightPercent,
+            !string.IsNullOrWhiteSpace(setting.MonthlyZeroDataPolicy) ? setting.MonthlyZeroDataPolicy : "ExcludeAndNormalize",
+            setting.GradeScaleJson
         ));
     }
 
@@ -3690,7 +3752,18 @@ public class SchoolController : ControllerBase
     [SkipMenuPermission]
     public async Task<ActionResult> GetAcademicConfig()
     {
-        var setting = await _db.ExamSettings.FirstOrDefaultAsync();
+        var setting = await _db.ExamSettings.AsNoTracking().FirstOrDefaultAsync();
+        var tenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == _currentUser.TenantId);
+        var entitlements = MenuController.ResolveTenantModuleEntitlements(
+            tenant?.HasSchoolModule ?? true,
+            tenant?.HasCoachingModule ?? false,
+            tenant?.HasHostelModule ?? false,
+            tenant?.HasLibraryModule ?? false,
+            tenant?.HasTransportModule ?? false,
+            tenant?.LicensedModules,
+            tenant?.HasOrnamentsModule ?? false);
+        bool hasCoaching = entitlements.HasCoaching;
+
         var activeYear = setting?.ActiveAcademicYear ?? await GetActiveAcademicYearAsync();
         var nextYear = setting?.NextAcademicYear ?? await GetNextAcademicYearAsync();
         var rawYears = !string.IsNullOrWhiteSpace(setting?.AvailableAcademicYears)
@@ -3711,6 +3784,7 @@ public class SchoolController : ControllerBase
 
         var examTypesList = rawTypes
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(t => hasCoaching || !AcademicRuleHelper.IsCoachingOnlyExamType(t))
             .Distinct()
             .ToList();
 
@@ -3893,13 +3967,16 @@ public class SchoolController : ControllerBase
             ? new Dictionary<Guid, (int Total, int Present)>()
             : (await _db.StudentAttendances
                 .AsNoTracking()
-                .Where(a => a.TenantId == tenantId && consStudentIds.Contains(a.StudentId))
+                .Where(a => a.TenantId == tenantId && consStudentIds.Contains(a.StudentId) && a.Stream != "Coaching")
                 .GroupBy(a => a.StudentId)
                 .Select(g => new
                 {
                     StudentId = g.Key,
                     Total = g.Count(),
-                    Present = g.Count(a => a.Status == TeacherAttendanceStatus.Present)
+                    Present = g.Count(a =>
+                        a.Status == TeacherAttendanceStatus.Present ||
+                        a.Status == TeacherAttendanceStatus.Late ||
+                        a.Status == TeacherAttendanceStatus.HalfDay)
                 })
                 .ToListAsync())
                 .ToDictionary(x => x.StudentId, x => (x.Total, x.Present));
@@ -3954,13 +4031,7 @@ public class SchoolController : ControllerBase
                         }
 
                         decimal subPct = test.MaxMarks > 0 ? Math.Round((mark.MarksObtained / test.MaxMarks) * 100, 1) : 0;
-                        string subGrade;
-                        if (subPct >= 90) subGrade = "A+";
-                        else if (subPct >= 80) subGrade = "A";
-                        else if (subPct >= 70) subGrade = "B";
-                        else if (subPct >= 60) subGrade = "C";
-                        else if (subPct >= effectivePassingPct) subGrade = "D";
-                        else subGrade = "F";
+                        string subGrade = AcademicRuleHelper.ResolveGrade(subPct, setting.GradeScaleJson, effectivePassingPct);
 
                         subjectDetails.Add(new ConsolidatedSubjectDetailDto(
                             test.Subject,
@@ -3991,18 +4062,19 @@ public class SchoolController : ControllerBase
             }
 
             decimal pct = totalMaxMarksAll > 0 ? Math.Round((studentTotalObtained / totalMaxMarksAll) * 100, 1) : 0;
-            string grade;
-            if (pct >= 90) grade = "A+";
-            else if (pct >= 80) grade = "A";
-            else if (pct >= 70) grade = "B";
-            else if (pct >= 60) grade = "C";
-            else if (pct >= effectivePassingPct) grade = "D";
-            else grade = "F";
+            string grade = s.IsSuspended
+                ? "HOLD"
+                : AcademicRuleHelper.ResolveGrade(pct, setting.GradeScaleJson, effectivePassingPct);
 
             string status;
             string promotionVerdict;
 
-            if (hasAbsent && studentTotalObtained == 0)
+            if (s.IsSuspended)
+            {
+                status = "Withheld (Suspended)";
+                promotionVerdict = "Held — Enrollment Suspended";
+            }
+            else if (hasAbsent && studentTotalObtained == 0)
             {
                 status = "Absent";
                 promotionVerdict = "Detained in Current Grade";
@@ -4036,20 +4108,20 @@ public class SchoolController : ControllerBase
                 failedCount++;
             }
 
-            // Attendance calculation (fast pre-aggregated SQL stats)
+            // Real attendance stats without fake 206/220 fallback
             bool hasAtt = attCountsMap.TryGetValue(s.Id, out var attStats) && attStats.Total > 0;
-            int totalAttDays = hasAtt ? attStats.Total : 220;
-            int presentAttDays = hasAtt ? attStats.Present : 206;
-            decimal attPct = totalAttDays > 0 ? Math.Round(((decimal)presentAttDays / totalAttDays) * 100, 1) : 93.6m;
+            int totalAttDays = hasAtt ? attStats.Total : 0;
+            int presentAttDays = hasAtt ? attStats.Present : 0;
+            decimal attPct = totalAttDays > 0 ? Math.Round(((decimal)presentAttDays / totalAttDays) * 100, 1) : 0m;
 
             return new
             {
                 Student = s,
                 SubjectMarks = subjectMarks,
                 SubjectDetails = subjectDetails,
-                TotalObtained = studentTotalObtained,
+                TotalObtained = s.IsSuspended ? 0m : studentTotalObtained,
                 TotalMax = totalMaxMarksAll,
-                Percentage = pct,
+                Percentage = s.IsSuspended ? 0m : pct,
                 Grade = grade,
                 ResultStatus = status,
                 PromotionVerdict = promotionVerdict,
@@ -4060,9 +4132,9 @@ public class SchoolController : ControllerBase
             };
         }).ToList();
 
-        // Calculate Rank based on TotalObtained (descending) for appearing students
+        // Calculate Rank based on TotalObtained (descending) excluding Suspended and Absent students
         var scoreRankings = evaluatedStudents
-            .Where(x => x.TotalObtained > 0 && x.ResultStatus != "Absent")
+            .Where(x => !x.Student.IsSuspended && x.TotalObtained > 0 && x.ResultStatus != "Absent")
             .OrderByDescending(x => x.TotalObtained)
             .Select((item, index) => new { item.Student.Id, Rank = index + 1 })
             .ToDictionary(x => x.Id, x => x.Rank);
@@ -4154,7 +4226,13 @@ public class SchoolController : ControllerBase
             effectiveSignCons,
             consAdmitPolicy,
             consMaxAllowedDue,
-            consIncludeFutureDue
+            consIncludeFutureDue,
+            setting.MonthlyTestWeightPercent,
+            setting.MonthlyAttendanceWeightPercent,
+            setting.MonthlyHomeworkWeightPercent,
+            setting.MonthlyBehaviourWeightPercent,
+            !string.IsNullOrWhiteSpace(setting.MonthlyZeroDataPolicy) ? setting.MonthlyZeroDataPolicy : "ExcludeAndNormalize",
+            setting.GradeScaleJson
         );
 
         int clearedCount = studentResults.Count(s => !s.IsSuspended && s.IsFeeCleared);

@@ -42,6 +42,8 @@ export interface DailyStudentBehaviourRow {
   recordId?: string;
   attendanceStatus: string;
   parentWhatsAppPhone?: string;
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
 }
 
 export interface DailyBehaviourReportHeader {
@@ -58,6 +60,9 @@ export interface DailyBehaviourReportHeader {
   presentStudents: number;
   fiveStarStudents: number;
   attentionNeededCount: number;
+  absentStudents?: number;
+  notMarkedStudents?: number;
+  suspendedStudentsCount?: number;
 }
 
 @Component({
@@ -131,15 +136,17 @@ export interface DailyBehaviourReportHeader {
             <mat-icon>school</mat-icon>
             <span>School Classes (स्कूल कक्षाएं)</span>
           </button>
-    
-          <button
-            type="button"
-            class="scope-pill-btn"
-            [class.active]="targetScope === 'coaching'"
-            (click)="setScope('coaching')" matButton="filled">
-            <mat-icon>groups</mat-icon>
-            <span>Coaching Batches (कोचिंग बैचेस)</span>
-          </button>
+
+          @if (authService.hasCoachingModule()) {
+            <button
+              type="button"
+              class="scope-pill-btn"
+              [class.active]="targetScope === 'coaching'"
+              (click)="setScope('coaching')" matButton="filled">
+              <mat-icon>groups</mat-icon>
+              <span>Coaching Batches (कोचिंग बैचेस)</span>
+            </button>
+          }
         </div>
     
         <div class="scope-meta-badge">
@@ -251,9 +258,27 @@ export interface DailyBehaviourReportHeader {
           <mat-icon>check_circle</mat-icon>
           <span>Present: <strong>{{ presentCount }}</strong></span>
         </div>
+        @if (absentCount > 0) {
+          <div class="kpi-pill kpi-attention">
+            <mat-icon>event_busy</mat-icon>
+            <span>Absent: <strong>{{ absentCount }}</strong></span>
+          </div>
+        }
+        @if (notMarkedCount > 0) {
+          <div class="kpi-pill">
+            <mat-icon>schedule</mat-icon>
+            <span>Not Marked: <strong>{{ notMarkedCount }}</strong></span>
+          </div>
+        }
+        @if (suspendedCount > 0) {
+          <div class="kpi-pill kpi-attention">
+            <mat-icon>pause_circle</mat-icon>
+            <span>Suspended (Hold): <strong>{{ suspendedCount }}</strong></span>
+          </div>
+        }
         <div class="kpi-pill kpi-stars">
           <mat-icon>star</mat-icon>
-          <span>5-Star Students: <strong>{{ fiveStarCount }}</strong></span>
+          <span>5-Star Rated: <strong>{{ fiveStarCount }}</strong></span>
         </div>
         @if (attentionCount > 0) {
           <div class="kpi-pill kpi-attention">
@@ -313,8 +338,17 @@ export interface DailyBehaviourReportHeader {
                     }
                   </div>
                 </td>
+                <!-- Suspended student row spanned -->
+                @if (s.isSuspended) {
+                  <td colspan="7" class="col-absent-notice">
+                    <div class="absent-alert-box" style="background:#fff1f2;color:#b91c1c;border-color:#fecdd3;">
+                      <mat-icon>pause_circle</mat-icon>
+                      <span><strong>SUSPENDED (HOLD):</strong> {{ s.suspensionReason || 'Temporary Suspension' }} — Evaluation &amp; WhatsApp alerts paused until resumed.</span>
+                    </div>
+                  </td>
+                }
                 <!-- Absent student row spanned -->
-                @if (s.isAbsent) {
+                @if (!s.isSuspended && s.isAbsent) {
                   <td colspan="7" class="col-absent-notice">
                     <div class="absent-alert-box">
                       <mat-icon>event_busy</mat-icon>
@@ -322,8 +356,8 @@ export interface DailyBehaviourReportHeader {
                     </div>
                   </td>
                 }
-                <!-- Present Student Interactive Form Cells -->
-                @if (!s.isAbsent) {
+                <!-- Present / NotMarked Student Interactive Form Cells -->
+                @if (!s.isSuspended && !s.isAbsent) {
                   <!-- Uniform & Cleanliness -->
                   <td class="col-select">
                     <select class="custom-status-select" [(ngModel)]="s.uniformCleanliness" [ngClass]="getUniformClass(s.uniformCleanliness)">
@@ -1077,15 +1111,27 @@ export class GoodMannersComponent implements OnInit {
   saving = false;
 
   get presentCount(): number {
-    return this.students.filter(s => !s.isAbsent).length;
+    return this.students.filter(s => !s.isSuspended && !s.isAbsent && (s.attendanceStatus === 'Present' || s.attendanceStatus === 'Late' || s.attendanceStatus === 'HalfDay')).length;
+  }
+
+  get absentCount(): number {
+    return this.students.filter(s => !s.isSuspended && (s.isAbsent || s.attendanceStatus === 'Absent' || s.attendanceStatus === 'Leave')).length;
+  }
+
+  get notMarkedCount(): number {
+    return this.students.filter(s => !s.isSuspended && !s.isAbsent && s.attendanceStatus === 'NotMarked').length;
+  }
+
+  get suspendedCount(): number {
+    return this.students.filter(s => !!s.isSuspended).length;
   }
 
   get fiveStarCount(): number {
-    return this.students.filter(s => !s.isAbsent && s.starRating === 5).length;
+    return this.students.filter(s => !s.isSuspended && !s.isAbsent && s.starRating === 5).length;
   }
 
   get attentionCount(): number {
-    return this.students.filter(s => !s.isAbsent && (
+    return this.students.filter(s => !s.isSuspended && !s.isAbsent && (
       s.starRating <= 3 ||
       s.uniformCleanliness !== 'NeatAndClean' ||
       s.disciplineConduct !== 'Disciplined' ||
@@ -1105,7 +1151,9 @@ export class GoodMannersComponent implements OnInit {
     });
 
     this.loadClasses();
-    this.loadBatches();
+    if (this.authService.hasCoachingModule()) {
+      this.loadBatches();
+    }
   }
 
   loadClasses(): void {
@@ -1232,7 +1280,7 @@ export class GoodMannersComponent implements OnInit {
   setAllGoodManners(): void {
     let updatedCount = 0;
     for (const s of this.students) {
-      if (!s.isAbsent) {
+      if (!s.isSuspended && !s.isAbsent) {
         s.uniformCleanliness = 'NeatAndClean';
         s.disciplineConduct = 'Disciplined';
         s.politenessRespect = 'PoliteAndRespectful';
@@ -1243,21 +1291,22 @@ export class GoodMannersComponent implements OnInit {
     }
     this.confirmDialog.alert(
       'Applied ⭐',
-      `All ${updatedCount} present students set to 5-Star & Well Behaved! Click "Save Manners Sheet" to save to the database.`,
+      `All ${updatedCount} active students set to 5-Star & Well Behaved! Click "Save Manners Sheet" to save to the database.`,
       'success'
     );
   }
 
   saveDailyBehaviour(): void {
     const formVal = this.filterForm.value;
-    if (this.students.length === 0) return;
+    const activeStudents = this.students.filter(s => !s.isSuspended);
+    if (activeStudents.length === 0) return;
 
     this.saving = true;
     const payload = {
       recordDate: formVal.date,
       classId: this.targetScope === 'school' ? formVal.classId : null,
       sectionId: this.targetScope === 'school' ? (formVal.sectionId || null) : null,
-      items: this.students.map(s => ({
+      items: activeStudents.map(s => ({
         studentId: s.studentId,
         isAbsent: s.isAbsent,
         uniformCleanliness: s.uniformCleanliness,
@@ -1486,7 +1535,13 @@ export class GoodMannersComponent implements OnInit {
               }
             </div>
             <div class="meta-summary-pills">
-              <span class="sm-pill">Present: <strong>{{ reportHeader?.presentStudents || rows.length }}</strong></span>
+              <span class="sm-pill">Present: <strong>{{ reportHeader?.presentStudents ?? 0 }}</strong></span>
+              @if ((reportHeader?.absentStudents || 0) > 0) {
+                <span class="sm-pill red">Absent: <strong>{{ reportHeader?.absentStudents }}</strong></span>
+              }
+              @if ((reportHeader?.notMarkedStudents || 0) > 0) {
+                <span class="sm-pill">Not Marked: <strong>{{ reportHeader?.notMarkedStudents }}</strong></span>
+              }
               <span class="sm-pill gold">5-Star ⭐: <strong>{{ reportHeader?.fiveStarStudents || 0 }}</strong></span>
               @if ((reportHeader?.attentionNeededCount || 0) > 0) {
                 <span class="sm-pill red">Needs Attention: <strong>{{ reportHeader?.attentionNeededCount }}</strong></span>
@@ -1528,14 +1583,20 @@ export class GoodMannersComponent implements OnInit {
                       <div class="sub-roll">Roll: {{ row.rollNumber }}</div>
                     }
                   </td>
+                  <!-- Suspended Student row -->
+                  @if (row.isSuspended) {
+                    <td colspan="6" class="absent-bracket-cell text-center">
+                      <span class="absent-text-red">SUSPENDED (HOLD) — {{ row.suspensionReason || 'Administrative Hold' }}</span>
+                    </td>
+                  }
                   <!-- Absent Student row -->
-                  @if (row.isAbsent) {
+                  @if (!row.isSuspended && row.isAbsent) {
                     <td colspan="6" class="absent-bracket-cell text-center">
                       <span class="absent-text-red">Absent / Leave</span>
                     </td>
                   }
                   <!-- Present Student Row -->
-                  @if (!row.isAbsent) {
+                  @if (!row.isSuspended && !row.isAbsent) {
                     <td>
                       <span class="status-chip" [ngClass]="getChipClass(row.uniformCleanliness)">
                         {{ formatStatus(row.uniformCleanliness) }}

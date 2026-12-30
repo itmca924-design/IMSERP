@@ -1,6 +1,6 @@
 import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
 
-import { FormsModule, ReactiveFormsModule, FormGroup, FormControl } from '@angular/forms';
+import { FormsModule, ReactiveFormsModule, FormGroup, FormControl, FormArray, FormBuilder, Validators } from '@angular/forms';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -12,6 +12,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatChipsModule } from '@angular/material/chips';
 import { SchoolService, ExamSettingDto, UpdateExamSettingDto } from '../../core/services/school.service';
+import { AuthService } from '../../core/services/auth.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 
 @Component({
@@ -101,10 +102,12 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
                 <mat-icon>school</mat-icon>
                 <span>School Examination Workflows (CBSE / State Board)</span>
               </button>
-              <button type="button" class="scope-pill-btn" [class.active]="activeWorkflowScope === 'coaching'" (click)="setWorkflowScope('coaching')" matButton="filled">
-                <mat-icon>groups</mat-icon>
-                <span>Coaching Test Workflows (JEE / NEET / Foundation)</span>
-              </button>
+              @if (authService.hasCoachingModule()) {
+                <button type="button" class="scope-pill-btn" [class.active]="activeWorkflowScope === 'coaching'" (click)="setWorkflowScope('coaching')" matButton="filled">
+                  <mat-icon>groups</mat-icon>
+                  <span>Coaching Test Workflows (JEE / NEET / Foundation)</span>
+                </button>
+              }
             </div>
           </div>
           <div class="settings-grid">
@@ -300,6 +303,92 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
                   </div>
                 </div>
               </mat-card>
+              <!-- CARD 3C: Monthly Performance Index & Grade Scale Rules -->
+              <mat-card class="setting-card">
+                <div class="card-header-strip">
+                  <div class="card-title-group">
+                    <mat-icon class="card-icon rules-icon">analytics</mat-icon>
+                    <div>
+                      <h3 class="card-title">Monthly Student Performance Weights &amp; Grade Cutoffs</h3>
+                      <p class="card-desc">Configure component weights (must sum to 100%), zero-data policy for unrecorded tests/HW, and dynamic grade cutoffs used in Monthly Performance &amp; Marksheets.</p>
+                    </div>
+                  </div>
+                </div>
+                <div class="card-content" [formGroup]="monthlyPerformanceForm">
+                  <div class="form-row-three">
+                    <mat-form-field appearance="outline">
+                      <mat-label>Unit / Monthly Tests Weight (%)</mat-label>
+                      <input matInput type="number" formControlName="monthlyTestWeightPercent" min="0" max="100">
+                    </mat-form-field>
+                    <mat-form-field appearance="outline">
+                      <mat-label>Daily Attendance Weight (%)</mat-label>
+                      <input matInput type="number" formControlName="monthlyAttendanceWeightPercent" min="0" max="100">
+                    </mat-form-field>
+                    <mat-form-field appearance="outline">
+                      <mat-label>Homework Diary Weight (%)</mat-label>
+                      <input matInput type="number" formControlName="monthlyHomeworkWeightPercent" min="0" max="100">
+                    </mat-form-field>
+                  </div>
+                  <div class="form-row-three" style="margin-top: 8px;">
+                    <mat-form-field appearance="outline">
+                      <mat-label>Good Manners &amp; Conduct Weight (%)</mat-label>
+                      <input matInput type="number" formControlName="monthlyBehaviourWeightPercent" min="0" max="100">
+                    </mat-form-field>
+                    <mat-form-field appearance="outline">
+                      <mat-label>Missing / Unrecorded Component Policy</mat-label>
+                      <mat-select formControlName="monthlyZeroDataPolicy">
+                        <mat-option value="ExcludeAndNormalize">Exclude Unrecorded Metrics &amp; Re-Normalize (Recommended)</mat-option>
+                        <mat-option value="ZeroForMissing">Count Missing Tests / HW / Conduct as 0%</mat-option>
+                      </mat-select>
+                      <mat-hint>Prevents fake 80% / 100% scores when tests or HW are not yet conducted</mat-hint>
+                    </mat-form-field>
+                    <div class="grace-marks-box" style="margin-top:0;align-items:center;justify-content:space-between;">
+                      <div class="grace-left">
+                        <strong>Total Formula Weight: {{ monthlyWeightsTotal }}%</strong>
+                        <p class="grace-desc" [style.color]="monthlyWeightsTotal === 100 ? '#15803d' : '#dc2626'">
+                          {{ monthlyWeightsTotal === 100 ? 'Balanced 100% weight configuration ready.' : 'Weights should total exactly 100% before saving.' }}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="catalog-section" style="margin-top: 14px;">
+                    <div class="catalog-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                      <span>Dynamic Grade Scale Cutoffs (Applied across Results, Marksheets &amp; Monthly Scorecards)</span>
+                      <div style="display:flex;gap:8px;">
+                        <button type="button" color="primary" (click)="resetDefaultGradeBands()" matButton="filled">
+                          <mat-icon>restart_alt</mat-icon> Reset Default Scale
+                        </button>
+                        <button type="button" color="primary" (click)="addGradeBand()" matButton="filled">
+                          <mat-icon>add</mat-icon> Add Grade Band
+                        </button>
+                      </div>
+                    </div>
+                    <div formArrayName="gradeBands" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;margin-top:10px;">
+                      @for (band of gradeBands.controls; track band; let i = $index) {
+                        <div [formGroupName]="i" style="display:flex;align-items:center;gap:8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px;">
+                          <mat-form-field appearance="outline" subscriptSizing="dynamic" style="width:74px;">
+                            <mat-label>Grade</mat-label>
+                            <input matInput formControlName="grade" placeholder="A+">
+                          </mat-form-field>
+                          <mat-form-field appearance="outline" subscriptSizing="dynamic" style="width:84px;">
+                            <mat-label>Min %</mat-label>
+                            <input matInput type="number" formControlName="minPct" min="0" max="100">
+                          </mat-form-field>
+                          <mat-form-field appearance="outline" subscriptSizing="dynamic" style="flex:1;min-width:90px;">
+                            <mat-label>Remark</mat-label>
+                            <input matInput formControlName="label" placeholder="Outstanding">
+                          </mat-form-field>
+                          @if (gradeBands.length > 1) {
+                            <button type="button" (click)="removeGradeBand(i)" matTooltip="Remove grade band" mat-icon-button>
+                              <mat-icon>close</mat-icon>
+                            </button>
+                          }
+                        </div>
+                      }
+                    </div>
+                  </div>
+                </div>
+              </mat-card>
               <!-- CARD 4: Board Affiliation & Official Signatures -->
               <mat-card class="setting-card">
                 <div class="card-header-strip">
@@ -338,7 +427,7 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
               </mat-card>
             }
             <!-- COACHING SPECIFIC WORKFLOWS -->
-            @if (activeWorkflowScope === 'coaching') {
+            @if (activeWorkflowScope === 'coaching' && authService.hasCoachingModule()) {
               <!-- CARD 2 (COACHING): Coaching Test Types & Assessment Catalog -->
               <mat-card class="setting-card">
                 <div class="card-header-strip">
@@ -1113,10 +1202,92 @@ export class AcademicWorkflowSettingsComponent implements OnInit {
     includeFutureInvoicesInAdmitCardDue: new FormControl<boolean>(false, { nonNullable: true })
   });
 
+  // Reactive Monthly Performance Weights & Grade Scale Form
+  monthlyPerformanceForm: FormGroup;
+
   constructor(
     private schoolService: SchoolService,
-    private confirmDialog: ConfirmDialogService
-  ) {}
+    public authService: AuthService,
+    private confirmDialog: ConfirmDialogService,
+    private fb: FormBuilder
+  ) {
+    this.monthlyPerformanceForm = this.fb.group({
+      monthlyTestWeightPercent: [40, [Validators.required, Validators.min(0), Validators.max(100)]],
+      monthlyAttendanceWeightPercent: [25, [Validators.required, Validators.min(0), Validators.max(100)]],
+      monthlyHomeworkWeightPercent: [20, [Validators.required, Validators.min(0), Validators.max(100)]],
+      monthlyBehaviourWeightPercent: [15, [Validators.required, Validators.min(0), Validators.max(100)]],
+      monthlyZeroDataPolicy: ['ExcludeAndNormalize', Validators.required],
+      gradeBands: this.fb.array([])
+    });
+    this.resetDefaultGradeBands();
+  }
+
+  get gradeBands(): FormArray<FormGroup> {
+    return this.monthlyPerformanceForm.get('gradeBands') as FormArray<FormGroup>;
+  }
+
+  get monthlyWeightsTotal(): number {
+    const v = this.monthlyPerformanceForm.getRawValue();
+    return Number(v.monthlyTestWeightPercent || 0)
+      + Number(v.monthlyAttendanceWeightPercent || 0)
+      + Number(v.monthlyHomeworkWeightPercent || 0)
+      + Number(v.monthlyBehaviourWeightPercent || 0);
+  }
+
+  private createGradeBandGroup(grade: string, minPct: number, label: string): FormGroup {
+    return this.fb.group({
+      grade: [grade, Validators.required],
+      minPct: [minPct, [Validators.required, Validators.min(0), Validators.max(100)]],
+      label: [label]
+    });
+  }
+
+  addGradeBand(): void {
+    this.gradeBands.push(this.createGradeBandGroup('', 40, ''));
+  }
+
+  removeGradeBand(index: number): void {
+    if (this.gradeBands.length > 1) {
+      this.gradeBands.removeAt(index);
+    }
+  }
+
+  resetDefaultGradeBands(): void {
+    this.gradeBands.clear();
+    const defaults = [
+      { grade: 'A+', minPct: 90, label: 'Outstanding' },
+      { grade: 'A', minPct: 80, label: 'Very Good' },
+      { grade: 'B+', minPct: 70, label: 'Good' },
+      { grade: 'B', minPct: 60, label: 'Above Average' },
+      { grade: 'C', minPct: 50, label: 'Average' },
+      { grade: 'D', minPct: 33, label: 'Pass' }
+    ];
+    for (const d of defaults) {
+      this.gradeBands.push(this.createGradeBandGroup(d.grade, d.minPct, d.label));
+    }
+  }
+
+  private applyGradeScaleJson(jsonStr?: string | null): void {
+    if (!jsonStr) {
+      this.resetDefaultGradeBands();
+      return;
+    }
+    try {
+      const parsed = JSON.parse(jsonStr);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        this.gradeBands.clear();
+        for (const row of parsed) {
+          this.gradeBands.push(this.createGradeBandGroup(
+            String(row.grade || row.Grade || '').trim(),
+            Number(row.minPct ?? row.MinPct ?? 0),
+            String(row.label || row.Label || '').trim()
+          ));
+        }
+        return;
+      }
+    } catch (_) {}
+    this.resetDefaultGradeBands();
+  }
 
   setWorkflowScope(scope: 'school' | 'coaching'): void {
     this.activeWorkflowScope = scope;
@@ -1191,6 +1362,14 @@ export class AcademicWorkflowSettingsComponent implements OnInit {
             admitCardMaxAllowedDue: Number(setting.admitCardMaxAllowedDue ?? 0),
             includeFutureInvoicesInAdmitCardDue: !!setting.includeFutureInvoicesInAdmitCardDue
           });
+          this.monthlyPerformanceForm.patchValue({
+            monthlyTestWeightPercent: Number(setting.monthlyTestWeightPercent ?? 40),
+            monthlyAttendanceWeightPercent: Number(setting.monthlyAttendanceWeightPercent ?? 25),
+            monthlyHomeworkWeightPercent: Number(setting.monthlyHomeworkWeightPercent ?? 20),
+            monthlyBehaviourWeightPercent: Number(setting.monthlyBehaviourWeightPercent ?? 15),
+            monthlyZeroDataPolicy: setting.monthlyZeroDataPolicy || 'ExcludeAndNormalize'
+          });
+          this.applyGradeScaleJson(setting.gradeScaleJson);
         }
       },
       error: () => {
@@ -1260,10 +1439,31 @@ export class AcademicWorkflowSettingsComponent implements OnInit {
       return;
     }
 
+    if (this.monthlyWeightsTotal !== 100) {
+      this.confirmDialog.alert(
+        'Monthly Weight Sum Must Equal 100%',
+        `Your Monthly Performance component weights currently sum to ${this.monthlyWeightsTotal}%. Please adjust Tests, Attendance, Homework, and Manners weights so they add up to 100%.`,
+        'warning'
+      );
+      return;
+    }
+
     this.saving = true;
-    const combinedExamTypes = Array.from(new Set([...this.examTypesList, ...this.coachingExamTypesList])).join(',');
+    const combinedExamTypes = this.authService.hasCoachingModule()
+      ? Array.from(new Set([...this.examTypesList, ...this.coachingExamTypesList])).join(',')
+      : Array.from(new Set(this.examTypesList)).join(',');
 
     const policyVal = this.admitCardPolicyForm.getRawValue();
+    const monthlyVal = this.monthlyPerformanceForm.getRawValue();
+    const serializedGradeBands = (monthlyVal.gradeBands || [])
+      .filter((b: any) => String(b.grade || '').trim().length > 0)
+      .map((b: any) => ({
+        grade: String(b.grade).trim(),
+        minPct: Number(b.minPct ?? 0),
+        label: String(b.label || '').trim()
+      }))
+      .sort((a: any, b: any) => b.minPct - a.minPct);
+
     const payload: UpdateExamSettingDto = {
       activeAcademicYear: this.activeAcademicYear,
       nextAcademicYear: this.nextAcademicYear,
@@ -1280,7 +1480,13 @@ export class AcademicWorkflowSettingsComponent implements OnInit {
       resultDeclarationNote: this.resultDeclarationNote,
       admitCardFeePolicy: policyVal.admitCardFeePolicy,
       admitCardMaxAllowedDue: Number(policyVal.admitCardMaxAllowedDue ?? 0),
-      includeFutureInvoicesInAdmitCardDue: !!policyVal.includeFutureInvoicesInAdmitCardDue
+      includeFutureInvoicesInAdmitCardDue: !!policyVal.includeFutureInvoicesInAdmitCardDue,
+      monthlyTestWeightPercent: Number(monthlyVal.monthlyTestWeightPercent ?? 40),
+      monthlyAttendanceWeightPercent: Number(monthlyVal.monthlyAttendanceWeightPercent ?? 25),
+      monthlyHomeworkWeightPercent: Number(monthlyVal.monthlyHomeworkWeightPercent ?? 20),
+      monthlyBehaviourWeightPercent: Number(monthlyVal.monthlyBehaviourWeightPercent ?? 15),
+      monthlyZeroDataPolicy: monthlyVal.monthlyZeroDataPolicy || 'ExcludeAndNormalize',
+      gradeScaleJson: serializedGradeBands.length > 0 ? JSON.stringify(serializedGradeBands) : null
     };
 
     // Store coaching-specific parameters locally for instantaneous recall

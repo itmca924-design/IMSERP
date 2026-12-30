@@ -451,6 +451,12 @@ export interface ExamSettingDto {
   admitCardFeePolicy?: string;
   admitCardMaxAllowedDue?: number;
   includeFutureInvoicesInAdmitCardDue?: boolean;
+  monthlyTestWeightPercent?: number;
+  monthlyAttendanceWeightPercent?: number;
+  monthlyHomeworkWeightPercent?: number;
+  monthlyBehaviourWeightPercent?: number;
+  monthlyZeroDataPolicy?: string;
+  gradeScaleJson?: string | null;
 }
 
 export interface UpdateExamSettingDto {
@@ -472,6 +478,12 @@ export interface UpdateExamSettingDto {
   admitCardFeePolicy?: string;
   admitCardMaxAllowedDue?: number;
   includeFutureInvoicesInAdmitCardDue?: boolean;
+  monthlyTestWeightPercent?: number;
+  monthlyAttendanceWeightPercent?: number;
+  monthlyHomeworkWeightPercent?: number;
+  monthlyBehaviourWeightPercent?: number;
+  monthlyZeroDataPolicy?: string;
+  gradeScaleJson?: string | null;
 }
 
 export interface AcademicConfigDto {

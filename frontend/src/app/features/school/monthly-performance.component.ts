@@ -69,6 +69,12 @@ export interface MonthlyStudentPerformanceRow {
   overallGrade: string;
   classRank: number;
   teacherMonthlyRemark?: string;
+  hasAttendanceData?: boolean;
+  hasHwData?: boolean;
+  hasBehaviourData?: boolean;
+  hasTestData?: boolean;
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
 }
 
 export interface MonthlyPerformanceReportHeader {
@@ -88,6 +94,9 @@ export interface MonthlyPerformanceReportHeader {
   classAverageBehaviourStars: number;
   classAverageTestScore: number;
   rows: MonthlyStudentPerformanceRow[];
+  suspendedStudentsCount?: number;
+  formulaSummary?: string;
+  zeroDataPolicy?: string;
 }
 
 @Component({
@@ -150,18 +159,20 @@ export interface MonthlyPerformanceReportHeader {
       </div>
     
       <!-- Dual Scope Selector (School Classes vs Coaching Batches) -->
-      <div class="scope-nav-container">
-        <div class="scope-pills">
-          <button class="scope-pill-btn" [class.active]="targetScope === 'school'" (click)="setScope('school')" type="button" matButton="filled">
-            <mat-icon>school</mat-icon>
-            <span>School Classes (स्कूल कक्षाएं)</span>
-          </button>
-          <button class="scope-pill-btn" [class.active]="targetScope === 'coaching'" (click)="setScope('coaching')" type="button" matButton="filled">
-            <mat-icon>groups</mat-icon>
-            <span>Coaching Batches (कोचिंग बैचेस)</span>
-          </button>
+      @if (authService.hasCoachingModule()) {
+        <div class="scope-nav-container">
+          <div class="scope-pills">
+            <button class="scope-pill-btn" [class.active]="targetScope === 'school'" (click)="setScope('school')" type="button" matButton="filled">
+              <mat-icon>school</mat-icon>
+              <span>School Classes (स्कूल कक्षाएं)</span>
+            </button>
+            <button class="scope-pill-btn" [class.active]="targetScope === 'coaching'" (click)="setScope('coaching')" type="button" matButton="filled">
+              <mat-icon>groups</mat-icon>
+              <span>Coaching Batches (कोचिंग बैचेस)</span>
+            </button>
+          </div>
         </div>
-      </div>
+      }
     
       <!-- Reactive Filters Card -->
       <mat-card class="filter-card">
@@ -251,6 +262,21 @@ export interface MonthlyPerformanceReportHeader {
     
       <!-- Class Performance Benchmark KPI Grid -->
       @if (reportHeader && students.length > 0) {
+        @if (reportHeader.formulaSummary || (reportHeader.suspendedStudentsCount || 0) > 0) {
+          <div class="scope-nav-container" style="justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:0;">
+            @if (reportHeader.formulaSummary) {
+              <span style="background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe;border-radius:20px;padding:4px 12px;font-size:12px;font-weight:600;">
+                📐 Formula: {{ reportHeader.formulaSummary }}
+                &bull; {{ reportHeader.zeroDataPolicy === 'ZeroForMissing' ? 'Zero for Unrecorded' : 'Exclude Unrecorded & Normalize' }}
+              </span>
+            }
+            @if ((reportHeader.suspendedStudentsCount || 0) > 0) {
+              <span style="background:#fff1f2;color:#b91c1c;border:1px solid #fecdd3;border-radius:20px;padding:4px 12px;font-size:12px;font-weight:700;">
+                ⏸ {{ reportHeader.suspendedStudentsCount }} Suspended Student(s) Excluded from Class Ranks &amp; Averages
+              </span>
+            }
+          </div>
+        }
         <div class="kpi-grid">
           <div class="kpi-card kpi-blue">
             <div class="kpi-icon-wrap"><mat-icon>groups</mat-icon></div>
@@ -263,21 +289,21 @@ export interface MonthlyPerformanceReportHeader {
             <div class="kpi-icon-wrap"><mat-icon>calendar_month</mat-icon></div>
             <div class="kpi-info">
               <span class="kpi-label">Class Avg. Attendance</span>
-              <span class="kpi-val">{{ reportHeader.classAverageAttendance }}%</span>
+              <span class="kpi-val">{{ reportHeader.classAverageAttendance > 0 ? reportHeader.classAverageAttendance + '%' : 'N/A' }}</span>
             </div>
           </div>
           <div class="kpi-card kpi-violet">
             <div class="kpi-icon-wrap"><mat-icon>menu_book</mat-icon></div>
             <div class="kpi-info">
               <span class="kpi-label">H.W. Completion Rate</span>
-              <span class="kpi-val">{{ reportHeader.classAverageHwRate }}%</span>
+              <span class="kpi-val">{{ reportHeader.classAverageHwRate > 0 ? reportHeader.classAverageHwRate + '%' : 'N/A' }}</span>
             </div>
           </div>
           <div class="kpi-card kpi-amber">
             <div class="kpi-icon-wrap"><mat-icon>hotel_class</mat-icon></div>
             <div class="kpi-info">
               <span class="kpi-label">Manners &amp; Conduct</span>
-              <span class="kpi-val">{{ reportHeader.classAverageBehaviourStars }} / 5.0 ⭐</span>
+              <span class="kpi-val">{{ reportHeader.classAverageBehaviourStars > 0 ? reportHeader.classAverageBehaviourStars + ' / 5.0 ⭐' : 'N/A' }}</span>
             </div>
           </div>
           @if (topPerformer) {
@@ -333,61 +359,98 @@ export interface MonthlyPerformanceReportHeader {
           </thead>
           <tbody>
             @for (s of students; track s; let i = $index) {
-              <tr>
+              <tr [style.background]="s.isSuspended ? '#fff1f2' : null">
                 <td class="col-rank text-center">
-                  <span class="rank-badge" [class.rank-1]="s.classRank === 1" [class.rank-2]="s.classRank === 2" [class.rank-3]="s.classRank === 3">
-                    {{ s.classRank === 1 ? '🥇' : (s.classRank === 2 ? '🥈' : (s.classRank === 3 ? '🥉' : '#' + s.classRank)) }}
-                  </span>
+                  @if (s.isSuspended || s.classRank <= 0) {
+                    <span class="rank-badge">—</span>
+                  } @else {
+                    <span class="rank-badge" [class.rank-1]="s.classRank === 1" [class.rank-2]="s.classRank === 2" [class.rank-3]="s.classRank === 3">
+                      {{ s.classRank === 1 ? '🥇' : (s.classRank === 2 ? '🥈' : (s.classRank === 3 ? '🥉' : '#' + s.classRank)) }}
+                    </span>
+                  }
                 </td>
                 <td class="col-roll text-center">{{ s.rollNumber || '—' }}</td>
                 <td class="col-name">
                   <span class="st-name-txt">{{ s.studentName }}</span>
-                </td>
-                <td class="col-metric text-center">
-                  <span class="pct-pill" [ngClass]="getPercentClass(s.attendancePercentage)">
-                    {{ s.attendancePercentage }}%
-                  </span>
-                  <span class="sub-detail">({{ s.daysPresent }} / {{ s.totalWorkingDays }} days)</span>
-                </td>
-                <td class="col-metric text-center">
-                  <span class="pct-pill" [ngClass]="getPercentClass(s.hwCompletionRate)">
-                    {{ s.hwCompletionRate }}%
-                  </span>
-                  <span class="sub-detail">({{ s.totalHwCompleted }} / {{ s.totalHwAssigned }} HW)</span>
-                </td>
-                <td class="col-metric text-center">
-                  <span class="star-badge">
-                    ★ {{ s.behaviourAvgStars }}
-                  </span>
-                  <span class="sub-detail">{{ s.fiveStarDays }} days 5★</span>
-                </td>
-                <td class="col-metric text-center">
-                  <span class="pct-pill" [ngClass]="getPercentClass(s.testAveragePercentage)">
-                    {{ s.testAveragePercentage }}%
-                  </span>
-                  @if (s.subjectTests.length > 0) {
-                    <span class="sub-detail">{{ s.subjectTests.length }} tests</span>
+                  @if (s.isSuspended) {
+                    <span style="display:inline-block;margin-left:6px;padding:2px 7px;border-radius:10px;background:#fee2e2;color:#b91c1c;font-size:10px;font-weight:700;">
+                      SUSPENDED • HOLD
+                    </span>
                   }
-                  @if (s.subjectTests.length === 0) {
+                </td>
+                <td class="col-metric text-center">
+                  @if (s.hasAttendanceData === false || s.totalWorkingDays === 0) {
+                    <span class="pct-pill">N/A</span>
+                    <span class="sub-detail">(No attendance)</span>
+                  } @else {
+                    <span class="pct-pill" [ngClass]="getPercentClass(s.attendancePercentage)">
+                      {{ s.attendancePercentage }}%
+                    </span>
+                    <span class="sub-detail">({{ s.daysPresent }} / {{ s.totalWorkingDays }} days)</span>
+                  }
+                </td>
+                <td class="col-metric text-center">
+                  @if (s.hasHwData === false || s.totalHwAssigned === 0) {
+                    <span class="pct-pill">N/A</span>
+                    <span class="sub-detail">(No HW assigned)</span>
+                  } @else {
+                    <span class="pct-pill" [ngClass]="getPercentClass(s.hwCompletionRate)">
+                      {{ s.hwCompletionRate }}%
+                    </span>
+                    <span class="sub-detail">({{ s.totalHwCompleted }} / {{ s.totalHwAssigned }} HW)</span>
+                  }
+                </td>
+                <td class="col-metric text-center">
+                  @if (s.hasBehaviourData === false || s.totalBehaviourDays === 0) {
+                    <span class="star-badge">N/A</span>
+                    <span class="sub-detail">Not rated</span>
+                  } @else {
+                    <span class="star-badge">
+                      ★ {{ s.behaviourAvgStars }}
+                    </span>
+                    <span class="sub-detail">{{ s.fiveStarDays }} days 5★</span>
+                  }
+                </td>
+                <td class="col-metric text-center">
+                  @if (s.hasTestData === false || s.subjectTests.length === 0) {
+                    <span class="pct-pill">N/A</span>
                     <span class="sub-detail">No tests</span>
+                  } @else {
+                    <span class="pct-pill" [ngClass]="getPercentClass(s.testAveragePercentage)">
+                      {{ s.testAveragePercentage }}%
+                    </span>
+                    <span class="sub-detail">{{ s.subjectTests.length }} tests</span>
                   }
                 </td>
                 <td class="col-score text-center">
-                  <strong class="score-txt">{{ s.overallPerformanceScore }}%</strong>
+                  @if (s.isSuspended) {
+                    <strong class="score-txt" style="color:#b91c1c;">HOLD</strong>
+                  } @else if (s.overallGrade === 'N/A') {
+                    <strong class="score-txt">N/A</strong>
+                  } @else {
+                    <strong class="score-txt">{{ s.overallPerformanceScore }}%</strong>
+                  }
                 </td>
                 <td class="col-grade text-center">
                   <span class="print-grade-text">{{ s.overallGrade }}</span>
-                  <select class="grade-select hide-on-print" [(ngModel)]="s.overallGrade" [ngClass]="getGradeClass(s.overallGrade)">
-                    <option value="A+">A+ (Outstanding)</option>
-                    <option value="A">A (Excellent)</option>
-                    <option value="B+">B+ (Very Good)</option>
-                    <option value="B">B (Good)</option>
-                    <option value="C">C (Needs Improvement)</option>
-                  </select>
+                  @if (s.isSuspended) {
+                    <span class="hide-on-print" style="display:inline-block;padding:4px 10px;border-radius:8px;background:#fee2e2;color:#b91c1c;font-weight:700;font-size:12px;">HOLD</span>
+                  } @else {
+                    <select class="grade-select hide-on-print" [(ngModel)]="s.overallGrade" [ngClass]="getGradeClass(s.overallGrade)">
+                      <option value="N/A">N/A (Pending Data)</option>
+                      <option value="A+">A+ (Outstanding)</option>
+                      <option value="A">A (Excellent)</option>
+                      <option value="B+">B+ (Very Good)</option>
+                      <option value="B">B (Good)</option>
+                      <option value="C">C (Average)</option>
+                      <option value="D">D (Pass)</option>
+                      <option value="F">F (Needs Improvement)</option>
+                    </select>
+                  }
                 </td>
                 <td class="col-remarks">
                   <span class="print-remark-text">{{ s.teacherMonthlyRemark || '—' }}</span>
-                  <input type="text" class="remark-edit-input hide-on-print" [(ngModel)]="s.teacherMonthlyRemark" placeholder="Enter teacher note for scorecard...">
+                  <input type="text" class="remark-edit-input hide-on-print" [(ngModel)]="s.teacherMonthlyRemark" [disabled]="!!s.isSuspended" [placeholder]="s.isSuspended ? 'Suspended — remarks held' : 'Enter teacher note for scorecard...'">
                 </td>
                 <td class="col-action hide-on-print text-center">
                   <button [matMenuTriggerFor]="studentActionMenu" class="row-3dots-btn" matTooltip="Actions" mat-icon-button>
@@ -1222,7 +1285,9 @@ export class MonthlyPerformanceComponent implements OnInit {
     });
 
     this.loadClasses();
-    this.loadBatches();
+    if (this.authService.hasCoachingModule()) {
+      this.loadBatches();
+    }
   }
 
   setScope(scope: 'school' | 'coaching'): void {
@@ -1364,7 +1429,8 @@ export class MonthlyPerformanceComponent implements OnInit {
 
   saveTeacherRemarks(): void {
     const fv = this.filterForm.value;
-    if (this.students.length === 0) return;
+    const activeStudents = this.students.filter(s => !s.isSuspended);
+    if (activeStudents.length === 0) return;
 
     this.saving = true;
     const payload = {
@@ -1372,7 +1438,7 @@ export class MonthlyPerformanceComponent implements OnInit {
       year: fv.year,
       classId: fv.classId,
       sectionId: fv.sectionId || null,
-      items: this.students.map(s => ({
+      items: activeStudents.map(s => ({
         studentId: s.studentId,
         teacherRemarks: s.teacherMonthlyRemark,
         overallGrade: s.overallGrade

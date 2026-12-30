@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, inject } from '@angular/core';
+import { Component, OnInit, OnDestroy, NgZone, ChangeDetectorRef, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ReactiveFormsModule, FormControl } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
@@ -370,7 +370,8 @@ export interface CopilotQueryResponse {
       color: #0f172a;
     }
     .ask-btn {
-      border-radius: 8px;
+      border-radius: 9999px;
+      font-weight: 700;
     }
 
     /* Suggestion Chips */
@@ -536,6 +537,8 @@ export class UniversalVoiceCopilotDialogComponent implements OnInit, OnDestroy {
   dialogRef = inject(MatDialogRef<UniversalVoiceCopilotDialogComponent>);
   private http = inject(HttpClient);
   private router = inject(Router);
+  private ngZone = inject(NgZone);
+  private cdr = inject(ChangeDetectorRef);
   public authService = inject(AuthService);
 
   loading = false;
@@ -573,18 +576,27 @@ export class UniversalVoiceCopilotDialogComponent implements OnInit, OnDestroy {
     this.recognition.interimResults = false;
 
     this.recognition.onresult = (event: any) => {
-      const transcript = event.results[0][0].transcript;
-      this.queryControl.setValue(transcript);
-      this.isListening = false;
-      this.submitQuery();
+      this.ngZone.run(() => {
+        const transcript = event.results[0][0].transcript;
+        this.queryControl.setValue(transcript);
+        this.isListening = false;
+        this.submitQuery();
+        this.cdr.markForCheck();
+      });
     };
 
     this.recognition.onerror = () => {
-      this.isListening = false;
+      this.ngZone.run(() => {
+        this.isListening = false;
+        this.cdr.markForCheck();
+      });
     };
 
     this.recognition.onend = () => {
-      this.isListening = false;
+      this.ngZone.run(() => {
+        this.isListening = false;
+        this.cdr.markForCheck();
+      });
     };
   }
 
@@ -637,10 +649,12 @@ export class UniversalVoiceCopilotDialogComponent implements OnInit, OnDestroy {
         this.loading = false;
         this.response = res;
         this.speakAnswer(res);
+        this.cdr.markForCheck();
       },
       error: (err) => {
         this.loading = false;
         this.errorMessage = err?.error?.message || 'Copilot se response nahi mil paaya. Kripya dobara try karein.';
+        this.cdr.markForCheck();
       }
     });
   }

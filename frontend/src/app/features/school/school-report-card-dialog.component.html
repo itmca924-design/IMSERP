@@ -93,6 +93,13 @@
   <!-- Scrollable Printable Document Body -->
   <div class="document-scroll-viewport">
 
+    @if (isBulkMode && suspendedExcludedFromBulkCount > 0 && currentView !== 'admit_card' && currentView !== 'certificate') {
+      <div class="admit-suspended-hold-banner no-print" style="max-width: 960px; margin: 0 auto 12px;">
+        <mat-icon>pause_circle</mat-icon>
+        <span><strong>{{ suspendedExcludedFromBulkCount }} Suspended Student(s) Excluded:</strong> Temporarily suspended students are automatically held from bulk marksheets &amp; result cards until resumed.</span>
+      </div>
+    }
+
     <!-- ═════════════════════════════════════════════════════════════════ -->
     <!-- VIEW 1: BIHAR BOARD (BSEB) AUTHENTIC MARKS STATEMENT / MARKSHEET -->
     <!-- ═════════════════════════════════════════════════════════════════ -->
@@ -401,7 +408,7 @@
                 <mat-icon>lock_clock</mat-icon>
               </div>
               <div class="held-text-stack">
-                <div class="held-headline">Held &amp; Excluded from Bulk Admit Card Printing</div>
+                <div class="held-headline">Held &amp; Excluded from Bulk {{ currentView === 'admit_card' ? 'Admit Card' : 'Marksheet / Result' }} Printing</div>
                 <div class="held-badges-row">
                   @if (suspendedExcludedFromBulkCount > 0) {
                     <span class="held-count-chip suspended-chip">
@@ -896,6 +903,12 @@
     <!-- VIEW 4: COMPREHENSIVE SCHOLASTIC PROGRESS REPORT CARD           -->
     <!-- ═════════════════════════════════════════════════════════════════ -->
     @if (currentView === 'marksheet') {
+      @if (!isBulkMode && activeStudent?.isSuspended) {
+        <div class="admit-suspended-hold-banner no-print" style="margin-bottom: 12px;">
+          <mat-icon>pause_circle</mat-icon>
+          <span><strong>RESULT &amp; MARKSHEET HELD — TEMPORARY SUSPENSION:</strong> {{ activeStudent?.studentName }} is suspended ({{ activeStudent?.suspensionReason || 'Hold' }}). Resume admission to issue or print result.</span>
+        </div>
+      }
       @for (st of studentsToRender; track st; let sIdx = $index) {
         <div class="report-card-page" [class.page-break-always]="isBulkMode && sIdx < studentsToRender.length - 1">
           <!-- School Crest & Header -->
@@ -939,7 +952,16 @@
               <div class="bio-row"><span class="lbl">Class &amp; Section:</span><span class="val"><strong>{{ data.className }} {{ st.sectionName ? '(' + st.sectionName + ')' : '' }}</strong></span></div>
               <div class="bio-row"><span class="lbl">Roll Number:</span><span class="val"><strong>{{ st.rollNumber }}</strong></span></div>
               <div class="bio-row"><span class="lbl">Admission / SR No:</span><span class="val">{{ st.admissionNumber }}</span></div>
-              <div class="bio-row"><span class="lbl">Annual Attendance:</span><span class="val"><strong>{{ st.presentDays }} / {{ st.totalAttendanceDays }} Days ({{ st.attendancePercentage }}%)</strong></span></div>
+              <div class="bio-row">
+                <span class="lbl">Annual Attendance:</span>
+                <span class="val">
+                  @if (st.totalAttendanceDays > 0) {
+                    <strong>{{ st.presentDays }} / {{ st.totalAttendanceDays }} Days ({{ st.attendancePercentage }}%)</strong>
+                  } @else {
+                    <strong>Not Marked</strong>
+                  }
+                </span>
+              </div>
               @if (st.houseName) {
                 <div class="bio-row">
                   <span class="lbl">Campus House:</span>

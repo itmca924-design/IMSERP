@@ -40,6 +40,8 @@ interface StudentRankRow {
   enrollmentType?: string;
   schoolRollNumber?: string;
   coachingRollNumber?: string;
+  isSuspended?: boolean;
+  suspensionReason?: string | null;
 }
 
 @Component({
@@ -332,28 +334,29 @@ interface StudentRankRow {
                       </td>
                       <!-- Marks -->
                       <td class="col-marks">
-                        @if (!s.isAbsent) {
+                        @if (s.isSuspended) {
+                          <span class="absent-label">HELD</span>
+                        } @else if (!s.isAbsent) {
                           <span class="marks-val">{{ s.marksObtained }}</span>
-                        }
-                        @if (s.isAbsent) {
+                        } @else {
                           <span class="absent-label">AB</span>
                         }
                       </td>
                       <!-- Percentage -->
                       <td class="col-pct">
-                        @if (!s.isAbsent) {
+                        @if (!s.isSuspended && !s.isAbsent) {
                           <span class="pct-val">{{ s.percentage | number:'1.1-1' }}%</span>
-                        }
-                        @if (s.isAbsent) {
+                        } @else {
                           <span>—</span>
                         }
                       </td>
                       <!-- Grade -->
                       <td class="col-grade">
-                        @if (!s.isAbsent) {
+                        @if (s.isSuspended) {
+                          <span class="grade-badge grade-f">HOLD</span>
+                        } @else if (!s.isAbsent) {
                           <span class="grade-badge" [ngClass]="s.gradeClass">{{ s.grade }}</span>
-                        }
-                        @if (s.isAbsent) {
+                        } @else {
                           <span>—</span>
                         }
                       </td>
@@ -371,11 +374,11 @@ interface StudentRankRow {
                       <td class="col-actions no-print">
                         <div class="row-act-btns">
                           <button class="mini-wa-btn" (click)="shareWhatsApp(s)"
-                            [disabled]="!s.parentWhatsAppPhone" matTooltip="WhatsApp Result to Parent" mat-icon-button>
+                            [disabled]="!!s.isSuspended || !s.parentWhatsAppPhone" [matTooltip]="s.isSuspended ? 'Suspended — WhatsApp Held' : 'WhatsApp Result to Parent'" mat-icon-button>
                             <mat-icon>chat</mat-icon>
                           </button>
                           <button class="mini-print-btn" (click)="printSingleCard(s)"
-                            matTooltip="Print Individual Card" mat-icon-button>
+                            [disabled]="!!s.isSuspended" [matTooltip]="s.isSuspended ? 'Suspended — Print Held' : 'Print Individual Card'" mat-icon-button>
                             <mat-icon>print</mat-icon>
                           </button>
                         </div>
@@ -1670,8 +1673,10 @@ export class ExamResultDialogComponent implements OnInit {
           enrollmentType: s.enrollmentType || '',
           schoolRollNumber: s.schoolRollNumber || '',
           coachingRollNumber: s.coachingRollNumber || '',
-          grade: this.computeGrade(s.percentage ?? 0, s.isAbsent ?? false),
-          gradeClass: this.computeGradeClass(s.percentage ?? 0, s.isAbsent ?? false)
+          isSuspended: !!s.isSuspended,
+          suspensionReason: s.suspensionReason || null,
+          grade: s.isSuspended ? 'HOLD' : this.computeGrade(s.percentage ?? 0, s.isAbsent ?? false),
+          gradeClass: s.isSuspended ? 'grade-f' : this.computeGradeClass(s.percentage ?? 0, s.isAbsent ?? false)
         }));
 
         this.computeStats();
@@ -1702,7 +1707,8 @@ export class ExamResultDialogComponent implements OnInit {
     return 'grade-f';
   }
 
-  getPerformanceStatus(student: { isAbsent?: boolean; percentage?: number }): string {
+  getPerformanceStatus(student: { isSuspended?: boolean; isAbsent?: boolean; percentage?: number }): string {
+    if (student.isSuspended) return 'Suspended (Hold)';
     if (student.isAbsent) return 'Absent';
     const pct = student.percentage ?? 0;
     if (pct >= 90) return 'Excellent';
@@ -1713,7 +1719,8 @@ export class ExamResultDialogComponent implements OnInit {
     return 'Fail';
   }
 
-  getPerformanceStatusClass(student: { isAbsent?: boolean; percentage?: number }): string {
+  getPerformanceStatusClass(student: { isSuspended?: boolean; isAbsent?: boolean; percentage?: number }): string {
+    if (student.isSuspended) return 'status-fail';
     if (student.isAbsent) return 'status-absent';
     const pct = student.percentage ?? 0;
     if (pct >= 90) return 'status-excellent';
@@ -1725,8 +1732,9 @@ export class ExamResultDialogComponent implements OnInit {
   }
 
   private computeStats(): void {
-    this.absentCount  = this.rankedList.filter(s => s.isAbsent).length;
-    const appeared    = this.rankedList.filter(s => !s.isAbsent);
+    const activeRows = this.rankedList.filter(s => !s.isSuspended);
+    this.absentCount  = activeRows.filter(s => s.isAbsent).length;
+    const appeared    = activeRows.filter(s => !s.isAbsent);
     this.totalAppeared = appeared.length;
     this.passCount    = appeared.filter(s => s.percentage >= 35).length;
     this.topperMarks  = appeared.length > 0 ? Math.max(...appeared.map(s => s.marksObtained)) : 0;

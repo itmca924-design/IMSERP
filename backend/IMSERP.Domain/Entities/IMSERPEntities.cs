@@ -561,6 +561,14 @@ public class ExamSetting
     public decimal AdmitCardMaxAllowedDue { get; set; } = 0m;
     public bool IncludeFutureInvoicesInAdmitCardDue { get; set; } = false;
 
+    // UI-Driven Monthly Performance Formula & Grading Scale (Zero Hardcoding)
+    public decimal MonthlyTestWeightPercent { get; set; } = 40m;
+    public decimal MonthlyAttendanceWeightPercent { get; set; } = 25m;
+    public decimal MonthlyHomeworkWeightPercent { get; set; } = 20m;
+    public decimal MonthlyBehaviourWeightPercent { get; set; } = 15m;
+    public string MonthlyZeroDataPolicy { get; set; } = "ExcludeAndNormalize"; // ExcludeAndNormalize | ZeroForMissing
+    public string? GradeScaleJson { get; set; }
+
     // Dynamic session defaults based on current date (Indian Academic Session: April to March)
     public string? ActiveAcademicYear { get; set; } = CalculateCurrentSession();
     public string? NextAcademicYear { get; set; } = CalculateNextSession();

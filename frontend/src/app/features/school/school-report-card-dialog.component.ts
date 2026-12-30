@@ -249,15 +249,15 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
       this.studentsToRender = all.filter(s => this.isCertificateEligible(s));
       this.certExcludedFromBulkCount = Math.max(0, all.length - this.studentsToRender.length);
     } else {
-      this.suspendedExcludedFromBulkCount = 0;
-      this.feeBlockedExcludedFromBulkCount = 0;
       this.certExcludedFromBulkCount = 0;
-      this.heldStudentsForBulk = [];
-      this.studentsToRender = all;
+      this.feeBlockedExcludedFromBulkCount = 0;
+      this.suspendedExcludedFromBulkCount = all.filter(s => s.isSuspended).length;
+      this.heldStudentsForBulk = all.filter(s => s.isSuspended);
+      this.studentsToRender = all.filter(s => !s.isSuspended);
     }
 
     this.activeStudent = this.studentsToRender[0] || null;
-    if (this.currentView === 'admit_card' && this.studentsToRender.length === 0 && this.heldStudentsForBulk.length > 0) {
+    if ((this.currentView === 'admit_card' || this.currentView === 'marksheet' || this.currentView === 'bseb_marksheet' || this.currentView === 'result_card') && this.studentsToRender.length === 0 && this.heldStudentsForBulk.length > 0) {
       this.showHeldBulkStudents = true;
     }
   }
@@ -440,6 +440,29 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
           titleHi: 'कोई योग्य प्रवेश पत्र उपलब्ध नहीं',
           messageEn: 'All students in this class are currently under Temporary Suspension or have Pending Fee Dues under Strict policy.',
           messageHi: 'इस कक्षा के सभी छात्र अभी निलंबित हैं या सख्त शुल्क नीति के तहत बकाया शुल्क के कारण उनका प्रवेश पत्र रुका हुआ है।',
+          type: 'warning'
+        });
+        return;
+      }
+    }
+
+    if (this.currentView === 'bseb_marksheet' || this.currentView === 'marksheet' || this.currentView === 'result_card') {
+      if (!this.isBulkMode && this.activeStudent?.isSuspended) {
+        this.confirmDialog.bilingualAlert({
+          titleEn: 'Result & Marksheet Held (Student Suspended)',
+          titleHi: 'अंक-तालिका एवं परिणाम रोका गया (अस्थायी निलंबन)',
+          messageEn: `${this.activeStudent.studentName} is currently under Temporary Suspension (${this.activeStudent.suspensionReason || 'Hold'}). Marksheets and result cards are held until the student is resumed.`,
+          messageHi: `${this.activeStudent.studentName} अभी अस्थायी निलंबन (${this.activeStudent.suspensionReason || 'होल्ड'}) में हैं। छात्र को सक्रिय (Resume) किए बिना अंक-तालिका या परीक्षाफल प्रिंट नहीं किया जा सकता।`,
+          type: 'warning'
+        });
+        return;
+      }
+      if (this.isBulkMode && this.studentsToRender.length === 0) {
+        this.confirmDialog.bilingualAlert({
+          titleEn: 'No Eligible Marksheets',
+          titleHi: 'कोई योग्य अंक-तालिका उपलब्ध नहीं',
+          messageEn: 'All students in this selection are currently under Temporary Suspension.',
+          messageHi: 'इस चयन के सभी छात्र अभी अस्थायी निलंबन में हैं।',
           type: 'warning'
         });
         return;

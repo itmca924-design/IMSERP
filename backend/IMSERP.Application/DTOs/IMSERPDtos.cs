@@ -1593,7 +1593,9 @@ public record StudentMarksEntryItem(
     string BatchName = "",
     bool IsSchoolStudent = false,
     bool IsCoachingStudent = false,
-    string EnrollmentType = ""
+    string EnrollmentType = "",
+    bool IsSuspended = false,
+    string? SuspensionReason = null
 );
 
 public record BulkSaveMarksDto(
@@ -1631,7 +1633,9 @@ public record StudentRankItem(
     bool IsCoachingStudent = false,
     string EnrollmentType = "",
     string SchoolRollNumber = "",
-    string CoachingRollNumber = ""
+    string CoachingRollNumber = "",
+    bool IsSuspended = false,
+    string? SuspensionReason = null
 );
 
 public record ExamAdmitCardDto(
@@ -2587,6 +2591,11 @@ public record AddFeeInvoiceItemDto(
     string HeadName,
     decimal Amount,
     string? TargetMonthKey = null,
+    string? Description = null
+);
+
+public record UpdateSingleInvoiceItemDto(
+    decimal Amount,
     string? Description = null
 );
 
@@ -4243,7 +4252,13 @@ public record ExamSettingDto(
     string? PrincipalSignatureUrl = null,
     string AdmitCardFeePolicy = "StrictBlock",
     decimal AdmitCardMaxAllowedDue = 0m,
-    bool IncludeFutureInvoicesInAdmitCardDue = false
+    bool IncludeFutureInvoicesInAdmitCardDue = false,
+    decimal MonthlyTestWeightPercent = 40m,
+    decimal MonthlyAttendanceWeightPercent = 25m,
+    decimal MonthlyHomeworkWeightPercent = 20m,
+    decimal MonthlyBehaviourWeightPercent = 15m,
+    string MonthlyZeroDataPolicy = "ExcludeAndNormalize",
+    string? GradeScaleJson = null
 );
 
 public record UpdateExamSettingDto(
@@ -4264,7 +4279,13 @@ public record UpdateExamSettingDto(
     string? PrincipalSignatureUrl = null,
     string? AdmitCardFeePolicy = null,
     decimal? AdmitCardMaxAllowedDue = null,
-    bool? IncludeFutureInvoicesInAdmitCardDue = null
+    bool? IncludeFutureInvoicesInAdmitCardDue = null,
+    decimal? MonthlyTestWeightPercent = null,
+    decimal? MonthlyAttendanceWeightPercent = null,
+    decimal? MonthlyHomeworkWeightPercent = null,
+    decimal? MonthlyBehaviourWeightPercent = null,
+    string? MonthlyZeroDataPolicy = null,
+    string? GradeScaleJson = null
 );
 
 public record ConsolidatedSubjectDetailDto(
@@ -6202,7 +6223,9 @@ public record DailyStudentBehaviourRowDto(
     string? Remarks,
     Guid? RecordId,
     string AttendanceStatus = "Present",
-    string? ParentWhatsAppPhone = null
+    string? ParentWhatsAppPhone = null,
+    bool IsSuspended = false,
+    string? SuspensionReason = null
 );
 
 public record DailyStudentBehaviourSaveItemDto(
@@ -6238,7 +6261,10 @@ public record DailyBehaviourReportHeaderDto(
     int PresentStudents = 0,
     int FiveStarStudents = 0,
     int AttentionNeededCount = 0,
-    string? BatchName = null
+    string? BatchName = null,
+    int AbsentStudents = 0,
+    int NotMarkedStudents = 0,
+    int SuspendedStudentsCount = 0
 );
 
 public record DailyBehaviourWhatsAppStudentDispatchItem(
@@ -6306,7 +6332,13 @@ public record MonthlyStudentPerformanceRowDto(
     string OverallGrade,
     int ClassRank,
     string? TeacherMonthlyRemark,
-    string? ProfilePhoto = null
+    string? ProfilePhoto = null,
+    bool HasAttendanceData = false,
+    bool HasHwData = false,
+    bool HasBehaviourData = false,
+    bool HasTestData = false,
+    bool IsSuspended = false,
+    string? SuspensionReason = null
 );
 
 public record MonthlyPerformanceReportHeaderDto(
@@ -6325,7 +6357,10 @@ public record MonthlyPerformanceReportHeaderDto(
     decimal ClassAverageBehaviourStars,
     decimal ClassAverageTestScore,
     List<MonthlyStudentPerformanceRowDto> Rows,
-    string? BatchName = null
+    string? BatchName = null,
+    int SuspendedStudentsCount = 0,
+    string FormulaSummary = "",
+    string ZeroDataPolicy = "ExcludeAndNormalize"
 );
 
 public record SaveMonthlyTeacherRemarksItemDto(
@@ -7588,7 +7623,9 @@ public record StudentDiscountHeadOptionDto(
     Guid? FeeHeadId,
     string HeadName,
     string Code,
-    decimal CurrentAmount
+    decimal CurrentAmount,
+    decimal MatrixAmount = 0m,
+    bool HasActiveRule = false
 );
 
 public record StudentDiscountInvoiceOptionDto(
@@ -7668,6 +7705,22 @@ public record ApplyStudentDiscountResultDto(
     string Message,
     string? MessageHi = null,
     int HeadsRemovedCount = 0
+);
+
+public record SyncActiveConcessionsRequestDto(
+    Guid? StudentId = null,
+    Guid? BranchId = null,
+    string PendingBillMode = "Auto"
+);
+
+public record SyncActiveConcessionsResultDto(
+    int RulesCheckedCount,
+    int StudentsAffectedCount,
+    int InvoicesUpdatedCount,
+    int HeadsRemovedCount,
+    decimal TotalDiscountApplied,
+    string Message,
+    string MessageHi
 );
 
 public record BulkPoorStudentRowDto(

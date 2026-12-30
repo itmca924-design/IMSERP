@@ -5271,6 +5271,18 @@ if (!string.IsNullOrEmpty(connectionString))
             ALTER TABLE dbo.ExamSettings ADD AdmitCardMaxAllowedDue DECIMAL(18,2) NOT NULL CONSTRAINT DF_ExamSettings_AdmitCardMaxAllowedDue DEFAULT 0;
         IF COL_LENGTH(N'dbo.ExamSettings', N'IncludeFutureInvoicesInAdmitCardDue') IS NULL
             ALTER TABLE dbo.ExamSettings ADD IncludeFutureInvoicesInAdmitCardDue BIT NOT NULL CONSTRAINT DF_ExamSettings_IncludeFutureInvoicesInAdmitCardDue DEFAULT 0;
+        IF COL_LENGTH(N'dbo.ExamSettings', N'MonthlyTestWeightPercent') IS NULL
+            ALTER TABLE dbo.ExamSettings ADD MonthlyTestWeightPercent DECIMAL(5,2) NOT NULL CONSTRAINT DF_ExamSettings_MonthlyTestWeightPercent DEFAULT 40;
+        IF COL_LENGTH(N'dbo.ExamSettings', N'MonthlyAttendanceWeightPercent') IS NULL
+            ALTER TABLE dbo.ExamSettings ADD MonthlyAttendanceWeightPercent DECIMAL(5,2) NOT NULL CONSTRAINT DF_ExamSettings_MonthlyAttendanceWeightPercent DEFAULT 25;
+        IF COL_LENGTH(N'dbo.ExamSettings', N'MonthlyHomeworkWeightPercent') IS NULL
+            ALTER TABLE dbo.ExamSettings ADD MonthlyHomeworkWeightPercent DECIMAL(5,2) NOT NULL CONSTRAINT DF_ExamSettings_MonthlyHomeworkWeightPercent DEFAULT 20;
+        IF COL_LENGTH(N'dbo.ExamSettings', N'MonthlyBehaviourWeightPercent') IS NULL
+            ALTER TABLE dbo.ExamSettings ADD MonthlyBehaviourWeightPercent DECIMAL(5,2) NOT NULL CONSTRAINT DF_ExamSettings_MonthlyBehaviourWeightPercent DEFAULT 15;
+        IF COL_LENGTH(N'dbo.ExamSettings', N'MonthlyZeroDataPolicy') IS NULL
+            ALTER TABLE dbo.ExamSettings ADD MonthlyZeroDataPolicy NVARCHAR(40) NOT NULL CONSTRAINT DF_ExamSettings_MonthlyZeroDataPolicy DEFAULT 'ExcludeAndNormalize';
+        IF COL_LENGTH(N'dbo.ExamSettings', N'GradeScaleJson') IS NULL
+            ALTER TABLE dbo.ExamSettings ADD GradeScaleJson NVARCHAR(MAX) NULL;
         IF COL_LENGTH(N'dbo.Students', N'ExamFeeOverrideUntilDate') IS NULL
             ALTER TABLE dbo.Students ADD ExamFeeOverrideUntilDate DATETIME2 NULL;
         IF COL_LENGTH(N'dbo.Students', N'ExamFeeOverrideRemarks') IS NULL

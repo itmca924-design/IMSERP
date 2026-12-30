@@ -917,8 +917,12 @@ export class FeesService {
     return this.http.post<any>(`${this.apiUrl}/structures`, payload);
   }
 
-  addInvoiceItem(invoiceId: string, payload: { feeHeadId?: string; headName: string; amount: number; targetMonthKey?: string }): Observable<any> {
+  addInvoiceItem(invoiceId: string, payload: { feeHeadId?: string; headName: string; amount: number; targetMonthKey?: string; description?: string }): Observable<any> {
     return this.http.post<any>(`${this.apiUrl}/invoices/${invoiceId}/items`, payload);
+  }
+
+  updateInvoiceItemAmount(invoiceId: string, itemId: string, amount: number, description?: string): Observable<any> {
+    return this.http.put<any>(`${this.apiUrl}/invoices/${invoiceId}/items/${itemId}/amount`, { amount, description });
   }
 
   deleteInvoiceItem(invoiceId: string, itemId: string): Observable<any> {
@@ -1267,6 +1271,10 @@ export class FeesService {
   bulkApplyStudentDiscount(dto: BulkApplyStudentDiscountRequest): Observable<BulkApplyStudentDiscountResult> {
     return this.http.post<BulkApplyStudentDiscountResult>(`${environment.apiUrl}/fees/concessions/bulk-apply-student-discount`, dto);
   }
+
+  syncActiveConcessionsToInvoices(dto?: SyncActiveConcessionsRequest): Observable<SyncActiveConcessionsResult> {
+    return this.http.post<SyncActiveConcessionsResult>(`${environment.apiUrl}/fees/concessions/sync-active-to-invoices`, dto || {});
+  }
 }
 
 export interface StudentFeeConcession {
@@ -1316,6 +1324,8 @@ export interface StudentDiscountHeadOption {
   headName: string;
   code: string;
   currentAmount: number;
+  matrixAmount?: number;
+  hasActiveRule?: boolean;
 }
 
 export interface StudentDiscountInvoiceOption {
@@ -1921,6 +1931,22 @@ export interface PublicInvoiceDueSlip {
   isCoachingStudent?: boolean;
   isCombinedFamily?: boolean;
   familyMembers?: PublicFamilyMemberDue[];
+}
+
+export interface SyncActiveConcessionsRequest {
+  studentId?: string | null;
+  branchId?: string | null;
+  pendingBillMode?: 'Auto' | 'RemoveHead' | 'ConcessionItem';
+}
+
+export interface SyncActiveConcessionsResult {
+  rulesCheckedCount: number;
+  studentsAffectedCount: number;
+  invoicesUpdatedCount: number;
+  headsRemovedCount: number;
+  totalDiscountApplied: number;
+  message: string;
+  messageHi: string;
 }
 
 

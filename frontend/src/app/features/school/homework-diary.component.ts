@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, Inject, computed, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, OnDestroy, Inject, inject, computed, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterModule } from '@angular/router';
@@ -271,14 +271,16 @@ export interface DailyDiaryReportHeader {
                 <mat-icon>school</mat-icon>
                 <span>School Classes (स्कूल कक्षाएं)</span>
               </button>
-              <button
-                type="button"
-                class="scope-pill-btn"
-                [class.active]="diaryScope === 'coaching'"
-                (click)="setDiaryScope('coaching')" matButton="filled">
-                <mat-icon>groups</mat-icon>
-                <span>Coaching Batches (कोचिंग बैचेस)</span>
-              </button>
+@if (authService.hasCoachingModule()) {
+                <button
+                  type="button"
+                  class="scope-pill-btn"
+                  [class.active]="diaryScope === 'coaching'"
+                  (click)="setDiaryScope('coaching')" matButton="filled">
+                  <mat-icon>groups</mat-icon>
+                  <span>Coaching Batches (कोचिंग बैचेस)</span>
+                </button>
+              }
             </div>
             <div class="scope-meta-badge">
               <mat-icon>verified</mat-icon>
@@ -1080,14 +1082,16 @@ export interface DailyDiaryReportHeader {
             <mat-icon>school</mat-icon>
             <span>School Classes (स्कूल कक्षाएं)</span>
           </button>
-          <button
-            type="button"
-            class="scope-pill-btn"
-            [class.active]="worksheetScope === 'coaching'"
-            (click)="setWorksheetScope('coaching')" matButton="filled">
-            <mat-icon>groups</mat-icon>
-            <span>Coaching Batches (कोचिंग बैचेस)</span>
-          </button>
+          @if (authService.hasCoachingModule()) {
+            <button
+              type="button"
+              class="scope-pill-btn"
+              [class.active]="worksheetScope === 'coaching'"
+              (click)="setWorksheetScope('coaching')" matButton="filled">
+              <mat-icon>groups</mat-icon>
+              <span>Coaching Batches (कोचिंग बैचेस)</span>
+            </button>
+          }
         </div>
         <div class="scope-meta-badge">
           <mat-icon>assignment</mat-icon>
@@ -5854,27 +5858,29 @@ export class HomeworkDiaryComponent implements OnInit {
                 }
               </button>
 
-              <button
-                type="button"
-                class="scope-pill-btn"
-                [class.active]="targetScope === 'coaching'"
-                (click)="targetScope = 'coaching'"
-                role="tab"
-                [attr.aria-selected]="targetScope === 'coaching'">
-                <div class="scope-icon-box">
-                  <mat-icon>groups</mat-icon>
-                </div>
-                <div class="scope-text-wrap">
-                  <div class="scope-label-row">
-                    <span class="scope-main-title">Coaching Batch</span>
-                    <span class="scope-hindi-tag">कोचिंग बैच</span>
+              @if (authService.hasCoachingModule()) {
+                <button
+                  type="button"
+                  class="scope-pill-btn"
+                  [class.active]="targetScope === 'coaching'"
+                  (click)="targetScope = 'coaching'"
+                  role="tab"
+                  [attr.aria-selected]="targetScope === 'coaching'">
+                  <div class="scope-icon-box">
+                    <mat-icon>groups</mat-icon>
                   </div>
-                  <span class="scope-sub-desc">Batch DPP &amp; Daily Practice</span>
-                </div>
-                @if (targetScope === 'coaching') {
-                  <mat-icon class="scope-check-mark">check_circle</mat-icon>
-                }
-              </button>
+                  <div class="scope-text-wrap">
+                    <div class="scope-label-row">
+                      <span class="scope-main-title">Coaching Batch</span>
+                      <span class="scope-hindi-tag">कोचिंग बैच</span>
+                    </div>
+                    <span class="scope-sub-desc">Batch DPP &amp; Daily Practice</span>
+                  </div>
+                  @if (targetScope === 'coaching') {
+                    <mat-icon class="scope-check-mark">check_circle</mat-icon>
+                  }
+                </button>
+              }
             </div>
           </div>
         }
@@ -6358,6 +6364,7 @@ export class HomeworkDiaryComponent implements OnInit {
   `]
 })
 export class HomeworkFormDialogComponent implements OnInit, OnDestroy {
+  public authService = inject(AuthService);
   isEdit = false;
   saving = false;
   uploading = false;
