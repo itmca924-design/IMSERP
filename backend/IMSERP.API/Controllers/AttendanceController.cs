@@ -22,17 +22,25 @@ public class AttendanceController : ControllerBase
     private readonly ICurrentUserService _currentUser;
     private readonly IConfiguration _configuration;
     private readonly IMSERP.API.Services.IMenuPermissionService _menuPermissions;
+    private readonly IWebHostEnvironment _env;
+
+    private static readonly object _bridgeHashLock = new();
+    private static long _cachedBridgeTicks;
+    private static long _cachedBridgeLength;
+    private static string? _cachedBridgeSha256;
 
     public AttendanceController(
         IIMSERPDbContext db,
         ICurrentUserService currentUser,
         IConfiguration configuration,
-        IMSERP.API.Services.IMenuPermissionService menuPermissions)
+        IMSERP.API.Services.IMenuPermissionService menuPermissions,
+        IWebHostEnvironment env)
     {
         _db = db;
         _currentUser = currentUser;
         _configuration = configuration;
         _menuPermissions = menuPermissions;
+        _env = env;
     }
 
     [HttpGet("permissions")]
@@ -1987,13 +1995,16 @@ public class AttendanceController : ControllerBase
                     var attSettings = await _db.AttendanceSettings.IgnoreQueryFilters().AsNoTracking()
                         .FirstOrDefaultAsync(s => s.TenantId == hbDevice.TenantId);
                     int lookbackDays = Math.Clamp(attSettings?.BiometricLookbackDays ?? 2, 1, 30);
+                    var (bridgeSha256, bridgeSize) = GetBridgeBinaryMetadata();
                     return Ok(new
                     {
                         message = "Heartbeat received. Biometric terminal marked Online.",
                         device = hbDevice.Name,
                         status = "Online",
                         lookbackDays,
-                        pendingBackfill
+                        pendingBackfill,
+                        bridgeSha256,
+                        bridgeSize
                     });
                 }
             }
@@ -2620,6 +2631,83 @@ public class AttendanceController : ControllerBase
             unmapped = unmappedCount,
             cacheableEventIds
         });
+    }
+
+    /// <summary>
+    /// Streams the latest platform-built Biometric Bridge binary to authenticated customer Bridge instances
+    /// for automatic self-update without requiring manual PC visits.
+    /// </summary>
+    [HttpGet("biometric/bridge-binary")]
+    [AllowAnonymous]
+    public async Task<IActionResult> DownloadLatestBridgeBinary(
+        [FromQuery] Guid? tenantId,
+        [FromQuery] string? serialNumber)
+    {
+        if (!ValidateWebhookKey(out var authError))
+        {
+            return authError!;
+        }
+
+        if (!string.IsNullOrWhiteSpace(serialNumber) && tenantId.HasValue && tenantId.Value != Guid.Empty)
+        {
+            var validDevice = await _db.BiometricDevices.IgnoreQueryFilters()
+                .AsNoTracking()
+                .AnyAsync(d => d.SerialNumber == serialNumber.Trim() && d.TenantId == tenantId.Value && d.IsActive);
+            if (!validDevice)
+            {
+                return Unauthorized();
+            }
+        }
+
+        var bridgePath = Path.Combine(_env.ContentRootPath, "Assets", "IMSERP.BiometricBridge.exe");
+        if (!System.IO.File.Exists(bridgePath))
+        {
+            return NotFound(new { message = "IMSERP Biometric Bridge binary is not present on the server." });
+        }
+
+        Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+        return PhysicalFile(bridgePath, "application/octet-stream", "IMSERP.BiometricBridge.exe");
+    }
+
+    private (string? Sha256, long Size) GetBridgeBinaryMetadata()
+    {
+        try
+        {
+            var bridgePath = Path.Combine(_env.ContentRootPath, "Assets", "IMSERP.BiometricBridge.exe");
+            if (!System.IO.File.Exists(bridgePath))
+            {
+                return (null, 0L);
+            }
+
+            var fi = new FileInfo(bridgePath);
+            var ticks = fi.LastWriteTimeUtc.Ticks;
+            var length = fi.Length;
+
+            lock (_bridgeHashLock)
+            {
+                if (_cachedBridgeSha256 != null && _cachedBridgeTicks == ticks && _cachedBridgeLength == length)
+                {
+                    return (_cachedBridgeSha256, _cachedBridgeLength);
+                }
+            }
+
+            using var stream = System.IO.File.OpenRead(bridgePath);
+            var hashBytes = System.Security.Cryptography.SHA256.HashData(stream);
+            var hex = Convert.ToHexString(hashBytes).ToLowerInvariant();
+
+            lock (_bridgeHashLock)
+            {
+                _cachedBridgeTicks = ticks;
+                _cachedBridgeLength = length;
+                _cachedBridgeSha256 = hex;
+            }
+
+            return (hex, length);
+        }
+        catch
+        {
+            return (null, 0L);
+        }
     }
 
     private bool ValidateWebhookKey(out IActionResult? errorResult)

@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -29,6 +31,9 @@ public sealed class BridgeState
     public long LastHikvisionSerialNo { get; set; } = 0;
     public string? LastSyncedDateIso { get; set; }
     public HashSet<string> RecentEventIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public string? FailedUpdateSha256 { get; set; }
+    public int FailedUpdateAttempts { get; set; } = 0;
+    public string? LastUpdateAttemptUtc { get; set; }
 }
 
 public sealed class HeartbeatPayload
@@ -53,6 +58,8 @@ public sealed class HeartbeatResponse
     public string? status { get; set; }
     public int lookbackDays { get; set; }
     public BackfillJobPayload? pendingBackfill { get; set; }
+    public string? bridgeSha256 { get; set; }
+    public long bridgeSize { get; set; }
 }
 
 public sealed class PunchPayload
@@ -162,6 +169,24 @@ public static class Program
         }
 
         var state = LoadState();
+        CleanupOldUpdateArtifacts();
+
+        var (currentExePath, localExeSha256) = GetCurrentExeIdentity();
+        if (!string.IsNullOrWhiteSpace(localExeSha256))
+        {
+            if (string.Equals(state.FailedUpdateSha256, localExeSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                state.FailedUpdateSha256 = null;
+                state.FailedUpdateAttempts = 0;
+                state.LastUpdateAttemptUtc = null;
+                SaveState(state);
+                LogOk($"Bridge auto-update completed successfully (Build {localExeSha256[..8]}).");
+            }
+            else
+            {
+                LogInfo($"Bridge Build ID    : {localExeSha256[..8]}");
+            }
+        }
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>
@@ -211,14 +236,18 @@ public static class Program
         // Send initial heartbeat to ERP only if local Hikvision terminal is reachable
         if (deviceReachable)
         {
-            var (initialBackfill, initialLookbackExpanded) = await SendHeartbeatAsync(erpClient, config, cts.Token);
-            if (initialLookbackExpanded || Math.Clamp(config.LookbackDays, 1, 30) > 2)
+            var initialHb = await SendHeartbeatAsync(erpClient, config, cts.Token);
+            if (initialHb.LookbackExpanded || Math.Clamp(config.LookbackDays, 1, 30) > 2)
             {
                 fullLookbackCatchupNeeded = true;
             }
-            if (initialBackfill != null)
+            if (initialHb.PendingBackfill != null)
             {
-                await RunBackfillJobAsync(deviceClient, erpClient, config, state, initialBackfill, cts.Token);
+                await RunBackfillJobAsync(deviceClient, erpClient, config, state, initialHb.PendingBackfill, cts.Token);
+            }
+            else if (await TrySelfUpdateIfAvailableAsync(erpHandler, config, state, currentExePath, localExeSha256, initialHb.BridgeSha256, initialHb.BridgeSize, cts.Token))
+            {
+                return;
             }
         }
         else
@@ -255,16 +284,20 @@ public static class Program
                         }
                         if (deviceReachable)
                         {
-                            var (pendingBackfill, lookbackExpanded) = await SendHeartbeatAsync(erpClient, config, cts.Token);
+                            var hb = await SendHeartbeatAsync(erpClient, config, cts.Token);
                             lastHeartbeatUtc = DateTime.UtcNow;
-                            if (lookbackExpanded || Math.Clamp(config.LookbackDays, 1, 30) > 2)
+                            if (hb.LookbackExpanded || Math.Clamp(config.LookbackDays, 1, 30) > 2)
                             {
                                 fullLookbackCatchupNeeded = true;
                             }
-                            if (pendingBackfill != null)
+                            if (hb.PendingBackfill != null)
                             {
-                                await RunBackfillJobAsync(deviceClient, erpClient, config, state, pendingBackfill, cts.Token);
+                                await RunBackfillJobAsync(deviceClient, erpClient, config, state, hb.PendingBackfill, cts.Token);
                                 lastHeartbeatUtc = DateTime.UtcNow;
+                            }
+                            else if (await TrySelfUpdateIfAvailableAsync(erpHandler, config, state, currentExePath, localExeSha256, hb.BridgeSha256, hb.BridgeSize, cts.Token))
+                            {
+                                return;
                             }
                         }
                     }
@@ -301,16 +334,20 @@ public static class Program
                     }
                     else if ((DateTime.UtcNow - lastHeartbeatUtc).TotalSeconds >= 5)
                     {
-                        var (pendingBackfill, lookbackExpanded) = await SendHeartbeatAsync(erpClient, config, cts.Token);
+                        var hb = await SendHeartbeatAsync(erpClient, config, cts.Token);
                         lastHeartbeatUtc = DateTime.UtcNow;
-                        if (lookbackExpanded)
+                        if (hb.LookbackExpanded)
                         {
                             fullLookbackCatchupNeeded = true;
                         }
-                        if (pendingBackfill != null)
+                        if (hb.PendingBackfill != null)
                         {
-                            await RunBackfillJobAsync(deviceClient, erpClient, config, state, pendingBackfill, cts.Token);
+                            await RunBackfillJobAsync(deviceClient, erpClient, config, state, hb.PendingBackfill, cts.Token);
                             lastHeartbeatUtc = DateTime.UtcNow;
+                        }
+                        else if (await TrySelfUpdateIfAvailableAsync(erpHandler, config, state, currentExePath, localExeSha256, hb.BridgeSha256, hb.BridgeSize, cts.Token))
+                        {
+                            return;
                         }
                     }
                 }
@@ -534,7 +571,13 @@ public static class Program
         return null;
     }
 
-    private static async Task<(BackfillJobPayload? PendingBackfill, bool LookbackExpanded)> SendHeartbeatAsync(
+    private sealed record HeartbeatResult(
+        BackfillJobPayload? PendingBackfill,
+        bool LookbackExpanded,
+        string? BridgeSha256,
+        long BridgeSize);
+
+    private static async Task<HeartbeatResult> SendHeartbeatAsync(
         HttpClient erpClient,
         BridgeConfig config,
         CancellationToken ct,
@@ -543,6 +586,8 @@ public static class Program
         string? backfillError = null)
     {
         bool lookbackExpanded = false;
+        string? serverSha256 = null;
+        long serverSize = 0;
         try
         {
             var url = BuildWebhookUrl(config);
@@ -571,6 +616,9 @@ public static class Program
                     var hbResp = JsonSerializer.Deserialize(body, JsonCtx.HeartbeatResponse);
                     if (hbResp != null)
                     {
+                        serverSha256 = hbResp.bridgeSha256;
+                        serverSize = hbResp.bridgeSize;
+
                         if (hbResp.lookbackDays >= 1)
                         {
                             var serverLookback = Math.Clamp(hbResp.lookbackDays, 1, 30);
@@ -595,7 +643,7 @@ public static class Program
                 }
                 catch { }
                 LogOk("Cloud ERP Heartbeat OK -> Device marked Online.");
-                return (pendingBackfill, lookbackExpanded);
+                return new HeartbeatResult(pendingBackfill, lookbackExpanded, serverSha256, serverSize);
             }
             else
             {
@@ -607,7 +655,7 @@ public static class Program
         {
             LogWarn($"Cloud ERP Heartbeat failed ({ex.Message}). Will retry automatically.");
         }
-        return (null, lookbackExpanded);
+        return new HeartbeatResult(null, lookbackExpanded, serverSha256, serverSize);
     }
 
     private static async Task RunBackfillJobAsync(
@@ -1082,6 +1130,204 @@ public static class Program
         {
             LogWarn($"Network error pushing batch ({events.Count} events): {ex.Message}");
             return (false, null, ex.Message);
+        }
+    }
+
+    private static string BuildBridgeBinaryUrl(BridgeConfig config)
+    {
+        var raw = config.ErpWebhookUrl.Trim();
+        var qIdx = raw.IndexOf('?');
+        var pathPart = qIdx >= 0 ? raw[..qIdx].TrimEnd('/') : raw.TrimEnd('/');
+        if (pathPart.EndsWith("/hikvision", StringComparison.OrdinalIgnoreCase))
+        {
+            pathPart = pathPart[..^"/hikvision".Length];
+        }
+        else if (pathPart.EndsWith("/push", StringComparison.OrdinalIgnoreCase))
+        {
+            pathPart = pathPart[..^"/push".Length];
+        }
+        var binaryPath = $"{pathPart}/bridge-binary";
+        var withQuery = qIdx >= 0 ? $"{binaryPath}{raw[qIdx..]}" : binaryPath;
+        return AppendWebhookQuery(withQuery, config);
+    }
+
+    private static (string? ExePath, string? Sha256) GetCurrentExeIdentity()
+    {
+        try
+        {
+            var procPath = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(procPath) || !procPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                return (null, null);
+            }
+            if (!File.Exists(procPath))
+            {
+                return (null, null);
+            }
+            return (procPath, ComputeFileSha256(procPath));
+        }
+        catch
+        {
+            return (null, null);
+        }
+    }
+
+    private static string? ComputeFileSha256(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var sha = SHA256.Create();
+            var hash = sha.ComputeHash(fs);
+            return Convert.ToHexString(hash).ToLowerInvariant();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void CleanupOldUpdateArtifacts()
+    {
+        foreach (var fileName in new[] { "IMSERP.BiometricBridge.exe.new", "IMSERP.BiometricBridge.exe.bak", "bridge-update.cmd" })
+        {
+            try
+            {
+                var p = Path.Combine(AppDir, fileName);
+                if (File.Exists(p)) File.Delete(p);
+            }
+            catch { }
+        }
+    }
+
+    private static async Task<bool> TrySelfUpdateIfAvailableAsync(
+        HttpClientHandler erpHandler,
+        BridgeConfig config,
+        BridgeState state,
+        string? currentExePath,
+        string? localExeSha256,
+        string? serverSha256,
+        long serverSize,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(currentExePath) ||
+            string.IsNullOrWhiteSpace(localExeSha256) ||
+            string.IsNullOrWhiteSpace(serverSha256))
+        {
+            return false;
+        }
+
+        if (string.Equals(localExeSha256, serverSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (string.Equals(state.FailedUpdateSha256, serverSha256, StringComparison.OrdinalIgnoreCase) &&
+            state.FailedUpdateAttempts >= 3 &&
+            DateTime.TryParse(state.LastUpdateAttemptUtc, out var lastUtc) &&
+            (DateTime.UtcNow - lastUtc.ToUniversalTime()).TotalMinutes < 60)
+        {
+            return false;
+        }
+
+        var exeDir = Path.GetDirectoryName(currentExePath) ?? AppDir;
+        var exeName = Path.GetFileName(currentExePath);
+        var stagingPath = Path.Combine(exeDir, $"{exeName}.new");
+        var updaterCmdPath = Path.Combine(exeDir, "bridge-update.cmd");
+
+        try
+        {
+            LogInfo($"New Cloud Bridge update detected ({localExeSha256[..8]} -> {serverSha256[..8]}). Downloading automatically...");
+
+            using var dlClient = new HttpClient(erpHandler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(120) };
+            using var req = new HttpRequestMessage(HttpMethod.Get, BuildBridgeBinaryUrl(config));
+            req.Headers.Add("X-Biometric-Webhook-Key", config.WebhookKey);
+
+            using var resp = await dlClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                LogWarn($"Bridge auto-update download returned HTTP {(int)resp.StatusCode}. Continuing with current version.");
+                return false;
+            }
+
+            await using (var remoteStream = await resp.Content.ReadAsStreamAsync(ct))
+            await using (var fileStream = new FileStream(stagingPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                await remoteStream.CopyToAsync(fileStream, ct);
+            }
+
+            var fi = new FileInfo(stagingPath);
+            if (!fi.Exists || fi.Length < 100_000 || (serverSize > 0 && fi.Length != serverSize))
+            {
+                LogWarn("Downloaded Bridge update size mismatch. Aborting update safely.");
+                try { File.Delete(stagingPath); } catch { }
+                return false;
+            }
+
+            var downloadedSha = ComputeFileSha256(stagingPath);
+            if (!string.Equals(downloadedSha, serverSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                LogWarn("Downloaded Bridge update SHA-256 verification failed. Aborting update safely.");
+                try { File.Delete(stagingPath); } catch { }
+                return false;
+            }
+
+            if (string.Equals(state.FailedUpdateSha256, serverSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                state.FailedUpdateAttempts++;
+            }
+            else
+            {
+                state.FailedUpdateSha256 = serverSha256;
+                state.FailedUpdateAttempts = 1;
+            }
+            state.LastUpdateAttemptUtc = DateTime.UtcNow.ToString("O");
+            SaveState(state);
+
+            var script =
+                "@echo off\r\n" +
+                "setlocal\r\n" +
+                "cd /d \"%~dp0\"\r\n" +
+                $"set \"EXE={exeName}\"\r\n" +
+                $"set \"NEW={exeName}.new\"\r\n" +
+                $"set \"BAK={exeName}.bak\"\r\n" +
+                "set /a TRIES=0\r\n" +
+                ":waitloop\r\n" +
+                "timeout /t 1 /nobreak >nul\r\n" +
+                "del /f /q \"%BAK%\" >nul 2>&1\r\n" +
+                "move /y \"%EXE%\" \"%BAK%\" >nul 2>&1\r\n" +
+                "if errorlevel 1 (\r\n" +
+                "  set /a TRIES+=1\r\n" +
+                "  if not \"%TRIES%\"==\"15\" goto waitloop\r\n" +
+                "  goto cleanup\r\n" +
+                ")\r\n" +
+                "move /y \"%NEW%\" \"%EXE%\" >nul 2>&1\r\n" +
+                "if errorlevel 1 (\r\n" +
+                "  move /y \"%BAK%\" \"%EXE%\" >nul 2>&1\r\n" +
+                "  goto cleanup\r\n" +
+                ")\r\n" +
+                "del /f /q \"%BAK%\" >nul 2>&1\r\n" +
+                "start \"\" \"%EXE%\"\r\n" +
+                ":cleanup\r\n" +
+                "del /f /q \"%NEW%\" >nul 2>&1\r\n" +
+                "del /f /q \"%~f0\" >nul 2>&1\r\n";
+
+            File.WriteAllText(updaterCmdPath, script, new UTF8Encoding(false));
+
+            LogOk("Update verified! Restarting IMSERP Biometric Bridge with latest version...");
+            Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{updaterCmdPath}\"")
+            {
+                WorkingDirectory = exeDir,
+                UseShellExecute = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LogWarn($"Bridge auto-update skipped ({ex.Message}). Continuing with current version.");
+            try { if (File.Exists(stagingPath)) File.Delete(stagingPath); } catch { }
+            return false;
         }
     }
 
