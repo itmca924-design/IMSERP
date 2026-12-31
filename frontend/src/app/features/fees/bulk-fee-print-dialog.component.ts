@@ -198,6 +198,20 @@ export interface BulkFeePrintDialogData {
                 </span>
               </mat-checkbox>
             </div>
+            @if (docType === 'register') {
+              <div class="reg-print-cols-strip">
+                <span class="reg-cols-lbl">🖨 Print Optional Columns (प्रिंट कॉलम चुनें):</span>
+                <mat-checkbox formControlName="showRegTotalBilled" color="primary">
+                  <span class="arrear-label">Total Billed</span>
+                </mat-checkbox>
+                <mat-checkbox formControlName="showRegAdvAdj" color="primary">
+                  <span class="arrear-label">Adv. Adj.</span>
+                </mat-checkbox>
+                <mat-checkbox formControlName="showRegTotalPaid" color="primary">
+                  <span class="arrear-label">Total Paid</span>
+                </mat-checkbox>
+              </div>
+            }
           </div>
 
           <!-- Dropdown Controls Grid -->
@@ -415,6 +429,17 @@ export interface BulkFeePrintDialogData {
               }
             </div>
           </div>
+
+          @if (!isLoading && (docType === 'dues' ? filteredDueSlips.length > 0 : (docType === 'receipts' ? filteredReceipts.length > 0 : filteredRegisterRows.length > 0))) {
+            <mat-paginator class="table-paginator top-paginator"
+              [length]="docType === 'dues' ? dueSlipsTotalCount : (docType === 'receipts' ? receiptsTotalCount : registerTotalCount)"
+              [pageIndex]="pageIndex"
+              [pageSize]="pageSize"
+              [pageSizeOptions]="[10, 25, 50, 100, 200, 300, 500, 1000]"
+              showFirstLastButtons
+              (page)="onPageChange($event)">
+            </mat-paginator>
+          }
 
           <!-- Single Prominent Loader (Inside table area below persistent toolbar) -->
           @if (isLoading) {
@@ -1156,6 +1181,23 @@ export interface BulkFeePrintDialogData {
       color: #1d4ed8;
     }
 
+    .reg-print-cols-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 16px;
+      padding: 8px 12px;
+      border-radius: 9px;
+      background: #f8fafc;
+      border: 1px dashed #93c5fd;
+    }
+
+    .reg-cols-lbl {
+      font-size: 12px;
+      font-weight: 700;
+      color: #1e40af;
+    }
+
     .arrear-label {
       font-size: 12.5px;
       font-weight: 600;
@@ -1417,6 +1459,12 @@ export interface BulkFeePrintDialogData {
     .table-paginator {
       border-top: 1px solid #e2e8f0;
       background: #f8fafc;
+    }
+
+    .table-paginator.top-paginator {
+      border-top: none;
+      border-bottom: 1px solid #e2e8f0;
+      background: #ffffff;
     }
 
     .erp-table td {
@@ -2169,7 +2217,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
 
     const defaultQuarter = curMonth >= 4 && curMonth <= 6 ? 1
       : curMonth >= 7 && curMonth <= 9 ? 2
-      : curMonth >= 10 && curMonth <= 12 ? 3 : 4;
+        : curMonth >= 10 && curMonth <= 12 ? 3 : 4;
     const defaultHalfYear = curMonth >= 4 && curMonth <= 9 ? 1 : 2;
 
     const hasSchool = this.authService.hasSchoolModule();
@@ -2192,6 +2240,9 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       includeSuspended: new FormControl<boolean>(false),
       groupClassWise: new FormControl<boolean>(true),
       groupSiblingsFirst: new FormControl<boolean>(true),
+      showRegTotalBilled: new FormControl<boolean>(false),
+      showRegAdvAdj: new FormControl<boolean>(false),
+      showRegTotalPaid: new FormControl<boolean>(false),
       printLayout: new FormControl<'three_per_page' | 'four_per_page' | 'eight_per_page' | 'ten_per_page' | 'twelve_per_page' | 'summary_ten_per_page' | 'summary_twelve_per_page' | 'two_per_page' | 'counterfoil'>('four_per_page'),
       searchTerm: new FormControl<string>('')
     });
@@ -2262,7 +2313,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     const frame = document.getElementById('imserp-bulk-print-frame');
     if (frame) {
-      try { frame.remove(); } catch (_) {}
+      try { frame.remove(); } catch (_) { }
     }
     this.destroy$.next();
     this.destroy$.complete();
@@ -2536,7 +2587,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             if (el && document.activeElement !== el) {
               el.focus({ preventScroll: true });
               const len = el.value.length;
-              try { el.setSelectionRange(len, len); } catch (_) {}
+              try { el.setSelectionRange(len, len); } catch (_) { }
             }
           });
         }
@@ -2816,7 +2867,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       return `<div style="margin-top:2px;background:#eff6ff;border:1px solid #93c5fd;border-radius:3px;padding:1.5px 4px;display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:8.2px;color:#1e3a8a;line-height:1.2;">` +
         `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">👨‍👩‍👧 ${sibChips}</span>` +
         `<strong style="color:#b91c1c;white-space:nowrap;">Fam: ₹${famTotal}</strong>` +
-      `</div>`;
+        `</div>`;
     }
 
     const fontSz = compact ? '9px' : '9.8px';
@@ -2846,7 +2897,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
         return `<div style="border-top:1px dashed #93c5fd;padding:1.5px 0;display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:${fontSz};line-height:1.2;">` +
           `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">• <strong>${sib.studentName}</strong> <span style="color:#475569;">(${metaParts})</span>${splitStr ? ` <span style="color:#1e40af;">[${splitStr}]</span>` : ''}</span>` +
           `<strong style="color:#b91c1c;white-space:nowrap;">₹${Number(sib.balanceDue).toLocaleString('en-IN')}</strong>` +
-        `</div>`;
+          `</div>`;
       }
 
       let breakdownHtml = '';
@@ -2862,10 +2913,10 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
 
           rows.push(
             `<tr style="background:#fef3c7;">` +
-              `<td style="padding:2px 4px;font-weight:700;color:#9a3412;">Previous Arrears (${arrearInvs.length} ${arrearInvs.length === 1 ? 'Month' : 'Months'})</td>` +
-              `<td style="padding:2px 4px;text-align:right;font-weight:700;color:#1e293b;">₹${arrBilled.toLocaleString('en-IN')}</td>` +
-              `<td style="padding:2px 4px;text-align:right;font-weight:700;color:${arrPaid > 0 ? '#047857' : '#94a3b8'};">${arrPaid > 0 ? '₹' + arrPaid.toLocaleString('en-IN') : '—'}</td>` +
-              `<td style="padding:2px 4px;text-align:right;font-weight:700;color:#b91c1c;">₹${arrDue.toLocaleString('en-IN')}</td>` +
+            `<td style="padding:2px 4px;font-weight:700;color:#9a3412;">Previous Arrears (${arrearInvs.length} ${arrearInvs.length === 1 ? 'Month' : 'Months'})</td>` +
+            `<td style="padding:2px 4px;text-align:right;font-weight:700;color:#1e293b;">₹${arrBilled.toLocaleString('en-IN')}</td>` +
+            `<td style="padding:2px 4px;text-align:right;font-weight:700;color:${arrPaid > 0 ? '#047857' : '#94a3b8'};">${arrPaid > 0 ? '₹' + arrPaid.toLocaleString('en-IN') : '—'}</td>` +
+            `<td style="padding:2px 4px;text-align:right;font-weight:700;color:#b91c1c;">₹${arrDue.toLocaleString('en-IN')}</td>` +
             `</tr>`
           );
 
@@ -2876,10 +2927,10 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             const due = Number(inv.balanceDue || 0);
             rows.push(
               `<tr style="border-top:1px solid #e2e8f0;background:#ffffff;">` +
-                `<td style="padding:1.5px 4px 1.5px 10px;color:#334155;">• ${shortP}</td>` +
-                `<td style="padding:1.5px 4px;text-align:right;color:#334155;">₹${billed.toLocaleString('en-IN')}</td>` +
-                `<td style="padding:1.5px 4px;text-align:right;font-weight:${paid > 0 ? '700' : '400'};color:${paid > 0 ? '#047857' : '#94a3b8'};">${paid > 0 ? '₹' + paid.toLocaleString('en-IN') : '—'}</td>` +
-                `<td style="padding:1.5px 4px;text-align:right;font-weight:700;color:#b91c1c;">₹${due.toLocaleString('en-IN')}</td>` +
+              `<td style="padding:1.5px 4px 1.5px 10px;color:#334155;">• ${shortP}</td>` +
+              `<td style="padding:1.5px 4px;text-align:right;color:#334155;">₹${billed.toLocaleString('en-IN')}</td>` +
+              `<td style="padding:1.5px 4px;text-align:right;font-weight:${paid > 0 ? '700' : '400'};color:${paid > 0 ? '#047857' : '#94a3b8'};">${paid > 0 ? '₹' + paid.toLocaleString('en-IN') : '—'}</td>` +
+              `<td style="padding:1.5px 4px;text-align:right;font-weight:700;color:#b91c1c;">₹${due.toLocaleString('en-IN')}</td>` +
               `</tr>`
             );
           }
@@ -2892,7 +2943,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
 
           rows.push(
             `<tr style="background:#eff6ff;border-top:1px solid #bfdbfe;">` +
-              `<td colspan="4" style="padding:2px 4px;font-weight:700;color:#1d4ed8;">${cur.period}</td>` +
+            `<td colspan="4" style="padding:2px 4px;font-weight:700;color:#1d4ed8;">${cur.period}</td>` +
             `</tr>`
           );
 
@@ -2900,54 +2951,54 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             cur.heads.forEach((h, i) => {
               rows.push(
                 `<tr style="border-top:1px dotted #e2e8f0;background:#ffffff;">` +
-                  `<td style="padding:1.5px 4px 1.5px 10px;color:#1e293b;">${i + 1}. ${h.headName}</td>` +
-                  `<td style="padding:1.5px 4px;text-align:right;color:#1e293b;">₹${Number(h.amount).toLocaleString('en-IN')}</td>` +
-                  `<td style="padding:1.5px 4px;text-align:right;color:#94a3b8;">—</td>` +
-                  `<td style="padding:1.5px 4px;text-align:right;color:#94a3b8;">—</td>` +
+                `<td style="padding:1.5px 4px 1.5px 10px;color:#1e293b;">${i + 1}. ${h.headName}</td>` +
+                `<td style="padding:1.5px 4px;text-align:right;color:#1e293b;">₹${Number(h.amount).toLocaleString('en-IN')}</td>` +
+                `<td style="padding:1.5px 4px;text-align:right;color:#94a3b8;">—</td>` +
+                `<td style="padding:1.5px 4px;text-align:right;color:#94a3b8;">—</td>` +
                 `</tr>`
               );
             });
           } else {
             rows.push(
               `<tr style="border-top:1px dotted #e2e8f0;background:#ffffff;">` +
-                `<td style="padding:1.5px 4px 1.5px 10px;color:#1e293b;">${cur.title}</td>` +
-                `<td style="padding:1.5px 4px;text-align:right;color:#1e293b;">₹${curBilled.toLocaleString('en-IN')}</td>` +
-                `<td style="padding:1.5px 4px;text-align:right;color:#94a3b8;">—</td>` +
-                `<td style="padding:1.5px 4px;text-align:right;color:#94a3b8;">—</td>` +
+              `<td style="padding:1.5px 4px 1.5px 10px;color:#1e293b;">${cur.title}</td>` +
+              `<td style="padding:1.5px 4px;text-align:right;color:#1e293b;">₹${curBilled.toLocaleString('en-IN')}</td>` +
+              `<td style="padding:1.5px 4px;text-align:right;color:#94a3b8;">—</td>` +
+              `<td style="padding:1.5px 4px;text-align:right;color:#94a3b8;">—</td>` +
               `</tr>`
             );
           }
 
           rows.push(
             `<tr style="border-top:1px solid #cbd5e1;background:#f8fafc;font-weight:700;">` +
-              `<td style="padding:1.5px 4px;text-align:right;color:#0f172a;font-style:italic;">${cur.period} Total:</td>` +
-              `<td style="padding:1.5px 4px;text-align:right;color:#0f172a;">₹${curBilled.toLocaleString('en-IN')}</td>` +
-              `<td style="padding:1.5px 4px;text-align:right;color:${curPaid > 0 ? '#047857' : '#94a3b8'};">${curPaid > 0 ? '₹' + curPaid.toLocaleString('en-IN') : '—'}</td>` +
-              `<td style="padding:1.5px 4px;text-align:right;color:#b91c1c;">₹${curDue.toLocaleString('en-IN')}</td>` +
+            `<td style="padding:1.5px 4px;text-align:right;color:#0f172a;font-style:italic;">${cur.period} Total:</td>` +
+            `<td style="padding:1.5px 4px;text-align:right;color:#0f172a;">₹${curBilled.toLocaleString('en-IN')}</td>` +
+            `<td style="padding:1.5px 4px;text-align:right;color:${curPaid > 0 ? '#047857' : '#94a3b8'};">${curPaid > 0 ? '₹' + curPaid.toLocaleString('en-IN') : '—'}</td>` +
+            `<td style="padding:1.5px 4px;text-align:right;color:#b91c1c;">₹${curDue.toLocaleString('en-IN')}</td>` +
             `</tr>`
           );
         }
 
         breakdownHtml = `<table style="width:100%;border-collapse:collapse;margin-top:3px;border:1px solid #cbd5e1;font-size:${fontSz};">` +
           `<thead>` +
-            `<tr style="background:#e2e8f0;color:#0f172a;font-weight:700;">` +
-              `<th style="padding:2px 4px;text-align:left;">Fee Particulars / Month</th>` +
-              `<th style="padding:2px 4px;text-align:right;width:16%;">Billed</th>` +
-              `<th style="padding:2px 4px;text-align:right;width:16%;">Paid</th>` +
-              `<th style="padding:2px 4px;text-align:right;width:18%;">Net Due</th>` +
-            `</tr>` +
+          `<tr style="background:#e2e8f0;color:#0f172a;font-weight:700;">` +
+          `<th style="padding:2px 4px;text-align:left;">Fee Particulars / Month</th>` +
+          `<th style="padding:2px 4px;text-align:right;width:16%;">Billed</th>` +
+          `<th style="padding:2px 4px;text-align:right;width:16%;">Paid</th>` +
+          `<th style="padding:2px 4px;text-align:right;width:18%;">Net Due</th>` +
+          `</tr>` +
           `</thead>` +
           `<tbody>${rows.join('')}</tbody>` +
-        `</table>`;
+          `</table>`;
       }
 
       return `<div style="border-top:1px dashed #93c5fd;padding-top:2px;margin-top:2px;">` +
         `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:${hdrSz};">` +
-          `<span>👨‍👩‍👧‍👦 <strong>${sib.studentName}</strong> <span style="color:#475569;">(${metaParts})</span></span>` +
-          `<strong style="color:#b91c1c;white-space:nowrap;">Sibling Due: ₹${Number(sib.balanceDue).toLocaleString('en-IN')}</strong>` +
+        `<span>👨‍👩‍👧‍👦 <strong>${sib.studentName}</strong> <span style="color:#475569;">(${metaParts})</span></span>` +
+        `<strong style="color:#b91c1c;white-space:nowrap;">Sibling Due: ₹${Number(sib.balanceDue).toLocaleString('en-IN')}</strong>` +
         `</div>` +
         `<div style="font-size:${fontSz};line-height:1.25;">${breakdownHtml}</div>` +
-      `</div>`;
+        `</div>`;
     }).join('');
 
     const sumParts = [
@@ -2957,15 +3008,15 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
 
     return `<div style="font-size:${fontSz};line-height:1.25;background:#eff6ff;border:1px solid #93c5fd;color:#1e3a8a;border-radius:4px;padding:${pad};margin-bottom:2px;">` +
       `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:${hdrSz};font-weight:800;color:#1e3a8a;">` +
-        `<span>👨‍👩‍👧‍👦 COMBINED SIBLING / FAMILY DUES</span>` +
-        `<strong style="color:#b91c1c;white-space:nowrap;">Family Total: ₹${famTotal}</strong>` +
+      `<span>👨‍👩‍👧‍👦 COMBINED SIBLING / FAMILY DUES</span>` +
+      `<strong style="color:#b91c1c;white-space:nowrap;">Family Total: ₹${famTotal}</strong>` +
       `</div>` +
       `${sibBlocksHtml}` +
       `<div style="border-top:1px solid #93c5fd;margin-top:2px;display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:${hdrSz};background:#dbeafe;padding:1.5px 4px;border-radius:3px;">` +
-        `<span style="color:#1e40af;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${sumParts}</span>` +
-        `<strong style="color:#b91c1c;white-space:nowrap;">GRAND TOTAL: ₹${famTotal}</strong>` +
+      `<span style="color:#1e40af;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${sumParts}</span>` +
+      `<strong style="color:#b91c1c;white-space:nowrap;">GRAND TOTAL: ₹${famTotal}</strong>` +
       `</div>` +
-    `</div>`;
+      `</div>`;
   }
 
   getSelectedDueSlipsTotal(): number {
@@ -3505,8 +3556,18 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
         periodLabel: this.bulkData?.periodLabel || ''
       });
     } else {
+      const selectedCls = this.classes.find(c => c.id === this.selectedClassId);
+      const selectedClassLabel = selectedCls ? selectedCls.name : '';
+
       bodyHtml = this.buildConsolidatedRegisterHtml(this.filteredRegisterRows, {
-        instituteName, logoUrl, sealUrl, sigUrl, branchName, address, phone, email, authorityName, nowIstStr
+        instituteName, logoUrl, sealUrl, sigUrl, branchName, address, phone, email, authorityName, nowIstStr,
+        groupClassWise: !!this.filterForm.get('groupClassWise')?.value,
+        groupSiblingsFirst: !!this.filterForm.get('groupSiblingsFirst')?.value,
+        fallbackClassLabel: selectedClassLabel,
+        periodLabel: this.bulkData?.periodLabel || '',
+        showTotalBilled: !!this.filterForm.get('showRegTotalBilled')?.value,
+        showAdvAdj: !!this.filterForm.get('showRegAdvAdj')?.value,
+        showTotalPaid: !!this.filterForm.get('showRegTotalPaid')?.value
       });
     }
 
@@ -4213,12 +4274,12 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       : [];
     const sibLine = sibsWithDues.length > 0
       ? (() => {
-          const sibText = sibsWithDues
-            .map(sb => `${sb.studentName}${sb.className ? ' (' + sb.className + ')' : ''}: ₹${Number(sb.balanceDue).toLocaleString('en-IN')}`)
-            .join(', ');
-          const famTot = Number(slip.familyTotalDue || (slip.totalBalanceDue + sibsWithDues.reduce((a, b) => a + b.balanceDue, 0))).toLocaleString('en-IN');
-          return `<div class="sum-sib-line"><span>👨‍👩‍👧 ${sibText}</span><strong>Fam: ₹${famTot}</strong></div>`;
-        })()
+        const sibText = sibsWithDues
+          .map(sb => `${sb.studentName}${sb.className ? ' (' + sb.className + ')' : ''}: ₹${Number(sb.balanceDue).toLocaleString('en-IN')}`)
+          .join(', ');
+        const famTot = Number(slip.familyTotalDue || (slip.totalBalanceDue + sibsWithDues.reduce((a, b) => a + b.balanceDue, 0))).toLocaleString('en-IN');
+        return `<div class="sum-sib-line"><span>👨‍👩‍👧 ${sibText}</span><strong>Fam: ₹${famTot}</strong></div>`;
+      })()
       : '';
 
     const isTwelve = rowsPerPage === 12;
@@ -4579,14 +4640,14 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
 
       const renderCard = (s: BulkDueSlipItem) =>
         isFour ? this.renderGrid4DueSlipCard(s, meta)
-        : isEight ? this.renderGrid8DueSlipCard(s, meta)
-        : isTen ? this.renderGrid10DueSlipCard(s, meta)
-        : this.renderGrid12DueSlipCard(s, meta);
+          : isEight ? this.renderGrid8DueSlipCard(s, meta)
+            : isTen ? this.renderGrid10DueSlipCard(s, meta)
+              : this.renderGrid12DueSlipCard(s, meta);
 
       const placeholderClass = isFour ? 'card-grid-4'
         : isEight ? 'card-grid-8'
-        : isTen ? 'card-grid-10'
-        : 'card-grid-12';
+          : isTen ? 'card-grid-10'
+            : 'card-grid-12';
 
       const dividerHtml = isFour
         ? `
@@ -4599,7 +4660,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           </div>
         `
         : (isEight || isTen)
-        ? `
+          ? `
           <div class="grid-cut-divider mini">
             <span class="cut-sc">✂</span>
             <span class="cut-line"></span>
@@ -4608,7 +4669,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             <span class="cut-sc flip">✂</span>
           </div>
         `
-        : `
+          : `
           <div class="grid-cut-divider micro">
             <span class="cut-sc">✂</span>
             <span class="cut-line"></span>
@@ -5151,14 +5212,14 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
 
       const renderCard = (r: BulkReceiptItem) =>
         isFour ? this.renderGrid4ReceiptCard(r, meta)
-        : isEight ? this.renderGrid8ReceiptCard(r, meta)
-        : isTen ? this.renderGrid10ReceiptCard(r, meta)
-        : this.renderGrid12ReceiptCard(r, meta);
+          : isEight ? this.renderGrid8ReceiptCard(r, meta)
+            : isTen ? this.renderGrid10ReceiptCard(r, meta)
+              : this.renderGrid12ReceiptCard(r, meta);
 
       const placeholderClass = isFour ? 'card-grid-4'
         : isEight ? 'card-grid-8'
-        : isTen ? 'card-grid-10'
-        : 'card-grid-12';
+          : isTen ? 'card-grid-10'
+            : 'card-grid-12';
 
       const dividerHtml = isFour
         ? `
@@ -5171,7 +5232,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           </div>
         `
         : (isEight || isTen)
-        ? `
+          ? `
           <div class="grid-cut-divider mini">
             <span class="cut-sc">✂</span>
             <span class="cut-line"></span>
@@ -5180,7 +5241,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             <span class="cut-sc flip">✂</span>
           </div>
         `
-        : `
+          : `
           <div class="grid-cut-divider micro">
             <span class="cut-sc">✂</span>
             <span class="cut-line"></span>
@@ -5244,60 +5305,264 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
   }
 
   private buildConsolidatedRegisterHtml(rows: BulkRegisterRow[], meta: any): string {
-    const rowsHtml = rows.map((r, i) => `
-      <tr>
-        <td style="text-align:center;">${i + 1}</td>
-        <td><strong>${r.studentName}</strong><br/><span style="font-size:10px;color:#64748b;">Roll: ${r.rollNumber}</span></td>
-        <td>${r.className || 'N/A'}${r.sectionName ? ' - ' + r.sectionName : ''}${r.batchName ? '<br/><span style="font-size:10px;">' + r.batchName + '</span>' : ''}</td>
-        <td>${r.parentName || '—'}<br/><span style="font-size:10px;color:#64748b;">${r.parentPhone || ''}</span></td>
-        <td>${r.periodsSummary}</td>
-        <td class="r">₹${Number(r.totalInvoiced).toLocaleString('en-IN')}</td>
-        <td class="r">${r.advanceAdjusted > 0 ? '-₹' + Number(r.advanceAdjusted).toLocaleString('en-IN') : '—'}</td>
-        <td class="r" style="color:#047857;font-weight:700;">₹${Number(r.totalPaid).toLocaleString('en-IN')}</td>
-        <td class="r" style="color:#b91c1c;font-weight:700;">₹${Number(r.balanceDue).toLocaleString('en-IN')}</td>
-        <td style="text-align:center;font-weight:700;">${r.status}</td>
-      </tr>
-    `).join('');
+    const showTotalBilled = !!meta.showTotalBilled;
+    const showAdvAdj = !!meta.showAdvAdj;
+    const showTotalPaid = !!meta.showTotalPaid;
+    const useClassGroups = !!meta.groupClassWise;
+    const groupSiblings = meta.groupSiblingsFirst !== false;
 
-    const sum = this.bulkData?.summary;
-    return `
-      <div class="a4-page">
-        ${this.renderSlipHeader(meta, 'CONSOLIDATED FEE & DUES REGISTER', 'समेकित शुल्क एवं बकाया रजिस्टर', '#1e40af')}
-        <div class="st-grid" style="margin-bottom:10px;">
-          <div><span>Billing Cycle:</span> <strong>${this.bulkData?.periodLabel || ''}</strong></div>
-          <div><span>Scope:</span> <strong>${this.getScopeBadgeText()}</strong></div>
-          <div><span>Printed On (IST):</span> <strong>${meta.nowIstStr}</strong></div>
-          <div><span>Total Students:</span> <strong>${rows.length}</strong></div>
+    const totalCols = 7 + (showTotalBilled ? 1 : 0) + (showAdvAdj ? 1 : 0) + (showTotalPaid ? 1 : 0);
+    const isDenseCols = totalCols >= 9;
+
+    const wSNo = 4;
+    const wStatus = 5.5;
+    const wDue = isDenseCols ? 17.5 : 16;
+    const wBilled = showTotalBilled ? 7.5 : 0;
+    const wAdv = showAdvAdj ? 5 : 0;
+    const wPaid = showTotalPaid ? 7.5 : 0;
+    const wParent = isDenseCols ? 13 : 14;
+    const wClass = isDenseCols ? 8 : 10;
+    const rem = 100 - (wSNo + wStatus + wDue + wBilled + wAdv + wPaid + wParent + wClass);
+    const wStudent = +(rem * 0.46).toFixed(1);
+    const wMonths = +(rem - wStudent).toFixed(1);
+
+    const formatCompactPeriods = (summary?: string): string => {
+      if (!summary) return '—';
+      const monthAbbr: Record<string, string> = {
+        January: 'Jan', February: 'Feb', March: 'Mar', April: 'Apr',
+        August: 'Aug', September: 'Sep', October: 'Oct', November: 'Nov', December: 'Dec'
+      };
+      return summary.replace(/\b(January|February|March|April|August|September|October|November|December)\b/g, m => monthAbbr[m] || m);
+    };
+
+    const getFamilyKey = (r: BulkRegisterRow): string => {
+      if (r.familyGroupKey && r.familyGroupKey.trim()) {
+        return `fg:${r.familyGroupKey.trim()}`;
+      }
+      if (r.siblingsInfo && r.siblingsInfo.length > 0) {
+        const ids = [r.studentId, ...r.siblingsInfo.map(s => s.studentId)]
+          .filter(Boolean)
+          .sort();
+        if (ids.length > 1) return `sib:${ids.join('|')}`;
+      }
+      return `single:${r.studentId}`;
+    };
+
+    const classSections = this.groupItemsByClass(rows, useClassGroups);
+
+    const pagesHtml = classSections.map((clsSection) => {
+      const sectionRows = groupSiblings
+        ? this.orderWithSiblingsAdjacent(clsSection.items)
+        : clsSection.items;
+
+      const familyGroups: { key: string; rows: BulkRegisterRow[] }[] = [];
+      const groupByKey = new Map<string, { key: string; rows: BulkRegisterRow[] }>();
+      for (const row of sectionRows) {
+        const fKey = groupSiblings ? getFamilyKey(row) : `single:${row.studentId}`;
+        let grp = groupByKey.get(fKey);
+        if (!grp) {
+          grp = { key: fKey, rows: [] };
+          groupByKey.set(fKey, grp);
+          familyGroups.push(grp);
+        }
+        grp.rows.push(row);
+      }
+
+      let serialNo = 0;
+      const groupsHtml = familyGroups.map((grp, gIdx) => {
+        const isLastGroup = gIdx === familyGroups.length - 1;
+        const isMultiSiblingInPrint = grp.rows.length > 1;
+
+        const memberRowsHtml = grp.rows.map(r => {
+          serialNo++;
+          const sibBadgeHtml = (groupSiblings && r.siblingsInfo && r.siblingsInfo.length > 0)
+            ? `<div class="reg-sib-badge">
+                 👨‍👩‍👧‍👦 <strong>Sibling:</strong> ${r.siblingsInfo.map(sib =>
+              `<span>${sib.studentName} (${sib.className || sib.batchName || 'Gen'}: <strong>₹${Number(sib.balanceDue || 0).toLocaleString('en-IN')}</strong>)</span>`
+            ).join(', ')}
+                 ${!isMultiSiblingInPrint && r.familyTotalDue && r.familyTotalDue > r.balanceDue
+              ? `<span class="reg-fam-inline-tot">• Family Total Due: ₹${Number(r.familyTotalDue).toLocaleString('en-IN')}</span>`
+              : ''}
+               </div>`
+            : '';
+
+          const statusClass = (r.status || '').toLowerCase() === 'paid'
+            ? 'paid'
+            : ((r.status || '').toLowerCase() === 'partial' ? 'partial' : 'unpaid');
+          const statusLabel = statusClass === 'paid' ? 'Paid' : 'Due';
+
+          const ownDue = Number(r.balanceDue || 0);
+          const siblingsWithDue = groupSiblings
+            ? (r.siblingsInfo || []).filter(sib => Number(sib.balanceDue || 0) > 0)
+            : [];
+          const siblingsDueSum = siblingsWithDue.reduce((sum, sib) => sum + Number(sib.balanceDue || 0), 0);
+          const combinedFamilyDue = Number(r.familyTotalDue && r.familyTotalDue > ownDue ? r.familyTotalDue : (ownDue + siblingsDueSum));
+
+          const firstToken = (name?: string | null): string => {
+            const cleaned = (name || '').trim();
+            if (!cleaned) return 'Student';
+            return cleaned.split(/\s+/)[0];
+          };
+          const allFirstNames = [r.studentName, ...siblingsWithDue.map(s => s.studentName)].map(firstToken);
+          const hasDupFirst = new Set(allFirstNames.map(n => n.toLowerCase())).size < allFirstNames.length;
+          const shortName = (name?: string | null): string => {
+            const cleaned = (name || '').trim();
+            if (!cleaned) return 'Student';
+            return hasDupFirst ? cleaned : firstToken(cleaned);
+          };
+
+          const balanceDueHtml = siblingsWithDue.length > 0
+            ? `<div class="reg-due-breakdown">
+                 <div class="reg-due-line own">
+                   <span class="reg-due-nm">${shortName(r.studentName)}</span>
+                   <span class="reg-due-val">₹${ownDue.toLocaleString('en-IN')}</span>
+                 </div>
+                 ${siblingsWithDue.map(sib => `
+                   <div class="reg-due-line sib">
+                     <span class="reg-due-nm">+ ${shortName(sib.studentName)}</span>
+                     <span class="reg-due-val">₹${Number(sib.balanceDue || 0).toLocaleString('en-IN')}</span>
+                   </div>
+                 `).join('')}
+                 <div class="reg-due-tot reg-due-line">
+                   <span>Total</span>
+                   <span>₹${combinedFamilyDue.toLocaleString('en-IN')}</span>
+                 </div>
+               </div>`
+            : `₹${ownDue.toLocaleString('en-IN')}`;
+
+          return `
+            <tr class="reg-data-row ${isMultiSiblingInPrint ? 'reg-sibling-member' : ''}">
+              <td class="c bold">${serialNo}</td>
+              <td>
+                <div class="reg-st-name">${r.studentName}</div>
+                <div class="reg-st-sub">Roll: <strong>${r.rollNumber || '—'}</strong>${r.siblingDiscountPercent && r.siblingDiscountPercent > 0 ? ` • <span class="reg-disc-tag">${r.siblingDiscountPercent}% Sib. Off</span>` : ''}</div>
+                ${sibBadgeHtml}
+              </td>
+              <td class="reg-cls-cell">
+                <strong>${r.className || 'N/A'}</strong>${r.sectionName ? ` - ${r.sectionName}` : ''}
+                ${r.batchName ? `<div class="reg-st-sub">${r.batchName}</div>` : ''}
+              </td>
+              <td>
+                <div class="reg-parent-name">${r.parentName || '—'}</div>
+                ${r.parentPhone ? `<div class="reg-phone-line">${r.parentPhone}</div>` : ''}
+              </td>
+              <td class="reg-periods-cell">${formatCompactPeriods(r.periodsSummary)}</td>
+              ${showTotalBilled ? `<td class="r reg-amt-cell">₹${Number(r.totalInvoiced || 0).toLocaleString('en-IN')}</td>` : ''}
+              ${showAdvAdj ? `<td class="r reg-amt-cell reg-adv-cell">${r.advanceAdjusted > 0 ? '-₹' + Number(r.advanceAdjusted).toLocaleString('en-IN') : '—'}</td>` : ''}
+              ${showTotalPaid ? `<td class="r reg-amt-cell reg-paid-cell">₹${Number(r.totalPaid || 0).toLocaleString('en-IN')}</td>` : ''}
+              <td class="r reg-amt-cell reg-due-cell">${balanceDueHtml}</td>
+              <td class="c"><span class="reg-status-pill ${statusClass}">${statusLabel}</span></td>
+            </tr>
+          `;
+        }).join('');
+
+        let familyTotalRowHtml = '';
+        if (isMultiSiblingInPrint) {
+          const famBilled = grp.rows.reduce((s, x) => s + Number(x.totalInvoiced || 0), 0);
+          const famAdv = grp.rows.reduce((s, x) => s + Number(x.advanceAdjusted || 0), 0);
+          const famPaid = grp.rows.reduce((s, x) => s + Number(x.totalPaid || 0), 0);
+          const famDue = grp.rows.reduce((s, x) => s + Number(x.balanceDue || 0), 0);
+          const famParent = grp.rows.find(x => !!x.parentName)?.parentName || 'Family';
+          const famPhone = grp.rows.find(x => !!x.parentPhone)?.parentPhone || '';
+          const famNames = grp.rows.map(x => x.studentName).join(' + ');
+
+          familyTotalRowHtml = `
+            <tr class="reg-family-total-row">
+              <td colspan="5">
+                <div class="reg-fam-tot-label">
+                  <span>👨‍👩‍👧‍👦 FAMILY TOTAL (${grp.rows.length} Siblings): <strong>${famParent}</strong>${famPhone ? ` (${famPhone})` : ''}</span>
+                  <span class="reg-fam-members-mini">${famNames}</span>
+                </div>
+              </td>
+              ${showTotalBilled ? `<td class="r reg-fam-amt">₹${famBilled.toLocaleString('en-IN')}</td>` : ''}
+              ${showAdvAdj ? `<td class="r reg-fam-amt">${famAdv > 0 ? '-₹' + famAdv.toLocaleString('en-IN') : '—'}</td>` : ''}
+              ${showTotalPaid ? `<td class="r reg-fam-amt reg-paid-cell">₹${famPaid.toLocaleString('en-IN')}</td>` : ''}
+              <td class="r reg-fam-amt reg-fam-due-box">₹${famDue.toLocaleString('en-IN')}</td>
+              <td class="c"><span class="reg-fam-pill">FAMILY</span></td>
+            </tr>
+          `;
+        }
+
+        const cutDividerRowHtml = !isLastGroup
+          ? `
+            <tr class="reg-cut-row">
+              <td colspan="${totalCols}">
+                <div class="reg-cut-line">
+                  <span class="cut-sc">✂</span>
+                  <span class="cut-dash"></span>
+                  <span class="cut-pill">CUT HERE FOR PARENT SLIP (यहाँ से काटें)</span>
+                  <span class="cut-dash"></span>
+                  <span class="cut-sc flip">✂</span>
+                </div>
+              </td>
+            </tr>
+          `
+          : '';
+
+        return `
+          <tbody class="reg-family-group">
+            ${memberRowsHtml}
+            ${familyTotalRowHtml}
+            ${cutDividerRowHtml}
+          </tbody>
+        `;
+      }).join('');
+
+      const classTitle = clsSection.label || meta.fallbackClassLabel || 'All Classes (Consolidated)';
+
+      return `
+        <div class="reg-class-flow-section">
+          <table class="reg-table ${isDenseCols ? 'reg-dense' : ''}">
+            <colgroup>
+              <col style="width:${wSNo}%;" />
+              <col style="width:${wStudent}%;" />
+              <col style="width:${wClass}%;" />
+              <col style="width:${wParent}%;" />
+              <col style="width:${wMonths}%;" />
+              ${showTotalBilled ? `<col style="width:${wBilled}%;" />` : ''}
+              ${showAdvAdj ? `<col style="width:${wAdv}%;" />` : ''}
+              ${showTotalPaid ? `<col style="width:${wPaid}%;" />` : ''}
+              <col style="width:${wDue}%;" />
+              <col style="width:${wStatus}%;" />
+            </colgroup>
+            <thead>
+              <tr class="reg-page-head-row">
+                <th colspan="${totalCols}">
+                  <div class="reg-meta-strip">
+                    <div class="reg-meta-cls"><span>Class:</span> <strong>🏫 ${classTitle}</strong></div>
+                    <div><span>Cycle:</span> <strong>${meta.periodLabel || this.bulkData?.periodLabel || ''}</strong></div>
+                    <div><span>Students:</span> <strong>${sectionRows.length} (${familyGroups.length} Families)</strong></div>
+                    <div><span>Printed (IST):</span> <strong>${meta.nowIstStr}</strong></div>
+                  </div>
+                </th>
+              </tr>
+              <tr class="reg-col-head-row">
+                <th style="text-align:center;">S.No</th>
+                <th>Student Name &amp; Roll</th>
+                <th>Class / Batch</th>
+                <th>Parent &amp; Phone</th>
+                <th>Months Billed</th>
+                ${showTotalBilled ? `<th class="r">Total Billed</th>` : ''}
+                ${showAdvAdj ? `<th class="r">Adv. Adj.</th>` : ''}
+                ${showTotalPaid ? `<th class="r">Total Paid</th>` : ''}
+                <th class="r">Balance Due</th>
+                <th style="text-align:center;">Status</th>
+              </tr>
+            </thead>
+            ${groupsHtml}
+          </table>
         </div>
-        <table class="p-table">
-          <thead>
-            <tr>
-              <th style="width:32px;">S.No</th>
-              <th>Student Name &amp; Roll</th>
-              <th>Class / Batch</th>
-              <th>Parent &amp; Phone</th>
-              <th>Months Billed</th>
-              <th class="r">Total Billed</th>
-              <th class="r">Adv. Adjusted</th>
-              <th class="r">Total Paid</th>
-              <th class="r">Balance Due</th>
-              <th style="text-align:center;">Status</th>
-            </tr>
-          </thead>
-          <tbody>${rowsHtml}</tbody>
-          <tfoot>
-            <tr>
-              <td colspan="5" class="r"><strong>GRAND TOTAL (कुल योग):</strong></td>
-              <td class="r"><strong>₹${Number(sum?.totalInvoiced || 0).toLocaleString('en-IN')}</strong></td>
-              <td class="r"><strong>-₹${Number(sum?.totalAdvanceAdjusted || 0).toLocaleString('en-IN')}</strong></td>
-              <td class="r" style="color:#047857;"><strong>₹${Number(sum?.totalPaid || 0).toLocaleString('en-IN')}</strong></td>
-              <td class="r" style="color:#b91c1c;"><strong>₹${Number(sum?.totalBalanceDue || 0).toLocaleString('en-IN')}</strong></td>
-              <td></td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-    `;
+      `;
+    }).join('');
+
+    const topSchoolBannerHtml = this.renderSlipHeader(
+      meta,
+      'CONSOLIDATED FEE & DUES REGISTER',
+      'समेकित शुल्क एवं बकाया रजिस्टर',
+      '#1e40af'
+    );
+
+    return `<div class="reg-print-root">${topSchoolBannerHtml}${pagesHtml}</div>`;
   }
 
   private triggerIframePrint(contentHtml: string): void {
@@ -7123,6 +7388,318 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           .p-table th { background: #f1f5f9; border: 1px solid #cbd5e1; padding: 4px 5px; text-align: left; font-size: 10.5px; }
           .p-table td { border: 1px solid #cbd5e1; padding: 4px 5px; vertical-align: top; }
           .p-table .r { text-align: right; }
+
+          /* ── Sharp High-Contrast Consolidated Register + Larger Standard Font + Continuous Class Flow ── */
+          .reg-print-root { display: block; width: 100%; }
+          .reg-class-flow-section {
+            display: block;
+            width: 100%;
+            margin-bottom: 6px;
+          }
+          .reg-page-head-row th {
+            background: #ffffff !important;
+            border: none !important;
+            padding: 2px 0 4px 0 !important;
+            text-align: left !important;
+            font-weight: normal !important;
+          }
+          .reg-meta-strip {
+            display: grid;
+            grid-template-columns: 1.2fr 0.9fr 0.95fr 1.45fr;
+            gap: 6px;
+            font-size: 11px;
+            background: #eff6ff;
+            padding: 5px 9px;
+            border: 1.5px solid #1e40af;
+            border-radius: 5px;
+            margin-top: 2px;
+            color: #0f172a;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+          .reg-meta-strip span { color: #334155; font-weight: 600; }
+          .reg-meta-strip strong { color: #0f172a; font-weight: 800; }
+          .reg-meta-cls strong { color: #1e3a8a; font-size: 12.5px; }
+          .reg-table {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+            font-size: 12px;
+            color: #0f172a;
+            margin-bottom: 4px;
+          }
+          .reg-table thead { display: table-header-group; }
+          .reg-col-head-row th {
+            background: #e2e8f0;
+            color: #0f172a;
+            border: 1.5px solid #1e293b;
+            padding: 6px 5px;
+            text-align: left;
+            font-size: 11.5px;
+            font-weight: 800;
+            line-height: 1.25;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+          .reg-table td {
+            border: 1px solid #334155;
+            padding: 5px 5px;
+            vertical-align: top;
+            line-height: 1.3;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+          }
+          .reg-table .r { text-align: right; }
+          .reg-table .c { text-align: center; }
+          .reg-table .bold { font-weight: 800; }
+          .reg-family-group {
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
+          }
+          .reg-data-row.reg-sibling-member td {
+            background: #fcfdff;
+          }
+          .reg-st-name {
+            font-size: 13px;
+            font-weight: 800;
+            color: #0f172a;
+            line-height: 1.22;
+          }
+          .reg-parent-name {
+            font-size: 12px;
+            font-weight: 700;
+            color: #0f172a;
+            line-height: 1.22;
+          }
+          .reg-st-sub {
+            font-size: 11px;
+            color: #334155;
+            font-weight: 600;
+            margin-top: 1px;
+          }
+          .reg-phone-line {
+            font-size: 10px;
+            color: #334155;
+            font-weight: 600;
+            margin-top: 1.5px;
+            white-space: nowrap;
+          }
+          .reg-table.reg-dense td {
+            padding: 4px 3.5px;
+          }
+          .reg-table.reg-dense .reg-col-head-row th {
+            padding: 5px 3.5px;
+            font-size: 10.5px;
+          }
+          .reg-table.reg-dense .reg-amt-cell {
+            font-size: 11.5px;
+          }
+          .reg-table.reg-dense .reg-st-name {
+            font-size: 12px;
+          }
+          .reg-table.reg-dense .reg-parent-name {
+            font-size: 11.5px;
+          }
+          .reg-table.reg-dense .reg-periods-cell {
+            font-size: 11px;
+          }
+          .reg-disc-tag {
+            color: #15803d;
+            font-weight: 800;
+          }
+          .reg-sib-badge {
+            margin-top: 3px;
+            padding: 2.5px 5px;
+            background: #eff6ff;
+            border: 1px solid #93c5fd;
+            border-radius: 4px;
+            font-size: 10.5px;
+            line-height: 1.28;
+            color: #1e3a8a;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+          .reg-fam-inline-tot {
+            display: inline-block;
+            color: #991b1b;
+            font-weight: 800;
+            margin-left: 3px;
+          }
+          .reg-cls-cell {
+            font-size: 12px;
+            color: #0f172a;
+          }
+          .reg-periods-cell {
+            font-size: 11.5px;
+            font-weight: 600;
+            color: #0f172a;
+            line-height: 1.3;
+          }
+          .reg-amt-cell {
+            font-size: 12.5px;
+            font-weight: 800;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+            color: #0f172a;
+          }
+          .reg-adv-cell { color: #1e40af; }
+          .reg-paid-cell { color: #047857 !important; }
+          .reg-due-cell { color: #b91c1c !important; }
+          .reg-due-breakdown {
+            display: flex;
+            flex-direction: column;
+            gap: 1.5px;
+            width: 100%;
+          }
+          .reg-due-line {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 4px;
+            line-height: 1.22;
+          }
+          .reg-due-nm {
+            text-align: left;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            min-width: 0;
+            flex: 1;
+          }
+          .reg-due-val {
+            text-align: right;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+            flex-shrink: 0;
+          }
+          .reg-due-line.own .reg-due-nm {
+            font-size: 10.5px;
+            font-weight: 700;
+            color: #334155;
+          }
+          .reg-due-line.own .reg-due-val {
+            font-size: 12px;
+            font-weight: 800;
+            color: #b91c1c;
+          }
+          .reg-due-line.sib .reg-due-nm {
+            font-size: 10px;
+            font-weight: 700;
+            color: #1e40af;
+          }
+          .reg-due-line.sib .reg-due-val {
+            font-size: 10.5px;
+            font-weight: 700;
+            color: #1e40af;
+          }
+          .reg-due-tot {
+            font-size: 11.5px;
+            font-weight: 800;
+            color: #991b1b;
+            background: #fef2f2;
+            border-top: 1.5px solid #334155;
+            margin-top: 2px;
+            padding: 2.5px 3px;
+            border-radius: 0 0 3px 3px;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+          .reg-status-pill {
+            display: inline-block;
+            font-size: 9.5px;
+            font-weight: 800;
+            padding: 2px 4px;
+            border-radius: 4px;
+            border: 1px solid currentColor;
+            text-transform: uppercase;
+            white-space: nowrap;
+            line-height: 1.1;
+          }
+          .reg-status-pill.paid { color: #047857; background: #ecfdf5; }
+          .reg-status-pill.partial { color: #b45309; background: #fffbeb; }
+          .reg-status-pill.unpaid { color: #b91c1c; background: #fef2f2; }
+          .reg-family-total-row td {
+            background: #eff6ff !important;
+            border-top: 1.5px solid #1e3a8a;
+            border-bottom: 1.5px solid #1e293b;
+            padding: 5px 5px;
+            font-size: 12.5px;
+            font-weight: 800;
+            color: #1e3a8a;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+          .reg-fam-tot-label {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            font-size: 12px;
+            color: #1e3a8a;
+          }
+          .reg-fam-members-mini {
+            font-size: 10.5px;
+            font-weight: 600;
+            color: #334155;
+          }
+          .reg-fam-amt {
+            font-size: 13px;
+            font-weight: 800;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+            color: #0f172a;
+          }
+          .reg-fam-due-box {
+            background: #fef2f2 !important;
+            color: #991b1b !important;
+            font-size: 13.5px !important;
+          }
+          .reg-fam-pill {
+            display: inline-block;
+            font-size: 10px;
+            font-weight: 800;
+            padding: 2px 5px;
+            border-radius: 4px;
+            background: #1d4ed8;
+            color: #ffffff;
+          }
+          .reg-cut-row td {
+            border-left: none !important;
+            border-right: none !important;
+            border-top: none !important;
+            border-bottom: none !important;
+            background: #ffffff !important;
+            padding: 4px 2px !important;
+          }
+          .reg-cut-line {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 9px;
+            font-weight: 800;
+            color: #1e293b;
+            letter-spacing: 0.04em;
+          }
+          .reg-cut-line .cut-dash {
+            flex: 1;
+            border-top: 1.5px dashed #1e293b;
+            height: 0;
+          }
+          .reg-cut-line .cut-sc {
+            font-size: 13px;
+            line-height: 1;
+            color: #0f172a;
+          }
+          .reg-cut-line .cut-sc.flip {
+            display: inline-block;
+            transform: scaleX(-1);
+          }
+          .reg-cut-line .cut-pill {
+            background: #f1f5f9;
+            border: 1px dashed #475569;
+            border-radius: 10px;
+            padding: 1px 8px;
+            white-space: nowrap;
+          }
           .sub-heads { font-size: 10px; color: #475569; margin-top: 2px; }
           .due-item-heads-list { display: flex; flex-direction: column; gap: 0.5px; margin-top: 1.5px; }
           .due-head-line { display: flex; align-items: baseline; gap: 3px; font-size: 9.8px; line-height: 1.18; color: #334155; }
@@ -7152,7 +7729,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
 
     let iframe = document.getElementById('imserp-bulk-print-frame') as HTMLIFrameElement;
     if (iframe) {
-      try { iframe.remove(); } catch (_) {}
+      try { iframe.remove(); } catch (_) { }
     }
 
     iframe = document.createElement('iframe');
