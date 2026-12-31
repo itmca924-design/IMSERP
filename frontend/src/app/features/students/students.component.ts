@@ -760,6 +760,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                     <mat-icon>add</mat-icon>
                   </button>
                   <mat-hint>Select the bus route for this student</mat-hint>
+                  <mat-error>Transport Route is required when Transport Facility is enabled.</mat-error>
                 </mat-form-field>
                 <mat-form-field appearance="outline">
                   <mat-label>Pickup / Drop Stop</mat-label>
@@ -816,6 +817,7 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                   } @else {
                     <mat-hint>Select stop or click + icon to quick-add a new stop</mat-hint>
                   }
+                  <mat-error>Pickup / Drop Stop is required when Transport Facility is enabled.</mat-error>
                 </mat-form-field>
                 <mat-form-field appearance="outline">
                   <mat-label>Pickup / Drop Type</mat-label>
@@ -5193,6 +5195,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
     }>;
   } | null = null;
   private lastPhoneCheckResult: any = null;
+  private lastAutoStopAddressToken = '';
 
   /** Mirrors StudentSibling.Relationship domain values (backend) */
   readonly siblingRelationshipOptions = ['Brother', 'Sister', 'Twin', 'Cousin'];
@@ -5695,6 +5698,9 @@ export class StudentsComponent implements OnInit, OnDestroy {
     this.studentForm.get('dateOfBirth')?.valueChanges.subscribe(() => {
       this.studentForm.updateValueAndValidity({ emitEvent: false });
     });
+    this.studentForm.get('isTransportStudent')?.valueChanges.subscribe((enabled) => {
+      this.syncTransportValidators(!!enabled);
+    });
 
     this.directoryFilterSub = this.directoryFilterForm.get('admissionYear')?.valueChanges.subscribe(() => {
       this.pageIndex = 0;
@@ -5728,7 +5734,10 @@ export class StudentsComponent implements OnInit, OnDestroy {
       this.loadLibraryPlans();
     }
     if (this.authService.hasTransportModule()) {
-      this.transportService.getRoutes(true).subscribe(r => this.transportRoutes = r || []);
+      this.transportService.getRoutes(true).subscribe(r => {
+        this.transportRoutes = r || [];
+        this.cdr.markForCheck();
+      });
     }
 
     if (!this.authService.hasCoachingModule() && this.authService.hasSchoolModule()) {
@@ -6475,8 +6484,63 @@ export class StudentsComponent implements OnInit, OnDestroy {
   }
 
   // ── Transport Module Helpers ─────────────────────────────
+  private syncTransportValidators(enabled: boolean): void {
+    const routeCtrl = this.studentForm?.get('transportRouteId');
+    const stopCtrl = this.studentForm?.get('transportRouteStopId');
+    if (!routeCtrl || !stopCtrl) return;
+    if (enabled) {
+      routeCtrl.setValidators([Validators.required]);
+      stopCtrl.setValidators([Validators.required]);
+    } else {
+      routeCtrl.clearValidators();
+      stopCtrl.clearValidators();
+    }
+    routeCtrl.updateValueAndValidity({ emitEvent: false });
+    stopCtrl.updateValueAndValidity({ emitEvent: false });
+  }
+
+  private applyStopLocationToFormattedAddress(stop?: TransportRouteStopDto | null): void {
+    const addrCtrl = this.studentForm?.get('address');
+    if (!addrCtrl) return;
+    let currentAddr = (addrCtrl.value || '').toString().trim().toUpperCase();
+
+    if (this.lastAutoStopAddressToken) {
+      const prev = this.lastAutoStopAddressToken.toUpperCase();
+      if (currentAddr === prev) {
+        currentAddr = '';
+      } else if (currentAddr.startsWith(prev + ', ')) {
+        currentAddr = currentAddr.slice(prev.length + 2).trim();
+      }
+      this.lastAutoStopAddressToken = '';
+    }
+
+    if (!stop) {
+      if (addrCtrl.value !== currentAddr) {
+        addrCtrl.setValue(currentAddr);
+        addrCtrl.markAsDirty();
+      }
+      return;
+    }
+
+    const stopLocation = [stop.stopName, stop.landmark]
+      .map(x => (x || '').trim())
+      .filter(Boolean)
+      .join(', ')
+      .toUpperCase();
+    if (!stopLocation) return;
+
+    const nextAddr = currentAddr
+      ? (currentAddr.includes(stopLocation) ? currentAddr : `${stopLocation}, ${currentAddr}`)
+      : stopLocation;
+
+    addrCtrl.setValue(nextAddr);
+    addrCtrl.markAsDirty();
+    this.lastAutoStopAddressToken = stopLocation;
+  }
+
   onTransportCheckChanged(): void {
-    const isTransport = this.studentForm.get('isTransportStudent')?.value;
+    const isTransport = !!this.studentForm.get('isTransportStudent')?.value;
+    this.syncTransportValidators(isTransport);
     if (isTransport) {
       if (this.transportRoutes.length === 0) {
         this.transportService.getRoutes(true).subscribe(r => {
@@ -6492,6 +6556,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
     } else {
       this.transportStops = [];
       this.selectedTransportFare = null;
+      this.applyStopLocationToFormattedAddress(null);
       this.studentForm.patchValue({
         transportRouteId: '',
         transportRouteStopId: '',
@@ -6505,6 +6570,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
     if (!routeId) {
       this.transportStops = [];
       this.selectedTransportFare = null;
+      this.applyStopLocationToFormattedAddress(null);
       this.studentForm.patchValue({ transportRouteStopId: '', monthlyTransportFare: 0 });
       return;
     }
@@ -6512,12 +6578,14 @@ export class StudentsComponent implements OnInit, OnDestroy {
     const route = this.transportRoutes.find(r => r.id === routeId);
     if (route?.stops && route.stops.length > 0) {
       this.transportStops = route.stops.filter(s => s.isActive);
+      this.applyStopLocationToFormattedAddress(null);
       this.studentForm.patchValue({ transportRouteStopId: '' });
       this.selectedTransportFare = null;
     } else {
       // Fallback: load stops from API
       this.transportService.getStops(routeId).subscribe(stops => {
         this.transportStops = (stops || []).filter(s => s.isActive);
+        this.applyStopLocationToFormattedAddress(null);
         this.studentForm.patchValue({ transportRouteStopId: '' });
         this.selectedTransportFare = null;
       });
@@ -6536,10 +6604,12 @@ export class StudentsComponent implements OnInit, OnDestroy {
       const fare = Number(stop.monthlyFare ?? 0);
       this.selectedTransportFare = fare;
       this.studentForm.patchValue({ monthlyTransportFare: fare });
+      this.applyStopLocationToFormattedAddress(stop);
       this.cdr.markForCheck();
       this.scrollToFormActions();
     } else {
       this.selectedTransportFare = null;
+      this.applyStopLocationToFormattedAddress(null);
       this.studentForm.patchValue({ monthlyTransportFare: 0 });
       this.cdr.markForCheck();
     }
@@ -6588,6 +6658,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
         transportRouteStopId: createdStop.id,
         monthlyTransportFare: createdStop.monthlyFare
       });
+      this.applyStopLocationToFormattedAddress(createdStop);
       this.cdr.markForCheck();
       this.scrollToFormActions();
     });
@@ -7849,6 +7920,8 @@ export class StudentsComponent implements OnInit, OnDestroy {
         admissionApplyStrictCutoff: false
       });
       this.resetCustomFieldsForm();
+      this.lastAutoStopAddressToken = '';
+      this.syncTransportValidators(false);
       this.onStreamCheckChanged();
       this.loadStudents();
     } else if (!this.isEditMode) {
@@ -8094,32 +8167,81 @@ export class StudentsComponent implements OnInit, OnDestroy {
       this.selectedBedRent = null;
     }
 
-    // Transport: bind route stops when editing
-    if (student.isTransportStudent && student.transportRouteId) {
-      const bindTransportStops = () => {
-        const route = this.transportRoutes.find(r => r.id === student.transportRouteId);
-        if (route?.stops && route.stops.length > 0) {
-          this.transportStops = route.stops.filter(s => s.isActive);
-        } else {
-          this.transportService.getStops(student.transportRouteId).subscribe(stops => {
-            this.transportStops = (stops || []).filter(s => s.isActive);
-          });
+    // Transport: auto-populate route, stop & fare when editing
+    this.lastAutoStopAddressToken = '';
+    this.syncTransportValidators(!!student.isTransportStudent);
+    if (student.isTransportStudent) {
+      const bindRouteAndStops = () => {
+        const norm = (v: any) => (v || '').toString().trim().toLowerCase();
+        let matchedRoute = student.transportRouteId
+          ? this.transportRoutes.find(r => norm(r.id) === norm(student.transportRouteId))
+          : undefined;
+        if (!matchedRoute && student.transportRouteName) {
+          matchedRoute = this.transportRoutes.find(r => norm(r.routeName) === norm(student.transportRouteName));
         }
-        const stop = this.transportStops.find(s => s.id === student.transportRouteStopId);
-        this.selectedTransportFare = stop ? stop.monthlyFare : (student.monthlyTransportFare ?? null);
+        if (!matchedRoute && this.transportRoutes.length === 1) {
+          matchedRoute = this.transportRoutes[0];
+        }
+
+        const targetRouteId = matchedRoute?.id || student.transportRouteId || '';
+        const resolveStops = (rawStops: TransportRouteStopDto[]) => {
+          const activeStops = (rawStops || []).filter(s => s.isActive !== false);
+          this.transportStops = [...activeStops];
+
+          let matchedStop = student.transportRouteStopId
+            ? this.transportStops.find(s => norm(s.id) === norm(student.transportRouteStopId))
+            : undefined;
+          if (!matchedStop && student.transportStopName) {
+            matchedStop = this.transportStops.find(s => norm(s.stopName) === norm(student.transportStopName));
+          }
+          if (!matchedStop && student.transportRouteStopId) {
+            const archivedStop = (rawStops || []).find(s => norm(s.id) === norm(student.transportRouteStopId));
+            if (archivedStop) {
+              this.transportStops = [archivedStop, ...this.transportStops];
+              matchedStop = archivedStop;
+            }
+          }
+
+          const targetStopId = matchedStop?.id || student.transportRouteStopId || '';
+          const fare = matchedStop ? Number(matchedStop.monthlyFare ?? 0) : Number(student.monthlyTransportFare ?? 0);
+          this.selectedTransportFare = fare > 0 ? fare : null;
+          this.studentForm.patchValue({
+            transportRouteId: targetRouteId,
+            transportRouteStopId: targetStopId,
+            transportPickupDropType: student.transportPickupDropType || 'Both',
+            monthlyTransportFare: fare
+          }, { emitEvent: false });
+          this.syncTransportValidators(true);
+          this.cdr.markForCheck();
+        };
+
+        if (targetRouteId) {
+          this.studentForm.patchValue({ transportRouteId: targetRouteId }, { emitEvent: false });
+        }
+
+        if (matchedRoute?.stops && matchedRoute.stops.length > 0) {
+          resolveStops(matchedRoute.stops);
+        } else if (targetRouteId) {
+          this.transportService.getStops(targetRouteId).subscribe(stops => resolveStops(stops || []));
+        } else {
+          this.transportStops = [];
+          this.selectedTransportFare = student.monthlyTransportFare ?? null;
+          this.cdr.markForCheck();
+        }
       };
 
       if (this.transportRoutes.length === 0) {
         this.transportService.getRoutes(true).subscribe(r => {
           this.transportRoutes = r || [];
-          bindTransportStops();
+          bindRouteAndStops();
         });
       } else {
-        bindTransportStops();
+        bindRouteAndStops();
       }
     } else {
       this.transportStops = [];
       this.selectedTransportFare = null;
+      this.cdr.markForCheck();
     }
   }
 
@@ -8315,6 +8437,8 @@ export class StudentsComponent implements OnInit, OnDestroy {
     if (f.get('studentName')?.hasError('required')) errors.push('Student Full Name is required.');
     if (f.value.isSchoolStudent && f.get('classId')?.hasError('required')) errors.push('School Class selection is required.');
     if (f.value.isCoachingStudent && f.get('batchId')?.hasError('required')) errors.push('Coaching Batch selection is required.');
+    if (f.value.isTransportStudent && f.get('transportRouteId')?.hasError('required')) errors.push('Transport Route selection is required.');
+    if (f.value.isTransportStudent && f.get('transportRouteStopId')?.hasError('required')) errors.push('Pickup / Drop Stop selection is required.');
     if (f.get('parentName')?.hasError('required')) errors.push('Father / Guardian Name is required.');
 
     if (!f.value.isSchoolStudent && !f.value.isCoachingStudent) {
@@ -8614,6 +8738,8 @@ export class StudentsComponent implements OnInit, OnDestroy {
           admissionApplyStrictCutoff: false
         });
         this.resetCustomFieldsForm();
+        this.lastAutoStopAddressToken = '';
+        this.syncTransportValidators(false);
         this.loadStudents();
         this.scrollToTop();
       };

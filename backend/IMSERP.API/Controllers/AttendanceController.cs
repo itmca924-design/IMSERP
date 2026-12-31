@@ -1948,8 +1948,8 @@ public class AttendanceController : ControllerBase
             if (!string.IsNullOrWhiteSpace(serialNo))
             {
                 var hbDevice = await _db.BiometricDevices.IgnoreQueryFilters()
-                    .FirstOrDefaultAsync(d => d.SerialNumber == serialNo.Trim() && d.IsActive);
-                if (hbDevice != null && (!tenantId.HasValue || tenantId.Value == hbDevice.TenantId))
+                    .FirstOrDefaultAsync(d => d.SerialNumber == serialNo.Trim() && d.IsActive && (!tenantId.HasValue || d.TenantId == tenantId.Value));
+                if (hbDevice != null)
                 {
                     HttpContext.Items["TrustedTenantWrite"] = true;
                     hbDevice.LastSeenAt = DateTime.UtcNow;
@@ -2006,8 +2006,8 @@ public class AttendanceController : ControllerBase
         }
 
         var matchedDevice = await _db.BiometricDevices.IgnoreQueryFilters()
-            .FirstOrDefaultAsync(d => d.SerialNumber == serialNo.Trim() && d.IsActive);
-        if (matchedDevice == null || (tenantId.HasValue && tenantId.Value != matchedDevice.TenantId))
+            .FirstOrDefaultAsync(d => d.SerialNumber == serialNo.Trim() && d.IsActive && (!tenantId.HasValue || d.TenantId == tenantId.Value));
+        if (matchedDevice == null)
         {
             return Unauthorized();
         }
@@ -2052,6 +2052,7 @@ public class AttendanceController : ControllerBase
         var eventLog = new BiometricEventLog
         {
             TenantId = resolvedTenantId,
+            DeviceId = matchedDevice.Id,
             PersonType = "Auto",
             BiometricUserId = punchId,
             EventTime = eventTime,
@@ -2060,18 +2061,23 @@ public class AttendanceController : ControllerBase
         };
         _db.BiometricEventLogs.Add(eventLog);
 
-        var settings = await _db.AttendanceSettings.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(s => s.TenantId == resolvedTenantId);
+        var settings = await _db.AttendanceSettings.IgnoreQueryFilters().AsNoTracking()
+            .Where(s => s.TenantId == resolvedTenantId)
+            .OrderByDescending(s => resolvedBranchId.HasValue && s.BranchId == resolvedBranchId)
+            .FirstOrDefaultAsync();
 
-        // Check Student first (by Biometric ID, Admission No, Roll No, Coaching Roll No, or RFID Card No)
-        var student = await _db.Students.IgnoreQueryFilters()
+        // Check Student first (active & non-deleted preferred, prioritizing same branch & exact BiometricUserId)
+        var candidateStudentsSingle = await _db.Students.IgnoreQueryFilters()
             .Include(s => s.Batch)
-            .FirstOrDefaultAsync(s => s.TenantId == resolvedTenantId &&
+            .Where(s => s.TenantId == resolvedTenantId && !s.IsDeleted &&
                 (s.BiometricUserId == punchId ||
                  s.AdmissionNumber == punchId ||
                  s.RollNumber == punchId ||
                  s.CoachingRollNumber == punchId ||
                  s.SchoolRollNumber == punchId ||
-                 (cardNo != null && (s.BiometricUserId == cardNo || s.LibraryCardNumber == cardNo))));
+                 (cardNo != null && (s.BiometricUserId == cardNo || s.LibraryCardNumber == cardNo))))
+            .ToListAsync();
+        var student = SelectMatchedStudent(candidateStudentsSingle, punchId, cardNo, resolvedBranchId);
 
         if (student != null)
         {
@@ -2158,13 +2164,15 @@ public class AttendanceController : ControllerBase
             });
         }
 
-        // Check Teacher next (by Biometric ID, Employee Code, or RFID Card No)
-        var teacher = await _db.Teachers.IgnoreQueryFilters()
+        // Check Teacher next (active & same branch & exact BiometricUserId preferred)
+        var candidateTeachersSingle = await _db.Teachers.IgnoreQueryFilters()
             .Include(t => t.BatchAssignments).ThenInclude(a => a.Batch)
-            .FirstOrDefaultAsync(t => t.TenantId == resolvedTenantId &&
+            .Where(t => t.TenantId == resolvedTenantId &&
                 (t.BiometricUserId == punchId ||
                  t.EmployeeCode == punchId ||
-                 (cardNo != null && t.BiometricUserId == cardNo)));
+                 (cardNo != null && t.BiometricUserId == cardNo)))
+            .ToListAsync();
+        var teacher = SelectMatchedTeacher(candidateTeachersSingle, punchId, cardNo, resolvedBranchId);
 
         if (teacher != null)
         {
@@ -2289,8 +2297,8 @@ public class AttendanceController : ControllerBase
         }
 
         var matchedDevice = await _db.BiometricDevices.IgnoreQueryFilters()
-            .FirstOrDefaultAsync(d => d.SerialNumber == resolvedSerial && d.IsActive);
-        if (matchedDevice == null || (tenantId.HasValue && tenantId.Value != matchedDevice.TenantId))
+            .FirstOrDefaultAsync(d => d.SerialNumber == resolvedSerial && d.IsActive && (!tenantId.HasValue || d.TenantId == tenantId.Value));
+        if (matchedDevice == null)
         {
             return Unauthorized();
         }
@@ -2361,7 +2369,9 @@ public class AttendanceController : ControllerBase
             .FirstOrDefaultAsync();
 
         var settings = await _db.AttendanceSettings.IgnoreQueryFilters().AsNoTracking()
-            .FirstOrDefaultAsync(s => s.TenantId == resolvedTenantId);
+            .Where(s => s.TenantId == resolvedTenantId)
+            .OrderByDescending(s => resolvedBranchId.HasValue && s.BranchId == resolvedBranchId)
+            .FirstOrDefaultAsync();
 
         var batchIds = prepared
             .SelectMany(x => new[] { x.PunchId, x.CardNo })
@@ -2372,7 +2382,7 @@ public class AttendanceController : ControllerBase
 
         var candidateStudents = await _db.Students.IgnoreQueryFilters()
             .Include(s => s.Batch)
-            .Where(s => s.TenantId == resolvedTenantId &&
+            .Where(s => s.TenantId == resolvedTenantId && !s.IsDeleted &&
                 ((s.BiometricUserId != null && batchIds.Contains(s.BiometricUserId)) ||
                  (s.AdmissionNumber != null && batchIds.Contains(s.AdmissionNumber)) ||
                  (s.RollNumber != null && batchIds.Contains(s.RollNumber)) ||
@@ -2414,12 +2424,14 @@ public class AttendanceController : ControllerBase
             .ToDictionary(g => g.Key, g => g.ToList());
 
         int processedCount = 0, duplicateCount = 0, skippedCount = 0, unmappedCount = 0;
+        var cacheableEventIds = new List<string>();
 
         foreach (var item in prepared)
         {
             if (processedEventIdSet.Contains(item.EventId))
             {
                 duplicateCount++;
+                cacheableEventIds.Add(item.EventId);
                 continue;
             }
             processedEventIdSet.Add(item.EventId);
@@ -2427,6 +2439,7 @@ public class AttendanceController : ControllerBase
             var eventLog = new BiometricEventLog
             {
                 TenantId = resolvedTenantId,
+                DeviceId = matchedDevice.Id,
                 PersonType = "Auto",
                 BiometricUserId = item.PunchId!,
                 EventTime = item.EventTimeUtc,
@@ -2435,13 +2448,7 @@ public class AttendanceController : ControllerBase
             };
             _db.BiometricEventLogs.Add(eventLog);
 
-            var student = candidateStudents.FirstOrDefault(s =>
-                s.BiometricUserId == item.PunchId ||
-                s.AdmissionNumber == item.PunchId ||
-                s.RollNumber == item.PunchId ||
-                s.CoachingRollNumber == item.PunchId ||
-                s.SchoolRollNumber == item.PunchId ||
-                (item.CardNo != null && (s.BiometricUserId == item.CardNo || s.LibraryCardNumber == item.CardNo)));
+            var student = SelectMatchedStudent(candidateStudents, item.PunchId!, item.CardNo, resolvedBranchId);
 
             if (student != null)
             {
@@ -2516,13 +2523,11 @@ public class AttendanceController : ControllerBase
                 eventLog.Status = "Processed";
                 eventLog.AttendanceId = record.Id;
                 processedCount++;
+                cacheableEventIds.Add(item.EventId);
                 continue;
             }
 
-            var teacher = candidateTeachers.FirstOrDefault(t =>
-                t.BiometricUserId == item.PunchId ||
-                t.EmployeeCode == item.PunchId ||
-                (item.CardNo != null && t.BiometricUserId == item.CardNo));
+            var teacher = SelectMatchedTeacher(candidateTeachers, item.PunchId!, item.CardNo, resolvedBranchId);
 
             if (teacher != null)
             {
@@ -2596,6 +2601,7 @@ public class AttendanceController : ControllerBase
                 eventLog.Status = "Processed";
                 eventLog.AttendanceId = record.Id;
                 processedCount++;
+                cacheableEventIds.Add(item.EventId);
                 continue;
             }
 
@@ -2611,7 +2617,8 @@ public class AttendanceController : ControllerBase
             processed = processedCount,
             duplicates = duplicateCount,
             skipped = skippedCount,
-            unmapped = unmappedCount
+            unmapped = unmappedCount,
+            cacheableEventIds
         });
     }
 
@@ -2637,14 +2644,49 @@ public class AttendanceController : ControllerBase
         return true;
     }
 
+    private static Student? SelectMatchedStudent(
+        IEnumerable<Student> candidates,
+        string punchId,
+        string? cardNo,
+        Guid? deviceBranchId) =>
+        candidates
+            .Where(s => !s.IsDeleted &&
+                (s.BiometricUserId == punchId ||
+                 s.AdmissionNumber == punchId ||
+                 s.SchoolRollNumber == punchId ||
+                 s.CoachingRollNumber == punchId ||
+                 s.RollNumber == punchId ||
+                 (cardNo != null && (s.BiometricUserId == cardNo || s.LibraryCardNumber == cardNo))))
+            .OrderByDescending(s => s.IsActive)
+            .ThenByDescending(s => deviceBranchId.HasValue && s.BranchId == deviceBranchId.Value)
+            .ThenByDescending(s => s.BiometricUserId == punchId)
+            .ThenByDescending(s => s.AdmissionNumber == punchId)
+            .FirstOrDefault();
+
+    private static Teacher? SelectMatchedTeacher(
+        IEnumerable<Teacher> candidates,
+        string punchId,
+        string? cardNo,
+        Guid? deviceBranchId) =>
+        candidates
+            .Where(t =>
+                t.BiometricUserId == punchId ||
+                t.EmployeeCode == punchId ||
+                (cardNo != null && t.BiometricUserId == cardNo))
+            .OrderByDescending(t => t.IsActive)
+            .ThenByDescending(t => deviceBranchId.HasValue && t.BranchId == deviceBranchId.Value)
+            .ThenByDescending(t => t.BiometricUserId == punchId)
+            .FirstOrDefault();
+
     private static DateTime ParseHikvisionEventTimeUtc(string? rawTimeStr)
     {
         if (!string.IsNullOrWhiteSpace(rawTimeStr))
         {
+            var trimmed = rawTimeStr.Trim();
             // Hikvision terminals ship with China factory timezone (+08:00) while Indian schools set local IST wall-clock time on the screen.
-            if (rawTimeStr.TrimEnd().EndsWith("+08:00", StringComparison.OrdinalIgnoreCase) &&
+            if (trimmed.EndsWith("+08:00", StringComparison.OrdinalIgnoreCase) &&
                 DateTime.TryParseExact(
-                    rawTimeStr.Trim()[..^6],
+                    trimmed[..^6],
                     ["yyyy-MM-ddTHH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-ddTHH:mm:ss.fff"],
                     System.Globalization.CultureInfo.InvariantCulture,
                     System.Globalization.DateTimeStyles.None,
@@ -2652,9 +2694,28 @@ public class AttendanceController : ControllerBase
             {
                 return new DateTimeOffset(wallClockIst, TimeSpan.FromHours(5.5)).UtcDateTime;
             }
-            if (DateTimeOffset.TryParse(rawTimeStr, out var parsedDto))
+
+            bool hasExplicitOffset =
+                trimmed.EndsWith("Z", StringComparison.OrdinalIgnoreCase) ||
+                System.Text.RegularExpressions.Regex.IsMatch(trimmed, @"[+-]\d{2}:?\d{2}$");
+
+            if (hasExplicitOffset &&
+                DateTimeOffset.TryParse(
+                    trimmed,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.RoundtripKind,
+                    out var parsedDto))
             {
                 return parsedDto.UtcDateTime;
+            }
+
+            if (DateTime.TryParse(
+                    trimmed,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None,
+                    out var localWallClock))
+            {
+                return new DateTimeOffset(DateTime.SpecifyKind(localWallClock, DateTimeKind.Unspecified), TimeSpan.FromHours(5.5)).UtcDateTime;
             }
         }
         return DateTime.UtcNow;

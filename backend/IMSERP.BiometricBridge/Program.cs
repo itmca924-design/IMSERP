@@ -71,6 +71,15 @@ public sealed class BatchPunchPayload
     public List<PunchPayload> events { get; set; } = new();
 }
 
+public sealed class BatchPushResponse
+{
+    public int processed { get; set; }
+    public int duplicates { get; set; }
+    public int skipped { get; set; }
+    public int unmapped { get; set; }
+    public List<string>? cacheableEventIds { get; set; }
+}
+
 [JsonSourceGenerationOptions(WriteIndented = true)]
 [JsonSerializable(typeof(BridgeConfig))]
 [JsonSerializable(typeof(BridgeState))]
@@ -79,6 +88,7 @@ public sealed class BatchPunchPayload
 [JsonSerializable(typeof(HeartbeatResponse))]
 [JsonSerializable(typeof(PunchPayload))]
 [JsonSerializable(typeof(BatchPunchPayload))]
+[JsonSerializable(typeof(BatchPushResponse))]
 internal partial class BridgeJsonContext : JsonSerializerContext
 {
 }
@@ -170,7 +180,7 @@ public static class Program
         {
             try { erpHandler.SslProtocols = SslProtocols.Tls12; } catch { }
         }
-        using var erpClient = new HttpClient(erpHandler) { Timeout = TimeSpan.FromSeconds(20) };
+        using var erpClient = new HttpClient(erpHandler) { Timeout = TimeSpan.FromSeconds(45) };
         using var deviceClient = CreateDeviceHttpClient(config);
 
         var localIps = GetLocalIPv4Addresses();
@@ -178,7 +188,7 @@ public static class Program
         LogInfo($"ERP Cloud Endpoint : {config.ErpWebhookUrl}");
         LogInfo($"This PC Local IP   : {(localIps.Count > 0 ? string.Join(", ", localIps) : "Not detected")}");
         LogInfo($"Biometric Terminal : {deviceScheme}://{config.DeviceIp}:{config.DevicePort} (Serial: {config.DeviceSerialNumber})");
-        LogInfo($"Sync Interval      : Every {Math.Max(3, config.PollIntervalSeconds)} seconds");
+        LogInfo($"Sync Interval      : Every {Math.Max(3, config.PollIntervalSeconds)} seconds (Lookback Policy: {Math.Clamp(config.LookbackDays, 1, 30)} day(s))");
         Console.WriteLine("------------------------------------------------------------------");
 
         // Verify device info over LAN ISAPI; if unreachable, auto-discover on local LAN subnet
@@ -195,10 +205,21 @@ public static class Program
             }
         }
 
+        bool fullLookbackCatchupNeeded = Math.Clamp(config.LookbackDays, 1, 30) > 2;
+        var lastDeepSweepUtc = DateTime.MinValue;
+
         // Send initial heartbeat to ERP only if local Hikvision terminal is reachable
         if (deviceReachable)
         {
-            await SendHeartbeatAsync(erpClient, config, cts.Token);
+            var (initialBackfill, initialLookbackExpanded) = await SendHeartbeatAsync(erpClient, config, cts.Token);
+            if (initialLookbackExpanded || Math.Clamp(config.LookbackDays, 1, 30) > 2)
+            {
+                fullLookbackCatchupNeeded = true;
+            }
+            if (initialBackfill != null)
+            {
+                await RunBackfillJobAsync(deviceClient, erpClient, config, state, initialBackfill, cts.Token);
+            }
         }
         else
         {
@@ -234,8 +255,12 @@ public static class Program
                         }
                         if (deviceReachable)
                         {
-                            var pendingBackfill = await SendHeartbeatAsync(erpClient, config, cts.Token);
+                            var (pendingBackfill, lookbackExpanded) = await SendHeartbeatAsync(erpClient, config, cts.Token);
                             lastHeartbeatUtc = DateTime.UtcNow;
+                            if (lookbackExpanded || Math.Clamp(config.LookbackDays, 1, 30) > 2)
+                            {
+                                fullLookbackCatchupNeeded = true;
+                            }
                             if (pendingBackfill != null)
                             {
                                 await RunBackfillJobAsync(deviceClient, erpClient, config, state, pendingBackfill, cts.Token);
@@ -246,7 +271,29 @@ public static class Program
                 }
                 else
                 {
-                    bool pollOk = await PollAndSyncEventsAsync(deviceClient, erpClient, config, state, cts.Token);
+                    var effectiveLookback = Math.Clamp(config.LookbackDays, 1, 30);
+                    bool shouldRunFullCatchup = fullLookbackCatchupNeeded ||
+                        (effectiveLookback > 2 && (DateTime.UtcNow - lastDeepSweepUtc).TotalMinutes >= 30);
+
+                    bool pollOk;
+                    if (shouldRunFullCatchup && effectiveLookback > 2)
+                    {
+                        pollOk = await PollLookbackChunkedAsync(deviceClient, erpClient, config, state, effectiveLookback, cts.Token);
+                        if (pollOk)
+                        {
+                            fullLookbackCatchupNeeded = false;
+                            lastDeepSweepUtc = DateTime.UtcNow;
+                        }
+                    }
+                    else
+                    {
+                        pollOk = await PollAndSyncEventsAsync(deviceClient, erpClient, config, state, cts.Token);
+                        if (pollOk && lastDeepSweepUtc == DateTime.MinValue)
+                        {
+                            lastDeepSweepUtc = DateTime.UtcNow;
+                        }
+                    }
+
                     if (!pollOk)
                     {
                         deviceReachable = false;
@@ -254,8 +301,12 @@ public static class Program
                     }
                     else if ((DateTime.UtcNow - lastHeartbeatUtc).TotalSeconds >= 5)
                     {
-                        var pendingBackfill = await SendHeartbeatAsync(erpClient, config, cts.Token);
+                        var (pendingBackfill, lookbackExpanded) = await SendHeartbeatAsync(erpClient, config, cts.Token);
                         lastHeartbeatUtc = DateTime.UtcNow;
+                        if (lookbackExpanded)
+                        {
+                            fullLookbackCatchupNeeded = true;
+                        }
                         if (pendingBackfill != null)
                         {
                             await RunBackfillJobAsync(deviceClient, erpClient, config, state, pendingBackfill, cts.Token);
@@ -294,7 +345,7 @@ public static class Program
             PreAuthenticate = false,
             ServerCertificateCustomValidationCallback = (_, _, _, _) => true
         };
-        return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(8) };
+        return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(25) };
     }
 
     private static List<string> GetLocalIPv4Addresses()
@@ -426,8 +477,10 @@ public static class Program
         var url = $"{GetDeviceScheme(config)}://{config.DeviceIp}:{config.DevicePort}/ISAPI/System/deviceInfo";
         try
         {
-            using var resp = await deviceClient.GetAsync(url, ct);
-            var body = await resp.Content.ReadAsStringAsync(ct);
+            using var quickCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            quickCts.CancelAfter(6000);
+            using var resp = await deviceClient.GetAsync(url, quickCts.Token);
+            var body = await resp.Content.ReadAsStringAsync(quickCts.Token);
 
             if (resp.StatusCode == HttpStatusCode.Unauthorized)
             {
@@ -466,9 +519,11 @@ public static class Program
     {
         try
         {
-            using var resp = await deviceClient.GetAsync($"{GetDeviceScheme(config)}://{config.DeviceIp}:{config.DevicePort}/ISAPI/System/time", ct);
+            using var quickCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            quickCts.CancelAfter(6000);
+            using var resp = await deviceClient.GetAsync($"{GetDeviceScheme(config)}://{config.DeviceIp}:{config.DevicePort}/ISAPI/System/time", quickCts.Token);
             if (!resp.IsSuccessStatusCode) return null;
-            var xml = await resp.Content.ReadAsStringAsync(ct);
+            var xml = await resp.Content.ReadAsStringAsync(quickCts.Token);
             var localTimeStr = ExtractXmlTag(xml, "localTime");
             if (!string.IsNullOrWhiteSpace(localTimeStr) && DateTimeOffset.TryParse(localTimeStr, out var dto))
             {
@@ -479,7 +534,7 @@ public static class Program
         return null;
     }
 
-    private static async Task<BackfillJobPayload?> SendHeartbeatAsync(
+    private static async Task<(BackfillJobPayload? PendingBackfill, bool LookbackExpanded)> SendHeartbeatAsync(
         HttpClient erpClient,
         BridgeConfig config,
         CancellationToken ct,
@@ -487,6 +542,7 @@ public static class Program
         int? backfillSyncedCount = null,
         string? backfillError = null)
     {
+        bool lookbackExpanded = false;
         try
         {
             var url = BuildWebhookUrl(config);
@@ -520,6 +576,10 @@ public static class Program
                             var serverLookback = Math.Clamp(hbResp.lookbackDays, 1, 30);
                             if (serverLookback != config.LookbackDays)
                             {
+                                if (serverLookback > config.LookbackDays)
+                                {
+                                    lookbackExpanded = true;
+                                }
                                 config.LookbackDays = serverLookback;
                                 SaveConfig(config);
                                 LogOk($"Cloud Policy Synced -> Offline Lookback Window set to {serverLookback} day(s).");
@@ -535,7 +595,7 @@ public static class Program
                 }
                 catch { }
                 LogOk("Cloud ERP Heartbeat OK -> Device marked Online.");
-                return pendingBackfill;
+                return (pendingBackfill, lookbackExpanded);
             }
             else
             {
@@ -547,7 +607,7 @@ public static class Program
         {
             LogWarn($"Cloud ERP Heartbeat failed ({ex.Message}). Will retry automatically.");
         }
-        return null;
+        return (null, lookbackExpanded);
     }
 
     private static async Task RunBackfillJobAsync(
@@ -573,10 +633,11 @@ public static class Program
 
         try
         {
+            // Query 2 days per chunk so firmware AcsEvent per-query row caps and slow Wi-Fi timeouts never drop punches
             var chunkStart = fromDt.Date;
             while (chunkStart <= toDt.Date && !ct.IsCancellationRequested)
             {
-                var chunkEnd = chunkStart.AddDays(6);
+                var chunkEnd = chunkStart.AddDays(1);
                 if (chunkEnd > toDt.Date) chunkEnd = toDt.Date;
 
                 var startIst = new DateTimeOffset(chunkStart, istOffset);
@@ -597,7 +658,7 @@ public static class Program
                     break;
                 }
 
-                // Report live progress count after each 7-day chunk so UI overlay updates in real time
+                // Report live progress count after each chunk so UI overlay updates in real time
                 await SendHeartbeatAsync(erpClient, config, ct, backfillDone: false, backfillSyncedCount: totalSynced);
                 chunkStart = chunkEnd.AddDays(1);
             }
@@ -619,6 +680,59 @@ public static class Program
         await SendHeartbeatAsync(erpClient, config, ct, backfillDone: true, backfillSyncedCount: totalSynced, backfillError: errorMsg);
     }
 
+    private static async Task<bool> PollLookbackChunkedAsync(
+        HttpClient deviceClient,
+        HttpClient erpClient,
+        BridgeConfig config,
+        BridgeState state,
+        int lookbackDays,
+        CancellationToken ct)
+    {
+        var istOffset = TimeSpan.FromHours(5.5);
+        var deviceTime = await TryGetDeviceTimeAsync(deviceClient, config, ct);
+        var nowIst = deviceTime ?? DateTimeOffset.UtcNow.ToOffset(istOffset);
+        var lookback = Math.Clamp(lookbackDays, 1, 30);
+        var rangeStartDate = nowIst.Date.AddDays(-lookback + 1);
+        var rangeEndDate = nowIst.Date;
+
+        LogInfo($"Running chunked {lookback}-day Lookback Sync ({rangeStartDate:dd MMM} -> {rangeEndDate:dd MMM})...");
+        int totalSynced = 0;
+
+        var chunkStart = rangeStartDate;
+        while (chunkStart <= rangeEndDate && !ct.IsCancellationRequested)
+        {
+            var chunkEnd = chunkStart.AddDays(1);
+            if (chunkEnd > rangeEndDate) chunkEnd = rangeEndDate;
+
+            var startIst = new DateTimeOffset(chunkStart, nowIst.Offset);
+            var endIst = chunkEnd == rangeEndDate
+                ? nowIst.AddMinutes(10)
+                : new DateTimeOffset(chunkEnd.AddDays(1).AddSeconds(-1), nowIst.Offset);
+
+            var (reachable, synced, chunkErr) = await FetchAndPushRangeAsync(
+                deviceClient, erpClient, config, state, startIst, endIst, bypassRecentCache: false, ct);
+
+            totalSynced += synced;
+            if (!reachable)
+            {
+                return false;
+            }
+            if (!string.IsNullOrWhiteSpace(chunkErr))
+            {
+                LogWarn($"Lookback chunk {chunkStart:dd MMM}->{chunkEnd:dd MMM} paused: {chunkErr}");
+                return true;
+            }
+
+            chunkStart = chunkEnd.AddDays(1);
+        }
+
+        if (totalSynced > 0)
+        {
+            LogOk($"Chunked {lookback}-day Lookback Sync complete: pushed {totalSynced} punch(es) to Cloud ERP.");
+        }
+        return true;
+    }
+
     private static async Task<bool> PollAndSyncEventsAsync(
         HttpClient deviceClient,
         HttpClient erpClient,
@@ -629,8 +743,9 @@ public static class Program
         var istOffset = TimeSpan.FromHours(5.5);
         var deviceTime = await TryGetDeviceTimeAsync(deviceClient, config, ct);
         var nowIst = deviceTime ?? DateTimeOffset.UtcNow.ToOffset(istOffset);
-        var lookback = Math.Clamp(config.LookbackDays, 1, 30);
-        var startIst = new DateTimeOffset(nowIst.Date.AddDays(-lookback + 1), nowIst.Offset);
+        // Fast 5-second poll covers Today + Yesterday; older lookback days (3-30) run via PollLookbackChunkedAsync
+        var fastLookback = Math.Clamp(config.LookbackDays, 1, 2);
+        var startIst = new DateTimeOffset(nowIst.Date.AddDays(-fastLookback + 1), nowIst.Offset);
         var endIst = nowIst.AddMinutes(10);
 
         var (reachable, syncedInCycle, _) = await FetchAndPushRangeAsync(
@@ -655,6 +770,7 @@ public static class Program
     {
         string startStr = startIst.ToString("yyyy-MM-ddTHH:mm:sszzz");
         string endStr = endIst.ToString("yyyy-MM-ddTHH:mm:sszzz");
+        string searchId = $"imserp-{Guid.NewGuid():N}"[..20];
 
         int position = 0;
         const int pageSize = 30;
@@ -667,7 +783,7 @@ public static class Program
                 $$"""
                 {
                   "AcsEventCond": {
-                    "searchID": "imserp-{{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}}",
+                    "searchID": "{{searchId}}",
                     "searchResultPosition": {{position}},
                     "maxResults": {{pageSize}},
                     "major": 5,
@@ -772,26 +888,37 @@ public static class Program
 
                     if (pageEvents.Count > 0)
                     {
-                        bool batchOk = await PushBatchToErpAsync(erpClient, config, pageEvents.Select(p => p.Payload).ToList(), ct);
-                        if (batchOk)
+                        var (batchOk, cacheableIds, batchErr) = await PushBatchWithRetryAsync(
+                            erpClient, config, pageEvents.Select(p => p.Payload).ToList(), ct);
+
+                        if (!batchOk)
                         {
-                            foreach (var p in pageEvents)
+                            return (true, syncedInCycle, batchErr ?? "Failed pushing attendance batch to Cloud ERP.");
+                        }
+
+                        var cacheSet = cacheableIds != null
+                            ? cacheableIds.ToHashSet(StringComparer.OrdinalIgnoreCase)
+                            : null;
+
+                        foreach (var p in pageEvents)
+                        {
+                            if (cacheSet == null || cacheSet.Contains(p.EventId))
                             {
                                 state.RecentEventIds.Add(p.EventId);
-                                if (p.Serial > state.LastHikvisionSerialNo)
-                                {
-                                    state.LastHikvisionSerialNo = p.Serial;
-                                }
                             }
-                            state.LastSyncedDateIso = DateTime.UtcNow.ToString("O");
-                            syncedInCycle += pageEvents.Count;
-
-                            if (state.RecentEventIds.Count > 15000)
+                            if (p.Serial > state.LastHikvisionSerialNo)
                             {
-                                state.RecentEventIds = state.RecentEventIds.TakeLast(10000).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                                state.LastHikvisionSerialNo = p.Serial;
                             }
-                            SaveState(state);
                         }
+                        state.LastSyncedDateIso = DateTime.UtcNow.ToString("O");
+                        syncedInCycle += cacheableIds != null ? cacheableIds.Count : pageEvents.Count;
+
+                        if (state.RecentEventIds.Count > 25000)
+                        {
+                            state.RecentEventIds = state.RecentEventIds.TakeLast(15000).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                        }
+                        SaveState(state);
                     }
                 }
 
@@ -860,13 +987,35 @@ public static class Program
         }
     }
 
-    private static async Task<bool> PushBatchToErpAsync(
+    private static async Task<(bool Ok, List<string>? CacheableIds, string? ErrorMessage)> PushBatchWithRetryAsync(
         HttpClient erpClient,
         BridgeConfig config,
         List<PunchPayload> events,
         CancellationToken ct)
     {
-        if (events.Count == 0) return true;
+        for (int attempt = 1; attempt <= 3; attempt++)
+        {
+            var (ok, cacheableIds, err) = await PushBatchToErpAsync(erpClient, config, events, ct);
+            if (ok) return (true, cacheableIds, null);
+            if (attempt < 3)
+            {
+                await Task.Delay(attempt == 1 ? 1000 : 2500, ct);
+            }
+            else
+            {
+                return (false, null, err);
+            }
+        }
+        return (false, null, "Batch sync failed after retries.");
+    }
+
+    private static async Task<(bool Ok, List<string>? CacheableIds, string? ErrorMessage)> PushBatchToErpAsync(
+        HttpClient erpClient,
+        BridgeConfig config,
+        List<PunchPayload> events,
+        CancellationToken ct)
+    {
+        if (events.Count == 0) return (true, new List<string>(), null);
         try
         {
             var batchUrl = BuildBatchWebhookUrl(config);
@@ -885,32 +1034,54 @@ public static class Program
             using var resp = await erpClient.SendAsync(req, ct);
             if (resp.IsSuccessStatusCode)
             {
+                var body = await resp.Content.ReadAsStringAsync(ct);
+                List<string>? cacheableIds = null;
+                try
+                {
+                    var batchResp = JsonSerializer.Deserialize(body, JsonCtx.BatchPushResponse);
+                    if (batchResp?.cacheableEventIds != null)
+                    {
+                        cacheableIds = batchResp.cacheableEventIds;
+                    }
+                    else if (batchResp != null && (batchResp.unmapped > 0 || batchResp.skipped > 0))
+                    {
+                        // Older server without cacheableEventIds: do not permanently cache unmapped/skipped events
+                        cacheableIds = new List<string>();
+                    }
+                }
+                catch { }
                 LogPunch($"Batch synced {events.Count} event(s) -> ERP OK");
-                return true;
+                return (true, cacheableIds, null);
             }
 
             // Fallback to sequential single-event endpoint only if older API returns 404/405
             if (resp.StatusCode == HttpStatusCode.NotFound || resp.StatusCode == HttpStatusCode.MethodNotAllowed)
             {
+                var fallbackCached = new List<string>();
                 bool allOk = true;
                 foreach (var e in events)
                 {
-                    if (!await PushPunchToErpAsync(erpClient, config, e.employeeNoString, e.cardNo, e.dateTime, e.deviceEventId, "", e.verifyMode, ct))
+                    if (await PushPunchToErpAsync(erpClient, config, e.employeeNoString, e.cardNo, e.dateTime, e.deviceEventId, "", e.verifyMode, ct))
+                    {
+                        fallbackCached.Add(e.deviceEventId);
+                    }
+                    else
                     {
                         allOk = false;
                     }
                 }
-                return allOk;
+                return (allOk, fallbackCached, allOk ? null : "One or more single-punch fallback requests failed.");
             }
 
             var err = await resp.Content.ReadAsStringAsync(ct);
             LogWarn($"ERP rejected batch ({events.Count} events, HTTP {(int)resp.StatusCode}): {err}");
-            return (int)resp.StatusCode >= 400 && (int)resp.StatusCode < 500 && resp.StatusCode != HttpStatusCode.TooManyRequests;
+            bool permanentClientError = (int)resp.StatusCode >= 400 && (int)resp.StatusCode < 500 && resp.StatusCode != HttpStatusCode.TooManyRequests;
+            return (permanentClientError, permanentClientError ? new List<string>() : null, $"ERP returned HTTP {(int)resp.StatusCode}");
         }
         catch (Exception ex)
         {
             LogWarn($"Network error pushing batch ({events.Count} events): {ex.Message}");
-            return false;
+            return (false, null, ex.Message);
         }
     }
 

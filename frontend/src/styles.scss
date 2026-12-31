@@ -6297,4 +6297,43 @@ button.utr-copy-btn {
   }
 }
 
+// Wide Single-Line Responsive 3-Dots Action Menus (Fees & Students)
+.mat-mdc-menu-panel.smart-fees-menu,
+.mat-mdc-menu-panel.student-actions-dropdown {
+  min-width: 310px !important;
+  width: max-content !important;
+  max-width: min(440px, calc(100vw - 24px)) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 12px 32px -6px rgba(15, 23, 42, 0.18), 0 4px 12px -2px rgba(15, 23, 42, 0.08) !important;
+  border: 1px solid #e2e8f0 !important;
+
+  .mat-mdc-menu-content {
+    padding: 6px 0 !important;
+  }
+
+  .mat-mdc-menu-item {
+    min-height: 40px !important;
+    padding-left: 14px !important;
+    padding-right: 18px !important;
+  }
+
+  .mat-mdc-menu-item .mat-mdc-menu-item-text {
+    white-space: nowrap !important;
+    font-size: 13.5px !important;
+    font-weight: 500 !important;
+  }
+
+  @media (max-width: 640px) {
+    min-width: 0 !important;
+    width: auto !important;
+    max-width: calc(100vw - 20px) !important;
+
+    .mat-mdc-menu-item .mat-mdc-menu-item-text {
+      white-space: normal !important;
+      line-height: 1.3 !important;
+    }
+  }
+}
+
+
 

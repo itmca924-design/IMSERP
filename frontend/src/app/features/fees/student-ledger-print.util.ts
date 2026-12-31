@@ -91,7 +91,7 @@ export function printStudentLedgerStatement(
     return da - db;
   });
 
-  const activeInvoices = sortedInvoices.filter(i => i.status !== 'Cancelled');
+  const activeInvoices = sortedInvoices.filter(i => (i.status || '').trim().toLowerCase() !== 'cancelled');
   const totalBilled = activeInvoices.reduce((s, i) => s + Number(i.totalAmount || 0), 0);
   const totalPaid = activeInvoices.reduce((s, i) => s + Number(i.paidAmount || 0), 0);
   const totalDue = Math.max(0, activeInvoices.reduce((s, i) => s + Number(i.dueAmount || 0), 0));
@@ -110,55 +110,54 @@ export function printStudentLedgerStatement(
     ledger.sectionName ? `(${ledger.sectionName})` : ''
   ].filter(Boolean).join(' ') || ledger.batchName || 'N/A';
 
-  const invoiceRowsHtml = sortedInvoices.map((inv, idx) => {
-    const items = inv.items || [];
-    const headsHtml = items.length > 0
-      ? items.map(it => `
-          <div class="head-chip">
-            <span class="h-name">${escapeHtml(it.headName)}</span>
-            <span class="h-amt">${fmtMoney(it.amount)}</span>
-          </div>`).join('')
-      : `<div class="head-chip"><span class="h-name">${escapeHtml(inv.title || 'Standard Fee')}</span><span class="h-amt">${fmtMoney(inv.totalAmount)}</span></div>`;
+  const invoiceRowsHtml = activeInvoices.length > 0
+    ? activeInvoices.map((inv, idx) => {
+        const items = inv.items || [];
+        const headsHtml = items.length > 0
+          ? items.map(it => `
+              <div class="head-chip">
+                <span class="h-name">${escapeHtml(it.headName)}</span>
+                <span class="h-amt">${fmtMoney(it.amount)}</span>
+              </div>`).join('')
+          : `<div class="head-chip"><span class="h-name">${escapeHtml(inv.title || 'Standard Fee')}</span><span class="h-amt">${fmtMoney(inv.totalAmount)}</span></div>`;
 
-    const linkedPmts = paymentsMap.get(inv.invoiceNumber) || [];
-    const paidRefHtml = linkedPmts.length > 0
-      ? `<div class="paid-refs">${linkedPmts.map(p => `${escapeHtml(p.receiptNumber)} (${fmtIstDate(p.paymentDate)})`).join('<br/>')}</div>`
-      : (Number(inv.advanceAdjustedAmount || 0) > 0
-          ? `<div class="paid-refs">Advance Adj: ${fmtMoney(inv.advanceAdjustedAmount)}</div>`
-          : '');
+        const linkedPmts = paymentsMap.get(inv.invoiceNumber) || [];
+        const paidRefHtml = linkedPmts.length > 0
+          ? `<div class="paid-refs">${linkedPmts.map(p => `${escapeHtml(p.receiptNumber)} (${fmtIstDate(p.paymentDate)})`).join('<br/>')}</div>`
+          : (Number(inv.advanceAdjustedAmount || 0) > 0
+              ? `<div class="paid-refs">Advance Adj: ${fmtMoney(inv.advanceAdjustedAmount)}</div>`
+              : '');
 
-    const st = (inv.status || '').trim();
-    const isCancelled = st === 'Cancelled';
-    const isPaid = st === 'Paid' || (!isCancelled && Number(inv.dueAmount || 0) <= 0);
-    const isPartial = !isCancelled && !isPaid && Number(inv.paidAmount || 0) > 0;
+        const st = (inv.status || '').trim();
+        const isPaid = st === 'Paid' || Number(inv.dueAmount || 0) <= 0;
+        const isPartial = !isPaid && Number(inv.paidAmount || 0) > 0;
 
-    const statusBadge = isCancelled
-      ? '<span class="st-pill st-cancelled">CANCELLED</span>'
-      : isPaid
-        ? '<span class="st-pill st-paid">PAID &#10003;</span>'
-        : isPartial
-          ? '<span class="st-pill st-partial">PARTIAL PAID</span>'
-          : '<span class="st-pill st-due">UNPAID / DUE</span>';
+        const statusBadge = isPaid
+          ? '<span class="st-pill st-paid">PAID &#10003;</span>'
+          : isPartial
+            ? '<span class="st-pill st-partial">PARTIAL PAID</span>'
+            : '<span class="st-pill st-due">UNPAID / DUE</span>';
 
-    return `
-      <tr class="${isCancelled ? 'row-cancelled' : ''}">
-        <td class="text-center">${idx + 1}</td>
-        <td>
-          <div class="period-title">${escapeHtml(inv.title || inv.invoiceNumber)}</div>
-          <div class="inv-meta">Inv: <strong>${escapeHtml(inv.invoiceNumber)}</strong> &bull; Due: ${fmtIstDate(inv.dueDate)}</div>
-        </td>
-        <td>
-          <div class="heads-wrap">${headsHtml}</div>
-        </td>
-        <td class="num-col">${fmtMoney(inv.totalAmount)}</td>
-        <td class="num-col paid-col">
-          <div>${fmtMoney(inv.paidAmount)}</div>
-          ${paidRefHtml}
-        </td>
-        <td class="num-col due-col">${fmtMoney(inv.dueAmount)}</td>
-        <td class="text-center">${statusBadge}</td>
-      </tr>`;
-  }).join('');
+        return `
+          <tr>
+            <td class="text-center">${idx + 1}</td>
+            <td>
+              <div class="period-title">${escapeHtml(inv.title || inv.invoiceNumber)}</div>
+              <div class="inv-meta">Inv: <strong>${escapeHtml(inv.invoiceNumber)}</strong> &bull; Due: ${fmtIstDate(inv.dueDate)}</div>
+            </td>
+            <td>
+              <div class="heads-wrap">${headsHtml}</div>
+            </td>
+            <td class="num-col">${fmtMoney(inv.totalAmount)}</td>
+            <td class="num-col paid-col">
+              <div>${fmtMoney(inv.paidAmount)}</div>
+              ${paidRefHtml}
+            </td>
+            <td class="num-col due-col">${fmtMoney(inv.dueAmount)}</td>
+            <td class="text-center">${statusBadge}</td>
+          </tr>`;
+      }).join('')
+    : `<tr><td colspan="7" class="empty-msg">No active fee invoices found in this statement.</td></tr>`;
 
   const paymentsList = [...(ledger.payments || [])].sort((a, b) => {
     return new Date(b.paymentDate || 0).getTime() - new Date(a.paymentDate || 0).getTime();

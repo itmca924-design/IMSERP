@@ -237,7 +237,10 @@ export interface StudentFeeOverridesDialogData {
                           }
                         </td>
                         <td>
-                          <div class="rate-input-box" [class.has-val]="getNumericRate(ctrl.value) > 0">
+                          <div
+                            class="rate-input-box"
+                            [class.has-val]="getNumericRate(ctrl.value) > 0"
+                            [class.has-err]="isInvalidRateInput(ctrl.value)">
                             <span class="rupee-pfx">₹</span>
                             <input
                               type="number"
@@ -247,6 +250,9 @@ export interface StudentFeeOverridesDialogData {
                               [formControl]="ctrl"
                               [placeholder]="row.matrixAmount > 0 ? ('Matrix: ' + row.matrixAmount) : 'Leave blank'" />
                           </div>
+                          @if (isInvalidRateInput(ctrl.value)) {
+                            <div class="rate-err-msg">Min ₹1 required (or clear to use Matrix)</div>
+                          }
                         </td>
                         <td class="num-col">
                           @if (getNumericRate(ctrl.value) > 0) {
@@ -754,6 +760,11 @@ export interface StudentFeeOverridesDialogData {
         border-color: #2563eb;
         box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
       }
+      &.has-err {
+        border-color: #dc2626;
+        background: #fef2f2;
+        box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.14);
+      }
       .rupee-pfx { font-weight: 700; color: #475569; font-size: 12px; }
       .rate-input {
         width: 100%;
@@ -764,6 +775,14 @@ export interface StudentFeeOverridesDialogData {
         color: #0f172a;
         background: transparent;
       }
+    }
+
+    .rate-err-msg {
+      margin-top: 3px;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #dc2626;
+      line-height: 1.2;
     }
 
     .diff-badge {
@@ -1074,7 +1093,13 @@ export class StudentFeeOverridesDialogComponent implements OnInit {
 
   getNumericRate(val: any): number {
     const n = Number(val);
-    return !isNaN(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+    return !isNaN(n) && n >= 1 ? Math.round(n * 100) / 100 : 0;
+  }
+
+  isInvalidRateInput(val: any): boolean {
+    if (val === null || val === undefined || String(val).trim() === '') return false;
+    const n = Number(val);
+    return isNaN(n) || n < 1;
   }
 
   isFacilityHead(headCode?: string | null): boolean {
@@ -1169,11 +1194,27 @@ export class StudentFeeOverridesDialogComponent implements OnInit {
   submit(): void {
     if (!this.context || this.saving) return;
 
+    const invalidHeadNames: string[] = [];
     const overrides: { feeHeadId: string; customAmount: number }[] = [];
-    this.rateControls.forEach((ctrl, feeHeadId) => {
+    for (const h of this.context.heads) {
+      const ctrl = this.rateControls.get(h.feeHeadId);
+      if (!ctrl) continue;
+      if (this.isInvalidRateInput(ctrl.value)) {
+        invalidHeadNames.push(h.headName);
+        continue;
+      }
       const amt = this.getNumericRate(ctrl.value);
-      if (amt > 0) overrides.push({ feeHeadId, customAmount: amt });
-    });
+      if (amt > 0) overrides.push({ feeHeadId: h.feeHeadId, customAmount: amt });
+    }
+
+    if (invalidHeadNames.length > 0) {
+      this.confirmDialog.alert(
+        'Invalid Custom Fee Amount',
+        `Please enter ₹1 or more (or leave blank to use standard Matrix) for:\n• ${invalidHeadNames.join('\n• ')}`,
+        'warning'
+      );
+      return;
+    }
 
     const fv = this.metaForm.value;
     const vMode = fv.validityMode as 'sessionEnd' | 'ongoing' | 'custom';
@@ -1187,6 +1228,14 @@ export class StudentFeeOverridesDialogComponent implements OnInit {
       applicableTo = this.toIstDateString(fv.applicableToDate) || null;
       if (!applicableTo) {
         this.confirmDialog.alert('Valid Until Date Required', 'Please pick a Valid Until Date for custom range.', 'warning');
+        return;
+      }
+      if (applicableFrom && applicableTo < applicableFrom) {
+        this.confirmDialog.alert(
+          'Invalid Date Range',
+          '"Valid Until Date" cannot be earlier than "Starts From" date. Please choose a valid date range.',
+          'warning'
+        );
         return;
       }
     }

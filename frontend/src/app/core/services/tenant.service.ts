@@ -240,8 +240,9 @@ export class TenantService {
     return this.http.get<TenantDto[]>(this.API_URL);
   }
 
-  getCurrentTenant(): Observable<TenantDto> {
-    return this.http.get<TenantDto>(`${this.API_URL}/current`);
+  getCurrentTenant(includeAssets = false): Observable<TenantDto> {
+    const query = includeAssets ? '?includeAssets=true' : '';
+    return this.http.get<TenantDto>(`${this.API_URL}/current${query}`);
   }
 
   getTenantById(id: string, skipLoader = false): Observable<TenantDto> {

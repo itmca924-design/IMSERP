@@ -584,9 +584,68 @@ public class StudentsController : ControllerBase
                     : it
                 ).ToList();
             }
+
+            list = await EnrichActiveTransportMappingsAsync(list);
         }
 
         return Ok(list);
+    }
+
+    private async Task<List<StudentDto>> EnrichActiveTransportMappingsAsync(List<StudentDto> dtos)
+    {
+        if (dtos == null || dtos.Count == 0)
+            return dtos;
+
+        var missingIds = dtos
+            .Where(d => !d.TransportRouteId.HasValue || !d.TransportRouteStopId.HasValue || !d.TransportAllocationId.HasValue)
+            .Select(d => d.Id)
+            .Distinct()
+            .ToList();
+
+        if (missingIds.Count == 0)
+            return dtos;
+
+        var activeAllocs = await _dbContext.TransportAllocations
+            .AsNoTracking()
+            .Include(a => a.Route)
+            .Include(a => a.Stop)
+            .Include(a => a.Vehicle)
+            .Where(a => a.TenantId == _currentUser.TenantId &&
+                        a.Status == "Active" &&
+                        a.StudentId.HasValue &&
+                        missingIds.Contains(a.StudentId.Value))
+            .OrderByDescending(a => a.CreatedAt)
+            .ToListAsync();
+
+        if (activeAllocs.Count == 0)
+            return dtos;
+
+        var allocByStudent = activeAllocs
+            .GroupBy(a => a.StudentId!.Value)
+            .ToDictionary(g => g.Key, g => g.First());
+
+        return dtos.Select(d =>
+        {
+            if (!allocByStudent.TryGetValue(d.Id, out var alloc))
+                return d;
+
+            decimal effFare = (alloc.MonthlyFare > 0 || alloc.IsFreeAllocation)
+                ? alloc.MonthlyFare
+                : (alloc.Stop != null ? alloc.Stop.MonthlyFare : d.MonthlyTransportFare);
+
+            return d with
+            {
+                IsTransportStudent = true,
+                TransportAllocationId = d.TransportAllocationId ?? alloc.Id,
+                TransportRouteId = d.TransportRouteId ?? alloc.RouteId,
+                TransportRouteStopId = d.TransportRouteStopId ?? alloc.RouteStopId,
+                TransportRouteName = d.TransportRouteName ?? alloc.Route?.RouteName,
+                TransportStopName = d.TransportStopName ?? alloc.Stop?.StopName,
+                TransportVehicleNumber = d.TransportVehicleNumber ?? alloc.Vehicle?.VehicleNumber,
+                TransportPickupDropType = d.TransportPickupDropType ?? alloc.PickupDropType,
+                MonthlyTransportFare = effFare
+            };
+        }).ToList();
     }
 
     [HttpGet("next-roll-number")]
@@ -3453,6 +3512,8 @@ public class StudentsController : ControllerBase
                     };
                 }).ToList();
             }
+
+            items = await EnrichActiveTransportMappingsAsync(items);
         }
 
         return Ok(new PagedResult<StudentDto>(items, totalCount, pageNumber, pageSize)

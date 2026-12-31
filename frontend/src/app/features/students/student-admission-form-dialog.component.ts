@@ -199,8 +199,8 @@ export interface AdmissionFormDialogData {
 
               <div class="hero-photo-col">
                 <div class="photo-box">
-                  @if (student.profilePhoto && !studentPhotoFailed) {
-                    <img [src]="resolveMediaUrl(student.profilePhoto)" alt="Student Photo" class="student-photo" (error)="studentPhotoFailed = true" />
+                  @if (studentPhotoUrl && !studentPhotoFailed) {
+                    <img [src]="studentPhotoUrl" alt="Student Photo" class="student-photo" (error)="studentPhotoFailed = true" />
                   } @else {
                     <div class="photo-placeholder">
                       <mat-icon>person</mat-icon>
@@ -458,9 +458,9 @@ export interface AdmissionFormDialogData {
               </div>
 
               <div class="sig-col center-seal">
-                <div class="seal-box">
-                  @if (officialSealUrl) {
-                    <img [src]="officialSealUrl" alt="Official Seal" class="seal-img" (error)="imgHide($event)" />
+                <div class="seal-box" [class.has-seal]="!!(officialSealUrl && !sealFailed)">
+                  @if (officialSealUrl && !sealFailed) {
+                    <img [src]="officialSealUrl" alt="Official Seal" class="seal-img" (error)="sealFailed = true" />
                   } @else {
                     <span>OFFICIAL<br>SEAL</span>
                   }
@@ -469,8 +469,8 @@ export interface AdmissionFormDialogData {
 
               <div class="sig-col right-auth">
                 <div class="sig-space">
-                  @if (digitalSignatureUrl) {
-                    <img [src]="digitalSignatureUrl" alt="Authorized Signature" class="dig-sig-img" (error)="imgHide($event)" />
+                  @if (digitalSignatureUrl && !signatureFailed) {
+                    <img [src]="digitalSignatureUrl" alt="Authorized Signature" class="dig-sig-img" (error)="signatureFailed = true" />
                   }
                 </div>
                 <div class="sig-line"></div>
@@ -1155,10 +1155,15 @@ export interface AdmissionFormDialogData {
       overflow: hidden;
     }
 
+    .seal-box.has-seal {
+      border-color: transparent;
+    }
+
     .seal-img {
       max-width: 70px;
       max-height: 70px;
       object-fit: contain;
+      mix-blend-mode: multiply;
     }
 
     .dig-sig-img {
@@ -1465,6 +1470,8 @@ export class StudentAdmissionFormDialogComponent implements OnInit {
   loading = false;
   logoFailed = false;
   studentPhotoFailed = false;
+  sealFailed = false;
+  signatureFailed = false;
 
   printOptionsForm!: FormGroup;
 
@@ -1496,7 +1503,7 @@ export class StudentAdmissionFormDialogComponent implements OnInit {
       ? of(this.data.preloaded360)
       : (studentId ? this.coachingService.getStudentProfile360(studentId).pipe(catchError(() => of(null))) : of(null));
 
-    const tenant$ = this.tenantService.getCurrentTenant().pipe(catchError(() => of(null)));
+    const tenant$ = this.tenantService.getCurrentTenant(true).pipe(catchError(() => of(null)));
     const defs$ = this.customFieldsService.getCustomFields('Student', false).pipe(catchError(() => of([])));
 
     forkJoin({ profile: profile$, tenant: tenant$, defs: defs$ }).subscribe({
@@ -1504,6 +1511,21 @@ export class StudentAdmissionFormDialogComponent implements OnInit {
         this.data360 = profile;
         this.tenant = tenant;
         this.customDefinitions = defs || [];
+        this.logoFailed = false;
+        this.studentPhotoFailed = false;
+        this.sealFailed = false;
+        this.signatureFailed = false;
+        if (tenant) {
+          this.authService.updateTenantProfile(
+            tenant.profilePhoto,
+            tenant.name,
+            tenant.code,
+            tenant.officialSeal,
+            tenant.digitalSignature,
+            tenant.officialSealsJson,
+            tenant.digitalSignaturesJson
+          );
+        }
         this.loading = false;
       },
       error: () => {
@@ -1645,15 +1667,40 @@ export class StudentAdmissionFormDialogComponent implements OnInit {
   }
 
   get logoUrl(): string | null {
-    return this.authService.getInstituteLogoUrl();
+    return this.authService.resolveLogoUrl(this.tenant?.profilePhoto) || this.authService.getInstituteLogoUrl();
+  }
+
+  get studentPhotoUrl(): string | null {
+    const raw = this.data360?.student?.profilePhoto || this.data.student?.profilePhoto || this.student?.photoUrl || null;
+    return this.authService.resolveLogoUrl(raw);
   }
 
   get officialSealUrl(): string | null {
+    const direct = this.authService.resolveLogoUrl(this.tenant?.officialSeal);
+    if (direct) return direct;
+    const fromVault = this.resolveDefaultAssetFromJson(this.tenant?.officialSealsJson);
+    if (fromVault) return fromVault;
     return this.authService.getOfficialSealUrl();
   }
 
   get digitalSignatureUrl(): string | null {
+    const direct = this.authService.resolveLogoUrl(this.tenant?.digitalSignature);
+    if (direct) return direct;
+    const fromVault = this.resolveDefaultAssetFromJson(this.tenant?.digitalSignaturesJson);
+    if (fromVault) return fromVault;
     return this.authService.getDigitalSignatureUrl();
+  }
+
+  private resolveDefaultAssetFromJson(rawJson?: string | null): string | null {
+    if (!rawJson) return null;
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (!Array.isArray(parsed) || parsed.length === 0) return null;
+      const def = parsed.find((x: any) => !!(x?.isDefault ?? x?.IsDefault)) || parsed[0];
+      return this.authService.resolveLogoUrl(def?.url || def?.Url || null);
+    } catch {
+      return null;
+    }
   }
 
   get authorityName(): string {
@@ -1703,24 +1750,45 @@ export class StudentAdmissionFormDialogComponent implements OnInit {
   }
 
   resolveMediaUrl(path?: string | null): string {
-    if (!path) return '';
-    if (path.startsWith('http://') || path.startsWith('https://') || path.startsWith('data:')) return path;
-    if (path.startsWith('/')) return `${environment.apiBaseUrl}${path}`;
-    return `${environment.apiBaseUrl}/${path}`;
-  }
-
-  imgHide(e: Event): void {
-    (e.target as HTMLImageElement).style.display = 'none';
+    return this.authService.resolveLogoUrl(path) || '';
   }
 
   printForm(): void {
-    document.body.classList.add('printing-admission-form');
-    const cleanup = () => {
-      document.body.classList.remove('printing-admission-form');
-      window.removeEventListener('afterprint', cleanup);
+    const root = document.getElementById('admission-form-print');
+    const imgs = root ? Array.from(root.querySelectorAll('img')) : [];
+    const pending = imgs.filter(img => !img.complete);
+
+    const triggerPrint = () => {
+      document.body.classList.add('printing-admission-form');
+      const cleanup = () => {
+        document.body.classList.remove('printing-admission-form');
+        window.removeEventListener('afterprint', cleanup);
+      };
+      window.addEventListener('afterprint', cleanup);
+      window.print();
+      setTimeout(cleanup, 2500);
     };
-    window.addEventListener('afterprint', cleanup);
-    window.print();
-    setTimeout(cleanup, 2500);
+
+    if (pending.length === 0) {
+      triggerPrint();
+      return;
+    }
+
+    let settled = false;
+    let remaining = pending.length;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      triggerPrint();
+    };
+    const onImgSettle = () => {
+      remaining--;
+      if (remaining <= 0) done();
+    };
+    for (const img of pending) {
+      img.addEventListener('load', onImgSettle, { once: true });
+      img.addEventListener('error', onImgSettle, { once: true });
+    }
+    setTimeout(done, 1500);
   }
 }
