@@ -39,6 +39,7 @@ import { ManageLibraryPlansDialogComponent } from '../library/manage-library-pla
 import { FeeCollectionDialogComponent } from '../fees/fee-collection-dialog.component';
 import { GenerateInvoicesDialogComponent } from '../fees/generate-invoices-dialog.component';
 import { StudentLedgerDialogComponent } from '../fees/student-ledger-dialog.component';
+import { StudentFeeOverridesDialogComponent } from '../fees/student-fee-overrides-dialog.component';
 import { printStudentLedgerStatement } from '../fees/student-ledger-print.util';
 import { StudentIdCardDialogComponent } from './student-id-card-dialog.component';
 import { StudentBonafideDialogComponent } from './student-bonafide-dialog.component';
@@ -1881,6 +1882,12 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                                 }
                                 <!-- Generate Fee Invoice (Active students) -->
                                 @if (s.isActive !== false) {
+                                  <button
+                                    mat-menu-item
+                                    (click)="openStudentFeeOverridesForStudent(s)">
+                                    <mat-icon style="color: #1d4ed8;">tune</mat-icon>
+                                    <span>Set Custom Fee Rates (₹ Override)</span>
+                                  </button>
                                   <button
                                     mat-menu-item
                                     (click)="openGenerateInvoiceForStudent(s)">
@@ -7648,6 +7655,24 @@ export class StudentsComponent implements OnInit, OnDestroy {
       },
       error: (err) => {
         this.confirmDialog.alert('Print Failed', err?.error?.message || 'Unable to load student ledger statement.', 'danger');
+      }
+    });
+  }
+
+  openStudentFeeOverridesForStudent(student: any): void {
+    if (!student?.id) return;
+    const dialogRef = this.dialog.open(StudentFeeOverridesDialogComponent, {
+      width: '1040px',
+      maxWidth: '96vw',
+      data: {
+        studentId: student.id,
+        studentName: student.studentName
+      }
+    });
+
+    dialogRef.afterClosed().subscribe((res) => {
+      if (res?.updated) {
+        this.loadStudents();
       }
     });
   }

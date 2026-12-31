@@ -1275,6 +1275,14 @@ export class FeesService {
   syncActiveConcessionsToInvoices(dto?: SyncActiveConcessionsRequest): Observable<SyncActiveConcessionsResult> {
     return this.http.post<SyncActiveConcessionsResult>(`${environment.apiUrl}/fees/concessions/sync-active-to-invoices`, dto || {});
   }
+
+  getStudentFeeOverrides(studentId: string): Observable<StudentFeeOverrideContext> {
+    return this.http.get<StudentFeeOverrideContext>(`${environment.apiUrl}/fees/concessions/student/${studentId}/fee-overrides`);
+  }
+
+  saveStudentFeeOverrides(dto: SaveStudentFeeOverridesRequest): Observable<SaveStudentFeeOverridesResult> {
+    return this.http.post<SaveStudentFeeOverridesResult>(`${environment.apiUrl}/fees/concessions/save-fee-overrides`, dto);
+  }
 }
 
 export interface StudentFeeConcession {
@@ -1947,6 +1955,62 @@ export interface SyncActiveConcessionsResult {
   totalDiscountApplied: number;
   message: string;
   messageHi: string;
+}
+
+export interface StudentFeeOverrideHeadRow {
+  feeHeadId: string;
+  headName: string;
+  headCode: string;
+  frequency: string;
+  category: string;
+  matrixAmount: number;
+  overrideId?: string | null;
+  customAmount?: number | null;
+  applicableFrom?: string | null;
+  applicableTo?: string | null;
+  status?: string | null;
+  approvedBy?: string | null;
+  remarks?: string | null;
+}
+
+export interface StudentFeeOverrideContext {
+  studentId: string;
+  studentName: string;
+  rollNumber?: string | null;
+  admissionNumber?: string | null;
+  className?: string | null;
+  sectionName?: string | null;
+  batchName?: string | null;
+  branchId?: string | null;
+  branchName?: string | null;
+  currentSessionEnd: string;
+  currentSessionLabel: string;
+  heads: StudentFeeOverrideHeadRow[];
+  unpaidInvoices: StudentDiscountInvoiceOption[];
+}
+
+export interface SaveStudentFeeOverrideItem {
+  feeHeadId: string;
+  customAmount: number;
+}
+
+export interface SaveStudentFeeOverridesRequest {
+  studentId: string;
+  overrides: SaveStudentFeeOverrideItem[];
+  applicableFrom?: string | null;
+  applicableTo?: string | null;
+  approvedBy?: string | null;
+  remarks?: string | null;
+  syncToUnpaidInvoices: boolean;
+  unpaidInvoiceIds?: string[] | null;
+}
+
+export interface SaveStudentFeeOverridesResult {
+  savedCount: number;
+  removedCount: number;
+  invoicesUpdated: number;
+  message: string;
+  messageHi?: string | null;
 }
 
 

@@ -2599,6 +2599,62 @@ public record UpdateSingleInvoiceItemDto(
     string? Description = null
 );
 
+public record StudentFeeOverrideHeadRowDto(
+    Guid FeeHeadId,
+    string HeadName,
+    string HeadCode,
+    string Frequency,
+    string Category,
+    decimal MatrixAmount,
+    Guid? OverrideId,
+    decimal? CustomAmount,
+    DateTime? ApplicableFrom,
+    DateTime? ApplicableTo,
+    string? Status,
+    string? ApprovedBy,
+    string? Remarks
+);
+
+public record StudentFeeOverrideContextDto(
+    Guid StudentId,
+    string StudentName,
+    string? RollNumber,
+    string? AdmissionNumber,
+    string? ClassName,
+    string? SectionName,
+    string? BatchName,
+    Guid? BranchId,
+    string? BranchName,
+    DateTime CurrentSessionEnd,
+    string CurrentSessionLabel,
+    List<StudentFeeOverrideHeadRowDto> Heads,
+    List<StudentDiscountInvoiceOptionDto> UnpaidInvoices
+);
+
+public record SaveStudentFeeOverrideItemDto(
+    Guid FeeHeadId,
+    decimal CustomAmount
+);
+
+public record SaveStudentFeeOverridesRequestDto(
+    Guid StudentId,
+    List<SaveStudentFeeOverrideItemDto> Overrides,
+    DateTime? ApplicableFrom = null,
+    DateTime? ApplicableTo = null,
+    string? ApprovedBy = null,
+    string? Remarks = null,
+    bool SyncToUnpaidInvoices = true,
+    List<Guid>? UnpaidInvoiceIds = null
+);
+
+public record SaveStudentFeeOverridesResultDto(
+    int SavedCount,
+    int RemovedCount,
+    int InvoicesUpdated,
+    string Message,
+    string? MessageHi = null
+);
+
 public record UpdateInvoiceHeadChangeOpDto(
     string OpType, // "Upsert" | "Remove"
     Guid? FeeHeadId,

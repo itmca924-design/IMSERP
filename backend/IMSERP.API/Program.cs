@@ -1453,6 +1453,26 @@ using (var scope = app.Services.CreateScope())
                         CREATE INDEX IX_FeeMonthExemptions_Tenant_YearMonth ON FeeMonthExemptions (TenantId, [Year], [Month], IsActive);
                     END
 
+                    IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'StudentFeeOverrides')
+                    BEGIN
+                        CREATE TABLE StudentFeeOverrides (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            StudentId UNIQUEIDENTIFIER NOT NULL,
+                            FeeHeadId UNIQUEIDENTIFIER NOT NULL,
+                            CustomAmount DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+                            ApplicableFrom DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            ApplicableTo DATETIME2 NULL,
+                            Status NVARCHAR(32) NOT NULL DEFAULT 'Active',
+                            ApprovedBy NVARCHAR(160) NULL,
+                            Remarks NVARCHAR(400) NULL,
+                            CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            UpdatedAt DATETIME2 NULL
+                        );
+                        CREATE INDEX IX_StudentFeeOverrides_Tenant_Student ON StudentFeeOverrides (TenantId, StudentId, Status);
+                    END
+
                     -- Teacher Module Hybrid School & Login Migrations
                     IF EXISTS (SELECT 1 FROM sys.tables WHERE name = 'SchoolSections') AND NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'ClassTeacherId' AND object_id = OBJECT_ID('SchoolSections'))
                     BEGIN

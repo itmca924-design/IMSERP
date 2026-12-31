@@ -1471,16 +1471,39 @@ public class FeesController : ControllerBase
         decimal hostelMonthlyRate = 0m;
         decimal libraryMonthlyRate = 0m;
 
+        var nowIstSummary = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")).Date;
+        var summaryOverrideMap = (await _dbContext.StudentFeeOverrides
+            .AsNoTracking()
+            .Include(o => o.FeeHead)
+            .Where(o => o.TenantId == student.TenantId &&
+                        o.StudentId == student.Id &&
+                        o.Status == "Active" &&
+                        o.ApplicableFrom <= nowIstSummary &&
+                        (o.ApplicableTo == null || o.ApplicableTo >= nowIstSummary))
+            .ToListAsync())
+            .GroupBy(o => o.FeeHeadId)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.UpdatedAt ?? x.CreatedAt).First());
+
         if (student.IsSchoolStudent && student.ClassId.HasValue)
         {
-            schoolMonthlyRate = await _dbContext.ClassFeeStructures
+            var schoolMonthlyRows = await _dbContext.ClassFeeStructures
                 .AsNoTracking()
                 .Include(c => c.FeeHead)
                 .Where(c => c.ClassId == student.ClassId.Value && c.IsActive)
-                .Where(c => c.FeeHead != null && 
-                            c.FeeHead.Frequency == "Monthly" && 
+                .Where(c => c.FeeHead != null &&
+                            c.FeeHead.Frequency == "Monthly" &&
                             c.FeeHead.Category != "OneTime")
-                .SumAsync(c => c.Amount);
+                .ToListAsync();
+            schoolMonthlyRate = schoolMonthlyRows.Sum(c =>
+                summaryOverrideMap.TryGetValue(c.FeeHeadId, out var ov) ? ov.CustomAmount : c.Amount);
+            var schoolRowIds = schoolMonthlyRows.Select(c => c.FeeHeadId).ToHashSet();
+            schoolMonthlyRate += summaryOverrideMap.Values
+                .Where(o => o.CustomAmount > 0 && o.FeeHead != null &&
+                            !schoolRowIds.Contains(o.FeeHeadId) &&
+                            string.Equals(o.FeeHead.Frequency, "Monthly", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(o.FeeHead.ApplicableTo, "Coaching", StringComparison.OrdinalIgnoreCase) &&
+                            o.FeeHead.Code != "HOSTEL" && o.FeeHead.Code != "MESS" && o.FeeHead.Code != "TRANS" && o.FeeHead.Code != "LIB" && o.FeeHead.Code != "ATTN_FINE")
+                .Sum(o => o.CustomAmount);
         }
 
         if (student.IsCoachingStudent && student.BatchId.HasValue)
@@ -1488,16 +1511,23 @@ public class FeesController : ControllerBase
             coachingMonthlyRate = student.Batch?.StandardMonthlyFee ?? 0m;
             if (coachingMonthlyRate == 0m)
             {
-                coachingMonthlyRate = await _dbContext.ClassFeeStructures
+                var coachMonthlyRows = await _dbContext.ClassFeeStructures
                     .AsNoTracking()
                     .Include(c => c.FeeHead)
                     .Where(c => c.BatchId == student.BatchId.Value && c.IsActive)
-                    .Where(c => c.FeeHead != null && 
-                                c.FeeHead.Frequency == "Monthly" && 
+                    .Where(c => c.FeeHead != null &&
+                                c.FeeHead.Frequency == "Monthly" &&
                                 c.FeeHead.Category != "OneTime")
-                    .SumAsync(c => c.Amount);
+                    .ToListAsync();
+                coachingMonthlyRate = coachMonthlyRows.Sum(c =>
+                    summaryOverrideMap.TryGetValue(c.FeeHeadId, out var ov) ? ov.CustomAmount : c.Amount);
             }
         }
+
+        var facilityOverrideByCode = summaryOverrideMap.Values
+            .Where(o => o.CustomAmount > 0m && o.FeeHead != null && !string.IsNullOrWhiteSpace(o.FeeHead.Code))
+            .GroupBy(o => o.FeeHead!.Code!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().CustomAmount, StringComparer.OrdinalIgnoreCase);
 
         if (student.IsTransportStudent)
         {
@@ -1520,7 +1550,9 @@ public class FeesController : ControllerBase
                     : transAlloc.MonthlyFare;
                 if (effectiveFare > 0)
                 {
-                    transportMonthlyRate = effectiveFare;
+                    transportMonthlyRate = facilityOverrideByCode.TryGetValue("TRANS", out var customTrans)
+                        ? customTrans
+                        : effectiveFare;
                 }
             }
         }
@@ -1532,13 +1564,21 @@ public class FeesController : ControllerBase
                 .FirstOrDefaultAsync(a => a.StudentId == student.Id && a.Status == "Active");
             if (hostelAlloc != null)
             {
-                hostelMonthlyRate = hostelAlloc.MonthlyRent + (hostelAlloc.IsMessIncluded ? hostelAlloc.MonthlyMessFee : 0m);
+                decimal rentPart = hostelAlloc.MonthlyRent > 0m
+                    ? (facilityOverrideByCode.TryGetValue("HOSTEL", out var customHostel) ? customHostel : hostelAlloc.MonthlyRent)
+                    : 0m;
+                decimal messPart = (hostelAlloc.IsMessIncluded && hostelAlloc.MonthlyMessFee > 0m)
+                    ? (facilityOverrideByCode.TryGetValue("MESS", out var customMess) ? customMess : hostelAlloc.MonthlyMessFee)
+                    : 0m;
+                hostelMonthlyRate = rentPart + messPart;
             }
         }
 
         if (student.IsLibraryMember && student.MonthlyLibraryFee > 0)
         {
-            libraryMonthlyRate = student.MonthlyLibraryFee;
+            libraryMonthlyRate = facilityOverrideByCode.TryGetValue("LIB", out var customLib)
+                ? customLib
+                : student.MonthlyLibraryFee;
         }
 
         decimal monthlyFeeRate = schoolMonthlyRate + coachingMonthlyRate + transportMonthlyRate + hostelMonthlyRate + libraryMonthlyRate;
@@ -5863,6 +5903,19 @@ public class FeesController : ControllerBase
             .GroupBy(c => c.StudentId)
             .ToDictionary(g => g.Key, g => g.ToList());
 
+        var activeFeeOverrides = await _dbContext.StudentFeeOverrides
+            .AsNoTracking()
+            .Include(o => o.FeeHead)
+            .Where(o => o.TenantId == _currentUser.TenantId &&
+                        o.Status == "Active" &&
+                        o.ApplicableFrom <= maxPeriodEnd &&
+                        (o.ApplicableTo == null || o.ApplicableTo >= basePeriodStart) &&
+                        studentIds.Contains(o.StudentId))
+            .ToListAsync();
+        var overridesByStudent = activeFeeOverrides
+            .GroupBy(o => o.StudentId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
         var siblingLinks = await _dbContext.StudentSiblings
             .AsNoTracking()
             .Where(s => s.DiscountPercent > 0 && studentIds.Contains(s.StudentId))
@@ -6196,6 +6249,7 @@ public class FeesController : ControllerBase
 
             var applicableCoachingHeads = SelectApplicableFeeHeads(coachingStructures, isFirstCoachingInvoice, coachingBilledOneTime);
 
+            var studentOverrideMap = ResolveStudentOverridesForPeriod(overridesByStudent, s, studentPeriodStart, studentPeriodEnd);
             var invoiceItems = new List<FeeInvoiceItem>();
             decimal totalAmount = 0;
 
@@ -6223,14 +6277,18 @@ public class FeesController : ControllerBase
                         continue;
                     }
 
+                    decimal unitAmt = studentOverrideMap.TryGetValue(head.FeeHeadId, out var scOv)
+                        ? scOv.CustomAmount
+                        : head.Amount;
+
                     // Fail-Safe 2: Skip non-positive amounts (e.g. ₹0 fee heads) so no empty invoice items are generated
-                    if (head.Amount <= 0)
+                    if (unitAmt <= 0)
                     {
                         continue;
                     }
 
                     bool isRecurring = head.FeeHead == null || head.FeeHead.Frequency == "Monthly" || head.FeeHead.Frequency == "Quarterly";
-                    decimal headAmount = isRecurring ? (head.Amount * studentCycleMonths) : head.Amount;
+                    decimal headAmount = isRecurring ? (unitAmt * studentCycleMonths) : unitAmt;
                     totalAmount += headAmount;
 
                     string headName = head.FeeHead?.Name ?? "Fee Head";
@@ -6249,13 +6307,16 @@ public class FeesController : ControllerBase
                 // Add Coaching items
                 foreach (var head in applicableCoachingHeads)
                 {
-                    if (head.Amount <= 0)
+                    decimal unitAmt = studentOverrideMap.TryGetValue(head.FeeHeadId, out var coOv)
+                        ? coOv.CustomAmount
+                        : head.Amount;
+                    if (unitAmt <= 0)
                     {
                         continue;
                     }
 
                     bool isRecurring = head.FeeHead == null || head.FeeHead.Frequency == "Monthly" || head.FeeHead.Frequency == "Quarterly";
-                    decimal headAmount = isRecurring ? (head.Amount * studentCycleMonths) : head.Amount;
+                    decimal headAmount = isRecurring ? (unitAmt * studentCycleMonths) : unitAmt;
                     totalAmount += headAmount;
 
                     string headName = sharedFeeHeadIds.Contains(head.FeeHeadId)
@@ -6340,13 +6401,18 @@ public class FeesController : ControllerBase
                 }
             }
 
+            totalAmount += AppendExtraMonthlyStudentOverrides(_currentUser.TenantId, invoiceItems, studentOverrideMap, studentCycleMonths, s.IsSchoolStudent, s.IsCoachingStudent);
+
             // Dual-enrollment safeguard: ensure Coaching Fee is present if student is enrolled in a Coaching Batch
             bool hasCoachingHead = invoiceItems.Any(i =>
                 (i.Description != null && i.Description.StartsWith("Coaching:")) ||
                 (coachFeeHead != null && i.FeeHeadId == coachFeeHead.Id));
             if (s.BatchId.HasValue && s.IsCoachingStudent && !hasCoachingHead && (s.Batch?.StandardMonthlyFee ?? 0) > 0 && effectiveCoachingDate.Date <= studentPeriodEnd.Date)
             {
-                var coachingRate = (s.Batch?.StandardMonthlyFee ?? 0) * studentCycleMonths;
+                var unitCoach = (coachFeeHead != null && studentOverrideMap.TryGetValue(coachFeeHead.Id, out var dualOv))
+                    ? dualOv.CustomAmount
+                    : (s.Batch?.StandardMonthlyFee ?? 0);
+                var coachingRate = unitCoach * studentCycleMonths;
                 if (coachingRate > 0)
                 {
                     totalAmount += coachingRate;
@@ -6394,30 +6460,42 @@ public class FeesController : ControllerBase
 
                 if (allocation.MonthlyRent > 0)
                 {
-                    decimal rentAmount = allocation.MonthlyRent * studentCycleMonths;
-                    totalAmount += rentAmount;
-                    invoiceItems.Add(new FeeInvoiceItem
+                    decimal unitRent = (hostelFeeHeadId.HasValue && studentOverrideMap.TryGetValue(hostelFeeHeadId.Value, out var hostelOv))
+                        ? hostelOv.CustomAmount
+                        : allocation.MonthlyRent;
+                    decimal rentAmount = unitRent * studentCycleMonths;
+                    if (rentAmount > 0)
                     {
-                        TenantId  = _currentUser.TenantId,
-                        FeeHeadId = hostelFeeHeadId,
-                        HeadName  = $"Hostel / Accommodation Fee (Rm {roomLabel} - Bed {bedLabel})",
-                        Amount    = rentAmount,
-                        PaidAmount = 0
-                    });
+                        totalAmount += rentAmount;
+                        invoiceItems.Add(new FeeInvoiceItem
+                        {
+                            TenantId  = _currentUser.TenantId,
+                            FeeHeadId = hostelFeeHeadId,
+                            HeadName  = $"Hostel / Accommodation Fee (Rm {roomLabel} - Bed {bedLabel})",
+                            Amount    = rentAmount,
+                            PaidAmount = 0
+                        });
+                    }
                 }
 
                 if (allocation.IsMessIncluded && allocation.MonthlyMessFee > 0)
                 {
-                    decimal messAmount = allocation.MonthlyMessFee * studentCycleMonths;
-                    totalAmount += messAmount;
-                    invoiceItems.Add(new FeeInvoiceItem
+                    decimal unitMess = (messFeeHeadId.HasValue && studentOverrideMap.TryGetValue(messFeeHeadId.Value, out var messOv))
+                        ? messOv.CustomAmount
+                        : allocation.MonthlyMessFee;
+                    decimal messAmount = unitMess * studentCycleMonths;
+                    if (messAmount > 0)
                     {
-                        TenantId  = _currentUser.TenantId,
-                        FeeHeadId = messFeeHeadId,
-                        HeadName  = $"Mess & Dining Fee ({allocation.MessPlan})",
-                        Amount    = messAmount,
-                        PaidAmount = 0
-                    });
+                        totalAmount += messAmount;
+                        invoiceItems.Add(new FeeInvoiceItem
+                        {
+                            TenantId  = _currentUser.TenantId,
+                            FeeHeadId = messFeeHeadId,
+                            HeadName  = $"Mess & Dining Fee ({allocation.MessPlan})",
+                            Amount    = messAmount,
+                            PaidAmount = 0
+                        });
+                    }
                 }
             }
             // ─────────────────────────────────────────────────────────────────────
@@ -6425,16 +6503,22 @@ public class FeesController : ControllerBase
             // ── Inject Optional Library / Reading Room Fee (if opted-in by this student) ──
             if (s.IsLibraryMember && s.MonthlyLibraryFee > 0)
             {
-                decimal libAmount = s.MonthlyLibraryFee * studentCycleMonths;
-                totalAmount += libAmount;
-                invoiceItems.Add(new FeeInvoiceItem
+                decimal unitLib = (libFeeHeadId.HasValue && studentOverrideMap.TryGetValue(libFeeHeadId.Value, out var libOv))
+                    ? libOv.CustomAmount
+                    : s.MonthlyLibraryFee;
+                decimal libAmount = unitLib * studentCycleMonths;
+                if (libAmount > 0)
                 {
-                    TenantId   = _currentUser.TenantId,
-                    FeeHeadId  = libFeeHeadId,
-                    HeadName   = $"Library & Reading Room ({s.LibraryMembershipType ?? "Membership"})",
-                    Amount     = libAmount,
-                    PaidAmount = 0
-                });
+                    totalAmount += libAmount;
+                    invoiceItems.Add(new FeeInvoiceItem
+                    {
+                        TenantId   = _currentUser.TenantId,
+                        FeeHeadId  = libFeeHeadId,
+                        HeadName   = $"Library & Reading Room ({s.LibraryMembershipType ?? "Membership"})",
+                        Amount     = libAmount,
+                        PaidAmount = 0
+                    });
+                }
             }
 
             // ── Inject Transport Fee (if student has active transport allocation) ──
@@ -6446,8 +6530,13 @@ public class FeesController : ControllerBase
                 if (transportAlloc == null)
                     transportByStudent.TryGetValue(s.Id, out transportAlloc);
             }
-            decimal effectiveTransportMonthlyFare = transportAlloc != null && !transportAlloc.IsFreeAllocation
+            decimal baseTransportMonthlyFare = transportAlloc != null && !transportAlloc.IsFreeAllocation
                 ? ((transportAlloc.Stop != null && transportAlloc.Stop.MonthlyFare > 0) ? transportAlloc.Stop.MonthlyFare : transportAlloc.MonthlyFare)
+                : 0m;
+            decimal effectiveTransportMonthlyFare = baseTransportMonthlyFare > 0
+                ? ((transFeeHeadId.HasValue && studentOverrideMap.TryGetValue(transFeeHeadId.Value, out var transOv))
+                    ? transOv.CustomAmount
+                    : baseTransportMonthlyFare)
                 : 0m;
             if (transportAlloc != null && !transportAlloc.IsFreeAllocation && effectiveTransportMonthlyFare > 0)
             {
@@ -7365,6 +7454,14 @@ public class FeesController : ControllerBase
             .ToListAsync();
         var concessionsByStudent = activeConcessions.GroupBy(c => c.StudentId).ToDictionary(g => g.Key, g => g.ToList());
 
+        var catchUpOverridesByStudent = (await _dbContext.StudentFeeOverrides
+            .AsNoTracking()
+            .Include(o => o.FeeHead)
+            .Where(o => o.TenantId == _currentUser.TenantId && o.Status == "Active" && studentIds.Contains(o.StudentId))
+            .ToListAsync())
+            .GroupBy(o => o.StudentId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
         var siblingLinksByStudent = (await _dbContext.StudentSiblings
             .AsNoTracking()
             .Where(s => s.TenantId == _currentUser.TenantId && s.DiscountPercent > 0 && studentIds.Contains(s.StudentId))
@@ -7519,6 +7616,7 @@ public class FeesController : ControllerBase
                 if (applicableSchoolHeads.Count == 0 && applicableCoachHeads.Count == 0 && !(s.IsCoachingStudent && (s.Batch?.StandardMonthlyFee ?? 0) > 0))
                     continue;
 
+                var spanOverrideMap = ResolveStudentOverridesForPeriod(catchUpOverridesByStudent, s, spanStart, spanEnd);
                 var invoiceItems = new List<FeeInvoiceItem>();
                 decimal totalAmount = 0m;
                 var sharedIds = applicableSchoolHeads.Select(h => h.FeeHeadId).Intersect(applicableCoachHeads.Select(h => h.FeeHeadId)).ToHashSet();
@@ -7527,10 +7625,11 @@ public class FeesController : ControllerBase
                 {
                     if (head.FeeHead != null && (head.FeeHead.Code == "HOSTEL" || head.FeeHead.Code == "MESS" || head.FeeHead.Code == "TRANS")) continue;
                     if (head.FeeHead != null && head.FeeHead.Code == "LIB" && !s.IsLibraryMember) continue;
-                    if (head.Amount <= 0) continue;
+                    decimal unitAmt = spanOverrideMap.TryGetValue(head.FeeHeadId, out var scOv) ? scOv.CustomAmount : head.Amount;
+                    if (unitAmt <= 0) continue;
 
                     bool isRecurring = head.FeeHead == null || head.FeeHead.Frequency == "Monthly" || head.FeeHead.Frequency == "Quarterly";
-                    decimal amt = isRecurring ? (head.Amount * spanCycleMonths) : head.Amount;
+                    decimal amt = isRecurring ? (unitAmt * spanCycleMonths) : unitAmt;
                     totalAmount += amt;
                     invoiceItems.Add(new FeeInvoiceItem
                     {
@@ -7550,9 +7649,10 @@ public class FeesController : ControllerBase
 
                 foreach (var head in applicableCoachHeads)
                 {
-                    if (head.Amount <= 0) continue;
+                    decimal unitAmt = spanOverrideMap.TryGetValue(head.FeeHeadId, out var coOv) ? coOv.CustomAmount : head.Amount;
+                    if (unitAmt <= 0) continue;
                     bool isRecurring = head.FeeHead == null || head.FeeHead.Frequency == "Monthly" || head.FeeHead.Frequency == "Quarterly";
-                    decimal amt = isRecurring ? (head.Amount * spanCycleMonths) : head.Amount;
+                    decimal amt = isRecurring ? (unitAmt * spanCycleMonths) : unitAmt;
                     totalAmount += amt;
                     string hName = sharedIds.Contains(head.FeeHeadId) ? $"{head.FeeHead?.Name ?? "Fee Head"} ({s.Batch?.Name ?? "Coaching"})" : (head.FeeHead?.Name ?? "Fee Head");
                     invoiceItems.Add(new FeeInvoiceItem
@@ -7571,12 +7671,17 @@ public class FeesController : ControllerBase
                     hasPriorCoach = true;
                 }
 
+                totalAmount += AppendExtraMonthlyStudentOverrides(_currentUser.TenantId, invoiceItems, spanOverrideMap, spanCycleMonths, s.IsSchoolStudent, s.IsCoachingStudent);
+
                 if (ctx.HasCoachingModule && s.BatchId.HasValue && s.IsCoachingStudent && !string.Equals(ctx.NormalizedScope, "school", StringComparison.OrdinalIgnoreCase) && (s.Batch?.StandardMonthlyFee ?? 0) > 0 && effectiveCoachDate.Date <= spanEnd.Date)
                 {
                     bool hasCoachLine = invoiceItems.Any(i => (i.Description != null && i.Description.StartsWith("Coaching:")) || (coachFeeHead != null && i.FeeHeadId == coachFeeHead.Id));
                     if (!hasCoachLine)
                     {
-                        decimal cAmt = (s.Batch?.StandardMonthlyFee ?? 0m) * spanCycleMonths;
+                        decimal unitCoach = (coachFeeHead != null && spanOverrideMap.TryGetValue(coachFeeHead.Id, out var dualOv))
+                            ? dualOv.CustomAmount
+                            : (s.Batch?.StandardMonthlyFee ?? 0m);
+                        decimal cAmt = unitCoach * spanCycleMonths;
                         if (cAmt > 0)
                         {
                             totalAmount += cAmt;
@@ -7601,24 +7706,42 @@ public class FeesController : ControllerBase
                     var roomLabel = alloc.Bed?.Room?.RoomNumber ?? "Room";
                     if (alloc.MonthlyRent > 0)
                     {
-                        decimal rentAmt = alloc.MonthlyRent * spanCycleMonths;
-                        totalAmount += rentAmt;
-                        invoiceItems.Add(new FeeInvoiceItem { TenantId = _currentUser.TenantId, FeeHeadId = hostelFeeHeadId, HeadName = $"Hostel / Accommodation Fee (Rm {roomLabel} - Bed {bedLabel})", Amount = rentAmt, PaidAmount = 0 });
+                        decimal unitRent = (hostelFeeHeadId.HasValue && spanOverrideMap.TryGetValue(hostelFeeHeadId.Value, out var hostelOv))
+                            ? hostelOv.CustomAmount
+                            : alloc.MonthlyRent;
+                        decimal rentAmt = unitRent * spanCycleMonths;
+                        if (rentAmt > 0)
+                        {
+                            totalAmount += rentAmt;
+                            invoiceItems.Add(new FeeInvoiceItem { TenantId = _currentUser.TenantId, FeeHeadId = hostelFeeHeadId, HeadName = $"Hostel / Accommodation Fee (Rm {roomLabel} - Bed {bedLabel})", Amount = rentAmt, PaidAmount = 0 });
+                        }
                     }
                     if (alloc.IsMessIncluded && alloc.MonthlyMessFee > 0)
                     {
-                        decimal messAmt = alloc.MonthlyMessFee * spanCycleMonths;
-                        totalAmount += messAmt;
-                        invoiceItems.Add(new FeeInvoiceItem { TenantId = _currentUser.TenantId, FeeHeadId = messFeeHeadId, HeadName = $"Mess & Dining Fee ({alloc.MessPlan})", Amount = messAmt, PaidAmount = 0 });
+                        decimal unitMess = (messFeeHeadId.HasValue && spanOverrideMap.TryGetValue(messFeeHeadId.Value, out var messOv))
+                            ? messOv.CustomAmount
+                            : alloc.MonthlyMessFee;
+                        decimal messAmt = unitMess * spanCycleMonths;
+                        if (messAmt > 0)
+                        {
+                            totalAmount += messAmt;
+                            invoiceItems.Add(new FeeInvoiceItem { TenantId = _currentUser.TenantId, FeeHeadId = messFeeHeadId, HeadName = $"Mess & Dining Fee ({alloc.MessPlan})", Amount = messAmt, PaidAmount = 0 });
+                        }
                     }
                 }
 
                 // Library
                 if (s.IsLibraryMember && s.MonthlyLibraryFee > 0)
                 {
-                    decimal libAmt = s.MonthlyLibraryFee * spanCycleMonths;
-                    totalAmount += libAmt;
-                    invoiceItems.Add(new FeeInvoiceItem { TenantId = _currentUser.TenantId, FeeHeadId = libFeeHeadId, HeadName = $"Library & Reading Room ({s.LibraryMembershipType ?? "Membership"})", Amount = libAmt, PaidAmount = 0 });
+                    decimal unitLib = (libFeeHeadId.HasValue && spanOverrideMap.TryGetValue(libFeeHeadId.Value, out var libOv))
+                        ? libOv.CustomAmount
+                        : s.MonthlyLibraryFee;
+                    decimal libAmt = unitLib * spanCycleMonths;
+                    if (libAmt > 0)
+                    {
+                        totalAmount += libAmt;
+                        invoiceItems.Add(new FeeInvoiceItem { TenantId = _currentUser.TenantId, FeeHeadId = libFeeHeadId, HeadName = $"Library & Reading Room ({s.LibraryMembershipType ?? "Membership"})", Amount = libAmt, PaidAmount = 0 });
+                    }
                 }
 
                 // Transport
@@ -7628,8 +7751,13 @@ public class FeesController : ControllerBase
                     if (s.TransportAllocationId.HasValue) transportByAllocId.TryGetValue(s.TransportAllocationId.Value, out trAlloc);
                     if (trAlloc == null) transportByStudent.TryGetValue(s.Id, out trAlloc);
                 }
-                decimal monthlyTrFare = trAlloc != null && !trAlloc.IsFreeAllocation
+                decimal baseTrFare = trAlloc != null && !trAlloc.IsFreeAllocation
                     ? ((trAlloc.Stop != null && trAlloc.Stop.MonthlyFare > 0) ? trAlloc.Stop.MonthlyFare : trAlloc.MonthlyFare)
+                    : 0m;
+                decimal monthlyTrFare = baseTrFare > 0
+                    ? ((transFeeHeadId.HasValue && spanOverrideMap.TryGetValue(transFeeHeadId.Value, out var trOv))
+                        ? trOv.CustomAmount
+                        : baseTrFare)
                     : 0m;
                 if (trAlloc != null && !trAlloc.IsFreeAllocation && monthlyTrFare > 0)
                 {
@@ -7845,6 +7973,64 @@ public class FeesController : ControllerBase
             : $"कोई नया इनवॉइस जरूरी नहीं — सभी {skippedStudents} छात्रों की बिलिंग {targetLabel} तक पहले से पूर्ण है या कट-ऑफ के बाद है।";
 
         return Ok(new CatchUpInvoicesResultDto(newInvoices.Count, skippedStudents, studentsGenerated, msgEn, msgHi));
+    }
+
+    private static Dictionary<Guid, StudentFeeOverride> ResolveStudentOverridesForPeriod(
+        Dictionary<Guid, List<StudentFeeOverride>> overridesByStudent,
+        Student student,
+        DateTime periodStart,
+        DateTime periodEnd)
+    {
+        if (!overridesByStudent.TryGetValue(student.Id, out var list) || list.Count == 0)
+            return new Dictionary<Guid, StudentFeeOverride>();
+
+        return list
+            .Where(o => (o.BranchId == null || student.BranchId == null || o.BranchId == student.BranchId) &&
+                        o.ApplicableFrom <= periodEnd &&
+                        (o.ApplicableTo == null || o.ApplicableTo >= periodStart))
+            .GroupBy(o => o.FeeHeadId)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.UpdatedAt ?? x.CreatedAt).First());
+    }
+
+    private static decimal AppendExtraMonthlyStudentOverrides(
+        Guid tenantId,
+        List<FeeInvoiceItem> invoiceItems,
+        Dictionary<Guid, StudentFeeOverride> studentOverrideMap,
+        int cycleMonths,
+        bool isSchoolStudent,
+        bool isCoachingStudent)
+    {
+        decimal added = 0m;
+        foreach (var extraOv in studentOverrideMap.Values)
+        {
+            if (extraOv.CustomAmount <= 0 || extraOv.FeeHead == null) continue;
+            var fh = extraOv.FeeHead;
+            if (fh.Code == "HOSTEL" || fh.Code == "MESS" || fh.Code == "TRANS" || fh.Code == "LIB" || fh.Code == "ATTN_FINE" || fh.Code == "COACH_ATTN")
+                continue;
+            if (!string.Equals(fh.Frequency, "Monthly", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (string.Equals(fh.ApplicableTo, "Coaching", StringComparison.OrdinalIgnoreCase) && !isCoachingStudent)
+                continue;
+            if (string.Equals(fh.ApplicableTo, "School", StringComparison.OrdinalIgnoreCase) && !isSchoolStudent)
+                continue;
+            if (invoiceItems.Any(i => i.FeeHeadId == extraOv.FeeHeadId))
+                continue;
+
+            decimal amt = extraOv.CustomAmount * Math.Max(1, cycleMonths);
+            added += amt;
+            invoiceItems.Add(new FeeInvoiceItem
+            {
+                TenantId = tenantId,
+                FeeHeadId = extraOv.FeeHeadId,
+                HeadName = fh.Name,
+                Amount = amt,
+                PaidAmount = 0,
+                Description = string.Equals(fh.ApplicableTo, "Coaching", StringComparison.OrdinalIgnoreCase)
+                    ? $"Coaching:{extraOv.FeeHeadId}"
+                    : $"School:{extraOv.FeeHeadId}"
+            });
+        }
+        return added;
     }
 
     [HttpPost("cancel-invoice/{invoiceId}")]

@@ -2940,6 +2940,36 @@ public class StudentFeeConcession
     public FeeHead? FeeHead { get; set; }
 }
 
+/// <summary>
+/// Per-student custom fee rate override for any Fee Head (independent of ClassFeeStructure & StudentFeeConcession).
+/// Used when an individual student (e.g. mid-session new admission) is billed a custom head rate without affecting existing students.
+/// </summary>
+public class StudentFeeOverride
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? BranchId { get; set; }
+    public Guid StudentId { get; set; }
+    public Guid FeeHeadId { get; set; }
+    public decimal CustomAmount { get; set; } = 0m;
+    public DateTime ApplicableFrom { get; set; } = DateTime.UtcNow;
+    public DateTime? ApplicableTo { get; set; }
+    public string Status { get; set; } = "Active"; // Active, Paused
+    public string? ApprovedBy { get; set; }
+    public string? Remarks { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? UpdatedAt { get; set; }
+
+    [ForeignKey("StudentId")]
+    public Student? Student { get; set; }
+
+    [ForeignKey("BranchId")]
+    public Branch? Branch { get; set; }
+
+    [ForeignKey("FeeHeadId")]
+    public FeeHead? FeeHead { get; set; }
+}
+
 public class FeeMonthExemption
 {
     public Guid Id { get; set; } = Guid.NewGuid();

@@ -108,6 +108,7 @@ public interface IIMSERPDbContext
     DbSet<StudentHealthRecord> StudentHealthRecords { get; }
     DbSet<StudentSibling> StudentSiblings { get; }
     DbSet<StudentFeeConcession> StudentFeeConcessions { get; }
+    DbSet<StudentFeeOverride> StudentFeeOverrides { get; }
     DbSet<FeeMonthExemption> FeeMonthExemptions { get; }
     DbSet<StudyMaterial> StudyMaterials { get; }
     DbSet<SchoolPeriodSlot> SchoolPeriodSlots { get; }

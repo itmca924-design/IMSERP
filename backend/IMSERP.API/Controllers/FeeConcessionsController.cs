@@ -1617,6 +1617,20 @@ public class FeeConcessionsController : ControllerBase
             }
         }
 
+        var nowIstOv = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, ResolveIstTz()).Date;
+        var activeStudentOverrides = await _dbContext.StudentFeeOverrides
+            .AsNoTracking()
+            .Where(o => o.TenantId == _currentUser.TenantId &&
+                        o.StudentId == student.Id &&
+                        o.Status == "Active" &&
+                        o.ApplicableFrom <= nowIstOv &&
+                        (o.ApplicableTo == null || o.ApplicableTo >= nowIstOv))
+            .ToListAsync();
+        foreach (var ov in activeStudentOverrides.Where(x => x.CustomAmount > 0m))
+        {
+            matrixRateByHeadId[ov.FeeHeadId] = ov.CustomAmount;
+        }
+
         var headOptions = new List<StudentDiscountHeadOptionDto>();
         var seenHeadKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -2047,6 +2061,21 @@ public class FeeConcessionsController : ControllerBase
                 .ToListAsync()
             : new List<ClassFeeStructure>();
 
+        var nowIstRoster = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, ResolveIstTz()).Date;
+        var rosterOverridesByStudent = (studentIds.Count > 0 && selectedHeadId.HasValue)
+            ? (await _dbContext.StudentFeeOverrides
+                .AsNoTracking()
+                .Where(o => o.TenantId == _currentUser.TenantId &&
+                            o.Status == "Active" &&
+                            o.FeeHeadId == selectedHeadId.Value &&
+                            studentIds.Contains(o.StudentId) &&
+                            o.ApplicableFrom <= nowIstRoster &&
+                            (o.ApplicableTo == null || o.ApplicableTo >= nowIstRoster))
+                .ToListAsync())
+                .GroupBy(o => o.StudentId)
+                .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.UpdatedAt ?? x.CreatedAt).First().CustomAmount)
+            : new Dictionary<Guid, decimal>();
+
         var rows = students.Select(s =>
         {
             pendingByStudent.TryGetValue(s.Id, out var stuInvs);
@@ -2068,6 +2097,10 @@ public class FeeConcessionsController : ControllerBase
                             break;
                         }
                     }
+                }
+                if (headRate <= 0m && rosterOverridesByStudent.TryGetValue(s.Id, out var ovRate) && ovRate > 0m)
+                {
+                    headRate = ovRate;
                 }
                 if (headRate <= 0m)
                 {
@@ -2515,5 +2548,463 @@ public class FeeConcessionsController : ControllerBase
             pendingBillMode,
             trackedUpdatedInvoiceIds
         );
+    }
+
+    // ─── Student Custom Fee Rate Overrides (Per-Student Head Rate > / ≠ Class Matrix) ─────
+
+    [HttpGet("student/{studentId}/fee-overrides")]
+    public async Task<ActionResult<StudentFeeOverrideContextDto>> GetStudentFeeOverrides(Guid studentId)
+    {
+        if (User.IsInRole("Student") || User.IsInRole("Parent"))
+            return Forbid();
+
+        var student = await _dbContext.Students
+            .AsNoTracking()
+            .Include(s => s.Class)
+            .Include(s => s.Section)
+            .Include(s => s.Batch)
+            .Include(s => s.Branch)
+            .FirstOrDefaultAsync(s => s.Id == studentId && s.TenantId == _currentUser.TenantId);
+
+        if (student == null)
+            return NotFound(new { message = "Student not found." });
+
+        if (_currentUser.BranchId.HasValue && student.BranchId.HasValue && student.BranchId != _currentUser.BranchId.Value)
+            return Forbid();
+
+        var (tenantHasSchool, tenantHasCoaching) = await ResolveTenantModulesAsync();
+        bool allowCoachingHeads = tenantHasCoaching && !(student.IsSchoolStudent && !student.IsCoachingStudent);
+        bool allowSchoolHeads = tenantHasSchool && !(!student.IsSchoolStudent && student.IsCoachingStudent);
+
+        var excludedSystemCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "ATTN_FINE", "COACH_ATTN"
+        };
+
+        // Resolve student's active Transport, Hostel, Mess & Library baseline rates so those facilities
+        // only appear for students who actually use them — leaving all master tables & other students untouched.
+        decimal? studentTransportBaseFare = null;
+        if (student.IsTransportStudent)
+        {
+            var trAlloc = student.TransportAllocationId.HasValue
+                ? await _dbContext.TransportAllocations
+                    .AsNoTracking()
+                    .Include(t => t.Stop)
+                    .FirstOrDefaultAsync(t => t.Id == student.TransportAllocationId.Value && t.Status == "Active")
+                : null;
+            trAlloc ??= await _dbContext.TransportAllocations
+                .AsNoTracking()
+                .Include(t => t.Stop)
+                .Where(t => t.StudentId == student.Id && t.Status == "Active")
+                .OrderByDescending(t => t.CreatedAt)
+                .FirstOrDefaultAsync();
+            if (trAlloc != null && !trAlloc.IsFreeAllocation)
+            {
+                decimal trFare = (trAlloc.Stop != null && trAlloc.Stop.MonthlyFare > 0)
+                    ? trAlloc.Stop.MonthlyFare
+                    : trAlloc.MonthlyFare;
+                if (trFare > 0m) studentTransportBaseFare = trFare;
+            }
+        }
+
+        decimal? studentHostelBaseRent = null;
+        decimal? studentMessBaseFee = null;
+        var hostelAlloc = await _dbContext.HostelAllocations
+            .AsNoTracking()
+            .FirstOrDefaultAsync(a => a.TenantId == _currentUser.TenantId && a.StudentId == student.Id && a.Status == "Active");
+        if (hostelAlloc != null)
+        {
+            if (hostelAlloc.MonthlyRent > 0m) studentHostelBaseRent = hostelAlloc.MonthlyRent;
+            if (hostelAlloc.IsMessIncluded && hostelAlloc.MonthlyMessFee > 0m) studentMessBaseFee = hostelAlloc.MonthlyMessFee;
+        }
+
+        decimal? studentLibraryBaseFee = (student.IsLibraryMember && student.MonthlyLibraryFee > 0m)
+            ? student.MonthlyLibraryFee
+            : null;
+
+        var existingOverrides = await _dbContext.StudentFeeOverrides
+            .AsNoTracking()
+            .Where(o => o.TenantId == _currentUser.TenantId && o.StudentId == student.Id && o.Status == "Active")
+            .ToListAsync();
+        var overrideByHeadId = existingOverrides
+            .GroupBy(o => o.FeeHeadId)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.UpdatedAt ?? x.CreatedAt).First());
+
+        var allHeads = await _dbContext.FeeHeads
+            .AsNoTracking()
+            .Where(h => h.TenantId == _currentUser.TenantId && h.IsActive)
+            .OrderBy(h => h.SortOrder)
+            .ThenBy(h => h.Name)
+            .ToListAsync();
+
+        bool IsEligibleFacilityHead(FeeHead h)
+        {
+            var code = (h.Code ?? string.Empty).Trim();
+            if (string.Equals(code, "TRANS", StringComparison.OrdinalIgnoreCase))
+                return studentTransportBaseFare.HasValue || overrideByHeadId.ContainsKey(h.Id);
+            if (string.Equals(code, "HOSTEL", StringComparison.OrdinalIgnoreCase))
+                return studentHostelBaseRent.HasValue || overrideByHeadId.ContainsKey(h.Id);
+            if (string.Equals(code, "MESS", StringComparison.OrdinalIgnoreCase))
+                return studentMessBaseFee.HasValue || overrideByHeadId.ContainsKey(h.Id);
+            if (string.Equals(code, "LIB", StringComparison.OrdinalIgnoreCase))
+                return studentLibraryBaseFee.HasValue || overrideByHeadId.ContainsKey(h.Id);
+            return true;
+        }
+
+        var eligibleHeads = allHeads
+            .Where(h => !excludedSystemCodes.Contains(h.Code ?? string.Empty) &&
+                        IsEligibleFacilityHead(h) &&
+                        IsFeeHeadAllowedForScope(h, allowSchoolHeads, allowCoachingHeads))
+            .ToList();
+
+        var matrixRateByHeadId = new Dictionary<Guid, decimal>();
+        if (student.ClassId.HasValue || student.BatchId.HasValue)
+        {
+            var matrixStructures = await _dbContext.ClassFeeStructures
+                .AsNoTracking()
+                .Where(cfs => cfs.TenantId == _currentUser.TenantId && cfs.IsActive &&
+                    ((student.ClassId.HasValue && cfs.ClassId == student.ClassId.Value) ||
+                     (student.BatchId.HasValue && cfs.BatchId == student.BatchId.Value)))
+                .ToListAsync();
+            foreach (var grp in matrixStructures.GroupBy(cfs => cfs.FeeHeadId))
+            {
+                var maxRate = grp.Max(x => x.Amount);
+                if (maxRate > 0m)
+                    matrixRateByHeadId[grp.Key] = maxRate;
+            }
+        }
+
+        // Populate true facility baseline rates (from Transport Stop, Hostel Allocation, Library plan) without overwriting with saved overrides
+        foreach (var h in eligibleHeads)
+        {
+            var code = (h.Code ?? string.Empty).Trim();
+            if (string.Equals(code, "TRANS", StringComparison.OrdinalIgnoreCase) && studentTransportBaseFare.HasValue)
+                matrixRateByHeadId[h.Id] = studentTransportBaseFare.Value;
+            else if (string.Equals(code, "HOSTEL", StringComparison.OrdinalIgnoreCase) && studentHostelBaseRent.HasValue)
+                matrixRateByHeadId[h.Id] = studentHostelBaseRent.Value;
+            else if (string.Equals(code, "MESS", StringComparison.OrdinalIgnoreCase) && studentMessBaseFee.HasValue)
+                matrixRateByHeadId[h.Id] = studentMessBaseFee.Value;
+            else if (string.Equals(code, "LIB", StringComparison.OrdinalIgnoreCase) && studentLibraryBaseFee.HasValue)
+                matrixRateByHeadId[h.Id] = studentLibraryBaseFee.Value;
+        }
+
+        var rows = eligibleHeads
+            .Select(h =>
+            {
+                matrixRateByHeadId.TryGetValue(h.Id, out decimal matrixAmt);
+                overrideByHeadId.TryGetValue(h.Id, out var ov);
+                return new StudentFeeOverrideHeadRowDto(
+                    h.Id,
+                    h.Name,
+                    h.Code,
+                    h.Frequency,
+                    h.Category,
+                    matrixAmt,
+                    ov?.Id,
+                    ov?.CustomAmount,
+                    ov?.ApplicableFrom,
+                    ov?.ApplicableTo,
+                    ov?.Status,
+                    ov?.ApprovedBy,
+                    ov?.Remarks
+                );
+            })
+            .OrderByDescending(r => r.CustomAmount.HasValue)
+            .ThenByDescending(r => r.MatrixAmount > 0m)
+            .ThenBy(r => r.HeadName)
+            .ToList();
+
+        var unpaidQuery = _dbContext.FeeInvoices
+            .AsNoTracking()
+            .Include(i => i.Items)
+            .Where(i => i.TenantId == _currentUser.TenantId &&
+                        i.StudentId == student.Id &&
+                        i.Status != InvoiceStatus.Cancelled &&
+                        i.InvoiceCategory != "Inventory" &&
+                        i.PaidAmount == 0m &&
+                        i.TotalAmount > 0m);
+
+        if (_currentUser.BranchId.HasValue)
+            unpaidQuery = unpaidQuery.Where(i => i.BranchId == _currentUser.BranchId.Value || i.BranchId == null);
+
+        var unpaidInvoices = await unpaidQuery
+            .OrderBy(i => i.DueDate)
+            .ThenBy(i => i.CreatedAt)
+            .ToListAsync();
+
+        var unpaidDtos = unpaidInvoices.Select(inv =>
+        {
+            var itemsList = inv.Items.ToList();
+            return new StudentDiscountInvoiceOptionDto(
+                inv.Id,
+                inv.InvoiceNumber,
+                inv.Title,
+                inv.InvoiceCategory,
+                inv.DueDate,
+                inv.TotalAmount,
+                inv.PaidAmount,
+                Math.Max(0m, inv.TotalAmount - inv.PaidAmount),
+                inv.ConcessionAmount,
+                inv.ConcessionReason,
+                EstimateMonthsInInvoice(inv, itemsList),
+                itemsList.Select(it => new FeeInvoiceItemDto(
+                    it.Id, it.InvoiceId, it.FeeHeadId, it.HeadName, it.Amount, it.PaidAmount, it.Description, it.TargetMonthKey
+                )).ToList()
+            );
+        }).ToList();
+
+        var (_, _, _, currentSessionEnd, currentSessionLabel) = await ResolveCurrentSessionWindowAsync();
+
+        return Ok(new StudentFeeOverrideContextDto(
+            student.Id,
+            student.StudentName,
+            student.RollNumber,
+            student.AdmissionNumber,
+            student.Class?.Name,
+            student.Section?.Name,
+            student.Batch?.Name,
+            student.BranchId ?? _currentUser.BranchId,
+            student.Branch?.Name,
+            currentSessionEnd,
+            currentSessionLabel,
+            rows,
+            unpaidDtos
+        ));
+    }
+
+    [HttpPost("save-fee-overrides")]
+    public async Task<ActionResult<SaveStudentFeeOverridesResultDto>> SaveStudentFeeOverrides([FromBody] SaveStudentFeeOverridesRequestDto dto)
+    {
+        if (User.IsInRole("Student") || User.IsInRole("Parent"))
+            return Forbid();
+
+        if (dto == null || dto.StudentId == Guid.Empty)
+            return BadRequest(new { message = "StudentId is required." });
+
+        var student = await _dbContext.Students
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == dto.StudentId && s.TenantId == _currentUser.TenantId);
+
+        if (student == null)
+            return NotFound(new { message = "Student not found." });
+
+        if (_currentUser.BranchId.HasValue && student.BranchId.HasValue && student.BranchId != _currentUser.BranchId.Value)
+            return Forbid();
+
+        var normalizedInputs = (dto.Overrides ?? new List<SaveStudentFeeOverrideItemDto>())
+            .Where(o => o.FeeHeadId != Guid.Empty && o.CustomAmount > 0m)
+            .GroupBy(o => o.FeeHeadId)
+            .Select(g => new SaveStudentFeeOverrideItemDto(g.Key, Math.Round(g.Last().CustomAmount, 2)))
+            .ToList();
+
+        var headIds = normalizedInputs.Select(x => x.FeeHeadId).ToList();
+        var validHeads = headIds.Count > 0
+            ? await _dbContext.FeeHeads
+                .AsNoTracking()
+                .Where(h => h.TenantId == _currentUser.TenantId && headIds.Contains(h.Id))
+                .ToDictionaryAsync(h => h.Id, h => h)
+            : new Dictionary<Guid, FeeHead>();
+
+        if (validHeads.Count != headIds.Count)
+            return BadRequest(new { message = "One or more selected Fee Heads are invalid for this institution." });
+
+        var nowIst = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, ResolveIstTz());
+        var fromDate = NormalizeFromDate(dto.ApplicableFrom) ?? nowIst.Date;
+        var toDate = NormalizeToDate(dto.ApplicableTo);
+        var approvedBy = !string.IsNullOrWhiteSpace(dto.ApprovedBy)
+            ? dto.ApprovedBy.Trim()
+            : (_currentUser.Username ?? "Administration");
+        var remarks = string.IsNullOrWhiteSpace(dto.Remarks) ? null : dto.Remarks.Trim();
+
+        var executionStrategy = _dbContext.Database.CreateExecutionStrategy();
+        return await executionStrategy.ExecuteAsync(async () =>
+        {
+            await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+
+            var existingOverrides = await _dbContext.StudentFeeOverrides
+                .Where(o => o.TenantId == _currentUser.TenantId && o.StudentId == student.Id)
+                .ToListAsync();
+
+            var existingByHead = existingOverrides
+                .GroupBy(o => o.FeeHeadId)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            var desiredHeadSet = normalizedInputs.Select(x => x.FeeHeadId).ToHashSet();
+            int removedCount = 0;
+            int savedCount = 0;
+
+            foreach (var oldOv in existingOverrides.Where(o => !desiredHeadSet.Contains(o.FeeHeadId)))
+            {
+                _dbContext.StudentFeeOverrides.Remove(oldOv);
+                removedCount++;
+            }
+
+            foreach (var item in normalizedInputs)
+            {
+                if (existingByHead.TryGetValue(item.FeeHeadId, out var matches) && matches.Count > 0)
+                {
+                    var primary = matches[0];
+                    primary.CustomAmount = item.CustomAmount;
+                    primary.ApplicableFrom = fromDate;
+                    primary.ApplicableTo = toDate;
+                    primary.Status = "Active";
+                    primary.ApprovedBy = approvedBy;
+                    primary.Remarks = remarks;
+                    primary.UpdatedAt = DateTime.UtcNow;
+                    foreach (var dup in matches.Skip(1))
+                        _dbContext.StudentFeeOverrides.Remove(dup);
+                }
+                else
+                {
+                    _dbContext.StudentFeeOverrides.Add(new StudentFeeOverride
+                    {
+                        Id = Guid.NewGuid(),
+                        TenantId = _currentUser.TenantId,
+                        BranchId = student.BranchId ?? _currentUser.BranchId,
+                        StudentId = student.Id,
+                        FeeHeadId = item.FeeHeadId,
+                        CustomAmount = item.CustomAmount,
+                        ApplicableFrom = fromDate,
+                        ApplicableTo = toDate,
+                        Status = "Active",
+                        ApprovedBy = approvedBy,
+                        Remarks = remarks,
+                        CreatedAt = DateTime.UtcNow
+                    });
+                }
+                savedCount++;
+            }
+
+            await _dbContext.SaveChangesAsync();
+
+            int invoicesUpdated = 0;
+            if (dto.SyncToUnpaidInvoices && normalizedInputs.Count > 0)
+            {
+                var unpaidInvQuery = _dbContext.FeeInvoices
+                    .Include(i => i.Items)
+                    .Where(i => i.TenantId == _currentUser.TenantId &&
+                                i.StudentId == student.Id &&
+                                i.Status != InvoiceStatus.Cancelled &&
+                                i.InvoiceCategory != "Inventory" &&
+                                i.PaidAmount == 0m &&
+                                i.TotalAmount > 0m);
+
+                if (_currentUser.BranchId.HasValue)
+                    unpaidInvQuery = unpaidInvQuery.Where(i => i.BranchId == _currentUser.BranchId.Value || i.BranchId == null);
+
+                if (dto.UnpaidInvoiceIds != null && dto.UnpaidInvoiceIds.Count > 0)
+                {
+                    var selectedInvSet = dto.UnpaidInvoiceIds.Where(id => id != Guid.Empty).ToHashSet();
+                    unpaidInvQuery = unpaidInvQuery.Where(i => selectedInvSet.Contains(i.Id));
+                }
+                else
+                {
+                    var fromUtc = new DateTime(fromDate.Year, fromDate.Month, fromDate.Day, 0, 0, 0, DateTimeKind.Utc).AddHours(-5.5);
+                    unpaidInvQuery = unpaidInvQuery.Where(i => i.DueDate >= fromUtc);
+                    if (toDate.HasValue)
+                    {
+                        var toUtc = new DateTime(toDate.Value.Year, toDate.Value.Month, toDate.Value.Day, 18, 29, 59, 999, DateTimeKind.Utc);
+                        unpaidInvQuery = unpaidInvQuery.Where(i => i.DueDate <= toUtc);
+                    }
+                }
+
+                var unpaidInvoices = await unpaidInvQuery.OrderBy(i => i.DueDate).ToListAsync();
+                foreach (var inv in unpaidInvoices)
+                {
+                    bool changed = false;
+                    var invItems = inv.Items.ToList();
+                    int invMonths = Math.Max(1, EstimateMonthsInInvoice(inv, invItems));
+
+                    foreach (var ovInput in normalizedInputs)
+                    {
+                        if (!validHeads.TryGetValue(ovInput.FeeHeadId, out var fh)) continue;
+                        bool isRecurring = string.Equals(fh.Frequency, "Monthly", StringComparison.OrdinalIgnoreCase) ||
+                                           string.Equals(fh.Frequency, "Quarterly", StringComparison.OrdinalIgnoreCase);
+
+                        var matchingItems = invItems
+                            .Where(it => it.Amount > 0m && it.PaidAmount <= 0m && it.FeeHeadId == ovInput.FeeHeadId)
+                            .ToList();
+
+                        if (matchingItems.Count == 1)
+                        {
+                            decimal targetLineAmt = !string.IsNullOrWhiteSpace(matchingItems[0].TargetMonthKey)
+                                ? ovInput.CustomAmount
+                                : (isRecurring ? Math.Round(ovInput.CustomAmount * invMonths, 2) : ovInput.CustomAmount);
+                            if (Math.Abs(matchingItems[0].Amount - targetLineAmt) >= 0.01m)
+                            {
+                                matchingItems[0].Amount = targetLineAmt;
+                                changed = true;
+                            }
+                        }
+                        else if (matchingItems.Count > 1)
+                        {
+                            foreach (var mItem in matchingItems)
+                            {
+                                if (Math.Abs(mItem.Amount - ovInput.CustomAmount) >= 0.01m)
+                                {
+                                    mItem.Amount = ovInput.CustomAmount;
+                                    changed = true;
+                                }
+                            }
+                        }
+                        else if (string.Equals(fh.Frequency, "Monthly", StringComparison.OrdinalIgnoreCase) &&
+                                 !string.Equals(fh.Code, "HOSTEL", StringComparison.OrdinalIgnoreCase) &&
+                                 !string.Equals(fh.Code, "MESS", StringComparison.OrdinalIgnoreCase) &&
+                                 !string.Equals(fh.Code, "TRANS", StringComparison.OrdinalIgnoreCase) &&
+                                 !string.Equals(fh.Code, "LIB", StringComparison.OrdinalIgnoreCase))
+                        {
+                            decimal lineAmt = Math.Round(ovInput.CustomAmount * invMonths, 2);
+                            var newLine = new FeeInvoiceItem
+                            {
+                                TenantId = _currentUser.TenantId,
+                                InvoiceId = inv.Id,
+                                FeeHeadId = fh.Id,
+                                HeadName = fh.Name,
+                                Amount = lineAmt,
+                                PaidAmount = 0m,
+                                Description = string.Equals(fh.ApplicableTo, "Coaching", StringComparison.OrdinalIgnoreCase)
+                                    ? $"Coaching:{fh.Id}"
+                                    : $"School:{fh.Id}"
+                            };
+                            inv.Items.Add(newLine);
+                            _dbContext.FeeInvoiceItems.Add(newLine);
+                            changed = true;
+                        }
+                    }
+
+                    if (changed)
+                    {
+                        inv.TotalAmount = Math.Max(0m, Math.Round(inv.Items.Sum(x => x.Amount), 2));
+                        inv.Status = inv.TotalAmount <= 0m ? InvoiceStatus.Paid : InvoiceStatus.Pending;
+                        invoicesUpdated++;
+                    }
+                }
+
+                if (invoicesUpdated > 0)
+                    await _dbContext.SaveChangesAsync();
+            }
+
+            await transaction.CommitAsync();
+
+            string msgEn = savedCount == 0 && removedCount > 0
+                ? $"Removed {removedCount} custom fee override(s) for {student.StudentName}. Future bills will use the standard Class Fee Matrix."
+                : invoicesUpdated > 0
+                    ? $"Saved {savedCount} custom fee rate(s) for {student.StudentName} and updated {invoicesUpdated} unpaid invoice(s)."
+                    : $"Saved {savedCount} custom fee rate(s) for {student.StudentName}. Upcoming Auto-Pilot & monthly bills will use these rates automatically.";
+
+            string msgHi = savedCount == 0 && removedCount > 0
+                ? $"{student.StudentName} के कस्टम फीस नियम हटा दिए गए हैं। अब आगे से क्लास मैट्रिक्स की सामान्य फीस लगेगी।"
+                : invoicesUpdated > 0
+                    ? $"{student.StudentName} के {savedCount} कस्टम फीस रेट सेव हो गए और {invoicesUpdated} अनपेड बिल अपडेट हो गए।"
+                    : $"{student.StudentName} के {savedCount} कस्टम फीस रेट सेव हो गए। 28 तारीख का Auto-Pilot और आने वाले बिल इसी रेट से बनेंगे।";
+
+            return Ok(new SaveStudentFeeOverridesResultDto(
+                savedCount,
+                removedCount,
+                invoicesUpdated,
+                msgEn,
+                msgHi
+            ));
+        });
     }
 }

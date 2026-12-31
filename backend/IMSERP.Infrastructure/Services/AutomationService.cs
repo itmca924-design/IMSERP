@@ -1398,6 +1398,18 @@ public class AutomationService : IAutomationService
             .GroupBy(c => c.StudentId)
             .ToDictionary(g => g.Key, g => g.ToList());
 
+        var autoOverrides = await _db.StudentFeeOverrides
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Include(o => o.FeeHead)
+            .Where(o => o.TenantId == tenantId && o.Status == "Active" && autoStudentIds.Contains(o.StudentId)
+                && o.ApplicableFrom <= periodEnd
+                && (o.ApplicableTo == null || o.ApplicableTo >= periodStart))
+            .ToListAsync();
+        var autoOverridesByStudent = autoOverrides
+            .GroupBy(o => o.StudentId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
         var autoSiblingLinks = await _db.StudentSiblings
             .IgnoreQueryFilters()
             .AsNoTracking()
@@ -1585,6 +1597,13 @@ public class AutomationService : IAutomationService
                 .Select(g => g.First())
                 .ToList();
 
+            var studentOverrideMap = autoOverridesByStudent.TryGetValue(s.Id, out var stuAutoOverrides)
+                ? stuAutoOverrides
+                    .Where(o => o.BranchId == null || s.BranchId == null || o.BranchId == s.BranchId)
+                    .GroupBy(o => o.FeeHeadId)
+                    .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.UpdatedAt ?? x.CreatedAt).First())
+                : new Dictionary<Guid, StudentFeeOverride>();
+
             var invoiceItems = new List<FeeInvoiceItem>();
             decimal totalAmount = 0;
 
@@ -1596,10 +1615,13 @@ public class AutomationService : IAutomationService
                         continue;
                     if (head.FeeHead != null && head.FeeHead.Code == "LIB" && !s.IsLibraryMember)
                         continue;
-                    if (head.Amount <= 0)
+
+                    decimal headAmount = studentOverrideMap.TryGetValue(head.FeeHeadId, out var ov)
+                        ? ov.CustomAmount
+                        : head.Amount;
+                    if (headAmount <= 0)
                         continue;
 
-                    decimal headAmount = head.Amount;
                     totalAmount += headAmount;
 
                     invoiceItems.Add(new FeeInvoiceItem
@@ -1617,7 +1639,9 @@ public class AutomationService : IAutomationService
             {
                 var fallbackHeadName = coachFeeHead?.Name ?? $"{s.Batch?.Name ?? "Coaching"} Tuition Fee";
                 var fallbackHeadId = coachFeeHead?.Id;
-                var monthlyRate = s.Batch!.StandardMonthlyFee;
+                var monthlyRate = (fallbackHeadId.HasValue && studentOverrideMap.TryGetValue(fallbackHeadId.Value, out var cOv))
+                    ? cOv.CustomAmount
+                    : s.Batch!.StandardMonthlyFee;
                 totalAmount = monthlyRate;
                 invoiceItems.Add(new FeeInvoiceItem
                 {
@@ -1630,13 +1654,45 @@ public class AutomationService : IAutomationService
                 });
             }
 
+            // Append any custom active Monthly override heads not already in student's Class/Batch Fee Matrix
+            foreach (var extraOv in studentOverrideMap.Values)
+            {
+                if (extraOv.CustomAmount <= 0 || extraOv.FeeHead == null) continue;
+                var fh = extraOv.FeeHead;
+                if (fh.Code == "HOSTEL" || fh.Code == "MESS" || fh.Code == "TRANS" || fh.Code == "LIB" || fh.Code == "ATTN_FINE" || fh.Code == "COACH_ATTN")
+                    continue;
+                if (!string.Equals(fh.Frequency, "Monthly", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (string.Equals(fh.ApplicableTo, "Coaching", StringComparison.OrdinalIgnoreCase) && !effectiveCoachingStudent)
+                    continue;
+                if (string.Equals(fh.ApplicableTo, "School", StringComparison.OrdinalIgnoreCase) && !effectiveSchoolStudent)
+                    continue;
+                if (invoiceItems.Any(i => i.FeeHeadId == extraOv.FeeHeadId))
+                    continue;
+
+                totalAmount += extraOv.CustomAmount;
+                invoiceItems.Add(new FeeInvoiceItem
+                {
+                    TenantId = tenantId,
+                    FeeHeadId = extraOv.FeeHeadId,
+                    HeadName = fh.Name,
+                    Amount = extraOv.CustomAmount,
+                    PaidAmount = 0,
+                    Description = string.Equals(fh.ApplicableTo, "Coaching", StringComparison.OrdinalIgnoreCase)
+                        ? $"Coaching:{extraOv.FeeHeadId}"
+                        : $"School:{extraOv.FeeHeadId}"
+                });
+            }
+
             // Dual enrollment safeguard: coaching fee (only if tenant has Coaching module licensed & coaching DOJ reached)
             bool hasCoachingHead = invoiceItems.Any(i =>
                 (i.Description != null && i.Description.StartsWith("Coaching:")) ||
                 (coachFeeHead != null && i.FeeHeadId == coachFeeHead.Id));
             if (effectiveCoachingStudent && s.BatchId.HasValue && !hasCoachingHead && (s.Batch?.StandardMonthlyFee ?? 0) > 0 && effectiveCoachingDate.Date <= periodEnd.Date)
             {
-                var coachingRate = s.Batch!.StandardMonthlyFee;
+                var coachingRate = (coachFeeHead != null && studentOverrideMap.TryGetValue(coachFeeHead.Id, out var dualOv))
+                    ? dualOv.CustomAmount
+                    : s.Batch!.StandardMonthlyFee;
                 if (coachingRate > 0)
                 {
                     totalAmount += coachingRate;
@@ -1660,46 +1716,61 @@ public class AutomationService : IAutomationService
 
                 if (allocation.MonthlyRent > 0)
                 {
-                    decimal rentAmount = allocation.MonthlyRent;
-                    totalAmount += rentAmount;
-                    invoiceItems.Add(new FeeInvoiceItem
+                    decimal rentAmount = (hostelFeeHeadId.HasValue && studentOverrideMap.TryGetValue(hostelFeeHeadId.Value, out var hostelOv))
+                        ? hostelOv.CustomAmount
+                        : allocation.MonthlyRent;
+                    if (rentAmount > 0)
                     {
-                        TenantId = tenantId,
-                        FeeHeadId = hostelFeeHeadId,
-                        HeadName = $"Hostel / Accommodation Fee (Rm {roomLabel} - Bed {bedLabel})",
-                        Amount = rentAmount,
-                        PaidAmount = 0
-                    });
+                        totalAmount += rentAmount;
+                        invoiceItems.Add(new FeeInvoiceItem
+                        {
+                            TenantId = tenantId,
+                            FeeHeadId = hostelFeeHeadId,
+                            HeadName = $"Hostel / Accommodation Fee (Rm {roomLabel} - Bed {bedLabel})",
+                            Amount = rentAmount,
+                            PaidAmount = 0
+                        });
+                    }
                 }
 
                 if (allocation.IsMessIncluded && allocation.MonthlyMessFee > 0)
                 {
-                    decimal messAmount = allocation.MonthlyMessFee;
-                    totalAmount += messAmount;
-                    invoiceItems.Add(new FeeInvoiceItem
+                    decimal messAmount = (messFeeHeadId.HasValue && studentOverrideMap.TryGetValue(messFeeHeadId.Value, out var messOv))
+                        ? messOv.CustomAmount
+                        : allocation.MonthlyMessFee;
+                    if (messAmount > 0)
                     {
-                        TenantId = tenantId,
-                        FeeHeadId = messFeeHeadId,
-                        HeadName = $"Mess & Dining Fee ({allocation.MessPlan})",
-                        Amount = messAmount,
-                        PaidAmount = 0
-                    });
+                        totalAmount += messAmount;
+                        invoiceItems.Add(new FeeInvoiceItem
+                        {
+                            TenantId = tenantId,
+                            FeeHeadId = messFeeHeadId,
+                            HeadName = $"Mess & Dining Fee ({allocation.MessPlan})",
+                            Amount = messAmount,
+                            PaidAmount = 0
+                        });
+                    }
                 }
             }
 
             // Library charges
             if (s.IsLibraryMember && s.MonthlyLibraryFee > 0)
             {
-                decimal libAmount = s.MonthlyLibraryFee;
-                totalAmount += libAmount;
-                invoiceItems.Add(new FeeInvoiceItem
+                decimal libAmount = (libFeeHeadId.HasValue && studentOverrideMap.TryGetValue(libFeeHeadId.Value, out var libOv))
+                    ? libOv.CustomAmount
+                    : s.MonthlyLibraryFee;
+                if (libAmount > 0)
                 {
-                    TenantId = tenantId,
-                    FeeHeadId = libFeeHeadId,
-                    HeadName = $"Library & Reading Room ({s.LibraryMembershipType ?? "Membership"})",
-                    Amount = libAmount,
-                    PaidAmount = 0
-                });
+                    totalAmount += libAmount;
+                    invoiceItems.Add(new FeeInvoiceItem
+                    {
+                        TenantId = tenantId,
+                        FeeHeadId = libFeeHeadId,
+                        HeadName = $"Library & Reading Room ({s.LibraryMembershipType ?? "Membership"})",
+                        Amount = libAmount,
+                        PaidAmount = 0
+                    });
+                }
             }
 
             // Transport charges
@@ -1711,8 +1782,13 @@ public class AutomationService : IAutomationService
                 if (transportAlloc == null)
                     transportByStudent.TryGetValue(s.Id, out transportAlloc);
             }
-            decimal effectiveTransportFare = transportAlloc != null && !transportAlloc.IsFreeAllocation
+            decimal baseTransportFare = transportAlloc != null && !transportAlloc.IsFreeAllocation
                 ? ((transportAlloc.Stop != null && transportAlloc.Stop.MonthlyFare > 0) ? transportAlloc.Stop.MonthlyFare : transportAlloc.MonthlyFare)
+                : 0m;
+            decimal effectiveTransportFare = baseTransportFare > 0
+                ? ((transFeeHeadId.HasValue && studentOverrideMap.TryGetValue(transFeeHeadId.Value, out var transOv))
+                    ? transOv.CustomAmount
+                    : baseTransportFare)
                 : 0m;
             if (transportAlloc != null && !transportAlloc.IsFreeAllocation && effectiveTransportFare > 0)
             {

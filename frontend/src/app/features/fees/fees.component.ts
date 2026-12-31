@@ -43,6 +43,7 @@ import { FeePolicyDialogComponent } from './fee-policy-dialog.component';
 import { EditInvoiceDialogComponent } from './edit-invoice-dialog.component';
 import { AddExtraFeeItemDialogComponent } from './add-extra-fee-item-dialog.component';
 import { StudentDiscountDialogComponent } from './student-discount-dialog.component';
+import { StudentFeeOverridesDialogComponent } from './student-fee-overrides-dialog.component';
 import { FeeInvoiceBreakdownDialogComponent, BreakdownDialogResult } from './fee-invoice-breakdown-dialog.component';
 import { BulkFeePrintDialogComponent } from './bulk-fee-print-dialog.component';
 import { printStudentLedgerStatement } from './student-ledger-print.util';
@@ -1158,6 +1159,15 @@ export interface UpcomingBillingCycleInfo {
                           (click)="openStudentDiscountDialog(inv)">
                           <mat-icon class="menu-icon-green">redeem</mat-icon>
                           <span>Apply Discount / Concession</span>
+                        </button>
+                      }
+                      <!-- Student Custom Fee Rates (Override Class Matrix) -->
+                      @if (inv.status !== 'Cancelled' && !isKitOrInventoryInvoice(inv)) {
+                        <button
+                          mat-menu-item
+                          (click)="openStudentFeeOverridesDialog(inv)">
+                          <mat-icon style="color: #1d4ed8;">tune</mat-icon>
+                          <span>Set Custom Fee Rates (₹ Override)</span>
                         </button>
                       }
                       <!-- Cancel Invoice -->
@@ -6635,6 +6645,26 @@ export class FeesComponent implements OnInit, OnDestroy {
         dueFrom: this.dueFromFilter || undefined,
         dueTo: this.dueToFilter || undefined,
         tillCurrentMonth: this.effectiveTillCurrentMonthParam
+      }
+    });
+
+    dialogRef.afterClosed().subscribe((res) => {
+      if (res?.updated) {
+        this.loadInvoices();
+        this.loadPendingStudents();
+      }
+    });
+  }
+
+  openStudentFeeOverridesDialog(inv: any): void {
+    const studentId = inv?.studentId;
+    if (!studentId) return;
+    const dialogRef = this.dialog.open(StudentFeeOverridesDialogComponent, {
+      width: '1040px',
+      maxWidth: '96vw',
+      data: {
+        studentId,
+        studentName: inv.studentName
       }
     });
 

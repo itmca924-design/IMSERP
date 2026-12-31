@@ -114,6 +114,7 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
     public DbSet<StudentHealthRecord> StudentHealthRecords => Set<StudentHealthRecord>();
     public DbSet<StudentSibling> StudentSiblings => Set<StudentSibling>();
     public DbSet<StudentFeeConcession> StudentFeeConcessions => Set<StudentFeeConcession>();
+    public DbSet<StudentFeeOverride> StudentFeeOverrides => Set<StudentFeeOverride>();
     public DbSet<FeeMonthExemption> FeeMonthExemptions => Set<FeeMonthExemption>();
     public DbSet<StudyMaterial> StudyMaterials => Set<StudyMaterial>();
     public DbSet<SchoolPeriodSlot> SchoolPeriodSlots => Set<SchoolPeriodSlot>();
@@ -244,6 +245,10 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
             (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
 
         modelBuilder.Entity<StudentFeeConcession>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+
+        modelBuilder.Entity<StudentFeeOverride>().HasQueryFilter(x =>
             (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
             (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
 
@@ -974,6 +979,7 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
             .OnDelete(DeleteBehavior.SetNull);
         modelBuilder.Entity<FeeInvoice>().Property(f => f.TotalAmount).HasColumnType("decimal(18,2)");
         modelBuilder.Entity<FeeInvoice>().Property(f => f.PaidAmount).HasColumnType("decimal(18,2)");
+        modelBuilder.Entity<StudentFeeOverride>().Property(o => o.CustomAmount).HasColumnType("decimal(18,2)");
         modelBuilder.Entity<FeePayment>().Property(f => f.AmountPaid).HasColumnType("decimal(18,2)");
         modelBuilder.Entity<Test>().Property(t => t.MaxMarks).HasColumnType("decimal(18,2)");
         modelBuilder.Entity<TestMarks>().Property(tm => tm.MarksObtained).HasColumnType("decimal(18,2)");
