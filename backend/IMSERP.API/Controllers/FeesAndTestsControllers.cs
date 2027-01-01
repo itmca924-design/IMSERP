@@ -4003,7 +4003,8 @@ public class FeesController : ControllerBase
         [FromQuery] int pageNumber = 1,
         [FromQuery] int pageSize = 10,
         [FromQuery] bool fetchAll = false,
-        [FromQuery] bool groupSiblingsFirst = false)
+        [FromQuery] bool groupSiblingsFirst = false,
+        [FromQuery] bool includePaidInRegister = false)
     {
         var tenantId = _currentUser.TenantId;
         var effectiveBranchId = branchId ?? _currentUser.BranchId;
@@ -4444,7 +4445,10 @@ public class FeesController : ControllerBase
                 hasSiblingDues,
                 siblingsInfo = siblingsInfoList
             };
-            registerEntries.Add((regDto, st.StudentName ?? "", st.RollNumber ?? "", st.Class?.Name ?? "", st.ParentName ?? "", stInvoices.Count, stInvoiced, stAdvAdj, stCashPaid, stDue, statusStr, stSearchBlob, hasSiblingDues, familyGroupKey, familyTotalDue));
+            if (includePaidInRegister || stDue > 0)
+            {
+                registerEntries.Add((regDto, st.StudentName ?? "", st.RollNumber ?? "", st.Class?.Name ?? "", st.ParentName ?? "", stInvoices.Count, stInvoiced, stAdvAdj, stCashPaid, stDue, statusStr, stSearchBlob, hasSiblingDues, familyGroupKey, familyTotalDue));
+            }
 
             if (unpaidInvoices.Any())
             {

@@ -210,6 +210,9 @@ export interface BulkFeePrintDialogData {
                 <mat-checkbox formControlName="showRegTotalPaid" color="primary">
                   <span class="arrear-label">Total Paid</span>
                 </mat-checkbox>
+                <mat-checkbox formControlName="includeRegPaidStudents" color="primary" (change)="onFilterChange()">
+                  <span class="arrear-label">Include Paid (₹0 Due)</span>
+                </mat-checkbox>
               </div>
             }
           </div>
@@ -2243,6 +2246,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       showRegTotalBilled: new FormControl<boolean>(false),
       showRegAdvAdj: new FormControl<boolean>(false),
       showRegTotalPaid: new FormControl<boolean>(false),
+      includeRegPaidStudents: new FormControl<boolean>(false),
       printLayout: new FormControl<'three_per_page' | 'four_per_page' | 'eight_per_page' | 'ten_per_page' | 'twelve_per_page' | 'summary_ten_per_page' | 'summary_twelve_per_page' | 'two_per_page' | 'counterfoil'>('four_per_page'),
       searchTerm: new FormControl<string>('')
     });
@@ -2530,6 +2534,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       includeArrears: raw.includeArrears,
       includeSuspended: !!raw.includeSuspended,
       groupSiblingsFirst: !!raw.groupSiblingsFirst,
+      includePaidInRegister: !!raw.includeRegPaidStudents,
       searchTerm: (raw.searchTerm || '').trim() || null,
       sortBy: this.sortBy || null,
       sortDescending: this.sortDescending,
@@ -2624,7 +2629,8 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
   }
 
   get filteredRegisterRows(): BulkRegisterRow[] {
-    const list = [...(this.bulkData?.registerRows || [])];
+    const includePaid = !!this.filterForm.get('includeRegPaidStudents')?.value;
+    const list = (this.bulkData?.registerRows || []).filter(r => includePaid || (r.balanceDue || 0) > 0);
     if (this.filterForm.get('groupSiblingsFirst')?.value) {
       return list;
     }

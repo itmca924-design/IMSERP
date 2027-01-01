@@ -992,6 +992,7 @@ export class FeesService {
     pageSize?: number;
     fetchAll?: boolean;
     groupSiblingsFirst?: boolean;
+    includePaidInRegister?: boolean;
   }): Observable<BulkPrintDataResponse> {
     let params = new HttpParams().set('cycleType', options.cycleType || 'Monthly');
     if (options.year) params = params.set('year', options.year.toString());
@@ -1012,6 +1013,7 @@ export class FeesService {
     if (options.pageSize) params = params.set('pageSize', options.pageSize.toString());
     if (options.fetchAll !== undefined) params = params.set('fetchAll', options.fetchAll.toString());
     if (options.groupSiblingsFirst !== undefined) params = params.set('groupSiblingsFirst', options.groupSiblingsFirst.toString());
+    if (options.includePaidInRegister !== undefined) params = params.set('includePaidInRegister', options.includePaidInRegister.toString());
     return this.http.get<BulkPrintDataResponse>(`${this.apiUrl}/bulk-print-data`, { params });
   }
 
