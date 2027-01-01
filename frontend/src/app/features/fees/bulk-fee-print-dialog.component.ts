@@ -3006,13 +3006,13 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       ...sibsWithDues.map(s => `${s.studentName}: ₹${Number(s.balanceDue).toLocaleString('en-IN')}`)
     ].join(' + ');
 
-    return `<div style="font-size:${fontSz};line-height:1.25;background:#eff6ff;border:1px solid #93c5fd;color:#1e3a8a;border-radius:4px;padding:${pad};margin-bottom:2px;">` +
+    return `<div style="font-size:${fontSz};line-height:1.2;background:#eff6ff;border:1px solid #93c5fd;color:#1e3a8a;border-radius:4px;padding:${compact ? '2px 5px' : pad};margin-bottom:${compact ? '1px' : '2px'};">` +
       `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:${hdrSz};font-weight:800;color:#1e3a8a;">` +
       `<span>👨‍👩‍👧‍👦 COMBINED SIBLING / FAMILY DUES</span>` +
       `<strong style="color:#b91c1c;white-space:nowrap;">Family Total: ₹${famTotal}</strong>` +
       `</div>` +
       `${sibBlocksHtml}` +
-      `<div style="border-top:1px solid #93c5fd;margin-top:2px;display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:${hdrSz};background:#dbeafe;padding:1.5px 4px;border-radius:3px;">` +
+      `<div style="border-top:1px solid #93c5fd;margin-top:1.5px;display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:${compact ? '8.8px' : hdrSz};background:#dbeafe;padding:1px 4px;border-radius:3px;">` +
       `<span style="color:#1e40af;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${sumParts}</span>` +
       `<strong style="color:#b91c1c;white-space:nowrap;">GRAND TOTAL: ₹${famTotal}</strong>` +
       `</div>` +
@@ -3741,9 +3741,10 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       return arrearSectionHtml + this.renderDetailedInvoiceRows(currentInvoices, prefix);
     }
 
-    // When 4+ pending arrear months exist, pack older months horizontally (2-col grid on wide 3/A4, 1-line inline on 4/A4)
-    // WITH ALL Fee Heads shown so zero Fee Heads are hidden and multi-month slips fit right into remaining A4 page space!
-    if (arrearInvoices.length >= 4) {
+    // When 3+ pending arrear months exist on wide 3/A4 (99mm strip), pack older months in a crisp 3-column horizontal grid (cols-3)
+    // WITH ALL Fee Heads shown so 9–12 month history cards stay ~82–88mm tall and 3 full slips comfortably fit per A4 page!
+    const compactArrearThreshold = prefix === 'g3' ? 3 : 4;
+    if (arrearInvoices.length >= compactArrearThreshold) {
       const olderArrears = arrearInvoices.slice(0, arrearInvoices.length - 1);
       const latestArrear = arrearInvoices[arrearInvoices.length - 1];
 
@@ -3764,37 +3765,30 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           const paidTotal = Number((inv.paidAmount || 0) + (inv.advanceAdjustedAmount || 0));
           const billedTotal = Number(inv.finalAmount || 0);
           const dueTotal = Number(inv.balanceDue || 0);
-          const headsSummary = heads.map((h, idx) => `${idx + 1}. ${h.headName} ₹${Number(h.amount).toLocaleString('en-IN')}`).join(' • ');
-          const isSingleCleanLine = heads.length <= 1 && paidTotal === 0;
-
-          if (isSingleCleanLine) {
-            return `
-              <div class="arr-head-box">
-                <div class="arr-head-top">
-                  <span class="arr-head-m">${shortPeriod}</span>
-                  <span class="arr-head-inline">${headsSummary || 'Tuition / Monthly Fee'}</span>
-                  <span class="arr-head-vals">₹${dueTotal.toLocaleString('en-IN')}</span>
-                </div>
-              </div>
-            `;
-          }
+          const headsLinesHtml = heads.length > 0
+            ? heads.map((h, idx) =>
+                `<div class="arr-head-line"><span class="arr-h-name">${idx + 1}. ${h.headName}</span><strong class="arr-h-amt">₹${Number(h.amount).toLocaleString('en-IN')}</strong></div>`
+              ).join('')
+            : `<div class="arr-head-line"><span class="arr-h-name">1. Monthly Fee</span><strong class="arr-h-amt">₹${billedTotal.toLocaleString('en-IN')}</strong></div>`;
 
           return `
             <div class="arr-head-box">
               <div class="arr-head-top">
-                <span class="arr-head-m">${shortPeriod}${paidTotal > 0 ? ` <em class="arr-chip-pd">(Bld ₹${billedTotal.toLocaleString('en-IN')} • Pd ₹${paidTotal.toLocaleString('en-IN')})</em>` : ''}</span>
+                <span class="arr-head-m">${shortPeriod}${paidTotal > 0 ? ` <em class="arr-chip-pd">(Pd ₹${paidTotal.toLocaleString('en-IN')}/${billedTotal.toLocaleString('en-IN')})</em>` : ''}</span>
                 <span class="arr-head-vals">₹${dueTotal.toLocaleString('en-IN')}</span>
               </div>
-              ${headsSummary ? `<div class="arr-head-sub">${headsSummary}</div>` : ''}
+              <div class="arr-head-sub">${headsLinesHtml}</div>
             </div>
           `;
         }).join('');
+
+        const gridColsClass = olderArrears.length >= 3 ? 'cols-3' : 'cols-2';
 
         const olderSectionHtml = `
           <tr class="g3-period-row">
             <td>
               <strong>Previous Arrears (${rangeText})</strong>
-              <span class="arr-pill">${olderArrears.length}M Breakup</span>
+              <span class="arr-pill">${olderArrears.length}M History</span>
             </td>
             <td class="r"><strong>₹${olderBilledSum.toLocaleString('en-IN')}</strong></td>
             <td class="r" style="color:#047857;font-weight:700;">${olderPaidSum > 0 ? '₹' + olderPaidSum.toLocaleString('en-IN') : '—'}</td>
@@ -3802,7 +3796,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           </tr>
           <tr>
             <td colspan="4" class="arr-compact-cell">
-              <div class="arr-compact-grid cols-2">
+              <div class="arr-compact-grid ${gridColsClass}">
                 ${boxesHtml}
               </div>
             </td>
@@ -3850,12 +3844,14 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
 
       if (heads.length > 1) {
         if (compactInlineHeads && prefix === 'g3') {
-          const headsSummary = heads.map((h, hIdx) => `${hIdx + 1}. ${h.headName} ₹${Number(h.amount).toLocaleString('en-IN')}`).join(' • ');
+          const headsLinesHtml = heads.map((h, hIdx) =>
+            `<div class="g3-head-line"><span class="g3-hl-name">${hIdx + 1}. ${h.headName}</span><strong class="g3-hl-amt">₹${Number(h.amount).toLocaleString('en-IN')}</strong></div>`
+          ).join('');
           return `
             <tr class="${prefix}-single-row">
               <td>
                 <strong>${periodLabel}</strong> ${inv.isArrear ? '<span class="arr-pill">Arrear</span>' : ''}
-                <div class="${prefix}-single-head-sub">${headsSummary}</div>
+                <div class="${prefix}-single-head-sub">${headsLinesHtml}</div>
               </td>
               <td class="r" style="vertical-align:middle;"><strong>₹${Number(inv.finalAmount).toLocaleString('en-IN')}</strong></td>
               <td class="r" style="vertical-align:middle;color:${paidTotal > 0 ? '#047857' : '#94a3b8'};font-weight:${paidTotal > 0 ? '700' : '400'};">${paidOrAdv}</td>
@@ -4063,10 +4059,10 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           </div>
 
           <div class="g3-meta-grid">
-            <div><span class="lbl">Student:</span> <strong>${slip.studentName}</strong> (R: ${slip.rollNumber || '—'}, Adm: ${slip.admissionNumber || '—'})</div>
-            <div><span class="lbl">Class / Sec:</span> <strong>${slip.className || 'N/A'}${slip.sectionName ? ' - ' + slip.sectionName : ''}${slip.batchName ? ' (' + slip.batchName + ')' : ''}</strong></div>
-            <div><span class="lbl">Parent / Guardian:</span> <strong>${slip.parentName || '—'}</strong> (${slip.parentPhone || 'No Phone'})</div>
-            <div><span class="lbl">Cycle:</span> <strong>${slip.periodLabel}</strong> • IST: ${meta.nowIstStr}</div>
+            <div><span class="lbl">Student:</span> <strong>${slip.studentName}</strong> (R: ${slip.rollNumber || '—'} • Adm: ${slip.admissionNumber || '—'})</div>
+            <div><span class="lbl">Class:</span> <strong>${slip.className || 'N/A'}${slip.sectionName ? ' - ' + slip.sectionName : ''}${slip.batchName ? ' (' + slip.batchName + ')' : ''}</strong> • Cycle: <strong>${slip.periodLabel}</strong></div>
+            <div><span class="lbl">Parent:</span> <strong>${slip.parentName || '—'}</strong> (${slip.parentPhone || 'No Phone'})</div>
+            <div><span class="lbl">Printed (IST):</span> ${meta.nowIstStr}</div>
           </div>
 
           <table class="g3-table">
@@ -4358,15 +4354,49 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
     const sibs = (slip.siblingsInfo || []).filter(s => s.balanceDue > 0).length;
 
     if (layout === 'three_per_page') {
-      let h = 44;
-      if (arrearCount >= 3) h += 6 + Math.ceil(arrearCount / 5) * 5.2;
-      else h += arrearCount * 6;
-      for (const cur of currentInvs) {
-        const heads = cur.heads?.length || 0;
-        h += heads > 1 ? (5 + heads * 3.8 + 4) : 6.5;
+      // Realistic height estimator matching actual Chrome A4 print height in mm (including 10.8px heads & cut divider)
+      const showHeads = this.filterForm?.get('showFeeHeadsDetail')?.value !== false;
+      const includeSibs = this.filterForm?.get('groupSiblingsFirst')?.value !== false;
+      let h = 44; // header + 2-row meta + table thead + due banner + footer + borders + cut divider
+
+      if (!showHeads && arrearCount >= 2) {
+        h += 6.5 + Math.ceil(arrearCount / 5) * 6.5;
+        for (const cur of currentInvs) {
+          const heads = cur.heads?.length || 0;
+          h += 5.5 + (heads > 1 ? 5.5 : 0) + Math.max(1, heads) * 4.5;
+        }
+      } else if (arrearCount >= 3) {
+        const older = invs.filter(i => i.isArrear).slice(0, arrearCount - 1);
+        h += 6.5; // Previous Arrears banner row
+        for (let idx = 0; idx < older.length; idx += 3) {
+          const slice = older.slice(idx, idx + 3);
+          const maxBoxLines = slice.reduce((mx, inv) => {
+            const boxLines = (inv.heads || []).reduce((s, hd) => s + ((hd.headName || '').length > 24 ? 2 : 1), 0);
+            return Math.max(mx, Math.max(1, boxLines));
+          }, 1);
+          h += 5.8 + maxBoxLines * 3.8;
+        }
+        const tailInvs = [invs.filter(i => i.isArrear)[arrearCount - 1], ...currentInvs].filter(Boolean);
+        for (const cur of tailInvs) {
+          const lines = Math.max(1, cur.heads?.length || 1);
+          h += 5.5 + lines * 4.2;
+        }
+      } else if (invs.length >= 2) {
+        for (const inv of invs) {
+          const lines = Math.max(1, inv.heads?.length || 1);
+          h += 5.5 + lines * 4.2;
+        }
+      } else {
+        for (const cur of invs) {
+          const heads = Math.max(1, cur.heads?.length || 1);
+          h += 12 + heads * 5.2;
+        }
       }
-      if (sibs > 0) h += 10 + sibs * 4.8;
-      return Math.max(68, h);
+
+      if (includeSibs && sibs > 0) {
+        h += 12 + sibs * 5.2;
+      }
+      return Math.max(70, Math.round(h * 10) / 10);
     }
 
     if (layout === 'four_per_page') {
@@ -4456,23 +4486,160 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       itemNoun: string;
       keepSiblingsAdjacent?: boolean;
       mergeCrossClassForPrint?: boolean;
+      singleContinuousFlow?: boolean;
       estimateItemHeightMm: (item: T) => number;
       renderRow: (rowItems: T[]) => string;
     }
   ): string {
-    // Pair siblings next to each other in print order even when Combined Family Box is disabled
-    const adjacentItems = cfg.keepSiblingsAdjacent !== false ? this.orderWithSiblingsAdjacent(items) : items;
+    // When Group Siblings Together is active, keep siblings adjacent; when unchecked, print strictly individually in class/order
+    const orderedItems = cfg.keepSiblingsAdjacent ? this.orderWithSiblingsAdjacent(items) : items;
+
+    // Continuous + Gap-Filling Bin-Packer (used by 3 Students / A4):
+    // Respects Group Class-Wise & Sibling Grouping (checked or unchecked) AND fills empty A4 gaps automatically
+    // by looking ahead for fitting cards within the active class/stream so half-empty A4 pages never happen!
+    if (cfg.singleContinuousFlow && cfg.cols === 1) {
+      const grouped = this.groupItemsByClass(orderedItems, cfg.groupClassWise);
+      const flatPool: Array<{
+        item: T;
+        heightMm: number;
+        classKey: string;
+        classLabel: string;
+        classTotal: number;
+        familyKey: string;
+      }> = [];
+
+      for (const grp of grouped) {
+        const orderedGrpItems = cfg.keepSiblingsAdjacent ? this.orderWithSiblingsAdjacent(grp.items) : grp.items;
+        const classLabel = grp.label || cfg.fallbackClassLabel || '';
+        const classKey = cfg.groupClassWise ? (classLabel || '__ALL__') : '__ALL__';
+        for (const item of orderedGrpItems) {
+          flatPool.push({
+            item,
+            heightMm: cfg.estimateItemHeightMm(item),
+            classKey,
+            classLabel,
+            classTotal: orderedGrpItems.length,
+            familyKey: cfg.keepSiblingsAdjacent ? (item.familyGroupKey || item.studentId || '') : (item.studentId || '')
+          });
+        }
+      }
+
+      const maxPageHeightMm = 278; // 297mm A4 - 12mm @page margins - 7mm safety buffer for gap-filling order
+      const ribbonHeightMm = 6;
+      const flatFlowEntries: Array<{ item: T; classBannerHtml: string }> = [];
+      const placed = new Array<boolean>(flatPool.length).fill(false);
+      let remainingCount = flatPool.length;
+      const bannerShownForClass = new Set<string>();
+
+      while (remainingCount > 0) {
+        let usedMm = 0;
+        let itemsOnVirtualPage = 0;
+
+        while (remainingCount > 0) {
+          const firstUnplacedIdx = placed.findIndex(p => !p);
+          if (firstUnplacedIdx < 0) break;
+
+          const activeClassKey = flatPool[firstUnplacedIdx].classKey;
+          const remainingMm = maxPageHeightMm - usedMm;
+          let chosenIdx = -1;
+
+          if (itemsOnVirtualPage === 0) {
+            chosenIdx = firstUnplacedIdx;
+          } else {
+            for (let scan = firstUnplacedIdx; scan < flatPool.length; scan++) {
+              if (placed[scan]) continue;
+              const cand = flatPool[scan];
+              if (cfg.groupClassWise && cand.classKey !== activeClassKey) {
+                break;
+              }
+              const needsRibbon = cfg.groupClassWise && !!cand.classLabel && !bannerShownForClass.has(cand.classKey);
+              const neededMm = cand.heightMm + (needsRibbon ? ribbonHeightMm : 0);
+              if (neededMm <= remainingMm) {
+                chosenIdx = scan;
+                break;
+              }
+            }
+            if (chosenIdx < 0) {
+              break;
+            }
+          }
+
+          const chosen = flatPool[chosenIdx];
+          placed[chosenIdx] = true;
+          remainingCount--;
+
+          let classBannerHtml = '';
+          if (cfg.groupClassWise && chosen.classLabel && !bannerShownForClass.has(chosen.classKey)) {
+            bannerShownForClass.add(chosen.classKey);
+            classBannerHtml = `<div class="class-inline-ribbon"><span>🏫 <strong>${chosen.classLabel}</strong> &bull; ${chosen.classTotal} ${cfg.itemNoun}</span><span>${cfg.periodLabel || ''}</span></div>`;
+            usedMm += ribbonHeightMm;
+          }
+
+          flatFlowEntries.push({
+            item: chosen.item,
+            classBannerHtml
+          });
+          itemsOnVirtualPage++;
+          usedMm += chosen.heightMm;
+
+          if (cfg.keepSiblingsAdjacent && chosen.familyKey) {
+            for (let sibScan = chosenIdx + 1; sibScan < flatPool.length; sibScan++) {
+              if (placed[sibScan]) continue;
+              const sibCand = flatPool[sibScan];
+              if (sibCand.classKey !== chosen.classKey || sibCand.familyKey !== chosen.familyKey) continue;
+              if (usedMm + sibCand.heightMm <= maxPageHeightMm) {
+                placed[sibScan] = true;
+                remainingCount--;
+                flatFlowEntries.push({ item: sibCand.item, classBannerHtml: '' });
+                itemsOnVirtualPage++;
+                usedMm += sibCand.heightMm;
+              } else {
+                break;
+              }
+            }
+          }
+
+          if (maxPageHeightMm - usedMm < 58) {
+            break;
+          }
+        }
+      }
+
+      // Render inside ONE continuous un-broken stream (ZERO .a4-page forced breaks!) so Chrome never strands 1 spilled card alone!
+      const rowsHtml = flatFlowEntries.map((entry, idx) => {
+        const isLast = idx === flatFlowEntries.length - 1;
+        return `
+          <tr class="print-flow-row">
+            <td>
+              ${entry.classBannerHtml}
+              ${cfg.renderRow([entry.item])}
+              ${!isLast ? cfg.dividerHtml : ''}
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      return `
+        <div class="a4-flow-page">
+          <table class="print-flow-table flow-3-continuous ${cfg.pageClassName || ''}">
+            <tbody class="print-flow-tbody">
+              ${rowsHtml}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
 
     let groups: Array<{ label: string; items: T[] }>;
     if (cfg.mergeCrossClassForPrint && cfg.groupClassWise) {
       const combinedLabel = Array.from(
-        new Set(adjacentItems.map(x => [x.className, x.sectionName].filter(Boolean).join(' - ')).filter(Boolean))
+        new Set(orderedItems.map(x => [x.className, x.sectionName].filter(Boolean).join(' - ')).filter(Boolean))
       ).join(', ') || cfg.fallbackClassLabel;
-      groups = [{ label: combinedLabel, items: adjacentItems }];
+      groups = [{ label: combinedLabel, items: orderedItems }];
     } else {
-      groups = this.groupItemsByClass(adjacentItems, cfg.groupClassWise).map(g => ({
+      groups = this.groupItemsByClass(orderedItems, cfg.groupClassWise).map(g => ({
         label: g.label,
-        items: cfg.keepSiblingsAdjacent !== false ? this.orderWithSiblingsAdjacent(g.items) : g.items
+        items: cfg.keepSiblingsAdjacent ? this.orderWithSiblingsAdjacent(g.items) : g.items
       }));
     }
 
@@ -4601,10 +4768,10 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
 
     if (layout === 'three_per_page') {
       const dividerHtml = `
-        <div class="grid-cut-divider">
+        <div class="grid-cut-divider g3-cut">
           <span class="cut-sc">✂</span>
           <span class="cut-line"></span>
-          <span class="cut-txt">CUT / TEAR HERE (यहाँ से काटें / अलग करें)</span>
+          <span class="cut-txt">CUT HERE (यहाँ से काटें)</span>
           <span class="cut-line"></span>
           <span class="cut-sc flip">✂</span>
         </div>
@@ -4615,12 +4782,12 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
         periodLabel: meta.periodLabel || '',
         cols: 1,
         maxRowsPerPage: 3,
-        miniBanner: false,
-        bannerHeightMm: 7,
-        dividerHeightMm: 4.5,
+        miniBanner: true,
+        bannerHeightMm: 5,
+        dividerHeightMm: 3,
         dividerHtml,
-        keepSiblingsAdjacent: true,
-        mergeCrossClassForPrint: !meta.groupSiblingsFirst && slips.length <= 12,
+        keepSiblingsAdjacent: meta.groupSiblingsFirst !== false,
+        singleContinuousFlow: true,
         itemNoun: 'Slips',
         estimateItemHeightMm: (s) => this.estimateDueSlipHeightMm(s, layout),
         renderRow: ([s]) => `<div class="print-row-block">${this.renderGrid3DueSlipCard(s, meta)}</div>`
@@ -5173,10 +5340,10 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
 
     if (layout === 'three_per_page') {
       const dividerHtml = `
-        <div class="grid-cut-divider">
+        <div class="grid-cut-divider g3-cut">
           <span class="cut-sc">✂</span>
           <span class="cut-line"></span>
-          <span class="cut-txt">CUT / TEAR HERE (यहाँ से काटें / अलग करें)</span>
+          <span class="cut-txt">CUT HERE (यहाँ से काटें)</span>
           <span class="cut-line"></span>
           <span class="cut-sc flip">✂</span>
         </div>
@@ -5187,10 +5354,12 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
         periodLabel: meta.periodLabel || '',
         cols: 1,
         maxRowsPerPage: 3,
-        miniBanner: false,
-        bannerHeightMm: 7,
-        dividerHeightMm: 4.5,
+        miniBanner: true,
+        bannerHeightMm: 5,
+        dividerHeightMm: 3,
         dividerHtml,
+        keepSiblingsAdjacent: meta.groupSiblingsFirst !== false,
+        singleContinuousFlow: true,
         itemNoun: 'Receipts',
         estimateItemHeightMm: (r) => this.estimateReceiptHeightMm(r, layout),
         renderRow: ([r]) => `<div class="print-row-block">${this.renderGrid3ReceiptCard(r, meta)}</div>`
@@ -5665,6 +5834,34 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             break-inside: avoid !important;
             margin-bottom: 1mm;
           }
+          .flow-3-continuous .print-row-block {
+            margin-bottom: 0;
+          }
+          .class-inline-ribbon {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+            border: 1px solid #93c5fd;
+            border-left: 3.5px solid #2563eb;
+            border-radius: 3px;
+            padding: 1.5px 8px;
+            margin-bottom: 1.2mm;
+            font-size: 9.5px;
+            color: #1e3a8a;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+          .class-inline-ribbon strong {
+            color: #0f172a;
+            font-weight: 800;
+          }
+          .grid-cut-divider.g3-cut {
+            margin: 1.2mm 0 !important;
+            padding: 0 !important;
+            font-size: 8px !important;
+          }
           .flow-gap-4 .print-row-block {
             margin-bottom: 1mm;
           }
@@ -5683,15 +5880,25 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             break-after: auto;
           }
 
-          /* 3 Students per A4 (1x3 Tri-Fold with horizontal cut dividers) */
+          /* 3 Students per A4 (Packed Gap-Free Flow with cut dividers) */
           .page-layout-3 {
             display: flex;
             flex-direction: column;
             justify-content: flex-start;
-            gap: 4mm;
+            gap: 2mm;
             box-sizing: border-box;
             height: auto;
-            padding: 4mm 6mm;
+            padding: 1mm 2mm;
+          }
+          .flow-3-packed {
+            gap: 1mm;
+            padding: 0;
+          }
+          .flow-3-entry {
+            display: block;
+            width: 100%;
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
           }
 
           /* 4 Students per A4 (2x2 Grid with horizontal cut divider) */
@@ -6290,15 +6497,15 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             padding-top: 1px;
           }
 
-          /* ── 3-per-page (1x3) Card Styling (Tri-Fold Slips • 99mm) ── */
+          /* ── 3-per-page (1x3) Card Styling (Tri-Fold Slips • Full A4 Continuous Flow) ── */
           .card-grid-3 {
-            border: 1.5px dashed #475569;
-            border-radius: 6px;
-            padding: 4px 7px;
+            border: 1.2px dashed #475569;
+            border-radius: 5px;
+            padding: 3px 6px;
             display: flex;
             flex-direction: column;
             justify-content: flex-start;
-            gap: 2px;
+            gap: 1.5px;
             box-sizing: border-box;
             page-break-inside: avoid;
             break-inside: avoid;
@@ -6311,20 +6518,20 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            border-bottom: 1.5px solid #cbd5e1;
-            padding-bottom: 2px;
-            margin-bottom: 2px;
-            gap: 8px;
+            border-bottom: 1px solid #cbd5e1;
+            padding-bottom: 1.5px;
+            margin-bottom: 1.5px;
+            gap: 6px;
           }
           .g3-brand {
             display: flex;
             align-items: center;
-            gap: 6px;
+            gap: 5px;
             min-width: 0;
           }
           .g3-logo {
-            width: 26px;
-            height: 26px;
+            width: 22px;
+            height: 22px;
             object-fit: contain;
             flex-shrink: 0;
           }
@@ -6332,24 +6539,24 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             min-width: 0;
           }
           .g3-inst-name {
-            font-size: 13px;
+            font-size: 11.5px;
             font-weight: 800;
             color: #0f172a;
-            line-height: 1.2;
+            line-height: 1.15;
             text-transform: uppercase;
           }
           .g3-inst-meta {
-            font-size: 9.5px;
+            font-size: 8.8px;
             font-weight: 600;
             color: #475569;
-            line-height: 1.2;
+            line-height: 1.15;
           }
           .g3-badge {
-            border: 1.5px solid #dc2626;
+            border: 1.2px solid #dc2626;
             background: #fef2f2;
             color: #b91c1c;
             border-radius: 4px;
-            padding: 2px 6px;
+            padding: 1.5px 6px;
             text-align: center;
             flex-shrink: 0;
           }
@@ -6360,28 +6567,28 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           }
           .g3-badge-title {
             display: block;
-            font-size: 10px;
+            font-size: 9.2px;
             font-weight: 800;
             letter-spacing: 0.04em;
-            line-height: 1.15;
+            line-height: 1.1;
           }
           .g3-badge-hi {
             display: block;
-            font-size: 9px;
+            font-size: 8.2px;
             font-weight: 700;
-            line-height: 1.15;
+            line-height: 1.1;
           }
           .g3-meta-grid {
             display: grid;
-            grid-template-columns: 1.2fr 1fr 1.2fr 1.2fr;
-            gap: 2px 8px;
+            grid-template-columns: 1.2fr 1fr;
+            gap: 1px 8px;
             background: #f8fafc;
             border: 1px solid #e2e8f0;
-            border-radius: 4px;
-            padding: 3px 6px;
-            font-size: 10px;
-            margin-bottom: 2px;
-            line-height: 1.22;
+            border-radius: 3px;
+            padding: 2px 6px;
+            font-size: 9.4px;
+            margin-bottom: 1.5px;
+            line-height: 1.18;
           }
           .g3-meta-grid .lbl {
             color: #64748b;
@@ -6392,23 +6599,23 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           .g3-table {
             width: 100%;
             border-collapse: collapse;
-            font-size: 9.8px;
+            font-size: 10.5px;
             margin-bottom: 2px;
             table-layout: fixed;
           }
           .g3-table th {
             background: #f1f5f9;
             border: 1px solid #cbd5e1;
-            padding: 2px 4px;
+            padding: 2.5px 5px;
             text-align: left;
             font-weight: 800;
-            font-size: 9.5px;
+            font-size: 10.5px;
             color: #1e293b;
           }
           .g3-table td {
             border: 1px solid #e2e8f0;
-            padding: 1.5px 4px;
-            line-height: 1.18;
+            padding: 2px 5px;
+            line-height: 1.22;
           }
           .g3-table .r {
             text-align: right;
@@ -6416,20 +6623,21 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           }
           .g3-period-row td {
             background: #f8fafc;
-            font-size: 10px;
+            font-size: 11px;
             font-weight: 800;
             color: #0f172a;
             border-top: 1.5px solid #cbd5e1;
-            padding: 2px 4px;
+            padding: 2px 5px;
           }
           .g3-head-row td {
             border-top: 1px dotted #e2e8f0;
             border-bottom: 1px dotted #e2e8f0;
-            font-size: 9.2px;
-            padding: 1px 4px;
+            font-size: 10.8px;
+            padding: 2px 5px;
+            line-height: 1.25;
           }
           .g3-head-name-td {
-            color: #334155;
+            color: #0f172a;
             font-weight: 600;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -6492,12 +6700,12 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           .arr-head-box {
             display: flex;
             flex-direction: column;
-            justify-content: center;
+            justify-content: flex-start;
             background: #ffffff;
             border: 1px solid #cbd5e1;
             border-left: 2.5px solid #f59e0b;
             border-radius: 3px;
-            padding: 2px 5px;
+            padding: 2px 4.5px;
             font-size: 9px;
             line-height: 1.18;
           }
@@ -6505,7 +6713,10 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             display: flex;
             justify-content: space-between;
             align-items: baseline;
-            gap: 6px;
+            gap: 4px;
+            border-bottom: 1px dotted #e2e8f0;
+            padding-bottom: 1px;
+            margin-bottom: 1px;
           }
           .arr-head-m {
             color: #0f172a;
@@ -6515,7 +6726,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           }
           .arr-head-inline {
             color: #334155;
-            font-weight: 500;
+            font-weight: 600;
             font-size: 8.8px;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -6526,14 +6737,35 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             white-space: nowrap;
             font-weight: 800;
             color: #b91c1c;
-            font-size: 9.2px;
+            font-size: 9.6px;
           }
           .arr-head-sub {
-            color: #334155;
-            font-weight: 500;
-            font-size: 8.8px;
-            margin-top: 1px;
-            line-height: 1.16;
+            color: #1e293b;
+            font-weight: 600;
+            font-size: 9.4px;
+            margin-top: 0.5px;
+            line-height: 1.24;
+            display: flex;
+            flex-direction: column;
+            gap: 0.5px;
+          }
+          .arr-head-line {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 4px;
+          }
+          .arr-h-name {
+            color: #1e293b;
+            font-weight: 600;
+            min-width: 0;
+            word-break: break-word;
+          }
+          .arr-h-amt {
+            color: #0f172a;
+            font-weight: 700;
+            white-space: nowrap;
+            flex-shrink: 0;
           }
           .g3-head-amt-td {
             font-weight: 700;
@@ -6541,41 +6773,62 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           }
           .g3-dim-td {
             color: #94a3b8;
-            font-size: 8.5px;
+            font-size: 9.5px;
           }
           .g3-subtotal-row td {
             background: #f8fafc;
             border-top: 1px dashed #cbd5e1;
             border-bottom: 1px solid #cbd5e1;
-            font-size: 9.5px;
-            padding: 1.5px 4px;
+            font-size: 10.5px;
+            padding: 2px 5px;
           }
           .g3-subtotal-lbl {
             text-align: right;
             font-weight: 700;
             color: #475569;
-            font-size: 9px;
+            font-size: 10px;
           }
           .g3-subtotal-billed {
             color: #0f172a;
             font-weight: 800;
           }
           .g3-single-row td {
-            font-size: 9.8px;
-            padding: 2px 4px;
+            font-size: 10.5px;
+            padding: 2px 5px;
           }
           .g3-single-head-sub {
-            font-size: 8.8px;
-            color: #475569;
+            font-size: 10px;
+            color: #1e293b;
             font-weight: 600;
             margin-top: 1px;
+            line-height: 1.25;
+            display: flex;
+            flex-direction: column;
+            gap: 0.5px;
+          }
+          .g3-head-line {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 8px;
+            padding-left: 4px;
+          }
+          .g3-hl-name {
+            color: #1e293b;
+            font-weight: 600;
+          }
+          .g3-hl-amt {
+            color: #0f172a;
+            font-weight: 700;
+            white-space: nowrap;
+            flex-shrink: 0;
           }
           .g3-due-banner {
             background: #fef2f2;
-            border: 1.5px solid #f87171;
+            border: 1.2px solid #f87171;
             border-radius: 4px;
-            padding: 2px 6px;
-            margin-bottom: 2px;
+            padding: 1.5px 6px;
+            margin-bottom: 1.5px;
             display: flex;
             justify-content: space-between;
             align-items: center;
@@ -6585,7 +6838,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             border-color: #34d399;
           }
           .g3-due-lbl {
-            font-size: 10.5px;
+            font-size: 9.8px;
             font-weight: 800;
             color: #991b1b;
           }
@@ -6593,7 +6846,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             color: #065f46;
           }
           .g3-due-amount {
-            font-size: 13px;
+            font-size: 12px;
             font-weight: 900;
             color: #b91c1c;
           }
@@ -6606,21 +6859,21 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             align-items: center;
             gap: 6px;
             border-top: 1px dashed #cbd5e1;
-            padding-top: 2px;
+            padding-top: 1.5px;
           }
           .g3-notice {
             flex: 1 1 auto;
             min-width: 0;
           }
           .g3-note {
-            font-size: 9px;
+            font-size: 8.5px;
             color: #475569;
-            line-height: 1.2;
+            line-height: 1.15;
           }
           .g3-date {
-            font-size: 8.2px;
+            font-size: 7.8px;
             color: #94a3b8;
-            margin-top: 1px;
+            margin-top: 0.5px;
           }
           .g3-qr {
             display: flex;
@@ -6629,8 +6882,8 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
             flex-shrink: 0;
           }
           .g3-qr-img {
-            width: 34px;
-            height: 34px;
+            width: 26px;
+            height: 26px;
             object-fit: contain;
             display: block;
           }
