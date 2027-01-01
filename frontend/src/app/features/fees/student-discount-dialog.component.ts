@@ -460,7 +460,13 @@ export interface StudentDiscountDialogData {
 
             <!-- 5. Scope Cards -->
             <div class="full-span scope-cards-wrap">
-              <span class="em-label">Where should this discount apply?</span>
+              <div class="scope-header-row">
+                <span class="em-label">{{ isScopeHindi ? 'यह छूट / माफ़ी कहाँ लागू हो?' : 'Where should this discount apply?' }}</span>
+                <div class="scope-lang-toggle" role="group" aria-label="Scope language toggle">
+                  <button type="button" class="slt-btn" [class.active]="!isScopeHindi" (click)="setScopeLang('EN')">ENG</button>
+                  <button type="button" class="slt-btn" [class.active]="isScopeHindi" (click)="setScopeLang('HI')">हिंदी</button>
+                </div>
+              </div>
               <div class="scope-cards-grid">
                 <button
                   type="button"
@@ -469,10 +475,12 @@ export interface StudentDiscountDialogData {
                   (click)="setScope('PendingAndFuture')">
                   <div class="sc-top">
                     <mat-icon>all_inclusive</mat-icon>
-                    <strong>Pending + All Future Months</strong>
-                    <span class="rec-tag">Recommended</span>
+                    <strong>{{ isScopeHindi ? 'बकाया + आने वाले सभी महीने' : 'Pending + All Future Months' }}</strong>
+                    <span class="rec-tag">{{ isScopeHindi ? 'सुझावित' : 'Recommended' }}</span>
                   </div>
-                  <p>Updates selected existing pending invoices NOW &amp; auto-applies on upcoming monthly / Catch-Up / Auto-Pilot bills.</p>
+                  <p>{{ isScopeHindi
+                    ? 'नीचे चुने हुए पुराने बकाया बिलों को अभी अपडेट करेगा और आने वाले हर महीने / Catch-Up / Auto-Pilot बिलों पर अपने आप लागू होगा।'
+                    : 'Updates selected existing pending invoices NOW & auto-applies on upcoming monthly / Catch-Up / Auto-Pilot bills.' }}</p>
                 </button>
 
                 <button
@@ -483,9 +491,11 @@ export interface StudentDiscountDialogData {
                   (click)="setScope('SelectedPendingInvoices')">
                   <div class="sc-top">
                     <mat-icon>receipt_long</mat-icon>
-                    <strong>Selected Pending Bills Only</strong>
+                    <strong>{{ isScopeHindi ? 'केवल चुने हुए बकाया बिल' : 'Selected Pending Bills Only' }}</strong>
                   </div>
-                  <p>One-time discount on checked pending invoices below. Upcoming months remain normal ₹{{ currentHeadBaseAmount > 0 ? (currentHeadBaseAmount | number:'1.0-0') : 'Master' }}.</p>
+                  <p>{{ isScopeHindi
+                    ? ('नीचे टिक किए गए बकाया बिलों पर ही एक बार लागू होगा। आने वाले महीनों में सामान्य ₹' + (currentHeadBaseAmount > 0 ? (currentHeadBaseAmount | number:'1.0-0') : 'Master') + ' शुल्क लगेगा।')
+                    : ('One-time discount on checked pending invoices below. Upcoming months remain normal ₹' + (currentHeadBaseAmount > 0 ? (currentHeadBaseAmount | number:'1.0-0') : 'Master') + '.') }}</p>
                 </button>
 
                 <button
@@ -495,9 +505,11 @@ export interface StudentDiscountDialogData {
                   (click)="setScope('FutureOnly')">
                   <div class="sc-top">
                     <mat-icon>event_upcoming</mat-icon>
-                    <strong>Future Months Only</strong>
+                    <strong>{{ isScopeHindi ? 'केवल आने वाले महीने' : 'Future Months Only' }}</strong>
                   </div>
-                  <p>Leaves already-generated bills untouched; saves permanent discount rule starting from upcoming billing cycles.</p>
+                  <p>{{ isScopeHindi
+                    ? 'पहले से बने हुए बिलों में कोई बदलाव नहीं होगा; केवल आने वाले महीनों (Auto-Pilot / नए बिल) से यह नियम लागू होगा।'
+                    : 'Leaves already-generated bills untouched; saves permanent discount rule starting from upcoming billing cycles.' }}</p>
                 </button>
               </div>
             </div>
@@ -1354,6 +1366,43 @@ export interface StudentDiscountDialogData {
       &:disabled { opacity: 0.48; cursor: not-allowed; }
     }
 
+    .scope-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .scope-lang-toggle {
+      display: inline-flex;
+      align-items: center;
+      background: #f1f5f9;
+      border: 1px solid #cbd5e1;
+      border-radius: 999px;
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .slt-btn {
+      border: none;
+      background: transparent;
+      color: #475569;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      &:hover:not(.active) { color: #1e3a8a; }
+      &.active {
+        background: #2563eb;
+        color: #ffffff;
+        box-shadow: 0 1px 3px rgba(37, 99, 235, 0.35);
+      }
+    }
+
     .scope-cards-grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1542,7 +1591,44 @@ export interface StudentDiscountDialogData {
 
     @media (max-width: 780px) {
       .discount-form-grid { grid-template-columns: minmax(0, 1fr); }
-      .scope-cards-grid { grid-template-columns: minmax(0, 1fr); }
+      .scope-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .scope-lang-toggle {
+      display: inline-flex;
+      align-items: center;
+      background: #f1f5f9;
+      border: 1px solid #cbd5e1;
+      border-radius: 999px;
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .slt-btn {
+      border: none;
+      background: transparent;
+      color: #475569;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      &:hover:not(.active) { color: #1e3a8a; }
+      &.active {
+        background: #2563eb;
+        color: #ffffff;
+        box-shadow: 0 1px 3px rgba(37, 99, 235, 0.35);
+      }
+    }
+
+    .scope-cards-grid { grid-template-columns: minmax(0, 1fr); }
       .custom-validity-dates { grid-template-columns: minmax(0, 1fr); }
     }
   `]
@@ -1582,6 +1668,7 @@ export class StudentDiscountDialogComponent implements OnInit {
       percentDiscountValue: [null],
       title: ['Tuition Fee Concession', Validators.required],
       applicationScope: ['PendingAndFuture', Validators.required],
+      scopeLang: ['EN'],
       pendingBillMode: ['ConcessionItem'],
       validityMode: ['sessionEnd', Validators.required],
       applicableFromDate: [todayDate],
@@ -1945,6 +2032,14 @@ export class StudentDiscountDialogComponent implements OnInit {
         this.discountForm.patchValue({ percentDiscountValue: Math.min(100, Math.round((prevFlat / base) * 10000) / 100) }, { emitEvent: false });
       }
     }
+  }
+
+  get isScopeHindi(): boolean {
+    return this.discountForm?.get('scopeLang')?.value === 'HI';
+  }
+
+  setScopeLang(lang: 'EN' | 'HI'): void {
+    this.discountForm.patchValue({ scopeLang: lang });
   }
 
   setScope(scope: 'PendingAndFuture' | 'SelectedPendingInvoices' | 'FutureOnly'): void {
