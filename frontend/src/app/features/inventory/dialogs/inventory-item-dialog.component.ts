@@ -58,7 +58,7 @@ export interface InventoryItemDialogData {
           <div class="form-grid">
             <!-- Category with Quick-Add -->
             <div class="col-span-2 category-field-wrap">
-              <mat-form-field appearance="outline" class="category-select">
+              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="category-select">
                 <mat-label>Item Category</mat-label>
                 <mat-select formControlName="categoryId">
                   @for (cat of data.categories; track cat) {
@@ -86,7 +86,7 @@ export interface InventoryItemDialogData {
             </div>
     
             <!-- Item Name -->
-            <mat-form-field appearance="outline" class="col-span-2">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="col-span-2">
               <mat-label>Item Name</mat-label>
               <input matInput formControlName="itemName" placeholder="e.g. Blue Ballpoint Pen, Boys Shirt 32, Class 10 Maths Book" />
               @if (form.get('itemName')?.hasError('required')) {
@@ -97,14 +97,14 @@ export interface InventoryItemDialogData {
             </mat-form-field>
     
             <!-- Item Code / SKU -->
-            <mat-form-field appearance="outline">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
               <mat-label>Item Code / SKU</mat-label>
               <input matInput formControlName="itemCode" placeholder="Auto-generated if blank" />
               <mat-hint>Unique code (e.g. ITM-PEN-01)</mat-hint>
             </mat-form-field>
     
             <!-- Item Type -->
-            <mat-form-field appearance="outline">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
               <mat-label>Item Classification</mat-label>
               <mat-select formControlName="itemType">
                 <mat-option value="Consumable">Consumable (Pen, Pencil, Paper, Chalk)</mat-option>
@@ -114,7 +114,7 @@ export interface InventoryItemDialogData {
             </mat-form-field>
     
             <!-- Unit of Measurement (UOM) -->
-            <mat-form-field appearance="outline">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
               <mat-label>Unit of Measurement (UOM)</mat-label>
               <mat-select formControlName="unitOfMeasurement">
                 <mat-option value="Pcs">Pieces (Pcs)</mat-option>
@@ -130,27 +130,27 @@ export interface InventoryItemDialogData {
             </mat-form-field>
     
             <!-- Min Stock Alert Level -->
-            <mat-form-field appearance="outline">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
               <mat-label>Low Stock Reorder Alert Level</mat-label>
               <input matInput type="number" formControlName="minStockAlertLevel" min="0" />
               <mat-hint>Trigger alert when stock drops below this</mat-hint>
             </mat-form-field>
     
             <!-- Purchase Rate -->
-            <mat-form-field appearance="outline">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
               <mat-label>Purchase Cost Price (₹)</mat-label>
               <input matInput type="number" formControlName="purchasePrice" min="0" step="0.5" />
             </mat-form-field>
     
             <!-- Selling Price / Student Issue Rate -->
-            <mat-form-field appearance="outline">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
               <mat-label>Selling / Student Issue MRP (₹)</mat-label>
               <input matInput type="number" formControlName="sellingPrice" min="0" step="0.5" />
             </mat-form-field>
     
             <!-- Initial Opening Stock (Only in Add mode) -->
             @if (!data.isEdit) {
-              <mat-form-field appearance="outline">
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
                 <mat-label>Opening Physical Stock</mat-label>
                 <input matInput type="number" formControlName="initialStock" min="0" />
                 <mat-hint>Current quantity in store</mat-hint>
@@ -158,13 +158,13 @@ export interface InventoryItemDialogData {
             }
     
             <!-- Rack / Store Location -->
-            <mat-form-field appearance="outline" [class.col-span-2]="data.isEdit">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" [class.col-span-2]="data.isEdit">
               <mat-label>Rack / Store Location</mat-label>
               <input matInput formControlName="rackOrLocation" placeholder="e.g. Shelf B-2, Science Lab Cupboard" />
             </mat-form-field>
     
             <!-- Description -->
-            <mat-form-field appearance="outline" class="col-span-2">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="col-span-2">
               <mat-label>Description / Specifications</mat-label>
               <textarea matInput formControlName="description" rows="2" placeholder="Additional details like size, color, publisher, brand"></textarea>
             </mat-form-field>
@@ -243,8 +243,14 @@ export interface InventoryItemDialogData {
     }
     .form-grid {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 12px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 14px;
+      row-gap: 16px;
+      align-items: start;
+      mat-form-field {
+        width: 100%;
+        min-width: 0;
+      }
     }
     .col-span-2 {
       grid-column: span 2;

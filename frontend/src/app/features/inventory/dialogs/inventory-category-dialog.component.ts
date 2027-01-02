@@ -51,7 +51,7 @@ export interface InventoryCategoryDialogData {
         <mat-dialog-content class="dialog-body">
           <div class="form-grid">
             <!-- Category Name -->
-            <mat-form-field appearance="outline" class="col-span-2">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="col-span-2">
               <mat-label>Category Name</mat-label>
               <input matInput formControlName="name" placeholder="e.g. Stationery & Consumables, Science Lab, Sports" />
               @if (form.get('name')?.hasError('required')) {
@@ -62,10 +62,10 @@ export interface InventoryCategoryDialogData {
             </mat-form-field>
     
             <!-- Category Code -->
-            <mat-form-field appearance="outline">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
               <mat-label>Category Code / SKU Prefix</mat-label>
               <input matInput formControlName="code" placeholder="e.g. STAT, UNIF, BOOK, LAB, SPORT" style="text-transform: uppercase" />
-              <mat-hint>Short unique identifier (letters & numbers)</mat-hint>
+              <mat-hint>Short unique code (letters &amp; numbers)</mat-hint>
               @if (form.get('code')?.hasError('required')) {
                 <mat-error>
                   Category code is required
@@ -81,7 +81,7 @@ export interface InventoryCategoryDialogData {
             </div>
     
             <!-- Description -->
-            <mat-form-field appearance="outline" class="col-span-2">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="col-span-2">
               <mat-label>Description / Scope</mat-label>
               <textarea matInput formControlName="description" rows="3" placeholder="Brief note on what items belong to this category"></textarea>
             </mat-form-field>
@@ -161,9 +161,14 @@ export interface InventoryCategoryDialogData {
     }
     .form-grid {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 12px;
-      align-items: center;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 14px;
+      row-gap: 16px;
+      align-items: start;
+      mat-form-field {
+        width: 100%;
+        min-width: 0;
+      }
     }
     .col-span-2 {
       grid-column: span 2;
@@ -171,7 +176,7 @@ export interface InventoryCategoryDialogData {
     .toggle-field {
       display: flex;
       align-items: center;
-      padding-top: 6px;
+      min-height: 56px;
     }
     .dialog-actions {
       padding: 12px 20px 16px;

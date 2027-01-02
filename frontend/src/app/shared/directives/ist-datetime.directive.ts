@@ -112,6 +112,9 @@ export class IstDatetimeDirective implements OnChanges {
       formatted = `${datePart}, ${timePart}`;
     }
 
-    this.el.nativeElement.textContent = `${this.prefix}${formatted}${this.suffix}`;
+    const nextText = `${this.prefix}${formatted}${this.suffix}`;
+    if (this.el.nativeElement.textContent !== nextText) {
+      this.el.nativeElement.textContent = nextText;
+    }
   }
 }

@@ -413,5 +413,19 @@ export class InventoryService {
   updateBillSequence(dto: UpdateInventoryBillSequenceDto): Observable<InventoryBillSequenceDto> {
     return this.http.post<InventoryBillSequenceDto>(`${this.baseUrl}/bill-sequence`, dto);
   }
+
+  seedStarterCatalog(dto: { branchId?: string; includeOpeningStock?: boolean }): Observable<{
+    categoriesAdded: number;
+    itemsAdded: number;
+    itemsSkipped: number;
+    message: string;
+  }> {
+    return this.http.post<{
+      categoriesAdded: number;
+      itemsAdded: number;
+      itemsSkipped: number;
+      message: string;
+    }>(`${this.baseUrl}/seed-starter-catalog`, dto);
+  }
 }
 

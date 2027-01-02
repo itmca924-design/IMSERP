@@ -14,7 +14,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatMenuModule } from '@angular/material/menu';
 import { RouterModule } from '@angular/router';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { skip, Subscription, debounceTime, distinctUntilChanged } from 'rxjs';
+import { skip, Subscription, debounceTime, distinctUntilChanged, catchError, of } from 'rxjs';
 import { CoachingService, StudentDashboardSummary, TeacherDashboardSummary } from '../../core/services/coaching.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { AuthService } from '../../core/services/auth.service';
@@ -29,6 +29,9 @@ import { ActiveStudentsSnapshotDialogComponent } from './active-students-snapsho
 import { MonthlyCollectionSnapshotDialogComponent } from './monthly-collection-snapshot-dialog.component';
 import { PendingDuesSnapshotDialogComponent } from './pending-dues-snapshot-dialog.component';
 import { ExecutiveCalendarPopoverComponent } from './executive-calendar-popover.component';
+import { InventoryStockPopoverComponent } from './inventory-stock-popover.component';
+import { InventoryService } from '../inventory/inventory.service';
+import { InventoryDashboardStats } from '../inventory/inventory.models';
 import { AiErpCopilotService, ExecutiveQueryResult } from '../../core/services/ai-erp-copilot.service';
 import { ResizableTableDirective } from '../../shared/directives/resizable-table.directive';
 import { environment } from '../../../environments/environment';
@@ -975,6 +978,28 @@ import ApexCharts from 'apexcharts';
                 <span>{{ istTodayLabel }}</span>
                 <mat-icon class="cal-caret">open_in_full</mat-icon>
               </span>
+              @if (authService.hasInventoryModule()) {
+                <span
+                  class="exec-meta-pill stock-pill"
+                  [class.stock-active]="inventoryPopoverOpen()"
+                  [class.has-low]="(inventorySummary()?.lowStockCount || 0) > 0 || (inventorySummary()?.outOfStockCount || 0) > 0"
+                  (mouseenter)="onStockPillEnter()"
+                  (mouseleave)="onStockPillLeave()"
+                  (click)="openInventoryStockDialog()"
+                  [matTooltipDisabled]="inventoryPopoverOpen()"
+                  matTooltip="Hover or click to view Live Available Stock &amp; Low-Stock Items">
+                  <mat-icon>inventory_2</mat-icon>
+                  @if (inventorySummary(); as inv) {
+                    <span>Stock: <strong>{{ inv.totalItemsCount }}</strong> Items</span>
+                    @if (inv.lowStockCount > 0) {
+                      <span class="stock-alert-tag">{{ inv.lowStockCount }} Low</span>
+                    }
+                  } @else {
+                    <span>Stock Availability</span>
+                  }
+                  <mat-icon class="cal-caret">open_in_full</mat-icon>
+                </span>
+              }
             </div>
             <div class="exec-quick-actions">
               <a class="exec-action-chip primary-chip" routerLink="/fees" matTooltip="Open Fee Collection">
@@ -2289,6 +2314,41 @@ import ApexCharts from 'apexcharts';
           border-color: #60a5fa;
           box-shadow: 0 3px 10px rgba(37, 99, 235, 0.18);
           transform: translateY(-1px);
+        }
+      }
+      &.stock-pill {
+        cursor: pointer;
+        border: 1px solid #a7f3d0;
+        background: #ecfdf5;
+        color: #065f46;
+        transition: all 160ms ease;
+        mat-icon { color: #059669; }
+        .cal-caret { font-size: 14px; width: 14px; height: 14px; opacity: 0.78; }
+        .stock-alert-tag {
+          padding: 1px 6px;
+          border-radius: 999px;
+          font-size: 0.65rem;
+          font-weight: 800;
+          background: #fef3c7;
+          color: #b45309;
+          border: 1px solid #fde68a;
+        }
+        &.has-low {
+          background: #fffbeb;
+          border-color: #fcd34d;
+          color: #92400e;
+          mat-icon { color: #d97706; }
+        }
+        &:hover, &.stock-active {
+          background: #d1fae5;
+          border-color: #34d399;
+          box-shadow: 0 3px 10px rgba(5, 150, 105, 0.16);
+          transform: translateY(-1px);
+          &.has-low {
+            background: #fef3c7;
+            border-color: #f59e0b;
+            box-shadow: 0 3px 10px rgba(217, 119, 6, 0.16);
+          }
         }
       }
     }
@@ -5323,6 +5383,12 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   private destroyRef = inject(DestroyRef);
 
   celebrations = signal<DashboardCelebrationsSummary | null>(null);
+  private readonly inventoryService = inject(InventoryService);
+  inventorySummary = signal<InventoryDashboardStats | null>(null);
+  inventoryPopoverOpen = signal(false);
+  private inventoryDialogRef: MatDialogRef<InventoryStockPopoverComponent> | null = null;
+  private stockShowTimer: any = null;
+
   execCalendarOpen = signal(false);
   private calendarDialogRef: MatDialogRef<ExecutiveCalendarPopoverComponent> | null = null;
   private calShowTimer: any = null;
@@ -5430,6 +5496,7 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
 
   ngOnDestroy(): void {
     clearTimeout(this.calShowTimer);
+    clearTimeout(this.stockShowTimer);
     this.destroyCharts();
     this.aiDirectorSub?.unsubscribe();
     if (this.isAiDirectorListening) {
@@ -5472,6 +5539,62 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
       this.execCalendarOpen.set(false);
       this.cdr.markForCheck();
     });
+  }
+
+  onStockPillEnter(): void {
+    clearTimeout(this.stockShowTimer);
+    if (this.inventoryDialogRef) return;
+    this.stockShowTimer = setTimeout(() => {
+      this.openInventoryStockDialog();
+    }, 180);
+  }
+
+  onStockPillLeave(): void {
+    clearTimeout(this.stockShowTimer);
+  }
+
+  openInventoryStockDialog(): void {
+    clearTimeout(this.stockShowTimer);
+    if (this.inventoryDialogRef || !this.authService.hasInventoryModule()) return;
+    this.inventoryPopoverOpen.set(true);
+    this.inventoryDialogRef = this.dialog.open(InventoryStockPopoverComponent, {
+      width: 'min(1180px, 95vw)',
+      height: 'min(86vh, 780px)',
+      maxWidth: '96vw',
+      maxHeight: '92vh',
+      autoFocus: false,
+      panelClass: 'imserp-modern-dialog',
+      enterAnimationDuration: '200ms',
+      exitAnimationDuration: '150ms',
+      data: {
+        branchId: this.authService.selectedBranchId(),
+        campusLabel: this.activeCampusLabel
+      }
+    });
+    this.inventoryDialogRef.afterClosed().subscribe(() => {
+      this.inventoryDialogRef = null;
+      this.inventoryPopoverOpen.set(false);
+      this.cdr.markForCheck();
+    });
+  }
+
+  private loadInventorySnapshot(): void {
+    if (!this.authService.hasInventoryModule()) {
+      this.inventorySummary.set(null);
+      return;
+    }
+    const branchId = this.authService.selectedBranchId() || undefined;
+    this.inventoryService.getDashboardStats(branchId)
+      .pipe(
+        catchError(() => of(null)),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe((stats) => {
+        if (stats) {
+          this.inventorySummary.set(stats);
+          this.cdr.markForCheck();
+        }
+      });
   }
 
   // ════════════════════════════════════════════════════════════
@@ -5570,6 +5693,7 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
           }
         });
     } else {
+      this.loadInventorySnapshot();
       this.coachingService.getDashboardSummary()
         .pipe(takeUntilDestroyed(this.destroyRef))
         .subscribe({

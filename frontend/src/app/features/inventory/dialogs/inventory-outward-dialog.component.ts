@@ -104,8 +104,29 @@ export interface InventoryOutwardDialogData {
                     <mat-select
                       [formControl]="selectedClassStudentCtrl"
                       (selectionChange)="onClassStudentChange($event.value)"
+                      (openedChange)="onStudentSelectOpened($event)"
                       [disabled]="!selectedClassCtrl.value || loadingClassStudents"
                       placeholder="Choose Student">
+                      @if (selectedClassStudentCtrl.value; as stVal) {
+                        <mat-select-trigger>
+                          Roll {{ stVal.rollNumber || '-' }} — {{ stVal.fullName }}
+                        </mat-select-trigger>
+                      }
+                      @if (classStudents.length > 0) {
+                        <div class="select-search-sticky" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()">
+                          <mat-icon class="ss-ic">search</mat-icon>
+                          <input
+                            type="text"
+                            class="ss-input"
+                            [formControl]="classStudentSearchCtrl"
+                            placeholder="Search student name or roll no..." />
+                          @if (classStudentSearchCtrl.value) {
+                            <button type="button" class="ss-clear" (click)="classStudentSearchCtrl.setValue('')" matTooltip="Clear search">
+                              <mat-icon>close</mat-icon>
+                            </button>
+                          }
+                        </div>
+                      }
                       @if (loadingClassStudents) {
                         <mat-option disabled>
                           Loading students...
@@ -116,7 +137,12 @@ export interface InventoryOutwardDialogData {
                           No students found
                         </mat-option>
                       }
-                      @for (s of classStudents; track s) {
+                      @if (!loadingClassStudents && classStudents.length > 0 && filteredClassStudents.length === 0) {
+                        <mat-option disabled>
+                          No student matching "{{ classStudentSearchCtrl.value }}"
+                        </mat-option>
+                      }
+                      @for (s of filteredClassStudents; track s.id) {
                         <mat-option [value]="s">
                           Roll {{ s.rollNumber || '-' }} — {{ s.fullName }} @if (s.sectionName) {
                           <span class="sec-text">({{ s.sectionName }})</span>
@@ -125,6 +151,11 @@ export interface InventoryOutwardDialogData {
                     }
                   </mat-select>
                   <mat-icon matPrefix class="picker-prefix-icon">person</mat-icon>
+                  @if (selectedClassStudentCtrl.value || selectedStudent) {
+                    <button type="button" matSuffix (click)="$event.stopPropagation(); clearSelectedStudent()" class="clear-search-btn" matTooltip="Clear / Cancel Student" mat-icon-button>
+                      <mat-icon>close</mat-icon>
+                    </button>
+                  }
                 </mat-form-field>
               </div>
               <!-- 50%: Quick Search Student (Name or Roll No) -->
@@ -181,8 +212,13 @@ export interface InventoryOutwardDialogData {
                 <mat-select
                   [formControl]="selectedStaffCtrl"
                   (selectionChange)="onStaffSelected($event.value)"
+                  (openedChange)="onStaffSelectOpened($event, staffSearchInput)"
                   placeholder="Select Staff, Teacher, or HR">
-                  @if (selectedStaff && !isManualStaffMode) {
+                  @if (isManualStaffMode) {
+                    <mat-select-trigger>
+                      <span class="trigger-name">Other / External Person (Manual Entry)</span>
+                    </mat-select-trigger>
+                  } @else if (selectedStaff) {
                     <mat-select-trigger>
                       <div class="select-trigger-val">
                         <span class="trigger-name"><strong>{{ selectedStaff.fullName }}</strong> ({{ selectedStaff.employeeCode }})</span>
@@ -190,6 +226,20 @@ export interface InventoryOutwardDialogData {
                       </div>
                     </mat-select-trigger>
                   }
+                  <div class="select-search-sticky" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()">
+                    <mat-icon class="ss-ic">search</mat-icon>
+                    <input
+                      #staffSearchInput
+                      type="text"
+                      class="ss-input"
+                      [formControl]="staffSearchCtrl"
+                      placeholder="Search teacher, code, department..." />
+                    @if (staffSearchCtrl.value) {
+                      <button type="button" class="ss-clear" (click)="staffSearchCtrl.setValue('')" matTooltip="Clear search">
+                        <mat-icon>close</mat-icon>
+                      </button>
+                    }
+                  </div>
                   <mat-option [value]="'__MANUAL__'">
                     <div class="staff-option-row manual-opt">
                       <mat-icon class="opt-prefix-icon">person_add</mat-icon>
@@ -198,9 +248,9 @@ export interface InventoryOutwardDialogData {
                   </mat-option>
                   <mat-divider></mat-divider>
                   <!-- Teaching Staff (Teachers / Faculty) -->
-                  @if (teachingStaff.length > 0) {
+                  @if (filteredTeachingStaff.length > 0) {
                     <mat-optgroup label="Teaching Faculty (Teachers)">
-                      @for (s of teachingStaff; track s) {
+                      @for (s of filteredTeachingStaff; track s.id) {
                         <mat-option [value]="s">
                           <div class="staff-option-row">
                             <div class="staff-info-col">
@@ -220,9 +270,9 @@ export interface InventoryOutwardDialogData {
                   </mat-optgroup>
                 }
                 <!-- Non-Teaching Staff (HR, Admin, Accounts, Lab, Support) -->
-                @if (nonTeachingStaff.length > 0) {
+                @if (filteredNonTeachingStaff.length > 0) {
                   <mat-optgroup label="Non-Teaching & Management (HR, Admin, Accounts, Staff)">
-                    @for (s of nonTeachingStaff; track s) {
+                    @for (s of filteredNonTeachingStaff; track s.id) {
                       <mat-option [value]="s">
                         <div class="staff-option-row">
                           <div class="staff-info-col">
@@ -241,8 +291,18 @@ export interface InventoryOutwardDialogData {
                   }
                 </mat-optgroup>
               }
+                @if (staffSearchCtrl.value && filteredTeachingStaff.length === 0 && filteredNonTeachingStaff.length === 0) {
+                  <mat-option disabled>
+                    No teacher/staff matching "{{ staffSearchCtrl.value }}"
+                  </mat-option>
+                }
             </mat-select>
             <mat-icon matPrefix class="picker-prefix-icon">badge</mat-icon>
+            @if (selectedStaff || isManualStaffMode || selectedStaffCtrl.value) {
+              <button type="button" matSuffix (click)="$event.stopPropagation(); clearSelectedStaff()" class="clear-search-btn" matTooltip="Cancel / Clear Staff Selection" mat-icon-button>
+                <mat-icon>close</mat-icon>
+              </button>
+            }
             @if (form.get('issuedToName')?.hasError('required')) {
               <mat-error>
                 Recipient is required
@@ -253,6 +313,11 @@ export interface InventoryOutwardDialogData {
             <mat-label>Department / Classroom / Lab</mat-label>
             <input matInput formControlName="departmentOrClass" placeholder="e.g. Physics Lab, Staff Room, Class 10-A" />
             <mat-icon matPrefix class="picker-prefix-icon">meeting_room</mat-icon>
+            @if (form.get('departmentOrClass')?.value) {
+              <button type="button" matSuffix (click)="form.get('departmentOrClass')?.setValue('')" class="clear-search-btn" matTooltip="Clear Department" mat-icon-button>
+                <mat-icon>close</mat-icon>
+              </button>
+            }
           </mat-form-field>
         </div>
         <!-- Manual Name Input if '__MANUAL__' selected -->
@@ -262,6 +327,9 @@ export interface InventoryOutwardDialogData {
               <mat-label>Recipient Name (Staff / Person)*</mat-label>
               <input matInput formControlName="issuedToName" placeholder="Enter recipient person's name..." />
               <mat-icon matPrefix class="picker-prefix-icon">person</mat-icon>
+              <button type="button" matSuffix (click)="clearSelectedStaff()" class="clear-search-btn" matTooltip="Cancel Manual Entry" mat-icon-button>
+                <mat-icon>close</mat-icon>
+              </button>
               @if (form.get('issuedToName')?.hasError('required')) {
                 <mat-error>
                   Recipient name is required
@@ -345,8 +413,27 @@ export interface InventoryOutwardDialogData {
           <div class="item-select-wrap">
             <mat-form-field appearance="outline" class="w-full">
               <mat-label>Select Item</mat-label>
-              <mat-select formControlName="itemId" (selectionChange)="onItemSelect(i, $event.value)">
-                @for (itm of data.items; track itm) {
+              <mat-select formControlName="itemId" (selectionChange)="onItemSelect(i, $event.value)" (openedChange)="onItemSelectOpened($event, itemSearchInput)">
+                @if (getSelectedLineItem(i); as selItm) {
+                  <mat-select-trigger>
+                    <strong>{{ selItm.itemName }}</strong> ({{ selItm.itemCode }})
+                  </mat-select-trigger>
+                }
+                <div class="select-search-sticky" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()">
+                  <mat-icon class="ss-ic">search</mat-icon>
+                  <input
+                    #itemSearchInput
+                    type="text"
+                    class="ss-input"
+                    [formControl]="itemDropdownSearchCtrl"
+                    placeholder="Search item name or code..." />
+                  @if (itemDropdownSearchCtrl.value) {
+                    <button type="button" class="ss-clear" (click)="itemDropdownSearchCtrl.setValue('')" matTooltip="Clear search">
+                      <mat-icon>close</mat-icon>
+                    </button>
+                  }
+                </div>
+                @for (itm of getFilteredCatalogItems(line.get('itemId')?.value); track itm.id) {
                   <mat-option [value]="itm.id" [disabled]="itm.currentStock <= 0">
                     <strong>{{ itm.itemName }}</strong> ({{ itm.itemCode }})
                     <span [ngClass]="getStockBadgeClass(itm.currentStock, itm.minStockAlertLevel)">
@@ -586,6 +673,61 @@ export interface InventoryOutwardDialogData {
       &:hover {
         background: #fee2e2;
         mat-icon {
+          color: #dc2626;
+        }
+      }
+    }
+    ::ng-deep .select-search-sticky {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: #ffffff;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 8px 10px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+      .ss-ic {
+        font-size: 17px;
+        width: 17px;
+        height: 17px;
+        color: #64748b;
+        flex-shrink: 0;
+      }
+      .ss-input {
+        flex: 1;
+        min-width: 0;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        padding: 6px 8px;
+        font-size: 0.82rem;
+        color: #0f172a;
+        outline: none;
+        &:focus {
+          border-color: #2563eb;
+          box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
+        }
+      }
+      .ss-clear {
+        border: none;
+        background: #f1f5f9;
+        color: #64748b;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        padding: 0;
+        mat-icon {
+          font-size: 15px;
+          width: 15px;
+          height: 15px;
+        }
+        &:hover {
+          background: #fee2e2;
           color: #dc2626;
         }
       }
@@ -1006,6 +1148,7 @@ export class InventoryOutwardDialogComponent implements OnInit {
   classesList: SchoolClassDto[] = [];
   selectedClassCtrl = this.fb.control<string | null>(null);
   selectedClassStudentCtrl = this.fb.control<StudentLookupItem | null>(null);
+  classStudentSearchCtrl = this.fb.control('');
   classStudents: StudentLookupItem[] = [];
   loadingClassStudents = false;
   searchingStudents = false;
@@ -1014,9 +1157,83 @@ export class InventoryOutwardDialogComponent implements OnInit {
   staffList: StaffLookupItem[] = [];
   teachingStaff: StaffLookupItem[] = [];
   nonTeachingStaff: StaffLookupItem[] = [];
+  staffSearchCtrl = this.fb.control('');
+  itemDropdownSearchCtrl = this.fb.control('');
   selectedStaff: StaffLookupItem | null = null;
   selectedStaffCtrl = this.fb.control<StaffLookupItem | string | null>(null);
   isManualStaffMode = false;
+
+  get filteredClassStudents(): StudentLookupItem[] {
+    const q = (this.classStudentSearchCtrl.value || '').trim().toLowerCase();
+    const selId = this.selectedClassStudentCtrl.value?.id;
+    if (!q) return this.classStudents;
+    return this.classStudents.filter(s =>
+      s.id === selId ||
+      (s.fullName || '').toLowerCase().includes(q) ||
+      (s.rollNumber || '').toLowerCase().includes(q) ||
+      (s.sectionName || '').toLowerCase().includes(q)
+    );
+  }
+
+  get filteredTeachingStaff(): StaffLookupItem[] {
+    return this.filterStaffGroup(this.teachingStaff);
+  }
+
+  get filteredNonTeachingStaff(): StaffLookupItem[] {
+    return this.filterStaffGroup(this.nonTeachingStaff);
+  }
+
+  private filterStaffGroup(list: StaffLookupItem[]): StaffLookupItem[] {
+    const q = (this.staffSearchCtrl.value || '').trim().toLowerCase();
+    const selId = this.selectedStaff?.id;
+    if (!q) return list;
+    return list.filter(s =>
+      s.id === selId ||
+      (s.fullName || '').toLowerCase().includes(q) ||
+      (s.employeeCode || '').toLowerCase().includes(q) ||
+      (s.designation || '').toLowerCase().includes(q) ||
+      (s.department || '').toLowerCase().includes(q)
+    );
+  }
+
+  getFilteredCatalogItems(selectedItemId?: string | null): InventoryItem[] {
+    const q = (this.itemDropdownSearchCtrl.value || '').trim().toLowerCase();
+    if (!q) return this.data.items;
+    return this.data.items.filter(itm =>
+      itm.id === selectedItemId ||
+      (itm.itemName || '').toLowerCase().includes(q) ||
+      (itm.itemCode || '').toLowerCase().includes(q) ||
+      (itm.categoryName || '').toLowerCase().includes(q)
+    );
+  }
+
+  onStudentSelectOpened(opened: boolean): void {
+    if (opened) {
+      setTimeout(() => {
+        const el = document.querySelector('.cdk-overlay-pane .select-search-sticky .ss-input') as HTMLInputElement | null;
+        el?.focus();
+      }, 60);
+    } else {
+      this.classStudentSearchCtrl.setValue('', { emitEvent: false });
+    }
+  }
+
+  onStaffSelectOpened(opened: boolean, inputEl?: HTMLInputElement): void {
+    if (opened) {
+      setTimeout(() => inputEl?.focus(), 60);
+    } else {
+      this.staffSearchCtrl.setValue('', { emitEvent: false });
+    }
+  }
+
+  onItemSelectOpened(opened: boolean, inputEl?: HTMLInputElement): void {
+    if (opened) {
+      this.itemDropdownSearchCtrl.setValue('', { emitEvent: false });
+      setTimeout(() => inputEl?.focus(), 60);
+    } else {
+      this.itemDropdownSearchCtrl.setValue('', { emitEvent: false });
+    }
+  }
 
   constructor(
     private readonly fb: FormBuilder,
@@ -1097,6 +1314,7 @@ export class InventoryOutwardDialogComponent implements OnInit {
 
   onClassChange(classId: string | null): void {
     this.selectedClassStudentCtrl.setValue(null);
+    this.classStudentSearchCtrl.setValue('', { emitEvent: false });
     this.classStudents = [];
     if (!classId) return;
 

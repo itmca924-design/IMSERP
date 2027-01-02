@@ -1,6 +1,7 @@
-import { Component, OnInit, inject, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, inject, ChangeDetectionStrategy, ChangeDetectorRef, DestroyRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators, AbstractControl, ValidationErrors } from '@angular/forms';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
@@ -764,7 +765,7 @@ import {
               <div class="badge-title">SUPPLIER STATEMENT OF ACCOUNT</div>
               <div class="badge-sub">वित्तीय आपूर्तिकर्ता खाता विवरण (लेजर)</div>
               <div class="badge-date">
-                Generated: <span [appIstDatetime]="todayDate" format="datetime"></span>
+                Generated: <span [appIstDatetime]="generatedAt" format="datetime"></span>
               </div>
             </div>
           </div>
@@ -955,7 +956,7 @@ import {
               <div class="badge-title">MASTER SUPPLIER DIRECTORY</div>
               <div class="badge-sub">आपूर्तिकर्ता सूची एवं कुल बकाया</div>
               <div class="badge-date">
-                Generated: <span [appIstDatetime]="todayDate" format="datetime"></span>
+                Generated: <span [appIstDatetime]="generatedAt" format="datetime"></span>
               </div>
             </div>
           </div>
@@ -1018,7 +1019,7 @@ import {
       }
     </div>
     `,
-  changeDetection: ChangeDetectionStrategy.Eager,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [`
     :host {
       display: block;
@@ -1693,14 +1694,14 @@ import {
     /* 6. Master-Detail Split Layout Grid */
     .ledger-layout-grid {
       display: grid;
-      grid-template-columns: 360px 1fr;
+      grid-template-columns: minmax(0, 360px) minmax(0, 1fr);
       gap: 18px;
       align-items: start;
     }
 
     @media (max-width: 1100px) {
       .ledger-layout-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
       }
     }
 
@@ -1710,6 +1711,7 @@ import {
       background: #ffffff;
       overflow: hidden;
       min-height: 480px;
+      min-width: 0;
     }
 
     .card-section-header {
@@ -3042,6 +3044,10 @@ export class VendorLedgerComponent implements OnInit {
   private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly dialog = inject(MatDialog);
   private readonly fb = inject(FormBuilder);
+  private readonly cdr = inject(ChangeDetectorRef);
+  private readonly destroyRef = inject(DestroyRef);
+
+  generatedAt: Date = new Date();
 
   loading = false;
   loadingLedger = false;
@@ -3083,9 +3089,12 @@ export class VendorLedgerComponent implements OnInit {
       status: ['ALL']
     });
 
-    this.filterForm.valueChanges.subscribe(() => {
-      this.masterPageIndex = 0;
-    });
+    this.filterForm.valueChanges
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        this.masterPageIndex = 0;
+        this.cdr.markForCheck();
+      });
 
     this.dateFilterForm = this.fb.group(
       {
@@ -3110,29 +3119,37 @@ export class VendorLedgerComponent implements OnInit {
     // Instant server-side search with debounce
     this.dateFilterForm.get('search')?.valueChanges.pipe(
       debounceTime(350),
-      distinctUntilChanged()
+      distinctUntilChanged(),
+      takeUntilDestroyed(this.destroyRef)
     ).subscribe(() => {
       this.loadLedger(0);
     });
 
     // Dropdown filters: Transaction Type & Payment Mode
-    this.dateFilterForm.get('entryType')?.valueChanges.subscribe(() => {
-      this.loadLedger(0);
-    });
+    this.dateFilterForm.get('entryType')?.valueChanges
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        this.loadLedger(0);
+      });
 
-    this.dateFilterForm.get('paymentMode')?.valueChanges.subscribe(() => {
-      this.loadLedger(0);
-    });
+    this.dateFilterForm.get('paymentMode')?.valueChanges
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        this.loadLedger(0);
+      });
   }
 
   loadVendors(selectedId?: string): void {
     this.loading = true;
     const branchId = this.authService.selectedBranchId() || undefined;
 
-    this.inventoryService.getVendors(branchId).subscribe({
+    this.inventoryService.getVendors(branchId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
       next: (vendors) => {
         this.vendorsList = vendors;
         this.loading = false;
+        this.cdr.markForCheck();
 
         if (selectedId) {
           const match = vendors.find(v => v.id === selectedId);
@@ -3154,6 +3171,7 @@ export class VendorLedgerComponent implements OnInit {
             this.selectedVendor = null;
             this.ledgerEntries = [];
             this.ledgerSummary = null;
+            this.cdr.markForCheck();
           }
         } else if (vendors.length > 0) {
           // Auto select first vendor for convenience
@@ -3162,6 +3180,7 @@ export class VendorLedgerComponent implements OnInit {
       },
       error: () => {
         this.loading = false;
+        this.cdr.markForCheck();
         this.confirmDialog.alert('Error', 'Failed to load vendors list. Please try again.');
       }
     });
@@ -3245,10 +3264,6 @@ export class VendorLedgerComponent implements OnInit {
     return user?.branchName || 'Main Branch';
   }
 
-  get todayDate(): Date {
-    return new Date();
-  }
-
   get totalLedgerDebit(): number {
     return this.ledgerEntries.reduce((sum, e) => sum + (e.debit || 0), 0);
   }
@@ -3282,17 +3297,21 @@ export class VendorLedgerComponent implements OnInit {
       pageNumber: this.pageIndex + 1,
       pageSize: this.pageSize,
       branchId
-    }).subscribe({
+    })
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
       next: (summary) => {
         this.ledgerSummary = summary;
         this.ledgerEntries = summary.entries || [];
         this.totalEntries = summary.totalCount ?? this.ledgerEntries.length;
         this.loading = false;
         this.loadingLedger = false;
+        this.cdr.markForCheck();
       },
       error: () => {
         this.loading = false;
         this.loadingLedger = false;
+        this.cdr.markForCheck();
         this.confirmDialog.alert('Error', 'Unable to retrieve vendor account ledger.');
       }
     });
@@ -3391,12 +3410,14 @@ export class VendorLedgerComponent implements OnInit {
         this.inventoryService.updateVendor(vendor.id, result).subscribe({
           next: () => {
             this.loading = false;
+            this.cdr.markForCheck();
             const name = result.vendorName || result.name || 'Vendor';
             this.confirmDialog.alert('Vendor Updated', `Supplier details for '${name}' have been successfully updated.`);
             this.loadVendors(vendor.id);
           },
           error: (err) => {
             this.loading = false;
+            this.cdr.markForCheck();
             const msg = err?.error?.message || 'Failed to update vendor.';
             this.confirmDialog.alert('Error', msg);
           }
@@ -3405,12 +3426,14 @@ export class VendorLedgerComponent implements OnInit {
         this.inventoryService.createVendor(result).subscribe({
           next: (created) => {
             this.loading = false;
+            this.cdr.markForCheck();
             const name = created.vendorName || created.name || 'Vendor';
             this.confirmDialog.alert('Vendor Registered', `Supplier '${name}' registered successfully!`);
             this.loadVendors(created.id);
           },
           error: (err) => {
             this.loading = false;
+            this.cdr.markForCheck();
             const msg = err?.error?.message || 'Failed to register vendor.';
             this.confirmDialog.alert('Error', msg);
           }
@@ -3524,6 +3547,8 @@ export class VendorLedgerComponent implements OnInit {
   }
 
   printStatement(): void {
+    this.generatedAt = new Date();
+    this.cdr.markForCheck();
     window.print();
   }
 }

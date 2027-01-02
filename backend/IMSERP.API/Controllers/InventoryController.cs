@@ -2265,6 +2265,234 @@ public class InventoryController : ControllerBase
 
         return Ok(new { message = "Kit / Sale return recorded successfully.", returnNumber = returnNo });
     }
+
+    // =========================================================================
+    // 10. Multi-Tenant Idempotent Starter School Stock Catalog Seeder
+    // =========================================================================
+
+    [HttpPost("seed-starter-catalog")]
+    public async Task<IActionResult> SeedStarterCatalog([FromBody] SeedStarterCatalogRequestDto? dto = null)
+    {
+        var tenantId = GetEffectiveTenantId();
+        var branchId = GetEffectiveBranchId(dto?.BranchId);
+        var includeOpeningStock = dto?.IncludeOpeningStock ?? true;
+        var nowUtc = DateTime.UtcNow;
+
+        var categorySpecs = new (string Name, string Code, string Description)[]
+        {
+            ("School Uniforms & Dress", "UNI", "Student uniforms, house dress, winter wear, shoes, tie & belt"),
+            ("Books, Copies & Publications", "BKS", "Textbooks, notebooks, workbooks, diary, prospectus & bags"),
+            ("ID Cards, Badges & Awards", "IDC", "Student/Staff ID cards, lanyards, pouches, medals & trophies"),
+            ("Classroom & Office Stationery", "STN", "Daily teaching & office consumables like chalk, markers, registers, paper"),
+            ("Exam & Certificate Material", "EXM", "Exam sheets, OMR, envelopes & certificate printing stock"),
+            ("Sports & Games Equipment", "SPT", "Indoor/outdoor sports items & PT ground equipment"),
+            ("Science & Computer Lab", "LAB", "Lab instruments, glassware, chemicals & computer peripherals"),
+            ("Furniture & Fixtures", "FRN", "Classroom benches, tables, chairs, boards & storage racks"),
+            ("IT, Smart Class & Electricals", "ELC", "Projectors, CCTV, printers, biometric & electrical appliances"),
+            ("Housekeeping & First-Aid", "HKP", "Campus cleaning supplies, hygiene & medical first-aid kit"),
+            ("Transport & Bus Supplies", "TRN", "School bus safety kits, GPS & fleet maintenance items")
+        };
+
+        var existingCategories = await _db.InventoryCategories
+            .Where(c => c.TenantId == tenantId)
+            .ToListAsync();
+
+        var catByCode = new Dictionary<string, InventoryCategory>(StringComparer.OrdinalIgnoreCase);
+        foreach (var cat in existingCategories)
+        {
+            if (!string.IsNullOrWhiteSpace(cat.Code) && !catByCode.ContainsKey(cat.Code.Trim()))
+            {
+                catByCode[cat.Code.Trim()] = cat;
+            }
+        }
+
+        int categoriesAdded = 0;
+        foreach (var spec in categorySpecs)
+        {
+            if (catByCode.ContainsKey(spec.Code)) continue;
+
+            var byNameMatch = existingCategories.FirstOrDefault(c =>
+                string.Equals(c.Name?.Trim(), spec.Name, StringComparison.OrdinalIgnoreCase));
+            if (byNameMatch != null)
+            {
+                catByCode[spec.Code] = byNameMatch;
+                continue;
+            }
+
+            var created = new InventoryCategory
+            {
+                TenantId = tenantId,
+                BranchId = branchId,
+                Name = spec.Name,
+                Code = spec.Code,
+                Description = spec.Description,
+                IsActive = true,
+                CreatedAt = nowUtc
+            };
+            _db.InventoryCategories.Add(created);
+            catByCode[spec.Code] = created;
+            categoriesAdded++;
+        }
+
+        var existingItems = await _db.InventoryItems
+            .AsNoTracking()
+            .Where(i => i.TenantId == tenantId)
+            .Select(i => new { i.ItemCode, i.ItemName })
+            .ToListAsync();
+
+        var existingCodes = new HashSet<string>(
+            existingItems.Where(i => !string.IsNullOrWhiteSpace(i.ItemCode)).Select(i => i.ItemCode.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+        var existingNames = new HashSet<string>(
+            existingItems.Where(i => !string.IsNullOrWhiteSpace(i.ItemName)).Select(i => i.ItemName.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+
+        var itemSpecs = new (string CatCode, string Code, string Name, string ItemType, string Uom, decimal Purchase, decimal Selling, decimal Stock, decimal Alert, string Rack)[]
+        {
+            // BKS - Books, Copies & Publications
+            ("BKS", "BKS-DIARY-01", "School Almanac / Student Diary", "Kit/Sellable", "Pcs", 45m, 80m, 250m, 50m, "Shelf A-1"),
+            ("BKS", "BKS-SET-01", "Class-Wise Complete Book Set", "Kit/Sellable", "Set", 850m, 1150m, 80m, 15m, "Shelf A-2"),
+            ("BKS", "BKS-COPY-R1", "Ruled Single-Line Notebook (172 Pages)", "Kit/Sellable", "Pcs", 28m, 45m, 420m, 100m, "Shelf A-3"),
+            ("BKS", "BKS-COPY-E4", "Four-Line English Copy", "Kit/Sellable", "Pcs", 25m, 40m, 240m, 80m, "Shelf A-3"),
+            ("BKS", "BKS-COPY-M1", "Square Grid Maths Copy", "Kit/Sellable", "Pcs", 25m, 40m, 220m, 80m, "Shelf A-3"),
+            ("BKS", "BKS-DRAW-01", "Drawing & Art Sketch Book", "Kit/Sellable", "Pcs", 30m, 50m, 140m, 40m, "Shelf A-4"),
+            ("BKS", "BKS-PRAC-01", "Practical Notebook / Lab Manual", "Kit/Sellable", "Pcs", 55m, 90m, 95m, 30m, "Shelf A-4"),
+            ("BKS", "BKS-PROS-01", "Admission Prospectus & Syllabus Booklet", "Kit/Sellable", "Pcs", 35m, 100m, 180m, 50m, "Front Desk Rack"),
+            ("BKS", "BKS-BAG-01", "School Printed Student Backpack", "Kit/Sellable", "Pcs", 260m, 420m, 65m, 20m, "Shelf A-6"),
+
+            // UNI - School Uniforms & Dress
+            ("UNI", "UNI-SET-01", "Full School Uniform Set (Shirt & Pant/Skirt)", "Kit/Sellable", "Set", 480m, 720m, 110m, 20m, "Shelf B-1"),
+            ("UNI", "UNI-SHIRT-01", "School Uniform Shirt (All Sizes)", "Kit/Sellable", "Pcs", 220m, 340m, 140m, 25m, "Shelf B-2"),
+            ("UNI", "UNI-HOUSE-01", "House T-Shirt & Track Pant Kit", "Kit/Sellable", "Set", 320m, 480m, 95m, 25m, "Shelf B-3"),
+            ("UNI", "UNI-WINT-01", "Winter Blazer & Sweater", "Kit/Sellable", "Pcs", 580m, 850m, 60m, 15m, "Shelf B-4"),
+            ("UNI", "UNI-TIE-01", "School Monogram Tie & Belt Set", "Kit/Sellable", "Set", 75m, 140m, 180m, 40m, "Drawer B-5"),
+            ("UNI", "UNI-SOCK-01", "Uniform Socks Pair (White/Navy)", "Kit/Sellable", "Set", 35m, 65m, 210m, 40m, "Drawer B-6"),
+
+            // IDC - ID Cards, Badges & Awards
+            ("IDC", "IDC-FULL-01", "PVC Student ID Card + Printed Lanyard + Holder", "Kit/Sellable", "Set", 35m, 75m, 320m, 50m, "Office Counter C-1"),
+            ("IDC", "IDC-BADG-01", "Monitor / Prefect / House Captain Pin Badge", "Consumable", "Box", 180m, 0m, 12m, 3m, "Office Counter C-2"),
+            ("IDC", "IDC-TRPH-01", "Annual Awards Medal & Trophy Set", "Kit/Sellable", "Set", 160m, 0m, 45m, 15m, "Showcase C-3"),
+
+            // STN - Classroom & Office Stationery
+            ("STN", "STN-CHLK-01", "Dustless White Chalk Box (100 Sticks)", "Consumable", "Box", 42m, 0m, 85m, 20m, "Store Rack D-1"),
+            ("STN", "STN-MARK-01", "Whiteboard Marker Pack (10 Pcs Box)", "Consumable", "Box", 180m, 0m, 40m, 10m, "Store Rack D-1"),
+            ("STN", "STN-INK-01", "Whiteboard Marker Refill Ink (100 ml)", "Consumable", "Pcs", 65m, 0m, 30m, 10m, "Store Rack D-2"),
+            ("STN", "STN-A4RM-01", "A4 Copier Printing Paper (500 Sheets Ream)", "Consumable", "Ream", 235m, 0m, 45m, 15m, "Office Store D-3"),
+            ("STN", "STN-REG-01", "Attendance & Fee Collection Hardbound Register", "Consumable", "Pcs", 95m, 0m, 35m, 10m, "Office Store D-4"),
+            ("STN", "STN-PEN-01", "Office Ball Pens & Pencils Supply Box", "Consumable", "Box", 120m, 0m, 28m, 8m, "Office Drawer D-5"),
+
+            // EXM - Exam & Certificate Material
+            ("EXM", "EXM-ANS-16", "16-Page Printed Exam Answer Booklet (50 Pcs Pack)", "Consumable", "Packet", 240m, 0m, 55m, 15m, "Exam Cell Rack E-1"),
+            ("EXM", "EXM-OMR-01", "OMR Sheet Pack (100 Sheets)", "Consumable", "Packet", 150m, 0m, 18m, 5m, "Exam Cell Rack E-2"),
+            ("EXM", "EXM-RCVD-01", "Laminated Report Card Folder", "Kit/Sellable", "Pcs", 22m, 50m, 280m, 50m, "Exam Cell Rack E-3"),
+            ("EXM", "EXM-CERT-01", "TC / Character Certificate Security Paper Pack", "Consumable", "Packet", 350m, 0m, 14m, 4m, "Principal Office E-4"),
+
+            // SPT - Sports & Games Equipment
+            ("SPT", "SPT-CRK-01", "School Cricket Kit (Bat, Stumps & Ball)", "Asset", "Set", 2400m, 0m, 6m, 2m, "Sports Room F-1"),
+            ("SPT", "SPT-BALL-01", "Match Football & Volleyball", "Asset", "Pcs", 550m, 0m, 14m, 4m, "Sports Room F-2"),
+            ("SPT", "SPT-BADM-01", "Badminton Racket Pair", "Asset", "Set", 650m, 0m, 10m, 3m, "Sports Room F-3"),
+            ("SPT", "SPT-SHTL-01", "Feather Shuttlecock Barrel (10 Pcs Box)", "Consumable", "Box", 420m, 0m, 12m, 4m, "Sports Room F-3"),
+
+            // LAB - Science & Computer Lab
+            ("LAB", "LAB-GLSS-01", "Physics/Chemistry Glassware Kit (Beaker & Test Tubes)", "Asset", "Set", 1450m, 0m, 12m, 3m, "Science Lab Rack G-1"),
+            ("LAB", "LAB-CHEM-01", "General Lab Reagents & Litmus Paper Kit", "Consumable", "Packet", 480m, 0m, 8m, 4m, "Science Lab Cupboard G-2"),
+            ("LAB", "LAB-COMP-01", "USB Optical Mouse & Keyboard Combo", "Asset", "Set", 620m, 0m, 20m, 5m, "Computer Lab Rack G-3"),
+
+            // FRN - Furniture & Fixtures
+            ("FRN", "FRN-DESK-01", "Two-Seater Steel & Wood Student Desk-Bench", "Asset", "Pcs", 3600m, 0m, 120m, 10m, "Classrooms Block A-B"),
+            ("FRN", "FRN-CHR-01", "Faculty Office Table & Cushioned Chair", "Asset", "Pcs", 4200m, 0m, 24m, 4m, "Staff Room / Classes"),
+            ("FRN", "FRN-BRD-01", "Ceramic Magnetic Whiteboard (4x8 Ft)", "Asset", "Pcs", 3200m, 0m, 18m, 2m, "Academic Wing"),
+
+            // ELC - IT, Smart Class & Electricals
+            ("ELC", "ELC-CCTV-01", "HD Dome / Bullet CCTV Camera Unit", "Asset", "Pcs", 2800m, 0m, 16m, 3m, "IT Control Room"),
+            ("ELC", "ELC-PRT-01", "Laser Multifunction Office Printer", "Asset", "Pcs", 16500m, 0m, 4m, 1m, "Admin Office"),
+            ("ELC", "ELC-TONR-01", "Laser Printer Toner Cartridge", "Consumable", "Pcs", 750m, 0m, 10m, 4m, "IT Store H-1"),
+
+            // HKP - Housekeeping & First-Aid
+            ("HKP", "HKP-PHNL-01", "Disinfectant Floor Cleaner / Phenyl (5 Ltr Can)", "Consumable", "Liter", 85m, 0m, 50m, 15m, "Utility Store J-1"),
+            ("HKP", "HKP-MOP-01", "Heavy-Duty Broom & Floor Mop Set", "Consumable", "Set", 240m, 0m, 18m, 5m, "Utility Store J-2"),
+            ("HKP", "HKP-FAID-01", "Complete Campus Medical First-Aid Box", "Consumable", "Set", 450m, 0m, 10m, 4m, "Infirmary / Reception"),
+
+            // TRN - Transport & Bus Supplies
+            ("TRN", "TRN-FIRE-01", "School Bus ABC Dry Powder Fire Extinguisher (2 Kg)", "Asset", "Pcs", 1150m, 0m, 8m, 2m, "Transport Yard K-1"),
+            ("TRN", "TRN-COOL-01", "Bus Radiator Coolant & Engine Oil Pack", "Consumable", "Liter", 290m, 0m, 24m, 6m, "Transport Yard K-2")
+        };
+
+        int itemsAdded = 0;
+        int itemsSkipped = 0;
+        foreach (var spec in itemSpecs)
+        {
+            if (existingCodes.Contains(spec.Code) || existingNames.Contains(spec.Name))
+            {
+                itemsSkipped++;
+                continue;
+            }
+
+            if (!catByCode.TryGetValue(spec.CatCode, out var cat))
+            {
+                itemsSkipped++;
+                continue;
+            }
+
+            var qty = includeOpeningStock ? spec.Stock : 0m;
+            var newItem = new InventoryItem
+            {
+                TenantId = tenantId,
+                BranchId = branchId,
+                CategoryId = cat.Id,
+                ItemCode = spec.Code,
+                ItemName = spec.Name,
+                ItemType = spec.ItemType,
+                UnitOfMeasurement = spec.Uom,
+                PurchasePrice = spec.Purchase,
+                SellingPrice = spec.Selling,
+                CurrentStock = qty,
+                MinStockAlertLevel = spec.Alert,
+                RackOrLocation = spec.Rack,
+                Description = $"{cat.Name} starter catalog item",
+                IsActive = true,
+                CreatedAt = nowUtc
+            };
+
+            _db.InventoryItems.Add(newItem);
+            existingCodes.Add(spec.Code);
+            existingNames.Add(spec.Name);
+
+            if (qty > 0)
+            {
+                _db.InventoryStockAdjustments.Add(new InventoryStockAdjustment
+                {
+                    TenantId = tenantId,
+                    BranchId = branchId,
+                    ItemId = newItem.Id,
+                    AdjustmentType = "InitialStockOpening",
+                    PreviousStock = 0,
+                    AdjustedQuantity = qty,
+                    NewStock = qty,
+                    Reason = "Starter school inventory catalog seeded",
+                    AdjustedAt = nowUtc,
+                    AdjustedBy = _currentUser.UserId
+                });
+            }
+
+            itemsAdded++;
+        }
+
+        if (categoriesAdded > 0 || itemsAdded > 0)
+        {
+            await _db.SaveChangesAsync();
+        }
+
+        return Ok(new
+        {
+            categoriesAdded,
+            itemsAdded,
+            itemsSkipped,
+            message = itemsAdded > 0
+                ? $"Starter School Stock Catalog loaded: {categoriesAdded} categories and {itemsAdded} items added ({itemsSkipped} already existed)."
+                : $"All {itemsSkipped} starter catalog items already exist in your store."
+        });
+    }
 }
 
 // =========================================================================
@@ -2719,6 +2947,11 @@ public record UpdateInventoryBillSequenceDto(
     int PaddingDigits,
     bool IncludeFinancialYear,
     Guid? BranchId
+);
+
+public record SeedStarterCatalogRequestDto(
+    Guid? BranchId = null,
+    bool IncludeOpeningStock = true
 );
 
 

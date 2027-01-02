@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, OnDestroy, inject, signal, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule } from '@angular/router';
 import { FormBuilder, FormGroup, FormControl, ReactiveFormsModule } from '@angular/forms';
@@ -107,6 +107,10 @@ import { InventoryInwardReceiptDialogComponent } from './dialogs/inventory-inwar
           <button color="primary" (click)="openItemDialog()" class="erp-btn" matButton="filled">
             <mat-icon>add</mat-icon>
             <span>Add Item</span>
+          </button>
+          <button color="primary" (click)="seedStarterCatalog()" class="erp-btn" matTooltip="1-Click Seed Standard School Categories & Items" matButton="filled">
+            <mat-icon>auto_awesome</mat-icon>
+            <span>Starter Catalog</span>
           </button>
           <button (click)="refreshAll()" matTooltip="Refresh All Data" class="refresh-btn" mat-icon-button>
             <mat-icon>refresh</mat-icon>
@@ -376,10 +380,16 @@ import { InventoryInwardReceiptDialogComponent } from './dialogs/inventory-inwar
                         <td colspan="11" class="empty-cell">
                           <mat-icon class="empty-icon">inventory_2</mat-icon>
                           <p class="empty-text">No inventory items found matching your filters.</p>
-                          <button color="primary" (click)="openItemDialog()" matButton="filled">
-                            <mat-icon>add</mat-icon>
-                            <span>Add Your First Item</span>
-                          </button>
+                          <div style="display: inline-flex; flex-wrap: wrap; gap: 10px; justify-content: center;">
+                            <button color="primary" (click)="openItemDialog()" matButton="filled">
+                              <mat-icon>add</mat-icon>
+                              <span>Add Your First Item</span>
+                            </button>
+                            <button color="primary" (click)="seedStarterCatalog()" matButton="filled">
+                              <mat-icon>auto_awesome</mat-icon>
+                              <span>Load Starter School Catalog</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     }
@@ -1674,6 +1684,7 @@ export class InventoryComponent implements OnInit, OnDestroy {
   private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly dialog = inject(MatDialog);
   private readonly fb = inject(FormBuilder);
+  private readonly cdr = inject(ChangeDetectorRef);
 
   loading = false;
   activeTabIndex = 0;
@@ -1683,6 +1694,8 @@ export class InventoryComponent implements OnInit, OnDestroy {
   categories: InventoryCategory[] = [];
   vendors: InventoryVendor[] = [];
   items: InventoryItem[] = [];
+  allCatalogItems: InventoryItem[] = [];
+  private allCatalogBranchKey = '';
   inwards: InventoryInward[] = [];
   outwards: InventoryOutward[] = [];
   adjustments: InventoryStockAdjustment[] = [];
@@ -1817,13 +1830,19 @@ export class InventoryComponent implements OnInit, OnDestroy {
 
     // Load Dashboard stats
     this.inventoryService.getDashboardStats(branchId).subscribe({
-      next: s => { this.dashboardStats = s; },
+      next: s => {
+        this.dashboardStats = s;
+        this.cdr.markForCheck();
+      },
       error: () => {}
     });
 
     // Load Categories
     this.inventoryService.getCategories(branchId).subscribe({
-      next: c => { this.categories = c; },
+      next: c => {
+        this.categories = c;
+        this.cdr.markForCheck();
+      },
       error: () => {}
     });
 
@@ -1833,15 +1852,44 @@ export class InventoryComponent implements OnInit, OnDestroy {
       error: () => {}
     });
 
+    // Always fetch full active catalog so Inward / Outward dialogs never depend on table page/filter state
+    const catalogKey = branchId || '__ALL__';
+    this.inventoryService.getItems({ branchId, activeOnly: true }).subscribe({
+      next: catalog => {
+        this.allCatalogItems = catalog || [];
+        this.allCatalogBranchKey = catalogKey;
+      },
+      error: () => {}
+    });
+
     // Always fetch vendors so they are readily available for Inward Dialog & Reorder
     this.inventoryService.getVendors(branchId).subscribe({
-      next: v => { this.vendors = v; },
+      next: v => {
+        this.vendors = v;
+        if (!this.vendorsSearchCtrl.value?.trim()) {
+          this.vendorsTotalCount = v.length;
+        }
+      },
       error: () => {}
     });
 
     // Also load recent inwards for historical vendor lookup
     this.inventoryService.getInwards({ branchId }).subscribe({
-      next: inws => { this.inwards = inws; },
+      next: inws => {
+        this.inwards = inws;
+        if (!this.inwardsSearchCtrl.value?.trim()) {
+          this.inwardsTotalCount = inws.length;
+        }
+      },
+      error: () => {}
+    });
+
+    this.inventoryService.getOutwards({ branchId }).subscribe({
+      next: outs => {
+        if (!this.outwardsSearchCtrl.value?.trim()) {
+          this.outwardsTotalCount = (outs || []).length;
+        }
+      },
       error: () => {}
     });
 
@@ -1869,12 +1917,14 @@ export class InventoryComponent implements OnInit, OnDestroy {
       sortDescending: this.itemsSortDescending
     }).subscribe({
       next: res => {
-        this.items = res.items;
+        this.items = [...(res.items || [])];
         this.itemsTotalCount = res.totalCount;
         this.loading = false;
+        this.cdr.detectChanges();
       },
       error: err => {
         this.loading = false;
+        this.cdr.markForCheck();
         console.error('Failed to load items:', err);
       }
     });
@@ -2240,70 +2290,99 @@ export class InventoryComponent implements OnInit, OnDestroy {
     });
   }
 
-  openInwardDialog(prefill?: { itemId: string; quantity: number; unitPrice: number; vendorId?: string; remarks?: string }): void {
-    if (this.items.length === 0) {
-      this.confirmDialog.alert('Catalog Empty', 'Please add inventory items to the catalog first before recording stock inward.', 'warning');
+  private withFullCatalog(onReady: (catalogItems: InventoryItem[]) => void): void {
+    const branchId = this.filterForm.get('branchId')?.value || undefined;
+    const catalogKey = branchId || '__ALL__';
+    if (this.allCatalogItems.length > 0 && this.allCatalogBranchKey === catalogKey) {
+      onReady(this.allCatalogItems);
       return;
     }
 
-    const launchModal = (vendorList: InventoryVendor[]) => {
-      const preferred = vendorList.find(v => !v.vendorName.toLowerCase().includes('direct')) || vendorList[0];
-      const resolvedPrefill = prefill ? {
-        ...prefill,
-        vendorId: prefill.vendorId || preferred?.id
-      } : undefined;
-
-      const dialogRef = this.dialog.open(InventoryInwardDialogComponent, {
-        width: '1180px',
-        maxWidth: '96vw',
-        disableClose: true,
-        data: {
-          vendors: vendorList,
-          items: this.items,
-          branchId: this.filterForm.get('branchId')?.value || undefined,
-          prefill: resolvedPrefill
+    this.loading = true;
+    this.inventoryService.getItems({ branchId, activeOnly: true }).subscribe({
+      next: catalog => {
+        this.loading = false;
+        this.allCatalogItems = catalog || [];
+        this.allCatalogBranchKey = catalogKey;
+        if (this.allCatalogItems.length === 0) {
+          this.confirmDialog.alert('Catalog Empty', 'Please add inventory items to the catalog first.', 'warning');
+          return;
         }
-      });
+        onReady(this.allCatalogItems);
+      },
+      error: () => {
+        this.loading = false;
+        if (this.items.length > 0) {
+          onReady(this.items);
+        } else {
+          this.confirmDialog.alert('Error', 'Unable to load catalog items right now. Please try again.', 'danger');
+        }
+      }
+    });
+  }
 
-      dialogRef.afterClosed().subscribe((res: CreateInwardDto | undefined) => {
-        if (!res) return;
+  openInwardDialog(prefill?: { itemId: string; quantity: number; unitPrice: number; vendorId?: string; remarks?: string }): void {
+    this.withFullCatalog((catalogItems) => {
+      const launchModal = (vendorList: InventoryVendor[]) => {
+        const preferred = vendorList.find(v => !v.vendorName.toLowerCase().includes('direct')) || vendorList[0];
+        const resolvedPrefill = prefill ? {
+          ...prefill,
+          vendorId: prefill.vendorId || preferred?.id
+        } : undefined;
 
-        this.loading = true;
-        this.inventoryService.createInward(res).subscribe({
-          next: r => {
-            this.confirmDialog.alert('Stock Inward Recorded', `GRN ${r.inwardNumber} saved successfully and item physical stock has been updated.`, 'success');
-            this.refreshAll();
-
-            // Auto-fetch and show the print GRN receipt slip
-            this.inventoryService.getInwards({ branchId: this.filterForm.get('branchId')?.value || undefined }).subscribe(inws => {
-              const created = (inws || []).find(i => i.inwardNumber === r.inwardNumber);
-              if (created) {
-                this.printInwardSlip(created);
-              }
-            });
-          },
-          error: err => {
-            this.loading = false;
-            this.confirmDialog.alert('Error', err?.error?.message || err?.error || 'Failed to save stock inward.', 'danger');
+        const dialogRef = this.dialog.open(InventoryInwardDialogComponent, {
+          width: '1180px',
+          maxWidth: '96vw',
+          disableClose: true,
+          data: {
+            vendors: vendorList,
+            items: catalogItems,
+            branchId: this.filterForm.get('branchId')?.value || undefined,
+            prefill: resolvedPrefill
           }
         });
-      });
-    };
 
-    if (this.vendors && this.vendors.length > 0) {
-      launchModal(this.vendors);
-    } else {
-      const branchId = this.filterForm.get('branchId')?.value || undefined;
-      this.inventoryService.getVendors(branchId).subscribe({
-        next: vList => {
-          this.vendors = vList;
-          launchModal(vList);
-        },
-        error: () => {
-          launchModal([]);
-        }
-      });
-    }
+        dialogRef.afterClosed().subscribe((res: CreateInwardDto | undefined) => {
+          if (!res) return;
+
+          this.loading = true;
+          this.inventoryService.createInward(res).subscribe({
+            next: r => {
+              this.allCatalogItems = [];
+              this.confirmDialog.alert('Stock Inward Recorded', `GRN ${r.inwardNumber} saved successfully and item physical stock has been updated.`, 'success');
+              this.refreshAll();
+
+              // Auto-fetch and show the print GRN receipt slip
+              this.inventoryService.getInwards({ branchId: this.filterForm.get('branchId')?.value || undefined }).subscribe(inws => {
+                const created = (inws || []).find(i => i.inwardNumber === r.inwardNumber);
+                if (created) {
+                  this.printInwardSlip(created);
+                }
+              });
+            },
+            error: err => {
+              this.loading = false;
+              this.confirmDialog.alert('Error', err?.error?.message || err?.error || 'Failed to save stock inward.', 'danger');
+            }
+          });
+        });
+      };
+
+      if (this.vendors && this.vendors.length > 0) {
+        launchModal(this.vendors);
+      } else {
+        const branchId = this.filterForm.get('branchId')?.value || undefined;
+        this.inventoryService.getVendors(branchId).subscribe({
+          next: vList => {
+            this.vendors = vList;
+            launchModal(vList);
+          },
+          error: () => {
+            launchModal([]);
+          }
+        });
+      }
+    });
   }
 
   printInwardSlip(inw: InventoryInward): void {
@@ -2320,43 +2399,41 @@ export class InventoryComponent implements OnInit, OnDestroy {
   }
 
   openOutwardDialog(presetType?: 'StudentKitSale' | 'StaffDepartmentIssue'): void {
-    if (this.items.length === 0) {
-      this.confirmDialog.alert('Catalog Empty', 'Please add inventory items to the catalog first.', 'warning');
-      return;
-    }
-
-    const dialogRef = this.dialog.open(InventoryOutwardDialogComponent, {
-      width: '1140px',
-      maxWidth: '96vw',
-      disableClose: true,
-      data: {
-        items: this.items,
-        branchId: this.filterForm.get('branchId')?.value || undefined,
-        presetIssueType: presetType
-      }
-    });
-
-    dialogRef.afterClosed().subscribe((res: CreateOutwardDto | undefined) => {
-      if (!res) return;
-
-      this.loading = true;
-      this.inventoryService.createOutward(res).subscribe({
-        next: r => {
-          this.confirmDialog.alert('Stock Issued', `Issue ${r.issueNumber} completed successfully. Stock deducted in real time.`, 'success');
-          this.refreshAll();
-
-          // Auto-fetch and show the print receipt slip so storekeeper can print immediately
-          this.inventoryService.getOutwards({ branchId: this.filterForm.get('branchId')?.value || undefined }).subscribe(outs => {
-            const created = (outs || []).find(o => o.issueNumber === r.issueNumber);
-            if (created) {
-              this.printOutwardSlip(created);
-            }
-          });
-        },
-        error: err => {
-          this.loading = false;
-          this.confirmDialog.alert('Issue Failed', err?.error?.message || err?.error || 'Failed to issue stock.', 'danger');
+    this.withFullCatalog((catalogItems) => {
+      const dialogRef = this.dialog.open(InventoryOutwardDialogComponent, {
+        width: '1140px',
+        maxWidth: '96vw',
+        disableClose: true,
+        data: {
+          items: catalogItems,
+          branchId: this.filterForm.get('branchId')?.value || undefined,
+          presetIssueType: presetType
         }
+      });
+
+      dialogRef.afterClosed().subscribe((res: CreateOutwardDto | undefined) => {
+        if (!res) return;
+
+        this.loading = true;
+        this.inventoryService.createOutward(res).subscribe({
+          next: r => {
+            this.allCatalogItems = [];
+            this.confirmDialog.alert('Stock Issued', `Issue ${r.issueNumber} completed successfully. Stock deducted in real time.`, 'success');
+            this.refreshAll();
+
+            // Auto-fetch and show the print receipt slip so storekeeper can print immediately
+            this.inventoryService.getOutwards({ branchId: this.filterForm.get('branchId')?.value || undefined }).subscribe(outs => {
+              const created = (outs || []).find(o => o.issueNumber === r.issueNumber);
+              if (created) {
+                this.printOutwardSlip(created);
+              }
+            });
+          },
+          error: err => {
+            this.loading = false;
+            this.confirmDialog.alert('Issue Failed', err?.error?.message || err?.error || 'Failed to issue stock.', 'danger');
+          }
+        });
       });
     });
   }
@@ -2422,6 +2499,44 @@ export class InventoryComponent implements OnInit, OnDestroy {
         error: err => {
           this.loading = false;
           this.confirmDialog.alert('Error', err?.error?.message || err?.error || 'Failed to adjust stock.', 'danger');
+        }
+      });
+    });
+  }
+
+  seedStarterCatalog(): void {
+    this.confirmDialog.confirm(
+      'Load Starter School Stock Catalog?',
+      'This will safely add all 11 standard School Stock Categories (Books, Uniforms, ID Cards, Stationery, Exam Material, Sports, Labs, Furniture, IT/Electricals, Housekeeping & Transport) and 46 essential Stock Items with standard rates and opening stock.\n\nAlready created categories and items will NOT be duplicated or overwritten.',
+      'Yes, Seed Complete Catalog',
+      'Cancel',
+      'info'
+    ).subscribe((confirmed) => {
+      if (!confirmed) return;
+      const branchId = this.filterForm.get('branchId')?.value || undefined;
+      this.loading = true;
+      this.inventoryService.seedStarterCatalog({ branchId, includeOpeningStock: true }).subscribe({
+        next: (res) => {
+          this.activeTabIndex = 0;
+          this.itemsPageIndex = 0;
+          this.allCatalogItems = [];
+          this.filterForm.patchValue({
+            searchTerm: '',
+            categoryId: null,
+            itemType: 'All',
+            lowStockOnly: false
+          }, { emitEvent: false });
+          this.refreshAll();
+          this.confirmDialog.alert(
+            'Starter Stock Catalog Ready!',
+            res?.message || `Added ${res.categoriesAdded} categories and ${res.itemsAdded} items successfully.`,
+            'success'
+          );
+        },
+        error: (err) => {
+          this.loading = false;
+          this.cdr.markForCheck();
+          this.confirmDialog.alert('Seed Failed', err?.error?.message || err?.error || 'Could not load starter catalog.', 'danger');
         }
       });
     });
