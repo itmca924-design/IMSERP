@@ -1,7 +1,7 @@
 import { Component, ElementRef, Inject, OnInit, OnDestroy, ViewChild, inject, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ReactiveFormsModule, FormBuilder, FormGroup, FormControl } from '@angular/forms';
-import { Subject, firstValueFrom } from 'rxjs';
+import { Subject, Subscription, firstValueFrom } from 'rxjs';
 import { debounceTime, distinctUntilChanged, takeUntil } from 'rxjs/operators';
 import { MAT_DIALOG_DATA, MatDialogRef, MatDialogModule, MatDialog } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
@@ -11,6 +11,7 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatInputModule } from '@angular/material/input';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatMenuModule } from '@angular/material/menu';
@@ -57,6 +58,7 @@ export interface BulkFeePrintDialogData {
     MatInputModule,
     MatCheckboxModule,
     MatProgressSpinnerModule,
+    MatProgressBarModule,
     MatTooltipModule,
     MatPaginatorModule,
     MatMenuModule,
@@ -84,7 +86,7 @@ export interface BulkFeePrintDialogData {
       </div>
 
       <!-- ─── Main Scrollable Body ─── -->
-      <div class="dialog-body" [formGroup]="filterForm">
+      <div #dialogBodyEl class="dialog-body" [formGroup]="filterForm">
 
         <!-- 1. Document Mode & Cycle Quick Switcher Deck -->
         <div class="top-mode-bar">
@@ -179,16 +181,16 @@ export interface BulkFeePrintDialogData {
               <mat-checkbox formControlName="groupClassWise" color="primary">
                 <span class="arrear-label" style="color: #0369a1; font-weight: 700;">🏫 Group Class-Wise (With Class Header)</span>
               </mat-checkbox>
-              <mat-checkbox formControlName="groupSiblingsFirst" color="primary" (change)="onFilterChange()">
+              <mat-checkbox formControlName="groupSiblingsFirst" color="primary" (change)="onFilterChange(false)">
                 <span class="arrear-label" style="color: #1e40af; font-weight: 700;">👨‍👩‍👧‍👦 Group Siblings Together (भाई-बहन एक साथ दिखाएँ)</span>
               </mat-checkbox>
-              <mat-checkbox formControlName="includeArrears" color="primary" (change)="onFilterChange()">
+              <mat-checkbox formControlName="includeArrears" color="primary" (change)="onFilterChange(true)">
                 <span class="arrear-label">Include Previous Months Pending Arrears (पिछला बकाया शामिल करें)</span>
               </mat-checkbox>
               <mat-checkbox formControlName="showFeeHeadsDetail" color="primary">
                 <span class="arrear-label" style="color: #047857; font-weight: 700;">🧾 Show Month-Wise Fee Heads Detail (माहवार शुल्क विवरण)</span>
               </mat-checkbox>
-              <mat-checkbox formControlName="includeSuspended" color="primary" (change)="onFilterChange()">
+              <mat-checkbox formControlName="includeSuspended" color="primary" (change)="onFilterChange(true)">
                 <span class="arrear-label susp-chk-label">
                   <mat-icon class="susp-chk-ic">pause_circle</mat-icon>
                   <span>Include Suspended Students (निलंबित छात्र शामिल करें)</span>
@@ -210,7 +212,7 @@ export interface BulkFeePrintDialogData {
                 <mat-checkbox formControlName="showRegTotalPaid" color="primary">
                   <span class="arrear-label">Total Paid</span>
                 </mat-checkbox>
-                <mat-checkbox formControlName="includeRegPaidStudents" color="primary" (change)="onFilterChange()">
+                <mat-checkbox formControlName="includeRegPaidStudents" color="primary" (change)="onFilterChange(false)">
                   <span class="arrear-label">Include Paid (₹0 Due)</span>
                 </mat-checkbox>
               </div>
@@ -223,7 +225,7 @@ export interface BulkFeePrintDialogData {
             @if (cycleType === 'Monthly') {
               <mat-form-field appearance="outline" class="dense-field">
                 <mat-label>Select Month (माह)</mat-label>
-                <mat-select formControlName="month" (selectionChange)="onFilterChange()">
+                <mat-select formControlName="month" (selectionChange)="onFilterChange(true)">
                   @for (m of monthsList; track m.value) {
                     <mat-option [value]="m.value">{{ m.label }}</mat-option>
                   }
@@ -234,7 +236,7 @@ export interface BulkFeePrintDialogData {
             @if (cycleType === 'Quarterly') {
               <mat-form-field appearance="outline" class="dense-field">
                 <mat-label>Select Quarter (तिमाही)</mat-label>
-                <mat-select formControlName="quarter" (selectionChange)="onFilterChange()">
+                <mat-select formControlName="quarter" (selectionChange)="onFilterChange(true)">
                   <mat-option [value]="1">Q1: April – June (अप्रैल – जून)</mat-option>
                   <mat-option [value]="2">Q2: July – September (जुलाई – सितंबर)</mat-option>
                   <mat-option [value]="3">Q3: October – December (अक्टूबर – दिसंबर)</mat-option>
@@ -246,7 +248,7 @@ export interface BulkFeePrintDialogData {
             @if (cycleType === 'HalfYearly') {
               <mat-form-field appearance="outline" class="dense-field">
                 <mat-label>Select Half-Year Term (छमाही)</mat-label>
-                <mat-select formControlName="halfYear" (selectionChange)="onFilterChange()">
+                <mat-select formControlName="halfYear" (selectionChange)="onFilterChange(true)">
                   <mat-option [value]="1">Term 1: April – September (प्रथम छमाही)</mat-option>
                   <mat-option [value]="2">Term 2: October – March (द्वितीय छमाही)</mat-option>
                 </mat-select>
@@ -256,7 +258,7 @@ export interface BulkFeePrintDialogData {
             <!-- Year / Academic Session Start Year -->
             <mat-form-field appearance="outline" class="dense-field">
               <mat-label>{{ cycleType === 'Monthly' ? 'Calendar Year (वर्ष)' : 'Session Start Year (सत्र वर्ष)' }}</mat-label>
-              <mat-select formControlName="year" (selectionChange)="onFilterChange()">
+              <mat-select formControlName="year" (selectionChange)="onFilterChange(true)">
                 @for (y of availableYears; track y) {
                   <mat-option [value]="y">
                     {{ cycleType === 'Monthly' ? y : (y + ' - ' + (y + 1)) }}
@@ -280,7 +282,7 @@ export interface BulkFeePrintDialogData {
             @if (division !== 'coaching') {
               <mat-form-field appearance="outline" class="dense-field">
                 <mat-label>Section (सेक्शन)</mat-label>
-                <mat-select formControlName="sectionId" (selectionChange)="onFilterChange()" [disabled]="!selectedClassId">
+                <mat-select formControlName="sectionId" (selectionChange)="onFilterChange(false)" [disabled]="!selectedClassId">
                   <mat-option value="">All Sections (सभी सेक्शन)</mat-option>
                   @for (sec of availableSections; track sec.id) {
                     <mat-option [value]="sec.id">Section {{ sec.name }}</mat-option>
@@ -293,7 +295,7 @@ export interface BulkFeePrintDialogData {
             @if (authService.hasCoachingModule() && division !== 'school') {
               <mat-form-field appearance="outline" class="dense-field">
                 <mat-label>Coaching Batch (कोचिंग बैच)</mat-label>
-                <mat-select formControlName="batchId" (selectionChange)="onFilterChange()">
+                <mat-select formControlName="batchId" (selectionChange)="onFilterChange(false)">
                   <mat-option value="">All Batches ({{ selectedClassId ? 'Selected Class' : 'All Classes' }})</mat-option>
                   @for (b of cascadedBatches; track b.id) {
                     <mat-option [value]="b.id">{{ b.name }}</mat-option>
@@ -374,31 +376,45 @@ export interface BulkFeePrintDialogData {
           <div class="table-toolbar">
             <div class="toolbar-left">
               @if (docType === 'dues') {
-                <mat-checkbox
-                  color="primary"
-                  [disabled]="isLoading"
-                  [checked]="isAllDueSlipsSelected()"
-                  [indeterminate]="isSomeDueSlipsSelected()"
-                  (change)="toggleAllDueSlips($event.checked)">
-                  @if (getEffectiveSelectedDueCount() > dueSlipsTotalCount) {
-                    <strong>Select All ({{ getEffectiveSelectedDueCount() }} Selected • {{ dueSlipsTotalCount }} Matching)</strong>
-                  } @else {
-                    <strong>Select All ({{ getEffectiveSelectedDueCount() }} / {{ dueSlipsTotalCount }} Students Selected)</strong>
+                <div class="toolbar-select-wrap">
+                  <mat-checkbox
+                    color="primary"
+                    [disabled]="isLoading"
+                    [checked]="isAllDueSlipsSelected()"
+                    [indeterminate]="isSomeDueSlipsSelected()"
+                    (change)="toggleAllDueSlips($event.checked)">
+                    @if (getEffectiveSelectedDueCount() > dueSlipsTotalCount) {
+                      <strong>Select All ({{ getEffectiveSelectedDueCount() }} Selected Across Classes • {{ dueSlipsTotalCount }} In View)</strong>
+                    } @else {
+                      <strong>Select All ({{ getEffectiveSelectedDueCount() }} / {{ dueSlipsTotalCount }} Students Selected)</strong>
+                    }
+                  </mat-checkbox>
+                  @if (getEffectiveSelectedDueCount() > 0) {
+                    <button type="button" class="clear-sel-pill" (click)="clearAllFromToolbar()" matTooltip="Clear all checked students across classes">
+                      <mat-icon>close</mat-icon> Clear ({{ getEffectiveSelectedDueCount() }})
+                    </button>
                   }
-                </mat-checkbox>
+                </div>
               } @else if (docType === 'receipts') {
-                <mat-checkbox
-                  color="primary"
-                  [disabled]="isLoading"
-                  [checked]="isAllReceiptsSelected()"
-                  [indeterminate]="isSomeReceiptsSelected()"
-                  (change)="toggleAllReceipts($event.checked)">
-                  @if (getEffectiveSelectedReceiptCount() > receiptsTotalCount) {
-                    <strong>Select All ({{ getEffectiveSelectedReceiptCount() }} Selected • {{ receiptsTotalCount }} Matching)</strong>
-                  } @else {
-                    <strong>Select All ({{ getEffectiveSelectedReceiptCount() }} / {{ receiptsTotalCount }} Receipts Selected)</strong>
+                <div class="toolbar-select-wrap">
+                  <mat-checkbox
+                    color="primary"
+                    [disabled]="isLoading"
+                    [checked]="isAllReceiptsSelected()"
+                    [indeterminate]="isSomeReceiptsSelected()"
+                    (change)="toggleAllReceipts($event.checked)">
+                    @if (getEffectiveSelectedReceiptCount() > receiptsTotalCount) {
+                      <strong>Select All ({{ getEffectiveSelectedReceiptCount() }} Selected Across Classes • {{ receiptsTotalCount }} In View)</strong>
+                    } @else {
+                      <strong>Select All ({{ getEffectiveSelectedReceiptCount() }} / {{ receiptsTotalCount }} Receipts Selected)</strong>
+                    }
+                  </mat-checkbox>
+                  @if (getEffectiveSelectedReceiptCount() > 0) {
+                    <button type="button" class="clear-sel-pill" (click)="clearAllFromToolbar()" matTooltip="Clear all checked receipts across classes">
+                      <mat-icon>close</mat-icon> Clear ({{ getEffectiveSelectedReceiptCount() }})
+                    </button>
                   }
-                </mat-checkbox>
+                </div>
               } @else {
                 <strong>Consolidated Fee &amp; Dues Register — Showing {{ filteredRegisterRows.length }} of {{ registerTotalCount }} Students</strong>
               }
@@ -407,7 +423,7 @@ export interface BulkFeePrintDialogData {
             <div class="toolbar-search">
               <mat-form-field appearance="outline" class="dense-field grid-search-field" subscriptSizing="dynamic">
                 <mat-icon matPrefix class="toolbar-search-ic">search</mat-icon>
-                <input #gridSearchInput matInput [formControl]="$any(filterForm.get('searchTerm'))" (keyup.enter)="onFilterChange()"
+                <input #gridSearchInput matInput [formControl]="$any(filterForm.get('searchTerm'))" (keyup.enter)="onFilterChange(false)"
                   placeholder="Search Student, Roll, Adm No, Parent or Receipt..." />
                 @if (filterForm.get('searchTerm')?.value) {
                   <button matSuffix mat-icon-button type="button" (click)="clearSearch()" matTooltip="Clear search">
@@ -433,7 +449,7 @@ export interface BulkFeePrintDialogData {
             </div>
           </div>
 
-          @if (!isLoading && (docType === 'dues' ? filteredDueSlips.length > 0 : (docType === 'receipts' ? filteredReceipts.length > 0 : filteredRegisterRows.length > 0))) {
+          @if ((bulkData || !isLoading) && (docType === 'dues' ? filteredDueSlips.length > 0 : (docType === 'receipts' ? filteredReceipts.length > 0 : filteredRegisterRows.length > 0))) {
             <mat-paginator class="table-paginator top-paginator"
               [length]="docType === 'dues' ? dueSlipsTotalCount : (docType === 'receipts' ? receiptsTotalCount : registerTotalCount)"
               [pageIndex]="pageIndex"
@@ -444,13 +460,17 @@ export interface BulkFeePrintDialogData {
             </mat-paginator>
           }
 
-          <!-- Single Prominent Loader (Inside table area below persistent toolbar) -->
-          @if (isLoading) {
+          <!-- Single Prominent Loader (Only on initial open when bulkData is null) -->
+          @if (isLoading && !bulkData) {
             <div class="single-loader-box">
               <mat-spinner diameter="44"></mat-spinner>
               <p>Loading {{ cycleType }} Fee Ledgers, Invoices &amp; Receipts from Server...</p>
             </div>
           } @else {
+            <div class="table-content-stage" [class.table-refreshing]="isUpdating">
+              @if (isUpdating) {
+                <mat-progress-bar mode="indeterminate" class="table-update-bar"></mat-progress-bar>
+              }
 
           <!-- ─── MODE A: BULK DUE SLIPS TABLE ─── -->
           @if (docType === 'dues') {
@@ -851,6 +871,7 @@ export interface BulkFeePrintDialogData {
                 </mat-paginator>
               }
           }
+            </div>
         }
         </div>
       </div>
@@ -1325,6 +1346,25 @@ export interface BulkFeePrintDialogData {
       box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
     }
 
+    .table-content-stage {
+      position: relative;
+      min-height: 420px;
+      transition: opacity 150ms ease;
+    }
+
+    .table-content-stage.table-refreshing {
+      opacity: 0.62;
+    }
+
+    .table-update-bar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 6;
+      height: 3px;
+    }
+
     .table-toolbar {
       display: flex;
       align-items: center;
@@ -1338,6 +1378,30 @@ export interface BulkFeePrintDialogData {
 
     .toolbar-left {
       flex: 0 0 auto;
+    }
+
+    .toolbar-select-wrap {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .clear-sel-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid #fecaca;
+      background: #fef2f2;
+      color: #b91c1c;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      mat-icon { font-size: 13px; width: 13px; height: 13px; }
+      &:hover { background: #fee2e2; border-color: #f87171; }
     }
 
     .toolbar-search {
@@ -2157,8 +2221,11 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
   allBatches: BatchDto[] = [];
   availableSections: SchoolSectionDto[] = [];
 
+  @ViewChild('dialogBodyEl') dialogBodyEl?: ElementRef<HTMLDivElement>;
   @ViewChild('gridSearchInput') gridSearchInput?: ElementRef<HTMLInputElement>;
   isLoading = true;
+  isUpdating = false;
+  private bulkDataSub?: Subscription;
   private restoreSearchFocusAfterLoad = false;
   isPreparingPrint = false;
   bulkData: BulkPrintDataResponse | null = null;
@@ -2183,6 +2250,13 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
   private selectAllReceiptWasScopedToSearch = false;
   private searchReceiptMaterializeEpoch = 0;
   private lastSearchedQuery = '';
+  private selectionResetEpoch = 0;
+  private lastLoadedScope: {
+    classId: string;
+    sectionId: string;
+    batchId: string;
+    searchTerm: string;
+  } = { classId: '', sectionId: '', batchId: '', searchTerm: '' };
 
   monthsList = [
     { value: 4, label: 'April (अप्रैल)' },
@@ -2298,7 +2372,8 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
     // Server-side debounced search (preserves header & item selections when typing or clearing search)
     this.filterForm.get('searchTerm')?.valueChanges
       .pipe(
-        debounceTime(350),
+        debounceTime(260),
+        distinctUntilChanged(),
         takeUntil(this.destroy$)
       )
       .subscribe((val) => {
@@ -2319,6 +2394,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
     if (frame) {
       try { frame.remove(); } catch (_) { }
     }
+    this.bulkDataSub?.unsubscribe();
     this.destroy$.next();
     this.destroy$.complete();
   }
@@ -2384,6 +2460,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
   }
 
   private clearAllSelections(): void {
+    this.selectionResetEpoch++;
     this.selectAllDuePages = false;
     this.selectAllDueWasScopedToSearch = false;
     this.searchDueMaterializeEpoch++;
@@ -2420,9 +2497,74 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
     this.loadBulkData();
   }
 
-  onFilterChange(): void {
-    this.pageIndex = 0;
+  clearAllFromToolbar(): void {
     this.clearAllSelections();
+    this.cdr.markForCheck();
+  }
+
+  private preserveSelectionOnScopeSwitch(prevScope?: {
+    classId?: string | null;
+    sectionId?: string | null;
+    batchId?: string | null;
+    searchTerm?: string | null;
+  }): void {
+    if (this.selectAllDuePages) {
+      // Snapshot current page + materialize all pages of previous scope before switching class/section/batch
+      const excludedSnapshot = new Set(this.excludedDueStudentIds);
+      for (const s of this.filteredDueSlips) {
+        if (!excludedSnapshot.has(s.studentId)) {
+          this.selectedDueStudentIds.add(s.studentId);
+          this.selectedDueSlipsCache.set(s.studentId, s);
+        }
+      }
+      if (this.dueSlipsTotalCount > this.filteredDueSlips.length && prevScope) {
+        this.materializeDueSearchSelection(
+          (prevScope.searchTerm || '').trim(),
+          prevScope.classId,
+          prevScope.sectionId,
+          prevScope.batchId,
+          true,
+          true,
+          excludedSnapshot
+        );
+      }
+      this.selectAllDuePages = false;
+      this.selectAllDueWasScopedToSearch = false;
+      this.excludedDueStudentIds.clear();
+    }
+
+    if (this.selectAllReceiptPages) {
+      const excludedReceiptSnapshot = new Set(this.excludedReceiptNumbers);
+      for (const r of this.filteredReceipts) {
+        if (!excludedReceiptSnapshot.has(r.receiptNumber)) {
+          this.selectedReceiptNumbers.add(r.receiptNumber);
+          this.selectedReceiptsCache.set(r.receiptNumber, r);
+        }
+      }
+      if (this.receiptsTotalCount > this.filteredReceipts.length && prevScope) {
+        this.materializeReceiptSearchSelection(
+          (prevScope.searchTerm || '').trim(),
+          prevScope.classId,
+          prevScope.sectionId,
+          prevScope.batchId,
+          true,
+          true,
+          excludedReceiptSnapshot
+        );
+      }
+      this.selectAllReceiptPages = false;
+      this.selectAllReceiptWasScopedToSearch = false;
+      this.excludedReceiptNumbers.clear();
+    }
+  }
+
+  onFilterChange(clearSelections: boolean = true): void {
+    this.pageIndex = 0;
+    if (clearSelections) {
+      this.clearAllSelections();
+    } else {
+      this.preserveSelectionOnScopeSwitch({ ...this.lastLoadedScope });
+    }
     this.loadBulkData();
   }
 
@@ -2496,13 +2638,14 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
   }
 
   onClassChange(): void {
+    // Snapshot the exact previously loaded scope (handles All Classes '' as well as specific classes) before resetting section/batch
+    this.preserveSelectionOnScopeSwitch({ ...this.lastLoadedScope });
     this.filterForm.patchValue({
       sectionId: '',
       batchId: ''
     });
     this.syncSections();
     this.pageIndex = 0;
-    this.clearAllSelections();
     this.loadBulkData();
   }
 
@@ -2516,11 +2659,28 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
     if (searchEl && document.activeElement === searchEl) {
       this.restoreSearchFocusAfterLoad = true;
     }
-    this.isLoading = true;
+    const bodyEl = this.dialogBodyEl?.nativeElement;
+    const savedScrollTop = bodyEl ? bodyEl.scrollTop : 0;
+
+    if (this.bulkData) {
+      this.isUpdating = true;
+      this.isLoading = false;
+    } else {
+      this.isLoading = true;
+      this.isUpdating = false;
+    }
+
+    this.bulkDataSub?.unsubscribe();
     const raw = this.filterForm.getRawValue();
+    this.lastLoadedScope = {
+      classId: raw.classId || '',
+      sectionId: raw.sectionId || '',
+      batchId: raw.batchId || '',
+      searchTerm: (raw.searchTerm || '').trim()
+    };
     const activeBranchId = this.authService.selectedBranchId() || undefined;
 
-    this.feesService.getBulkPrintData({
+    this.bulkDataSub = this.feesService.getBulkPrintData({
       cycleType: raw.cycleType,
       year: raw.year,
       month: raw.month,
@@ -2539,7 +2699,8 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       sortBy: this.sortBy || null,
       sortDescending: this.sortDescending,
       pageNumber: this.pageIndex + 1,
-      pageSize: this.pageSize
+      pageSize: this.pageSize,
+      skipGlobalLoader: true
     }).subscribe({
       next: (res) => {
         this.bulkData = res;
@@ -2584,21 +2745,26 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
           this.filterForm.get('docType')?.setValue('receipts', { emitEvent: false });
         }
         this.isLoading = false;
+        this.isUpdating = false;
         this.cdr.markForCheck();
-        if (this.restoreSearchFocusAfterLoad) {
-          this.restoreSearchFocusAfterLoad = false;
-          setTimeout(() => {
+        requestAnimationFrame(() => {
+          if (bodyEl && savedScrollTop > 0) {
+            bodyEl.scrollTop = savedScrollTop;
+          }
+          if (this.restoreSearchFocusAfterLoad) {
+            this.restoreSearchFocusAfterLoad = false;
             const el = this.gridSearchInput?.nativeElement;
             if (el && document.activeElement !== el) {
               el.focus({ preventScroll: true });
               const len = el.value.length;
               try { el.setSelectionRange(len, len); } catch (_) { }
             }
-          });
-        }
+          }
+        });
       },
       error: (err) => {
         this.isLoading = false;
+        this.isUpdating = false;
         this.restoreSearchFocusAfterLoad = false;
         const msg = err?.status === 404
           ? 'New Bulk Print API endpoint (/api/fees/bulk-print-data) was not found on the running backend server. Please restart the Backend API (Visual Studio / dotnet run) once so the new C# code loads.'
@@ -2708,6 +2874,10 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
   toggleAllDueSlips(checked: boolean): void {
     const activeSearch = (this.filterForm.get('searchTerm')?.value || '').trim();
     const hasSearch = !!activeSearch;
+    const raw = this.filterForm.getRawValue();
+    const hasOtherClassSelections = Array.from(this.selectedDueSlipsCache.values()).some(
+      s => !this.filteredDueSlips.some(cur => cur.studentId === s.studentId)
+    );
 
     if (checked) {
       for (const r of this.filteredDueSlips) {
@@ -2715,12 +2885,15 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
         this.excludedDueStudentIds.delete(r.studentId);
         this.selectedDueSlipsCache.set(r.studentId, r);
       }
-      if (hasSearch) {
-        // Cache all matching pages for this search immediately so clearing search preserves every matched student
+      if (hasSearch || hasOtherClassSelections || this.selectedClassId) {
+        // Materialize all pages of the active class/search into cache so switching classes keeps exact items intact
         if (this.dueSlipsTotalCount > this.filteredDueSlips.length) {
           this.selectAllDuePages = true;
           this.selectAllDueWasScopedToSearch = true;
-          this.materializeDueSearchSelection(activeSearch);
+          this.materializeDueSearchSelection(activeSearch, raw.classId, raw.sectionId, raw.batchId, true);
+        } else {
+          this.selectAllDuePages = false;
+          this.selectAllDueWasScopedToSearch = false;
         }
       } else {
         this.selectAllDuePages = true;
@@ -2728,7 +2901,8 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
         this.excludedDueStudentIds.clear();
       }
     } else {
-      if (hasSearch) {
+      if (hasSearch || hasOtherClassSelections || this.selectedClassId) {
+        // Uncheck only the students in the current view/class without wiping other classes
         for (const r of this.filteredDueSlips) {
           this.selectedDueStudentIds.delete(r.studentId);
           this.selectedDueSlipsCache.delete(r.studentId);
@@ -2753,10 +2927,22 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
     }
   }
 
-  private materializeDueSearchSelection(searchTerm: string): void {
+  private materializeDueSearchSelection(
+    searchTerm: string,
+    overrideClassId?: string | null,
+    overrideSectionId?: string | null,
+    overrideBatchId?: string | null,
+    preserveExistingExcluded: boolean = false,
+    isScopeSwitchSnapshot: boolean = false,
+    snapshotExcludedIds?: Set<string>
+  ): void {
     const epoch = ++this.searchDueMaterializeEpoch;
+    const resetEpoch = this.selectionResetEpoch;
     const raw = this.filterForm.getRawValue();
     const activeBranchId = this.authService.selectedBranchId() || undefined;
+    const targetClassId = overrideClassId !== undefined ? (overrideClassId || null) : (raw.classId || null);
+    const targetSectionId = overrideSectionId !== undefined ? (overrideSectionId || null) : (raw.sectionId || null);
+    const targetBatchId = overrideBatchId !== undefined ? (overrideBatchId || null) : (raw.batchId || null);
 
     this.feesService.getBulkPrintData({
       cycleType: raw.cycleType,
@@ -2765,35 +2951,44 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       quarter: raw.quarter,
       halfYear: raw.halfYear,
       division: raw.division,
-      classId: raw.classId || null,
-      sectionId: raw.sectionId || null,
-      batchId: raw.batchId || null,
+      classId: targetClassId,
+      sectionId: targetSectionId,
+      batchId: targetBatchId,
       branchId: activeBranchId || null,
       includeArrears: raw.includeArrears,
       includeSuspended: !!raw.includeSuspended,
       groupSiblingsFirst: !!raw.groupSiblingsFirst,
-      searchTerm,
+      searchTerm: searchTerm || null,
       sortBy: this.sortBy || null,
       sortDescending: this.sortDescending,
-      fetchAll: true
+      fetchAll: true,
+      skipGlobalLoader: true
     }).pipe(takeUntil(this.destroy$)).subscribe({
       next: (res) => {
-        if (epoch !== this.searchDueMaterializeEpoch) return;
+        if (resetEpoch !== this.selectionResetEpoch) return;
+        if (!isScopeSwitchSnapshot && epoch !== this.searchDueMaterializeEpoch) return;
+        const excludedCheck = snapshotExcludedIds || this.excludedDueStudentIds;
         for (const s of res.dueSlips || []) {
-          if (!this.excludedDueStudentIds.has(s.studentId)) {
+          if (!excludedCheck.has(s.studentId)) {
             this.selectedDueStudentIds.add(s.studentId);
             this.selectedDueSlipsCache.set(s.studentId, s);
           }
         }
-        this.selectAllDuePages = false;
-        this.selectAllDueWasScopedToSearch = false;
-        this.excludedDueStudentIds.clear();
+        if (!isScopeSwitchSnapshot) {
+          this.selectAllDuePages = false;
+          this.selectAllDueWasScopedToSearch = false;
+          if (!preserveExistingExcluded) {
+            this.excludedDueStudentIds.clear();
+          }
+        }
         this.cdr.markForCheck();
       },
       error: () => {
-        if (epoch !== this.searchDueMaterializeEpoch) return;
-        this.selectAllDuePages = false;
-        this.selectAllDueWasScopedToSearch = false;
+        if (resetEpoch !== this.selectionResetEpoch) return;
+        if (!isScopeSwitchSnapshot && epoch === this.searchDueMaterializeEpoch) {
+          this.selectAllDuePages = false;
+          this.selectAllDueWasScopedToSearch = false;
+        }
         this.cdr.markForCheck();
       }
     });
@@ -3058,6 +3253,10 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
   toggleAllReceipts(checked: boolean): void {
     const activeSearch = (this.filterForm.get('searchTerm')?.value || '').trim();
     const hasSearch = !!activeSearch;
+    const raw = this.filterForm.getRawValue();
+    const hasOtherClassSelections = Array.from(this.selectedReceiptsCache.values()).some(
+      r => !this.filteredReceipts.some(cur => cur.receiptNumber === r.receiptNumber)
+    );
 
     if (checked) {
       for (const r of this.filteredReceipts) {
@@ -3065,11 +3264,14 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
         this.excludedReceiptNumbers.delete(r.receiptNumber);
         this.selectedReceiptsCache.set(r.receiptNumber, r);
       }
-      if (hasSearch) {
+      if (hasSearch || hasOtherClassSelections || this.selectedClassId) {
         if (this.receiptsTotalCount > this.filteredReceipts.length) {
           this.selectAllReceiptPages = true;
           this.selectAllReceiptWasScopedToSearch = true;
-          this.materializeReceiptSearchSelection(activeSearch);
+          this.materializeReceiptSearchSelection(activeSearch, raw.classId, raw.sectionId, raw.batchId, true);
+        } else {
+          this.selectAllReceiptPages = false;
+          this.selectAllReceiptWasScopedToSearch = false;
         }
       } else {
         this.selectAllReceiptPages = true;
@@ -3077,7 +3279,7 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
         this.excludedReceiptNumbers.clear();
       }
     } else {
-      if (hasSearch) {
+      if (hasSearch || hasOtherClassSelections || this.selectedClassId) {
         for (const r of this.filteredReceipts) {
           this.selectedReceiptNumbers.delete(r.receiptNumber);
           this.selectedReceiptsCache.delete(r.receiptNumber);
@@ -3102,10 +3304,22 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
     }
   }
 
-  private materializeReceiptSearchSelection(searchTerm: string): void {
+  private materializeReceiptSearchSelection(
+    searchTerm: string,
+    overrideClassId?: string | null,
+    overrideSectionId?: string | null,
+    overrideBatchId?: string | null,
+    preserveExistingExcluded: boolean = false,
+    isScopeSwitchSnapshot: boolean = false,
+    snapshotExcludedIds?: Set<string>
+  ): void {
     const epoch = ++this.searchReceiptMaterializeEpoch;
+    const resetEpoch = this.selectionResetEpoch;
     const raw = this.filterForm.getRawValue();
     const activeBranchId = this.authService.selectedBranchId() || undefined;
+    const targetClassId = overrideClassId !== undefined ? (overrideClassId || null) : (raw.classId || null);
+    const targetSectionId = overrideSectionId !== undefined ? (overrideSectionId || null) : (raw.sectionId || null);
+    const targetBatchId = overrideBatchId !== undefined ? (overrideBatchId || null) : (raw.batchId || null);
 
     this.feesService.getBulkPrintData({
       cycleType: raw.cycleType,
@@ -3114,35 +3328,44 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
       quarter: raw.quarter,
       halfYear: raw.halfYear,
       division: raw.division,
-      classId: raw.classId || null,
-      sectionId: raw.sectionId || null,
-      batchId: raw.batchId || null,
+      classId: targetClassId,
+      sectionId: targetSectionId,
+      batchId: targetBatchId,
       branchId: activeBranchId || null,
       includeArrears: raw.includeArrears,
       includeSuspended: !!raw.includeSuspended,
       groupSiblingsFirst: !!raw.groupSiblingsFirst,
-      searchTerm,
+      searchTerm: searchTerm || null,
       sortBy: this.sortBy || null,
       sortDescending: this.sortDescending,
-      fetchAll: true
+      fetchAll: true,
+      skipGlobalLoader: true
     }).pipe(takeUntil(this.destroy$)).subscribe({
       next: (res) => {
-        if (epoch !== this.searchReceiptMaterializeEpoch) return;
+        if (resetEpoch !== this.selectionResetEpoch) return;
+        if (!isScopeSwitchSnapshot && epoch !== this.searchReceiptMaterializeEpoch) return;
+        const excludedCheck = snapshotExcludedIds || this.excludedReceiptNumbers;
         for (const r of res.receipts || []) {
-          if (!this.excludedReceiptNumbers.has(r.receiptNumber)) {
+          if (!excludedCheck.has(r.receiptNumber)) {
             this.selectedReceiptNumbers.add(r.receiptNumber);
             this.selectedReceiptsCache.set(r.receiptNumber, r);
           }
         }
-        this.selectAllReceiptPages = false;
-        this.selectAllReceiptWasScopedToSearch = false;
-        this.excludedReceiptNumbers.clear();
+        if (!isScopeSwitchSnapshot) {
+          this.selectAllReceiptPages = false;
+          this.selectAllReceiptWasScopedToSearch = false;
+          if (!preserveExistingExcluded) {
+            this.excludedReceiptNumbers.clear();
+          }
+        }
         this.cdr.markForCheck();
       },
       error: () => {
-        if (epoch !== this.searchReceiptMaterializeEpoch) return;
-        this.selectAllReceiptPages = false;
-        this.selectAllReceiptWasScopedToSearch = false;
+        if (resetEpoch !== this.selectionResetEpoch) return;
+        if (!isScopeSwitchSnapshot && epoch === this.searchReceiptMaterializeEpoch) {
+          this.selectAllReceiptPages = false;
+          this.selectAllReceiptWasScopedToSearch = false;
+        }
         this.cdr.markForCheck();
       }
     });
@@ -3328,7 +3551,20 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
         sortDescending: this.sortDescending,
         fetchAll: true
       }));
-      return (res.dueSlips || []).filter(s => !this.excludedDueStudentIds.has(s.studentId));
+      const combined = new Map<string, BulkDueSlipItem>();
+      if (this.selectAllDueWasScopedToSearch) {
+        for (const [id, slip] of this.selectedDueSlipsCache.entries()) {
+          if (!this.excludedDueStudentIds.has(id)) {
+            combined.set(id, slip);
+          }
+        }
+      }
+      for (const s of res.dueSlips || []) {
+        if (!this.excludedDueStudentIds.has(s.studentId)) {
+          combined.set(s.studentId, s);
+        }
+      }
+      return Array.from(combined.values());
     }
     const cached = Array.from(this.selectedDueSlipsCache.values());
     if (cached.length > 0) return cached;
@@ -3358,7 +3594,20 @@ export class BulkFeePrintDialogComponent implements OnInit, OnDestroy {
         sortDescending: this.sortDescending,
         fetchAll: true
       }));
-      return (res.receipts || []).filter(r => !this.excludedReceiptNumbers.has(r.receiptNumber));
+      const combined = new Map<string, BulkReceiptItem>();
+      if (this.selectAllReceiptWasScopedToSearch) {
+        for (const [num, rec] of this.selectedReceiptsCache.entries()) {
+          if (!this.excludedReceiptNumbers.has(num)) {
+            combined.set(num, rec);
+          }
+        }
+      }
+      for (const r of res.receipts || []) {
+        if (!this.excludedReceiptNumbers.has(r.receiptNumber)) {
+          combined.set(r.receiptNumber, r);
+        }
+      }
+      return Array.from(combined.values());
     }
     const cached = Array.from(this.selectedReceiptsCache.values());
     if (cached.length > 0) return cached;

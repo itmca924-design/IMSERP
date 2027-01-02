@@ -18,12 +18,18 @@ public class DashboardController : ControllerBase
     private readonly IIMSERPDbContext _dbContext;
     private readonly ICurrentUserService _currentUser;
     private readonly IMenuPermissionService _menuPermissions;
+    private readonly IWhatsAppService _whatsAppService;
 
-    public DashboardController(IIMSERPDbContext dbContext, ICurrentUserService currentUser, IMenuPermissionService menuPermissions)
+    public DashboardController(
+        IIMSERPDbContext dbContext,
+        ICurrentUserService currentUser,
+        IMenuPermissionService menuPermissions,
+        IWhatsAppService whatsAppService)
     {
         _dbContext = dbContext;
         _currentUser = currentUser;
         _menuPermissions = menuPermissions;
+        _whatsAppService = whatsAppService;
     }
 
     [HttpGet("summary")]
@@ -438,6 +444,10 @@ public class DashboardController : ControllerBase
         [FromQuery] string? search = null,
         [FromQuery] string? scope = null, // "All", "School", "Coaching"
         [FromQuery] Guid? classId = null,
+        [FromQuery] Guid? sectionId = null,
+        [FromQuery] Guid? batchId = null,
+        [FromQuery] string? suspendedFilter = null, // "active" | "include" | "only"
+        [FromQuery] bool fetchAll = false,
         [FromQuery] string? sortField = null,
         [FromQuery] string? sortOrder = "desc")
     {
@@ -460,6 +470,17 @@ public class DashboardController : ControllerBase
                         (i.TotalAmount - i.PaidAmount) > 0 &&
                         (i.Status == InvoiceStatus.Overdue || i.DueDate <= DateTime.UtcNow || i.Status == InvoiceStatus.Pending || i.Status == InvoiceStatus.Partial));
 
+        // Suspended filtering: "active" excludes suspended, "only" shows only suspended, "include"/null shows all
+        var suspNorm = (suspendedFilter ?? "").Trim().ToLowerInvariant();
+        if (suspNorm == "active")
+        {
+            query = query.Where(i => !i.Student!.IsSuspended);
+        }
+        else if (suspNorm == "only")
+        {
+            query = query.Where(i => i.Student!.IsSuspended);
+        }
+
         // Branch filtering per AGENTS.md
         if (activeBranchId.HasValue && !isSuperAdmin)
         {
@@ -479,10 +500,20 @@ public class DashboardController : ControllerBase
             }
         }
 
-        // Class / Batch filtering
+        // Class / Section / Batch filtering
         if (classId.HasValue && classId.Value != Guid.Empty)
         {
             query = query.Where(i => i.ClassId == classId || (i.Student != null && (i.Student.ClassId == classId || i.Student.BatchId == classId)));
+        }
+
+        if (sectionId.HasValue && sectionId.Value != Guid.Empty)
+        {
+            query = query.Where(i => i.Student != null && i.Student.SectionId == sectionId.Value);
+        }
+
+        if (batchId.HasValue && batchId.Value != Guid.Empty)
+        {
+            query = query.Where(i => i.Student != null && i.Student.BatchId == batchId.Value);
         }
 
         // Search filtering (student name, roll no, invoice no, phone, class)
@@ -513,11 +544,16 @@ public class DashboardController : ControllerBase
                 i.ClassName,
                 i.SectionName,
                 StudentName = i.Student != null ? i.Student.StudentName : "",
+                ParentName = i.Student != null ? i.Student.ParentName : null,
                 RollNumber = i.Student != null ? i.Student.RollNumber : "",
                 ParentWhatsAppPhone = i.Student != null ? i.Student.ParentWhatsAppPhone : "",
                 ProfilePhoto = i.Student != null ? i.Student.ProfilePhoto : null,
                 IsSchoolStudent = i.Student != null && i.Student.IsSchoolStudent,
                 IsCoachingStudent = i.Student != null && i.Student.IsCoachingStudent,
+                IsSuspended = i.Student != null && i.Student.IsSuspended,
+                StudentClassId = i.Student != null ? i.Student.ClassId : i.ClassId,
+                StudentSectionId = i.Student != null ? i.Student.SectionId : null,
+                StudentBatchId = i.Student != null ? i.Student.BatchId : null,
                 StudentClassName = i.Student != null && i.Student.Class != null ? i.Student.Class.Name : null,
                 StudentSectionName = i.Student != null && i.Student.Section != null ? i.Student.Section.Name : null,
                 StudentBatchName = i.Student != null && i.Student.Batch != null ? i.Student.Batch.Name : null
@@ -623,7 +659,13 @@ public class DashboardController : ControllerBase
                         logMatch?.Content?.Contains("AI Voice") == true ? "Voice" : "WhatsApp",
                         isSchool,
                         isCoaching,
-                        scopeTag
+                        scopeTag,
+                        rep.StudentClassId,
+                        rep.StudentSectionId,
+                        rep.StudentBatchId,
+                        rep.IsSuspended,
+                        rep.ParentName,
+                        invCount
                     )
                 };
             });
@@ -646,13 +688,204 @@ public class DashboardController : ControllerBase
         var finalList = orderedStudents.ToList();
         var totalCount = finalList.Count;
 
-        var items = finalList
-            .Skip(pageIndex * pageSize)
-            .Take(pageSize)
+        var items = (fetchAll
+                ? finalList
+                : finalList.Skip(pageIndex * pageSize).Take(pageSize))
             .Select(x => x.Dto)
             .ToList();
 
-        return Ok(new PagedResultDto<FeeInvoiceDto>(items, totalCount, pageIndex + 1, pageSize));
+        return Ok(new PagedResultDto<FeeInvoiceDto>(items, totalCount, fetchAll ? 1 : pageIndex + 1, fetchAll ? Math.Max(1, totalCount) : pageSize));
+    }
+
+    [HttpPost("bulk-send-fee-reminders")]
+    public async Task<ActionResult<BulkFeeReminderApiResultDto>> BulkSendFeeReminders([FromBody] BulkFeeReminderApiRequestDto request)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/dashboard", MenuPermissionOperation.Create) &&
+            !await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Create))
+        {
+            return Forbid();
+        }
+
+        var distinctIds = (request.StudentIds ?? new List<Guid>())
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToList();
+
+        if (distinctIds.Count == 0)
+        {
+            return Ok(new BulkFeeReminderApiResultDto(0, 0, 0, 0, 0, true, "No students selected for WhatsApp dispatch.", new List<Guid>()));
+        }
+
+        var tenantId = _currentUser.TenantId;
+        var activeBranchId = _currentUser.BranchId;
+        var tenantWaba = await _dbContext.Tenants
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(t => t.Id == tenantId)
+            .Select(t => new { t.WhatsAppPhoneId, t.WhatsAppAccessToken })
+            .FirstOrDefaultAsync();
+
+        var autoSettings = await _dbContext.AutomationSettings
+            .AsNoTracking()
+            .Where(s => s.TenantId == tenantId)
+            .OrderByDescending(s => s.UpdatedAt)
+            .Select(s => new { s.WhatsAppPhoneNumberId, s.WhatsAppCloudApiToken })
+            .FirstOrDefaultAsync();
+
+        var phoneId = !string.IsNullOrWhiteSpace(tenantWaba?.WhatsAppPhoneId)
+            ? tenantWaba.WhatsAppPhoneId
+            : autoSettings?.WhatsAppPhoneNumberId;
+        var accessToken = !string.IsNullOrWhiteSpace(tenantWaba?.WhatsAppAccessToken)
+            ? tenantWaba.WhatsAppAccessToken
+            : autoSettings?.WhatsAppCloudApiToken;
+
+        bool wabaConfigured = !string.IsNullOrWhiteSpace(phoneId) && !string.IsNullOrWhiteSpace(accessToken);
+
+        if (!wabaConfigured)
+        {
+            return Ok(new BulkFeeReminderApiResultDto(
+                distinctIds.Count,
+                0,
+                0,
+                0,
+                0,
+                false,
+                "Official WhatsApp Cloud API credentials are not configured for this institute. Use Single/Queue Manual WhatsApp or Class Group Dispatch instead.",
+                new List<Guid>()));
+        }
+
+        var invoicesQuery = _dbContext.FeeInvoices
+            .AsNoTracking()
+            .Include(i => i.Student)
+                .ThenInclude(s => s!.Class)
+            .Where(i => i.TenantId == tenantId
+                     && distinctIds.Contains(i.StudentId)
+                     && i.Student != null
+                     && !i.Student.IsDeleted
+                     && i.Student.IsActive
+                     && i.Status != InvoiceStatus.Paid
+                     && i.Status != InvoiceStatus.Cancelled
+                     && (i.TotalAmount - i.PaidAmount) > 0);
+
+        if (activeBranchId.HasValue && activeBranchId.Value != Guid.Empty)
+        {
+            invoicesQuery = invoicesQuery.Where(i => i.BranchId == activeBranchId || (i.Student != null && i.Student.BranchId == activeBranchId));
+        }
+
+        var unpaidInvoices = await invoicesQuery.OrderBy(i => i.DueDate).ToListAsync();
+        var todayStartUtc = GetTodayStartUtcInIst();
+        var todayLogs = await _dbContext.WhatsAppLogs
+            .AsNoTracking()
+            .Where(l => l.TenantId == tenantId &&
+                        l.MessageType == MessageType.FeeReminder &&
+                        l.SentAt >= todayStartUtc)
+            .Select(l => new { l.RecipientPhone, l.StudentName })
+            .ToListAsync();
+
+        var remindedComposite = new HashSet<string>(
+            todayLogs.Where(l => !string.IsNullOrWhiteSpace(l.StudentName))
+                     .Select(l => $"{NormalizePhone(l.RecipientPhone)}::{l.StudentName.Trim().ToLower()}"));
+
+        var istNow = DateTime.UtcNow.AddHours(5.5);
+        var currentMonthStart = new DateTime(istNow.Year, istNow.Month, 1);
+        var currentMonthEnd = currentMonthStart.AddMonths(1).AddDays(-1);
+
+        static string FormatRangeLabel(List<FeeInvoice> list)
+        {
+            if (list.Count == 0) return string.Empty;
+            var first = list.First().DueDate;
+            var last = list.Last().DueDate;
+            if (first.Year == last.Year && first.Month == last.Month)
+                return first.ToString("MMMM yyyy");
+            return first.Year == last.Year ? $"{first:MMM}–{last:MMM yyyy}" : $"{first:MMM yyyy}–{last:MMM yyyy}";
+        }
+
+        int sentCount = 0, skippedToday = 0, skippedPhone = 0, failedCount = 0;
+        var sentIds = new List<Guid>();
+        string? abortError = null;
+        string voiceGender = string.Equals(request.VoiceGender, "Male", StringComparison.OrdinalIgnoreCase) ? "Male" : "Female";
+
+        foreach (var g in unpaidInvoices.GroupBy(i => i.StudentId))
+        {
+            var ordered = g.OrderBy(x => x.DueDate).ToList();
+            var student = ordered.First().Student!;
+            var phoneNorm = NormalizePhone(student.ParentWhatsAppPhone);
+            if (phoneNorm.Length < 10)
+            {
+                skippedPhone++;
+                continue;
+            }
+
+            var nameNorm = (student.StudentName ?? "").Trim().ToLower();
+            if (remindedComposite.Contains($"{phoneNorm}::{nameNorm}"))
+            {
+                skippedToday++;
+                continue;
+            }
+
+            var tillCurrent = ordered.Where(i => i.DueDate.Date <= currentMonthEnd).ToList();
+            if (tillCurrent.Count == 0) tillCurrent = ordered;
+            var prevInvs = tillCurrent.Where(i => i.DueDate.Date < currentMonthStart).ToList();
+            var currInvs = tillCurrent.Where(i => i.DueDate.Date >= currentMonthStart).ToList();
+            var prevDue = prevInvs.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
+            var currDue = currInvs.Sum(i => Math.Max(0m, i.TotalAmount - i.PaidAmount));
+            var totalDue = Math.Max(0m, ordered.Sum(i => i.TotalAmount - i.PaidAmount));
+
+            var rep = ordered.Last();
+            var invSummary = ordered.Count > 1
+                ? $"{rep.InvoiceNumber} (+{ordered.Count - 1} previous)"
+                : rep.InvoiceNumber;
+
+            var res = await _whatsAppService.SendFeeDueWithVoiceDetailedAsync(
+                tenantId,
+                student.ParentWhatsAppPhone!,
+                student.StudentName,
+                student.ParentName,
+                student.Class?.Name ?? rep.ClassName,
+                invSummary,
+                totalDue,
+                rep.DueDate,
+                null,
+                request.IncludeVoiceNote,
+                voiceGender,
+                student.Id,
+                previousDueAmount: prevDue,
+                currentMonthDueAmount: currDue,
+                previousPeriodLabel: FormatRangeLabel(prevInvs),
+                currentPeriodLabel: currInvs.Count > 0 ? FormatRangeLabel(currInvs) : istNow.ToString("MMMM yyyy"),
+                fullPeriodLabel: FormatRangeLabel(ordered)
+            );
+
+            if (res.Success)
+            {
+                sentCount++;
+                sentIds.Add(student.Id);
+                remindedComposite.Add($"{phoneNorm}::{nameNorm}");
+            }
+            else
+            {
+                failedCount++;
+                if (res.ShouldAbortBatch)
+                {
+                    abortError = res.ErrorSummary ?? "Official WhatsApp API error stopped batch dispatch.";
+                    break;
+                }
+            }
+        }
+
+        string msg = abortError != null
+            ? $"Batch stopped early: {abortError} (Sent: {sentCount}, Skipped Sent Today: {skippedToday}, Invalid Phone: {skippedPhone})"
+            : $"Official WhatsApp dispatch completed: {sentCount} sent, {skippedToday} skipped (already reminded today), {skippedPhone} invalid/missing phone, {failedCount} failed.";
+
+        return Ok(new BulkFeeReminderApiResultDto(
+            distinctIds.Count,
+            sentCount,
+            skippedToday,
+            skippedPhone,
+            failedCount,
+            true,
+            msg,
+            sentIds));
     }
 
     [HttpPost("log-reminder-dispatched")]

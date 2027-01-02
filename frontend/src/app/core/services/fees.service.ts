@@ -221,6 +221,7 @@ export interface ClassDueSummaryItem {
   periodLabelHi?: string | null;
   isSchoolStudent: boolean;
   isCoachingStudent: boolean;
+  isSuspended?: boolean;
 }
 
 export interface AllInvoicesKpi {
@@ -710,16 +711,20 @@ export class FeesService {
 
   getClassDuesSummary(filters: {
     classId?: string | null;
+    sectionId?: string | null;
     batchId?: string | null;
     branchId?: string | null;
     academicScope?: string | null;
+    suspendedFilter?: 'active' | 'include' | 'only' | null;
     onlyOverdue?: boolean;
   }): Observable<ClassDueSummaryItem[]> {
     let params = new HttpParams();
     if (filters.classId) params = params.set('classId', filters.classId);
+    if (filters.sectionId) params = params.set('sectionId', filters.sectionId);
     if (filters.batchId) params = params.set('batchId', filters.batchId);
     if (filters.branchId) params = params.set('branchId', filters.branchId);
     if (filters.academicScope) params = params.set('academicScope', filters.academicScope);
+    if (filters.suspendedFilter) params = params.set('suspendedFilter', filters.suspendedFilter);
     if (filters.onlyOverdue !== undefined) params = params.set('onlyOverdue', String(filters.onlyOverdue));
     return this.http.get<ClassDueSummaryItem[]>(`${this.apiUrl}/class-dues-summary`, { params });
   }
@@ -1011,6 +1016,7 @@ export class FeesService {
     fetchAll?: boolean;
     groupSiblingsFirst?: boolean;
     includePaidInRegister?: boolean;
+    skipGlobalLoader?: boolean;
   }): Observable<BulkPrintDataResponse> {
     let params = new HttpParams().set('cycleType', options.cycleType || 'Monthly');
     if (options.year) params = params.set('year', options.year.toString());
@@ -1032,7 +1038,10 @@ export class FeesService {
     if (options.fetchAll !== undefined) params = params.set('fetchAll', options.fetchAll.toString());
     if (options.groupSiblingsFirst !== undefined) params = params.set('groupSiblingsFirst', options.groupSiblingsFirst.toString());
     if (options.includePaidInRegister !== undefined) params = params.set('includePaidInRegister', options.includePaidInRegister.toString());
-    return this.http.get<BulkPrintDataResponse>(`${this.apiUrl}/bulk-print-data`, { params });
+    return this.http.get<BulkPrintDataResponse>(`${this.apiUrl}/bulk-print-data`, {
+      params,
+      headers: options.skipGlobalLoader ? { 'X-Skip-Loader': 'true' } : undefined
+    });
   }
 
   getDemandBillWhatsAppStatus(): Observable<{ enabled: boolean; templateName?: string | null; fallbackTemplateName?: string | null; hasTemplate: boolean }> {

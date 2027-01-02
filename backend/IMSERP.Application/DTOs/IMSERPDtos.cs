@@ -1245,7 +1245,30 @@ public record FeeInvoiceDto(
     string? LastReminderType = null,
     bool IsSchoolStudent = false,
     bool IsCoachingStudent = false,
-    string? ScopeTag = null
+    string? ScopeTag = null,
+    Guid? ClassId = null,
+    Guid? SectionId = null,
+    Guid? BatchId = null,
+    bool IsSuspended = false,
+    string? ParentName = null,
+    int UnpaidInvoicesCount = 1
+);
+
+public record BulkFeeReminderApiRequestDto(
+    List<Guid> StudentIds,
+    string? VoiceGender = "Female",
+    bool IncludeVoiceNote = true
+);
+
+public record BulkFeeReminderApiResultDto(
+    int RequestedCount,
+    int SentCount,
+    int SkippedAlreadySentCount,
+    int SkippedInvalidPhoneCount,
+    int FailedCount,
+    bool WabaConfigured,
+    string Message,
+    List<Guid> SentStudentIds
 );
 
 public record LogReminderDispatchedDto(
@@ -2155,7 +2178,8 @@ public record ClassDueSummaryItemDto(
     string? PeriodLabelEn,
     string? PeriodLabelHi,
     bool IsSchoolStudent,
-    bool IsCoachingStudent
+    bool IsCoachingStudent,
+    bool IsSuspended = false
 );
 
 public record FeeCardMonthEntryDto(

@@ -1021,9 +1021,11 @@ public class FeesController : ControllerBase
     [HttpGet("class-dues-summary")]
     public async Task<ActionResult<IEnumerable<ClassDueSummaryItemDto>>> GetClassDuesSummary(
         [FromQuery] Guid? classId = null,
+        [FromQuery] Guid? sectionId = null,
         [FromQuery] Guid? batchId = null,
         [FromQuery] Guid? branchId = null,
         [FromQuery] string? academicScope = "All",
+        [FromQuery] string? suspendedFilter = "active",
         [FromQuery] bool onlyOverdue = false)
     {
         bool canViewFees = await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View)
@@ -1040,7 +1042,17 @@ public class FeesController : ControllerBase
             .Include(s => s.Class)
             .Include(s => s.Section)
             .Include(s => s.Batch)
-            .Where(s => s.TenantId == tenantId && s.IsActive);
+            .Where(s => s.TenantId == tenantId && s.IsActive && !s.IsDeleted);
+
+        var suspNorm = (suspendedFilter ?? "active").Trim().ToLowerInvariant();
+        if (suspNorm == "active")
+        {
+            studentsQuery = studentsQuery.Where(s => !s.IsSuspended);
+        }
+        else if (suspNorm == "only")
+        {
+            studentsQuery = studentsQuery.Where(s => s.IsSuspended);
+        }
 
         if (effectiveBranchId.HasValue && effectiveBranchId.Value != Guid.Empty)
         {
@@ -1050,6 +1062,11 @@ public class FeesController : ControllerBase
         if (classId.HasValue && classId.Value != Guid.Empty)
         {
             studentsQuery = studentsQuery.Where(s => s.ClassId == classId.Value);
+        }
+
+        if (sectionId.HasValue && sectionId.Value != Guid.Empty)
+        {
+            studentsQuery = studentsQuery.Where(s => s.SectionId == sectionId.Value);
         }
 
         if (batchId.HasValue && batchId.Value != Guid.Empty)
@@ -1172,7 +1189,8 @@ public class FeesController : ControllerBase
                     periodEn,
                     periodHi,
                     st.IsSchoolStudent,
-                    st.IsCoachingStudent
+                    st.IsCoachingStudent,
+                    st.IsSuspended
                 );
             })
             .Where(x => x.TotalDue > 0m && (!onlyOverdue || x.OverdueDays > 0))

@@ -304,7 +304,13 @@ export class CoachingService {
     scope: string = 'All',
     classId: string = '',
     sortField: string = '',
-    sortOrder: string = 'desc'
+    sortOrder: string = 'desc',
+    options?: {
+      sectionId?: string;
+      batchId?: string;
+      suspendedFilter?: 'active' | 'include' | 'only';
+      fetchAll?: boolean;
+    }
   ): Observable<any> {
     const params: any = {
       pageIndex,
@@ -315,7 +321,28 @@ export class CoachingService {
       sortOrder: sortOrder || 'desc'
     };
     if (classId) params.classId = classId;
+    if (options?.sectionId) params.sectionId = options.sectionId;
+    if (options?.batchId) params.batchId = options.batchId;
+    if (options?.suspendedFilter) params.suspendedFilter = options.suspendedFilter;
+    if (options?.fetchAll) params.fetchAll = 'true';
     return this.http.get<any>(`${this.BASE_URL}/dashboard/urgent-fee-reminders`, { params });
+  }
+
+  bulkSendFeeReminders(payload: {
+    studentIds: string[];
+    voiceGender?: 'Female' | 'Male';
+    includeVoiceNote?: boolean;
+  }): Observable<{
+    requestedCount: number;
+    sentCount: number;
+    skippedAlreadySentCount: number;
+    skippedInvalidPhoneCount: number;
+    failedCount: number;
+    wabaConfigured: boolean;
+    message: string;
+    sentStudentIds: string[];
+  }> {
+    return this.http.post<any>(`${this.BASE_URL}/dashboard/bulk-send-fee-reminders`, payload);
   }
 
   logReminderDispatched(payload: {

@@ -6394,22 +6394,25 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
 
   openBulkWhatsAppModal(): void {
     const list = this.feeRemindersList().length ? this.feeRemindersList() : (this.summary()?.overdueInvoices || []);
-    if (!list.length) {
-      this.confirmDialog.alert('No Invoices', 'There are no overdue fee invoices to remind at this time.', 'info');
-      return;
-    }
     const dialogRef = this.dialog.open(FeeReminderDispatchDialogComponent, {
-      width: '920px',
+      width: '980px',
       maxWidth: '96vw',
       panelClass: 'fee-reminder-dispatch-dialog-panel',
       data: {
         mode: 'bulk',
+        liveSyncFromServer: true,
+        initialScope: this.feeScopeControl.value || 'All',
+        initialSearch: this.feeSearchControl.value || '',
         invoices: list.map((x: any) => ({
           id: x.id,
           studentId: x.studentId,
           studentName: x.studentName,
+          parentName: x.parentName,
           rollNumber: x.rollNumber,
           className: x.className,
+          classId: x.classId,
+          sectionId: x.sectionId,
+          batchId: x.batchId,
           profilePhoto: x.profilePhoto,
           invoiceNumber: x.invoiceNumber,
           totalAmount: x.totalAmount,
@@ -6423,6 +6426,7 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
           lastReminderType: x.lastReminderType,
           isSchoolStudent: x.isSchoolStudent,
           isCoachingStudent: x.isCoachingStudent,
+          isSuspended: x.isSuspended,
           scopeTag: x.scopeTag
         })),
         instituteName: this.authService.getInstituteName()
