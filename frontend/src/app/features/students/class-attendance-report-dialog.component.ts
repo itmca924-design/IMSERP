@@ -1022,8 +1022,7 @@ ${absentListStr}
 👨‍🏫 *Teacher Incharge:* ${this.classTeacherName}
 _Generated via IMSERP Smart Campus_`;
 
-    const url = `https://wa.me/?text=${encodeURIComponent(msg)}`;
-    window.open(url, '_blank');
+    this.authService.openManualWhatsApp(null, msg);
   }
 
   /**
@@ -1055,8 +1054,7 @@ If this was unplanned or in case of illness, please notify the school office / c
 Regards,
 *${this.instituteName}*`;
 
-    const url = `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
-    window.open(url, '_blank');
+    this.authService.openManualWhatsApp(phone, msg);
   }
 
   promptParentPhoneAndSend(student: ClassAttendanceStudentRow): void {

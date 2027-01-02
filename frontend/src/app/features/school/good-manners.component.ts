@@ -1397,12 +1397,7 @@ export class GoodMannersComponent implements OnInit {
     }
     msg += `\nThank you for supporting your child's moral & character development!`;
 
-    const phone = s.parentWhatsAppPhone?.replace(/[^0-9]/g, '') || '';
-    const cleanPhone = phone.length === 10 ? '91' + phone : phone;
-    const waUrl = cleanPhone 
-      ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`
-      : `https://wa.me/?text=${encodeURIComponent(msg)}`;
-    window.open(waUrl, '_blank');
+    this.authService.openManualWhatsApp(s.parentWhatsAppPhone, msg);
   }
 
   quickSetFiveStar(s: DailyStudentBehaviourRow): void {
@@ -2184,18 +2179,12 @@ export class GoodMannersReportDialogComponent implements OnInit {
 
     text += `Kindly encourage students to follow school ethics, clean uniform, and politeness daily. Thank you!`;
 
-    const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
-    window.open(waUrl, '_blank');
+    this.authService.openManualWhatsApp(null, text);
   }
 
   sendSingleWhatsApp(row: DailyStudentBehaviourRow): void {
     const text = this.buildStudentMessage(row);
-    const phone = row.parentWhatsAppPhone?.replace(/[^0-9]/g, '') || '';
-    const cleanPhone = phone.length === 10 ? '91' + phone : phone;
-    const waUrl = cleanPhone 
-      ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`
-      : `https://wa.me/?text=${encodeURIComponent(text)}`;
-    window.open(waUrl, '_blank');
+    this.authService.openManualWhatsApp(row.parentWhatsAppPhone, text);
   }
 
   buildStudentMessage(r: DailyStudentBehaviourRow): string {

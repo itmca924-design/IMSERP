@@ -157,6 +157,24 @@ public class StudentRetentionController : ControllerBase
         var interventionsByStudent = interventions.GroupBy(i => i.StudentId).ToDictionary(g => g.Key, g => g.ToList());
 
         // 6. Compute Risk Profiles for All Matching Students
+        var tenantMeta = await _dbContext.Tenants
+            .AsNoTracking()
+            .Where(t => t.Id == tenantId)
+            .Select(t => new { t.Name, t.ContactPhone })
+            .FirstOrDefaultAsync();
+        var instName = !string.IsNullOrWhiteSpace(tenantMeta?.Name) ? tenantMeta.Name.Trim() : "Administration";
+        var branchPhone = !string.IsNullOrWhiteSpace(tenantMeta?.ContactPhone)
+            ? tenantMeta.ContactPhone.Trim()
+            : await _dbContext.Branches
+                .AsNoTracking()
+                .Where(b => b.TenantId == tenantId && b.IsActive && !string.IsNullOrEmpty(b.ContactPhone))
+                .OrderByDescending(b => b.IsMainBranch)
+                .Select(b => b.ContactPhone!)
+                .FirstOrDefaultAsync() ?? string.Empty;
+        var supportContact = !string.IsNullOrWhiteSpace(branchPhone)
+            ? $"{branchPhone.Trim()} ({instName})"
+            : instName;
+
         var analyzedItems = new List<StudentDropoutRiskItemDto>();
 
         foreach (var s in students)
@@ -309,8 +327,8 @@ public class StudentRetentionController : ControllerBase
 
             // Generated Outreach Messages (Empathetic, caring tone)
             string classNameDisplay = s.Class?.Name ?? s.Batch?.Name ?? "Classroom";
-            string hindiOutreach = $"आदरणीय अभिभावक, प्रणाम। विद्यालय प्रशासन की ओर से हम आपके बच्चे {s.StudentName} (कक्षा: {classNameDisplay}) की पढ़ाई को लेकर निरंतर प्रयासरत हैं। हमने देखा कि पिछले कुछ दिनों से उनकी कक्षा उपस्थिति एवं नियमितता में कमी आई है। क्या कोई विशेष कठिनाई या समस्या है? कृपया कल प्रातः 10:00 बजे विद्यालय कार्यालय में पधारकर मार्गदर्शन प्राप्त करें।";
-            string englishOutreach = $"Dear Parent, Greetings. We are reaching out regarding your ward {s.StudentName} (Class: {classNameDisplay}). We noticed a recent dip in attendance and consistency. If there is any difficulty or support required, please feel free to visit the school office tomorrow at 10:00 AM so we can assist together.";
+            string hindiOutreach = $"आदरणीय अभिभावक, प्रणाम। {instName} प्रशासन की ओर से हम आपके बच्चे {s.StudentName} (कक्षा: {classNameDisplay}) की पढ़ाई को लेकर निरंतर प्रयासरत हैं। हमने देखा कि पिछले कुछ दिनों से उनकी कक्षा उपस्थिति एवं नियमितता में कमी आई है। क्या कोई विशेष कठिनाई या समस्या है? कृपया कल प्रातः 10:00 बजे विद्यालय कार्यालय में पधारकर मार्गदर्शन प्राप्त करें।\n\n📞 Support: {supportContact}";
+            string englishOutreach = $"Dear Parent, Greetings. We from {instName} are reaching out regarding your ward {s.StudentName} (Class: {classNameDisplay}). We noticed a recent dip in attendance and consistency. If there is any difficulty or support required, please feel free to visit the school office tomorrow at 10:00 AM so we can assist together.\n\n📞 Support: {supportContact}";
 
             // Past interventions
             int prevCount = 0;

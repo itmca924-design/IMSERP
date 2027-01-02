@@ -789,15 +789,14 @@ export class SchoolReportCardDialogComponent implements OnInit, OnDestroy {
       },
       error: () => {
         this.sendingWhatsApp = false;
-        const msg = encodeURIComponent(
+        const msg =
           `*${this.instituteName} - ANNUAL EXAM RESULT (${this.data.academicYear})*\n\n` +
           `Dear Parent, performance report for *${this.activeStudent?.studentName}* (Roll: ${this.activeStudent?.rollNumber}, Class: ${this.data.className}):\n` +
           `• Total Marks: *${this.activeStudent?.totalObtained} / ${this.activeStudent?.totalMax}* (${this.activeStudent?.overallPercentage}%)\n` +
           `• Division: *${this.getBsebDivision(this.activeStudent!).en}* (${this.activeStudent?.resultStatus})\n` +
           `• Overall Grade: *${this.activeStudent?.grade}* | Class Rank: *#${this.activeStudent?.rank || '1'}*\n\n` +
-          `Congratulations on completing the examination!`
-        );
-        window.open(`https://wa.me/${phone.replace(/[^0-9]/g, '')}?text=${msg}`, '_blank');
+          `Congratulations on completing the examination!`;
+        this.authService.openManualWhatsApp(phone, msg);
       }
     });
   }

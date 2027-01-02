@@ -754,7 +754,7 @@ export class ExpressGateCheckInDialogComponent implements OnInit {
     const phone = digits.length === 10 ? `91${digits}` : digits;
     const timeStr = new Date(this.toUtcIso(pass.checkInTime)).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true });
     const text = `*${this.instituteName} — Gate Entry Alert*\nPass No: *${pass.visitorNumber}*\nVisitor: *${pass.visitorName}*\n${pass.studentName ? `Student: *${pass.studentName}* (${pass.studentClass || ''})\n` : ''}Purpose: *${pass.purpose}*\nTime: ${timeStr} IST`;
-    window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`, '_blank');
+    this.authService.openManualWhatsApp(phone, text);
   }
 
   printMiniSlip(pass: ActiveVisitorRow): void {

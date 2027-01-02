@@ -110,6 +110,44 @@ export interface CalendarActivityItem {
   extra?: string | null;
 }
 
+export interface ExecutiveCalendarItem {
+  date: string;
+  type: 'Holiday' | 'Event' | 'Exam' | 'PTM' | 'Birthday' | 'Collection' | 'GoogleCalendar' | string;
+  title: string;
+  subtitle?: string | null;
+  badgeColor?: string | null;
+  description?: string | null;
+  timeLabel?: string | null;
+  venueOrRef?: string | null;
+  whatsAppPhone?: string | null;
+  amount?: number | null;
+  count?: number | null;
+  isFromGoogleCalendar: boolean;
+}
+
+export interface ExecutiveCalendarResponse {
+  year: number;
+  month: number;
+  monthLabel: string;
+  todayIst: string;
+  isGoogleCalendarConnected: boolean;
+  googleCalendarId?: string | null;
+  holidayCount: number;
+  eventCount: number;
+  examPtmCount: number;
+  birthdayCount: number;
+  googleEventCount: number;
+  monthCollectionTotal: number;
+  items: ExecutiveCalendarItem[];
+}
+
+export interface SyncCalendarHolidaysGoogleResult {
+  success: boolean;
+  syncedCount: number;
+  failedCount: number;
+  message: string;
+}
+
 export interface PagedResult<T> {
   items: T[];
   totalCount: number;
@@ -179,5 +217,32 @@ export class EventsService {
       .set('month', month.toString());
 
     return this.http.get<CalendarActivityItem[]>(`${this.apiUrl}/calendar`, { params });
+  }
+
+  getExecutiveCalendar(year: number, month: number, branchId?: string | null): Observable<ExecutiveCalendarResponse> {
+    let params = new HttpParams()
+      .set('year', String(year))
+      .set('month', String(month))
+      .set('_', String(Date.now()));
+    if (branchId) params = params.set('branchId', branchId);
+    return this.http.get<ExecutiveCalendarResponse>(`${this.apiUrl}/executive-calendar`, { params });
+  }
+
+  syncExecutiveCalendarToGoogle(year: number, month: number, branchId?: string | null): Observable<SyncCalendarHolidaysGoogleResult> {
+    return this.http.post<SyncCalendarHolidaysGoogleResult>(`${this.apiUrl}/executive-calendar/sync-google`, {
+      year,
+      month,
+      branchId: branchId || null
+    });
+  }
+
+  quickCreateHoliday(payload: {
+    title: string;
+    startDate: string;
+    endDate: string;
+    holidayType: string;
+    description?: string;
+  }): Observable<any> {
+    return this.http.post<any>(`${environment.apiUrl}/holidays`, payload);
   }
 }

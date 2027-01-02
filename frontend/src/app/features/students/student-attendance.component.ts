@@ -6425,8 +6425,7 @@ For any queries or leave requests, please contact the campus office.
 Regards,
 *${instName}*`;
 
-    const url = `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
-    window.open(url, '_blank');
+    this.authService.openManualWhatsApp(phone, msg);
   }
 
   promptPhoneAndAlert(student: BatchStudentRow): void {

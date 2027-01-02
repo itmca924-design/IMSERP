@@ -2196,8 +2196,7 @@ export class ExamResultDialogComponent implements OnInit {
       `• Pass Rate: ${this.passPercentage.toFixed(0)}%\n\n` +
       `Best regards,\n*${this.instituteName}*`;
 
-    const waUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(textMsg)}`;
-    window.open(waUrl, '_blank');
+    this.authService.openManualWhatsApp(formattedPhone, textMsg);
   }
 
   shareClassSummaryWhatsApp(): void {
@@ -2219,7 +2218,6 @@ export class ExamResultDialogComponent implements OnInit {
       ).join('\n') +
       `\n\n*${this.instituteName}*`;
 
-    const waUrl = `https://wa.me/?text=${encodeURIComponent(textMsg)}`;
-    window.open(waUrl, '_blank');
+    this.authService.openManualWhatsApp(null, textMsg);
   }
 }

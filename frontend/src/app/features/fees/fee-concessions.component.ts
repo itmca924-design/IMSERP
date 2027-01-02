@@ -1677,13 +1677,8 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
       }
     }
 
-    /* Filter Card */
-    .filter-card {
-      padding: 16px 20px;
-      background: #ffffff;
-      border: 1px solid #e2e8f0;
-      border-radius: 12px;
-
+    /* Filter Card & Sub-Filter Strip */
+    .filter-card, .table-sub-filter {
       .filter-row {
         display: flex;
         align-items: center;
@@ -1692,20 +1687,34 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
       }
 
       .search-field {
-        flex: 2;
-        min-width: 260px;
-        margin-bottom: -1.25em;
+        flex: 2 1 240px;
+        min-width: 220px;
       }
 
       .select-field {
-        flex: 1;
-        min-width: 190px;
+        flex: 1 1 170px;
+        min-width: 160px;
+      }
+
+      .reset-btn {
+        height: 44px;
+        flex-shrink: 0;
+        white-space: nowrap;
+      }
+    }
+
+    .filter-card {
+      padding: 16px 20px;
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+
+      .search-field, .select-field {
         margin-bottom: -1.25em;
       }
 
       .reset-btn {
         margin-top: 4px;
-        height: 44px;
       }
     }
 
@@ -2231,12 +2240,14 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
         justify-content: flex-start;
         margin-left: 0;
       }
-      .filter-card .filter-row {
+      .filter-card .filter-row,
+      .table-sub-filter .filter-row {
         flex-direction: column;
         align-items: stretch;
       }
       .search-field, .select-field {
         width: 100%;
+        min-width: 0;
       }
     }
     @media (max-width: 640px) {

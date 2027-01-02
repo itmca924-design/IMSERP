@@ -20,7 +20,7 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
 import { AuthService } from '../../core/services/auth.service';
 import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
 import { EventsService, DashboardCelebrationsSummary, SchoolEvent, BirthdayItem } from '../../core/services/events.service';
-import { MatDialog, MatDialogModule } from '@angular/material/dialog';
+import { MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { EventFormDialogComponent } from '../events/event-form-dialog.component';
 import { EventGalleryDialogComponent } from '../events/event-gallery-dialog.component';
 import { StudentVoiceDialogComponent } from '../finance/dialogs/student-voice-dialog.component';
@@ -28,6 +28,7 @@ import { FeeReminderDispatchDialogComponent } from './dialogs/fee-reminder-dispa
 import { ActiveStudentsSnapshotDialogComponent } from './active-students-snapshot-dialog.component';
 import { MonthlyCollectionSnapshotDialogComponent } from './monthly-collection-snapshot-dialog.component';
 import { PendingDuesSnapshotDialogComponent } from './pending-dues-snapshot-dialog.component';
+import { ExecutiveCalendarPopoverComponent } from './executive-calendar-popover.component';
 import { AiErpCopilotService, ExecutiveQueryResult } from '../../core/services/ai-erp-copilot.service';
 import { ResizableTableDirective } from '../../shared/directives/resizable-table.directive';
 import { environment } from '../../../environments/environment';
@@ -52,7 +53,7 @@ import ApexCharts from 'apexcharts';
     MatChipsModule,
     MatTooltipModule,
     MatMenuModule,
-    MatDialogModule,
+        MatDialogModule,
     RouterModule,
     ResizableTableDirective
   ],
@@ -962,9 +963,17 @@ import ApexCharts from 'apexcharts';
                   <span>{{ activeCampusLabel }}</span>
                 </span>
               }
-              <span class="exec-meta-pill date-pill">
-                <mat-icon>calendar_today</mat-icon>
+              <span
+                class="exec-meta-pill date-pill interactive-cal-pill"
+                [class.cal-active]="execCalendarOpen()"
+                (mouseenter)="onCalendarPillEnter()"
+                (mouseleave)="onCalendarPillLeave()"
+                (click)="openExecutiveCalendar()"
+                [matTooltipDisabled]="execCalendarOpen()"
+                matTooltip="Hover or click to open Full-Screen Google Calendar & Holidays">
+                <mat-icon>calendar_month</mat-icon>
                 <span>{{ istTodayLabel }}</span>
+                <mat-icon class="cal-caret">open_in_full</mat-icon>
               </span>
             </div>
             <div class="exec-quick-actions">
@@ -2267,6 +2276,21 @@ import ApexCharts from 'apexcharts';
       white-space: nowrap;
       mat-icon { font-size: 13px; width: 13px; height: 13px; color: #64748b; }
       &.campus-pill { background: #f0fdf4; color: #166534; mat-icon { color: #16a34a; } }
+      &.interactive-cal-pill {
+        cursor: pointer;
+        border: 1px solid #bfdbfe;
+        background: #eff6ff;
+        color: #1e40af;
+        transition: all 160ms ease;
+        mat-icon { color: #2563eb; }
+        .cal-caret { font-size: 14px; width: 14px; height: 14px; opacity: 0.8; transition: transform 180ms ease; }
+        &:hover, &.cal-active {
+          background: #dbeafe;
+          border-color: #60a5fa;
+          box-shadow: 0 3px 10px rgba(37, 99, 235, 0.18);
+          transform: translateY(-1px);
+        }
+      }
     }
     .exec-quick-actions {
       display: flex;
@@ -5299,6 +5323,9 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   private destroyRef = inject(DestroyRef);
 
   celebrations = signal<DashboardCelebrationsSummary | null>(null);
+  execCalendarOpen = signal(false);
+  private calendarDialogRef: MatDialogRef<ExecutiveCalendarPopoverComponent> | null = null;
+  private calShowTimer: any = null;
 
   get executiveGreeting(): string {
     const istNow = new Date(Date.now() + 5.5 * 3600 * 1000);
@@ -5402,11 +5429,49 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   ngAfterViewInit(): void {}
 
   ngOnDestroy(): void {
+    clearTimeout(this.calShowTimer);
     this.destroyCharts();
     this.aiDirectorSub?.unsubscribe();
     if (this.isAiDirectorListening) {
       this.aiCopilotService.stopListening();
     }
+  }
+
+  onCalendarPillEnter(): void {
+    clearTimeout(this.calShowTimer);
+    if (this.calendarDialogRef) return;
+    this.calShowTimer = setTimeout(() => {
+      this.openExecutiveCalendar();
+    }, 180);
+  }
+
+  onCalendarPillLeave(): void {
+    clearTimeout(this.calShowTimer);
+  }
+
+  openExecutiveCalendar(): void {
+    clearTimeout(this.calShowTimer);
+    if (this.calendarDialogRef) return;
+    this.execCalendarOpen.set(true);
+    this.calendarDialogRef = this.dialog.open(ExecutiveCalendarPopoverComponent, {
+      width: 'min(1380px, 96vw)',
+      height: 'min(92vh, 880px)',
+      maxWidth: '96vw',
+      maxHeight: '94vh',
+      autoFocus: false,
+      panelClass: 'imserp-modern-dialog',
+      enterAnimationDuration: '200ms',
+      exitAnimationDuration: '150ms',
+      data: {
+        branchId: this.authService.selectedBranchId(),
+        campusLabel: this.activeCampusLabel
+      }
+    });
+    this.calendarDialogRef.afterClosed().subscribe(() => {
+      this.calendarDialogRef = null;
+      this.execCalendarOpen.set(false);
+      this.cdr.markForCheck();
+    });
   }
 
   // ════════════════════════════════════════════════════════════
@@ -6019,11 +6084,8 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
       this.coachingService.sendWhatsAppReminder(invoice.id).subscribe({
         next: () => {
           if (invoice.parentWhatsAppPhone) {
-            const rawPhone = invoice.parentWhatsAppPhone.replace(/\D/g, '');
-            const formattedPhone = rawPhone.length === 10 ? '91' + rawPhone : rawPhone;
             const textMsg = `*FEE DUE REMINDER*\nDear Parent, This is a gentle reminder that fee of *₹${invoice.dueAmount}* for *${invoice.studentName}* (Invoice #${invoice.invoiceNumber}) is due on ${new Date(invoice.dueDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}.\nKindly pay at the earliest.\n\nThank you!`;
-            const waUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(textMsg)}`;
-            window.open(waUrl, '_blank');
+            this.authService.openManualWhatsApp(invoice.parentWhatsAppPhone, textMsg);
           }
           this.confirmDialog.alert('WhatsApp Opened!', `WhatsApp message opened for ${invoice.parentWhatsAppPhone}`, 'success');
         },
@@ -6288,11 +6350,9 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   sendWhatsAppWish(b: BirthdayItem): void {
-    const textMsg = `*HAPPY BIRTHDAY!* 🎂🎉\nDear *${b.name}*,\n\nWishing you a very Happy Birthday from all of us at School! ✨\nMay this year bring immense learning, joy, good health, and glorious achievements!\n\n_With warm blessings & best wishes!_`;
-    const phone = b.whatsAppPhone ? b.whatsAppPhone.replace(/\D/g, '') : '';
-    const formattedPhone = phone.length === 10 ? '91' + phone : phone;
-    const waUrl = formattedPhone ? `https://wa.me/${formattedPhone}?text=${encodeURIComponent(textMsg)}` : `https://wa.me/?text=${encodeURIComponent(textMsg)}`;
-    window.open(waUrl, '_blank');
+    const inst = this.authService.getInstituteName() || 'School';
+    const textMsg = `*HAPPY BIRTHDAY!* 🎂🎉\nDear *${b.name}*,\n\nWishing you a very Happy Birthday from all of us at *${inst}*! ✨\nMay this year bring immense learning, joy, good health, and glorious achievements!\n\n_With warm blessings & best wishes!_`;
+    this.authService.openManualWhatsApp(b.whatsAppPhone, textMsg);
   }
 
   getCategoryEmoji(category: string): string {

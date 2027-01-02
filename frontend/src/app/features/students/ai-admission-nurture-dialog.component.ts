@@ -9,6 +9,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { environment } from '../../../environments/environment';
+import { openWhatsAppTextOnly } from '../../shared/utils/whatsapp-image-share';
 
 export interface AiNurturePitchItem {
   type: string;
@@ -448,16 +449,12 @@ export class AiAdmissionNurtureDialogComponent implements OnInit {
     }).subscribe({
       next: () => {
         // Open WhatsApp web
-        const encoded = encodeURIComponent(this.editableMessage);
-        const waUrl = `https://wa.me/${cleanPhone}?text=${encoded}`;
-        window.open(waUrl, '_blank');
+        openWhatsAppTextOnly(cleanPhone, this.editableMessage);
         this.dialogRef.close({ logged: true });
       },
       error: () => {
         // Still open WhatsApp even if log call fails
-        const encoded = encodeURIComponent(this.editableMessage);
-        const waUrl = `https://wa.me/${cleanPhone}?text=${encoded}`;
-        window.open(waUrl, '_blank');
+        openWhatsAppTextOnly(cleanPhone, this.editableMessage);
         this.dialogRef.close({ logged: true });
       }
     });

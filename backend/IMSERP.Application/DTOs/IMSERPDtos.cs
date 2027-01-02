@@ -5912,6 +5912,50 @@ public record CalendarActivityItemDto(
     string? Extra
 );
 
+public record ExecutiveCalendarItemDto(
+    string Date,
+    string Type, // Holiday | Event | Exam | PTM | Birthday | Collection | GoogleCalendar
+    string Title,
+    string? Subtitle,
+    string? BadgeColor,
+    string? Description,
+    string? TimeLabel,
+    string? VenueOrRef,
+    string? WhatsAppPhone,
+    decimal? Amount,
+    int? Count,
+    bool IsFromGoogleCalendar = false
+);
+
+public record ExecutiveCalendarResponseDto(
+    int Year,
+    int Month,
+    string MonthLabel,
+    string TodayIst,
+    bool IsGoogleCalendarConnected,
+    string? GoogleCalendarId,
+    int HolidayCount,
+    int EventCount,
+    int ExamPtmCount,
+    int BirthdayCount,
+    int GoogleEventCount,
+    decimal MonthCollectionTotal,
+    List<ExecutiveCalendarItemDto> Items
+);
+
+public record SyncCalendarHolidaysGoogleRequestDto(
+    int Year,
+    int Month,
+    Guid? BranchId = null
+);
+
+public record SyncCalendarHolidaysGoogleResultDto(
+    bool Success,
+    int SyncedCount,
+    int FailedCount,
+    string Message
+);
+
 // =========================================================================
 // STUDENT ID CARD & CERTIFICATE DTOs
 // =========================================================================

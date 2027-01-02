@@ -6,6 +6,11 @@ import { MatDialog } from '@angular/material/dialog';
 import { environment } from '../../../environments/environment';
 import { MenuService } from './menu.service';
 import { LoadingService } from './loading.service';
+import {
+  appendWhatsAppSupportFooter,
+  formatWhatsAppSupportContact,
+  openWhatsAppTextOnly
+} from '../../shared/utils/whatsapp-image-share';
 
 export interface BranchInfo {
   id: string;
@@ -135,6 +140,44 @@ export class AuthService {
   /** Returns the institute / coaching center name for the current tenant */
   getInstituteName(): string {
     return this.currentUser()?.instituteName || sessionStorage.getItem('instituteName') || localStorage.getItem('instituteName') || '';
+  }
+
+  /** Returns the dynamic support phone number for the active branch or tenant */
+  getSupportPhone(): string {
+    const user = this.currentUser();
+    if (!user) return '';
+    const selectedId = this.selectedBranchId() || user.branchId;
+    const branches = user.branches || [];
+    if (selectedId) {
+      const match = branches.find(b => b.id === selectedId && b.contactPhone?.trim());
+      if (match?.contactPhone?.trim()) return match.contactPhone.trim();
+    }
+    const mainBranch = branches.find(b => b.isMainBranch && b.contactPhone?.trim());
+    if (mainBranch?.contactPhone?.trim()) return mainBranch.contactPhone.trim();
+    const anyBranch = branches.find(b => b.contactPhone?.trim());
+    if (anyBranch?.contactPhone?.trim()) return anyBranch.contactPhone.trim();
+    return user.phoneNumber?.trim() || '';
+  }
+
+  /** Returns formatted support identifier combining dynamic phone + institute name (e.g. "9876543210 (School Name)") */
+  getWhatsAppSupportContact(): string {
+    return formatWhatsAppSupportContact(this.getInstituteName(), this.getSupportPhone());
+  }
+
+  /** Appends the dynamic Support phone & School Name footer to any manual WhatsApp message */
+  appendWhatsAppSupport(message: string): string {
+    return appendWhatsAppSupportFooter(message, {
+      schoolName: this.getInstituteName(),
+      contactPhone: this.getSupportPhone()
+    });
+  }
+
+  /** Opens WhatsApp (wa.me) with the manual message automatically stamped with Support phone + School Name */
+  openManualWhatsApp(phone?: string | null, message?: string): void {
+    openWhatsAppTextOnly(phone, message, {
+      schoolName: this.getInstituteName(),
+      contactPhone: this.getSupportPhone()
+    });
   }
 
   /** Checks whether a functional module is licensed/subscribed for the current tenant */

@@ -1485,8 +1485,7 @@ export class AttendanceReportPrintDialogComponent implements OnInit, OnDestroy {
 ━━━━━━━━━━━━━━━━━━
 _Official Report from ${this.instituteName}._`;
 
-    const url = `https://wa.me/?text=${encodeURIComponent(msg)}`;
-    window.open(url, '_blank');
+    this.authService.openManualWhatsApp(null, msg);
   }
 
   shareSpecificClassWhatsApp(): void {
@@ -1522,8 +1521,7 @@ _Official Report from ${this.instituteName}._`;
 ${rosterList}━━━━━━━━━━━━━━━━━━━━
 _Official Monthly Record • ${this.instituteName}_`;
 
-    const url = `https://wa.me/?text=${encodeURIComponent(msg)}`;
-    window.open(url, '_blank');
+    this.authService.openManualWhatsApp(null, msg);
   }
 
   shareIndividualStudentWhatsApp(row: ReportPrintRow): void {
@@ -1547,8 +1545,7 @@ _Official Monthly Record • ${this.instituteName}_`;
 _Dear Parent, please ensure regular attendance for academic success._
 _${this.instituteName}_`;
 
-    const url = `https://wa.me/?text=${encodeURIComponent(msg)}`;
-    window.open(url, '_blank');
+    this.authService.openManualWhatsApp(null, msg);
   }
 }
 

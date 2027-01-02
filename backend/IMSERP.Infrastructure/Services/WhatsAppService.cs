@@ -29,19 +29,40 @@ public class WhatsAppService : IWhatsAppService
         _httpClient = httpClient;
     }
 
-    private static bool IncludesSupportPhoneVariable(string? templateName) =>
-        !string.IsNullOrWhiteSpace(templateName) &&
-        (templateName.StartsWith("edu_desk_", StringComparison.OrdinalIgnoreCase) ||
-         templateName.StartsWith("edu_dek_", StringComparison.OrdinalIgnoreCase) ||
-         templateName.Contains("_v2", StringComparison.OrdinalIgnoreCase));
+        private static bool IncludesSupportPhoneVariable(string? templateName) =>
+            !string.IsNullOrWhiteSpace(templateName) &&
+            (templateName.StartsWith("edu_desk_", StringComparison.OrdinalIgnoreCase) ||
+             templateName.StartsWith("edu_dek_", StringComparison.OrdinalIgnoreCase) ||
+             templateName.Contains("_v2", StringComparison.OrdinalIgnoreCase));
 
-    public async Task<bool> SendFeeReceiptAsync(Guid tenantId, string recipientPhone, string studentName, string receiptNo, decimal amount, decimal balanceDue, string? receiptUrl = null)
-    {
-        if (string.IsNullOrWhiteSpace(recipientPhone)) return false;
-        var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
-        var instName = tenantMeta.Name;
-        var linkLine = !string.IsNullOrWhiteSpace(receiptUrl) ? $" Download Receipt: {receiptUrl}" : "";
-        var content = $"*FEE RECEIPT ACKNOWLEDGMENT*\nDear Parent, We have received payment of *₹{amount:N2}* for *{studentName}*. Receipt No: #{receiptNo}. Remaining Balance Due: ₹{balanceDue:N2}.{linkLine} Thank you!";
+        /// <summary>
+        /// Combines the dynamic support phone number and dynamic institute/school name
+        /// (e.g. "9876543210 (RN Mission Public School)") for all Meta templates and alerts.
+        /// </summary>
+        private static string FormatSupportContactWithSchool(string? schoolName, string? contactPhone)
+        {
+            var cleanName = !string.IsNullOrWhiteSpace(schoolName) ? schoolName.Trim() : string.Empty;
+            var cleanPhone = !string.IsNullOrWhiteSpace(contactPhone) ? contactPhone.Trim() : string.Empty;
+
+            if (!string.IsNullOrWhiteSpace(cleanPhone) &&
+                !string.Equals(cleanPhone, "N/A", StringComparison.OrdinalIgnoreCase))
+            {
+                return !string.IsNullOrWhiteSpace(cleanName)
+                    ? $"{cleanPhone} ({cleanName})"
+                    : cleanPhone;
+            }
+
+            return !string.IsNullOrWhiteSpace(cleanName) ? cleanName : "Administration Desk";
+        }
+
+        public async Task<bool> SendFeeReceiptAsync(Guid tenantId, string recipientPhone, string studentName, string receiptNo, decimal amount, decimal balanceDue, string? receiptUrl = null)
+        {
+            if (string.IsNullOrWhiteSpace(recipientPhone)) return false;
+            var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+            var instName = tenantMeta.Name;
+            var supportContact = FormatSupportContactWithSchool(instName, tenantMeta.ContactPhone);
+            var linkLine = !string.IsNullOrWhiteSpace(receiptUrl) ? $" Download Receipt: {receiptUrl}" : "";
+            var content = $"*FEE RECEIPT ACKNOWLEDGMENT*\nDear Parent, We have received payment of *₹{amount:N2}* for *{studentName}*. Receipt No: #{receiptNo}. Remaining Balance Due: ₹{balanceDue:N2}.{linkLine}\nSupport: {supportContact}\nThank you!";
 
         var settings = await _dbContext.AutomationSettings
             .AsNoTracking()
@@ -79,7 +100,7 @@ public class WhatsAppService : IWhatsAppService
                     istNow.ToString("dd-MMM-yyyy"),
                     instName,
                     receiptUrl!,
-                    tenantMeta.ContactPhone
+                    supportContact
                 }
                 : new[]
                 {
@@ -98,7 +119,7 @@ public class WhatsAppService : IWhatsAppService
                     receiptNo,
                     istNow.ToString("dd-MMM-yyyy"),
                     instName,
-                    tenantMeta.ContactPhone
+                    supportContact
                 }
                 : new[]
                 {
@@ -126,7 +147,8 @@ public class WhatsAppService : IWhatsAppService
         if (string.IsNullOrWhiteSpace(recipientPhone)) return false;
         var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
         var instName = tenantMeta.Name;
-        var content = $"*FEE DUE REMINDER*\nDear Parent, This is a gentle reminder that fee of *₹{amountDue:N2}* for *{studentName}* (Inv: #{invoiceNo}) is due on *{dueDate:dd-MMM-yyyy}*. Kindly pay at the earliest.";
+        var supportContact = FormatSupportContactWithSchool(instName, tenantMeta.ContactPhone);
+        var content = $"*FEE DUE REMINDER*\nDear Parent, This is a gentle reminder that fee of *₹{amountDue:N2}* for *{studentName}* (Inv: #{invoiceNo}) is due on *{dueDate:dd-MMM-yyyy}*. Kindly pay at the earliest.\nSupport: {supportContact}";
 
         var settings = await _dbContext.AutomationSettings
             .AsNoTracking()
@@ -147,7 +169,7 @@ public class WhatsAppService : IWhatsAppService
                 dueDate.ToString("MMMM yyyy"),
                 dueDate.ToString("dd-MMM-yyyy"),
                 instName,
-                tenantMeta.ContactPhone
+                supportContact
             }
             : new[]
             {
@@ -205,10 +227,13 @@ public class WhatsAppService : IWhatsAppService
             : "en";
 
         var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+        var resolvedInstName = !string.IsNullOrWhiteSpace(instituteName) ? instName : tenantMeta.Name;
+        var supportContact = FormatSupportContactWithSchool(resolvedInstName, tenantMeta.ContactPhone);
+        content = $"Hello {instName}, Auto-Pilot monthly fee invoicing for {periodLabel} is complete. Total Invoices Generated: {countStr}, Total Billed Amount: {totalStr}, Due Date: {dueStr}. Please review in your ERP Fee Collection dashboard.\nSupport: {supportContact}";
         // edu_desk_autopilot_utility (6 vars): [institute_name, period_label, invoice_count, total_billed_amount, due_date, contact_phone]
         // Legacy monthly_autopilot_invoice_alert (5 vars): [institute_name, period_label, invoice_count, total_billed_amount, due_date]
         var templateParams = IncludesSupportPhoneVariable(templateName)
-            ? new[] { instName, periodLabel, countStr, totalStr, dueStr, tenantMeta.ContactPhone }
+            ? new[] { instName, periodLabel, countStr, totalStr, dueStr, supportContact }
             : new[] { instName, periodLabel, countStr, totalStr, dueStr };
 
         return await SendMetaOrLogAsync(
@@ -244,9 +269,10 @@ public class WhatsAppService : IWhatsAppService
 
         var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
         var instName = tenantMeta.Name;
+        var supportContact = FormatSupportContactWithSchool(instName, tenantMeta.ContactPhone);
         var amountStr = $"₹{totalDue:N0}";
         var linkLine = !string.IsNullOrWhiteSpace(demandBillUrl) ? $" View/Download Demand Bill: {demandBillUrl}" : "";
-        var content = $"*FEE DEMAND BILL ({periodLabel})*\nDear Parent, Total fee due for *{studentNames}* ({classNames}) is *{amountStr}*.{linkLine} - {instName} ({tenantMeta.ContactPhone})";
+        var content = $"*FEE DEMAND BILL ({periodLabel})*\nDear Parent, Total fee due for *{studentNames}* ({classNames}) is *{amountStr}*.{linkLine}\nSupport: {supportContact}";
 
         var hasDedicatedTemplate = !string.IsNullOrWhiteSpace(settings.WhatsAppDemandBillTemplateName);
         var templateName = hasDedicatedTemplate
@@ -269,7 +295,7 @@ public class WhatsAppService : IWhatsAppService
                 periodLabel,
                 instName,
                 demandBillUrl ?? "-",
-                tenantMeta.ContactPhone
+                supportContact
             }
             : (IncludesSupportPhoneVariable(templateName)
                 ? new[]
@@ -280,7 +306,7 @@ public class WhatsAppService : IWhatsAppService
                     periodLabel,
                     "Immediate / Due Now",
                     instName,
-                    tenantMeta.ContactPhone
+                    supportContact
                 }
                 : new[]
                 {
@@ -375,6 +401,7 @@ public class WhatsAppService : IWhatsAppService
     {
         var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
         var instName = tenantMeta.Name;
+        var supportContact = FormatSupportContactWithSchool(instName, tenantMeta.ContactPhone);
         var pName = !string.IsNullOrWhiteSpace(parentName) ? parentName : "अभिभावक";
         var cName = !string.IsNullOrWhiteSpace(className) ? className : "कक्षा";
         var monthName = !string.IsNullOrWhiteSpace(fullPeriodLabel) ? fullPeriodLabel : dueDate.ToString("MMMM yyyy");
@@ -431,7 +458,7 @@ public class WhatsAppService : IWhatsAppService
                       $"📅 नियत देय तिथि: *{dueDate:dd-MMM-yyyy}*\n" +
                       $"🧾 इनवॉइस संख्या: *#{invoiceNo}*{upiBlock}\n\n" +
                       (includeVoiceNote ? "🎙️ *(कृपया इस संदेश के साथ प्रेषित AI वॉयस मैसेज भी अवश्य सुनें)*\n\n" : "") +
-                      $"कृपया समय पर फीस जमा कराकर सहयोग प्रदान करें।\nधन्यवाद,\n*{instName}*";
+                      $"कृपया समय पर फीस जमा कराकर सहयोग प्रदान करें।\nधन्यवाद,\n*{instName}*\n📞 सहायता / Support: {supportContact}";
 
         var templateAmountText = !string.IsNullOrWhiteSpace(customTemplateAmountText)
             ? customTemplateAmountText
@@ -538,7 +565,7 @@ public class WhatsAppService : IWhatsAppService
                     dueDate.ToString("dd-MMM-yyyy"),
                     instName,
                     voiceUrl,
-                    tenantMeta.ContactPhone
+                    supportContact
                 };
                 detailedMetaResult = await DispatchMetaCloudTemplateDetailedAsync(
                     metaPhoneId,
@@ -566,7 +593,7 @@ public class WhatsAppService : IWhatsAppService
                         monthName,
                         dueDate.ToString("dd-MMM-yyyy"),
                         instName,
-                        tenantMeta.ContactPhone
+                        supportContact
                     }
                     : new[]
                     {
@@ -673,8 +700,12 @@ public class WhatsAppService : IWhatsAppService
 
         var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
         var instName = tenantMeta.Name;
+        var supportContact = FormatSupportContactWithSchool(instName, tenantMeta.ContactPhone);
         var normPhone = NormalizePhone(recipientPhone);
-        var msg = testMessage ?? $"*IMSERP WhatsApp Gateway Test*\nInstitute: {instName}\nTime: {DateTime.UtcNow:dd-MMM-yyyy HH:mm:ss} UTC\nStatus: Active and Ready for Automated Dues & AI Voice Reminders.";
+        var rawMsg = testMessage ?? $"*IMSERP WhatsApp Gateway Test*\nInstitute: {instName}\nTime: {DateTime.UtcNow:dd-MMM-yyyy HH:mm:ss} UTC\nStatus: Active and Ready for Automated Dues & AI Voice Reminders.";
+        var msg = rawMsg.Contains("Support:", StringComparison.OrdinalIgnoreCase)
+            ? rawMsg
+            : $"{rawMsg}\n📞 Support: {supportContact}";
 
         var (metaPhoneId, metaAccessToken) = await ResolveMetaCredentialsAsync(tenantId, settings);
         bool hasMeta = !string.IsNullOrWhiteSpace(metaAccessToken) &&
@@ -734,65 +765,77 @@ public class WhatsAppService : IWhatsAppService
 
     public async Task<bool> SendTestMarksReportAsync(Guid tenantId, string recipientPhone, string studentName, string testTitle, decimal marksObtained, decimal maxMarks, int rank)
     {
+        var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+        var supportContact = FormatSupportContactWithSchool(tenantMeta.Name, tenantMeta.ContactPhone);
         var percentage = maxMarks > 0 ? (marksObtained / maxMarks) * 100 : 0;
-        var content = $"*TEST PERFORMANCE REPORT*\nDear Parent, *{studentName}* scored *{marksObtained}/{maxMarks}* ({percentage:F1}%) in *{testTitle}*. Class Rank: *#{rank}*. Keep supporting your child's learning!";
+        var content = $"*TEST PERFORMANCE REPORT*\nDear Parent, *{studentName}* scored *{marksObtained}/{maxMarks}* ({percentage:F1}%) in *{testTitle}*. Class Rank: *#{rank}*. Keep supporting your child's learning!\n📞 Support: {supportContact}";
         
         return await LogAndSend(tenantId, recipientPhone, studentName, MessageType.TestMarks, content);
     }
 
     public async Task<bool> SendAnnualExamReportAsync(Guid tenantId, string recipientPhone, string studentName, string examTitle, string academicYear, decimal totalObtained, decimal totalMax, decimal percentage, string grade, string resultStatus, int? rank)
     {
+        var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+        var supportContact = FormatSupportContactWithSchool(tenantMeta.Name, tenantMeta.ContactPhone);
         var rankStr = rank.HasValue && rank.Value > 0 ? $" | Class Rank: #{rank.Value}" : "";
         var content = $"*ANNUAL EXAM REPORT CARD & RESULT ({academicYear})*\nDear Parent, the final performance for *{studentName}* in *{examTitle}*:\n" +
                       $"• Total Marks: *{totalObtained:N1} / {totalMax:N1}* ({percentage:F1}%)\n" +
                       $"• Grade: *{grade}*{rankStr}\n" +
                       $"• Final Verdict: *{resultStatus}*\n" +
-                      $"Congratulations on completing the academic session!";
+                      $"Congratulations on completing the academic session!\n📞 Support: {supportContact}";
 
         return await LogAndSend(tenantId, recipientPhone, studentName, MessageType.TestMarks, content);
     }
 
     public async Task<bool> SendTeacherSalarySlipAsync(Guid tenantId, string recipientPhone, string teacherName, string monthName, int year, decimal netPaid, string receiptNo)
     {
+        var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+        var supportContact = FormatSupportContactWithSchool(tenantMeta.Name, tenantMeta.ContactPhone);
         var content = $"*SALARY DISBURSEMENT ADVICE ({monthName} {year})*\n" +
                       $"Dear Faculty/Staff member *{teacherName}*,\n" +
                       $"Your monthly salary for *{monthName} {year}* has been successfully processed.\n" +
                       $"• Net Disbursed: *₹{netPaid:N2}*\n" +
                       $"• Voucher / Slip No: *#{receiptNo}*\n" +
-                      $"Thank you for your dedication and contributions to our institution!";
+                      $"Thank you for your dedication and contributions to our institution!\n📞 Support: {supportContact}";
 
         return await LogAndSend(tenantId, recipientPhone, teacherName, MessageType.SalarySlip, content);
     }
 
     public async Task<bool> SendTransportBoardingAlertAsync(Guid tenantId, string recipientPhone, string studentName, string busNumber, string stopName, string timeStr, string departureType, string? instituteName = null)
     {
-        var instFooter = !string.IsNullOrWhiteSpace(instituteName) ? instituteName : "Campus Transportation & Mobility Desk";
+        var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+        var instFooter = !string.IsNullOrWhiteSpace(instituteName) ? instituteName : tenantMeta.Name;
+        var supportContact = FormatSupportContactWithSchool(instFooter, tenantMeta.ContactPhone);
         var content = $"*SAFE TRANSIT ALERT • {departureType.ToUpper()} BOARDING*\n" +
                       $"Dear Parent,\n" +
                       $"*{studentName}* has safely boarded Campus Bus *{busNumber}* at *{stopName}* at *{timeStr}*.\n" +
-                      $"Verified safe transit via {instFooter}.";
+                      $"Verified safe transit via {instFooter}.\n📞 Support: {supportContact}";
 
         return await LogAndSend(tenantId, recipientPhone, studentName, MessageType.Announcement, content);
     }
 
     public async Task<bool> SendTransportDropAlertAsync(Guid tenantId, string recipientPhone, string studentName, string busNumber, string stopName, string timeStr, string? instituteName = null)
     {
-        var instFooter = !string.IsNullOrWhiteSpace(instituteName) ? instituteName : "Campus Transportation & Mobility Desk";
+        var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+        var instFooter = !string.IsNullOrWhiteSpace(instituteName) ? instituteName : tenantMeta.Name;
+        var supportContact = FormatSupportContactWithSchool(instFooter, tenantMeta.ContactPhone);
         var content = $"*SAFE TRANSIT ALERT • EVENING DROP COMPLETED*\n" +
                       $"Dear Parent,\n" +
                       $"Your ward *{studentName}* has been safely dropped off by Campus Bus *{busNumber}* at *{stopName}* at *{timeStr}*.\n" +
-                      $"Safe arrival verified via {instFooter}.";
+                      $"Safe arrival verified via {instFooter}.\n📞 Support: {supportContact}";
 
         return await LogAndSend(tenantId, recipientPhone, studentName, MessageType.Announcement, content);
     }
 
     public async Task<bool> SendTransportAbsentAlertAsync(Guid tenantId, string recipientPhone, string studentName, string busNumber, string stopName, string timeStr, string departureType, string? instituteName = null)
     {
-        var instFooter = !string.IsNullOrWhiteSpace(instituteName) ? instituteName : "Campus Transportation & Mobility Desk";
+        var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+        var instFooter = !string.IsNullOrWhiteSpace(instituteName) ? instituteName : tenantMeta.Name;
+        var supportContact = FormatSupportContactWithSchool(instFooter, tenantMeta.ContactPhone);
         var content = $"*TRANSIT NOTICE • COMMUTER NOT AT STOP*\n" +
                       $"Dear Parent,\n" +
                       $"Your ward *{studentName}* was marked *NOT AT STOP / MISSED* for Campus Bus *{busNumber}* at *{stopName}* ({timeStr}) during {departureType} run.\n" +
-                      $"If your ward is travelling via self-conveyance today, kindly acknowledge with {instFooter}.";
+                      $"If your ward is travelling via self-conveyance today, kindly acknowledge with {instFooter}.\n📞 Support: {supportContact}";
 
         return await LogAndSend(tenantId, recipientPhone, studentName, MessageType.Announcement, content);
     }
@@ -869,12 +912,13 @@ public class WhatsAppService : IWhatsAppService
         if (string.IsNullOrWhiteSpace(recipientPhone)) return false;
         var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
         var instName = tenantMeta.Name;
+        var supportContact = FormatSupportContactWithSchool(instName, tenantMeta.ContactPhone);
         var classOrRoll = !string.IsNullOrWhiteSpace(rollNumber) ? rollNumber : "School";
         var content = $"*DAILY ABSENTEE ALERT*\n" +
                       $"Dear Parent,\n" +
                       $"Your ward *{studentName}* ({classOrRoll}) has been marked *ABSENT* on *{dateStr}*.\n" +
                       $"If this absence is unplanned or unexplained, kindly contact the institute desk immediately.\n" +
-                      $"{instName}.";
+                      $"{instName} • Support: {supportContact}";
 
         var settings = await _dbContext.AutomationSettings
             .AsNoTracking()
@@ -893,7 +937,7 @@ public class WhatsAppService : IWhatsAppService
                 classOrRoll,
                 dateStr,
                 instName,
-                tenantMeta.ContactPhone
+                supportContact
             }
             : new[]
             {
@@ -987,6 +1031,7 @@ public class WhatsAppService : IWhatsAppService
     {
         var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
         var instName = tenantMeta.Name;
+        var supportContact = FormatSupportContactWithSchool(instName, tenantMeta.ContactPhone);
         var durationStr = fromDate.Date == toDate.Date 
             ? fromDate.ToString("dd MMM yyyy") 
             : $"{fromDate:dd MMM yyyy} to {toDate:dd MMM yyyy}";
@@ -1001,7 +1046,7 @@ public class WhatsAppService : IWhatsAppService
                       $"*Processed By:* {reviewerName}" +
                       $"{remarkText}\n" +
                       (statusUpper == "APPROVED" ? "Leave status has been synchronized with the school attendance register.\n" : "") +
-                      $"{instName}.";
+                      $"{instName} • Support: {supportContact}";
 
         return await LogAndSend(tenantId, recipientPhone, studentName, MessageType.Announcement, content);
     }
@@ -1010,6 +1055,7 @@ public class WhatsAppService : IWhatsAppService
     {
         var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
         var instName = tenantMeta.Name;
+        var supportContact = FormatSupportContactWithSchool(instName, tenantMeta.ContactPhone);
         var durationStr = fromDate.Date == toDate.Date 
             ? fromDate.ToString("dd MMM yyyy") 
             : $"{fromDate:dd MMM yyyy} to {toDate:dd MMM yyyy}";
@@ -1024,14 +1070,19 @@ public class WhatsAppService : IWhatsAppService
                       $"*Sanctioned / Reviewed By:* {reviewerName}" +
                       $"{remarkText}\n" +
                       (statusUpper == "APPROVED" ? "Attendance roster has been updated as Sanctioned Leave.\n" : "") +
-                      $"{instName} HRMS.";
+                      $"{instName} HRMS • Support: {supportContact}";
 
         return await LogAndSend(tenantId, recipientPhone, teacherName, MessageType.Announcement, content);
     }
 
     public async Task<bool> SendDailyDiaryAlertAsync(Guid tenantId, string recipientPhone, string studentName, string rollNumber, string dateStr, string messageContent)
     {
-        return await LogAndSend(tenantId, recipientPhone, studentName, MessageType.Announcement, messageContent);
+        var tenantMeta = await GetTenantMetaDetailsAsync(tenantId);
+        var supportContact = FormatSupportContactWithSchool(tenantMeta.Name, tenantMeta.ContactPhone);
+        var finalMessage = messageContent.Contains("Support:", StringComparison.OrdinalIgnoreCase)
+            ? messageContent
+            : $"{messageContent}\n📞 Support: {supportContact}";
+        return await LogAndSend(tenantId, recipientPhone, studentName, MessageType.Announcement, finalMessage);
     }
 
     private static string NormalizePhone(string phone)

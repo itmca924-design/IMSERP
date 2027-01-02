@@ -9,6 +9,7 @@ import { FeesService, FeePaymentReceipt } from '../../core/services/fees.service
 import { AuthService } from '../../core/services/auth.service';
 import { UpiPaymentDialogComponent, UpiPaymentDialogData } from './upi-payment-dialog.component';
 import * as QRCode from '../../shared/utils/qr-code';
+import { openWhatsAppTextOnly } from '../../shared/utils/whatsapp-image-share';
 
 @Component({
   selector: 'app-public-receipt',
@@ -1493,8 +1494,10 @@ export class PublicReceiptComponent implements OnInit {
       `📄 *Download / View Official PDF Receipt*:\n${receiptUrl}\n\n` +
       `Thank you for trusting ${instName}!`;
 
-    const waUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(textMsg)}`;
-    window.open(waUrl, '_blank');
+    openWhatsAppTextOnly(formattedPhone, textMsg, {
+      schoolName: instName,
+      contactPhone: this.receipt.instituteContactPhone
+    });
   }
 }
 

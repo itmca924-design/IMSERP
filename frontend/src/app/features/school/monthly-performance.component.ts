@@ -1574,12 +1574,7 @@ export class MonthlyPerformanceComponent implements OnInit {
 
     msg += `Keep encouraging your child for consistent learning and moral values! Thank you.`;
 
-    const phone = row.parentWhatsAppPhone?.replace(/[^0-9]/g, '') || '';
-    const cleanPhone = phone.length === 10 ? '91' + phone : phone;
-    const waUrl = cleanPhone 
-      ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`
-      : `https://wa.me/?text=${encodeURIComponent(msg)}`;
-    window.open(waUrl, '_blank');
+    this.authService.openManualWhatsApp(row.parentWhatsAppPhone, msg);
   }
 
   getPercentClass(pct: number): string {

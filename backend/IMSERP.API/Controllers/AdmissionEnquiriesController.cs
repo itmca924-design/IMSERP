@@ -438,6 +438,16 @@ public class AdmissionEnquiriesController : ControllerBase
 
         var tenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId);
         var instituteName = tenant?.Name ?? "Our Institute";
+        var supportPhone = !string.IsNullOrWhiteSpace(tenant?.ContactPhone)
+            ? tenant.ContactPhone.Trim()
+            : await _db.Branches.AsNoTracking()
+                .Where(b => b.TenantId == tenantId && b.IsActive && !string.IsNullOrEmpty(b.ContactPhone))
+                .OrderByDescending(b => b.IsMainBranch)
+                .Select(b => b.ContactPhone!)
+                .FirstOrDefaultAsync() ?? string.Empty;
+        var supportContact = !string.IsNullOrWhiteSpace(supportPhone)
+            ? $"{supportPhone.Trim()} ({instituteName})"
+            : instituteName;
 
         // Calculate AI Lead Score (0 - 100)
         int score = 40;
@@ -466,21 +476,21 @@ public class AdmissionEnquiriesController : ControllerBase
                 Type = "Welcome & Digital Prospectus",
                 Title = "1. Welcome & Highlights Brochure",
                 Description = "Warm introductory greeting with curriculum strengths and academic track record.",
-                Message = $"Namaste {parentName}! Thank you for your interest in {instituteName} for {studentName}'s admission in {className}.\n\nAt {instituteName}, we provide smart digital classrooms, dedicated subject faculty, and personalized academic attention to help every student excel.\n\nWe would love to share our session prospectus and fee structure with you. Please feel free to reply or visit our admission office.\n\nWarm regards,\nAdmission Desk, {instituteName}"
+                Message = $"Namaste {parentName}! Thank you for your interest in {instituteName} for {studentName}'s admission in {className}.\n\nAt {instituteName}, we provide smart digital classrooms, dedicated subject faculty, and personalized academic attention to help every student excel.\n\nWe would love to share our session prospectus and fee structure with you. Please feel free to reply or visit our admission office.\n\nWarm regards,\nAdmission Desk, {instituteName}\n📞 Support: {supportContact}"
             },
             new
             {
                 Type = "Campus Tour & Demo Class",
                 Title = "2. Free Demo Class & Campus Tour Invite",
                 Description = "Invites parent and child for personal interaction and classroom demo.",
-                Message = $"Dear {parentName}, we cordially invite you and {studentName} for a personalized Campus Visit and interactive Demo Class for {className} at {instituteName}.\n\nYou can meet our faculty heads, inspect our labs and library, and experience our learning environment firsthand.\n\nSuggested visit: {followUpStr}.\n\nPlease let us know what time works best for you!\n\nBest wishes,\n{instituteName}"
+                Message = $"Dear {parentName}, we cordially invite you and {studentName} for a personalized Campus Visit and interactive Demo Class for {className} at {instituteName}.\n\nYou can meet our faculty heads, inspect our labs and library, and experience our learning environment firsthand.\n\nSuggested visit: {followUpStr}.\n\nPlease let us know what time works best for you!\n\nBest wishes,\n{instituteName}\n📞 Support: {supportContact}"
             },
             new
             {
                 Type = "Urgent Seat Reservation",
                 Title = "3. Limited Seats & Early Admission Alert",
                 Description = "High-conversion urgency pitch regarding limited batch seats and early benefits.",
-                Message = $"Namaste {parentName}! This is a gentle update from {instituteName}. Admissions for {className} (Session 2026-27) are progressing swiftly with limited seats per section to maintain optimal teacher-student ratio.\n\nTo reserve {studentName}'s seat and avail early-bird admission benefits, please complete the enrollment formalities by {followUpStr}.\n\nHelpline: {enquiry.Phone}\nAdmission Office, {instituteName}"
+                Message = $"Namaste {parentName}! This is a gentle update from {instituteName}. Admissions for {className} (Session 2026-27) are progressing swiftly with limited seats per section to maintain optimal teacher-student ratio.\n\nTo reserve {studentName}'s seat and avail early-bird admission benefits, please complete the enrollment formalities by {followUpStr}.\n\n📞 Support: {supportContact}\nAdmission Office, {instituteName}"
             }
         };
 

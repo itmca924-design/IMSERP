@@ -8,6 +8,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { FeeRecoveryPlanItemDto, FeeRecoveryAgentService } from '../../../core/services/fee-recovery-agent.service';
 import { CoachingService } from '../../../core/services/coaching.service';
 import { ConfirmDialogService } from '../../../core/services/confirm-dialog.service';
+import { openWhatsAppTextOnly } from '../../../shared/utils/whatsapp-image-share';
 
 export interface StudentVoiceDialogData {
   plan: FeeRecoveryPlanItemDto & { alreadyRemindedToday?: boolean; dueDate?: string | Date };
@@ -738,9 +739,6 @@ export class StudentVoiceDialogComponent implements OnInit, OnDestroy {
       audioLinkBlock + '\n' +
       `कृपया समय पर फीस जमा कराकर सहयोग प्रदान करें।\nधन्यवाद,\n*${this.data.instituteName}*`;
 
-    const encoded = encodeURIComponent(message);
-    const waUrl = `https://wa.me/${cleanPhone}?text=${encoded}`;
-
     this.coachingService.logReminderDispatched({
       studentId: this.data.plan.studentId || this.data.plan.id || '',
       studentName: this.data.plan.studentName,
@@ -749,7 +747,7 @@ export class StudentVoiceDialogComponent implements OnInit, OnDestroy {
       invoiceId: this.data.plan.id
     }).subscribe({ error: () => {} });
 
-    window.open(waUrl, '_blank');
+    openWhatsAppTextOnly(cleanPhone, message, { schoolName: this.data.instituteName });
     this.dialogRef.close({ dispatched: true });
   }
 

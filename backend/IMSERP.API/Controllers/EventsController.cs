@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using IMSERP.Application.DTOs;
 using IMSERP.Application.Interfaces;
 using IMSERP.Domain.Entities;
+using IMSERP.Domain.Enums;
 using IMSERP.API.Helpers;
 using IMSERP.API.Services;
 
@@ -18,13 +19,20 @@ public class EventsController : ControllerBase
     private readonly ICurrentUserService _currentUser;
     private readonly IWebHostEnvironment _env;
     private readonly IMenuPermissionService _menuPermissions;
+    private readonly IHttpClientFactory _httpClientFactory;
 
-    public EventsController(IIMSERPDbContext db, ICurrentUserService currentUser, IWebHostEnvironment env, IMenuPermissionService menuPermissions)
+    public EventsController(
+        IIMSERPDbContext db,
+        ICurrentUserService currentUser,
+        IWebHostEnvironment env,
+        IMenuPermissionService menuPermissions,
+        IHttpClientFactory httpClientFactory)
     {
         _db = db;
         _currentUser = currentUser;
         _env = env;
         _menuPermissions = menuPermissions;
+        _httpClientFactory = httpClientFactory;
     }
 
     [HttpGet("dashboard-summary")]
@@ -683,6 +691,484 @@ public class EventsController : ControllerBase
         }
 
         return Ok(items);
+    }
+
+    [HttpGet("executive-calendar")]
+    [SkipMenuPermission]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<ExecutiveCalendarResponseDto>> GetExecutiveCalendar(
+        [FromQuery] int year = 0,
+        [FromQuery] int month = 0,
+        [FromQuery] Guid? branchId = null)
+    {
+        var todayIst = IstTimeZoneHelper.NowIst.Date;
+        if (year < 2000 || year > 2100) year = todayIst.Year;
+        if (month < 1 || month > 12) month = todayIst.Month;
+
+        var tenantId = _currentUser.TenantId;
+        var targetBranchId = branchId ?? _currentUser.BranchId;
+        var monthStart = new DateTime(year, month, 1);
+        var monthEnd = monthStart.AddMonths(1).AddDays(-1);
+        var items = new List<ExecutiveCalendarItemDto>();
+
+        int holidayDays = 0, eventCount = 0, examPtmCount = 0, birthdayCount = 0, gcalCount = 0;
+        decimal monthCollectionTotal = 0m;
+
+        // 1. Holidays (multi-day range expanded within month)
+        var holidays = await _db.Holidays
+            .AsNoTracking()
+            .Where(h => h.TenantId == tenantId
+                     && h.IsActive
+                     && h.StartDate.Date <= monthEnd
+                     && h.EndDate.Date >= monthStart)
+            .OrderBy(h => h.StartDate)
+            .ToListAsync();
+
+        foreach (var h in holidays)
+        {
+            var cur = h.StartDate.Date < monthStart ? monthStart : h.StartDate.Date;
+            var last = h.EndDate.Date > monthEnd ? monthEnd : h.EndDate.Date;
+            string spanLabel = h.StartDate.Date == h.EndDate.Date
+                ? "Full Day Off"
+                : $"{h.StartDate:dd MMM} – {h.EndDate:dd MMM}";
+            while (cur <= last)
+            {
+                holidayDays++;
+                items.Add(new ExecutiveCalendarItemDto(
+                    cur.ToString("yyyy-MM-dd"),
+                    "Holiday",
+                    h.Title,
+                    $"{h.HolidayType} • {spanLabel}",
+                    "#ef4444",
+                    h.Description,
+                    "All Day Holiday",
+                    null,
+                    null,
+                    null,
+                    null,
+                    false
+                ));
+                cur = cur.AddDays(1);
+            }
+        }
+
+        // 2. School Events (branch-isolated + multi-day range)
+        var eventsQuery = _db.SchoolEvents
+            .AsNoTracking()
+            .Where(e => e.TenantId == tenantId
+                     && e.IsActive
+                     && e.Status != "Cancelled"
+                     && e.StartDate.Date <= monthEnd
+                     && (e.EndDate ?? e.StartDate).Date >= monthStart);
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+            eventsQuery = eventsQuery.Where(e => e.BranchId == null || e.BranchId == targetBranchId.Value);
+
+        var schoolEvents = await eventsQuery.OrderBy(e => e.StartDate).ToListAsync();
+        foreach (var ev in schoolEvents)
+        {
+            var cur = ev.StartDate.Date < monthStart ? monthStart : ev.StartDate.Date;
+            var last = (ev.EndDate ?? ev.StartDate).Date > monthEnd ? monthEnd : (ev.EndDate ?? ev.StartDate).Date;
+            string timeText = !string.IsNullOrWhiteSpace(ev.StartTime)
+                ? (!string.IsNullOrWhiteSpace(ev.EndTime) ? $"{ev.StartTime} – {ev.EndTime}" : ev.StartTime!)
+                : "Campus Event";
+            while (cur <= last)
+            {
+                eventCount++;
+                items.Add(new ExecutiveCalendarItemDto(
+                    cur.ToString("yyyy-MM-dd"),
+                    "Event",
+                    ev.Title,
+                    $"{ev.Category} • {ev.TargetAudience}",
+                    "#7c3aed",
+                    ev.Description,
+                    timeText,
+                    ev.Venue ?? "Main Campus",
+                    null,
+                    null,
+                    null,
+                    false
+                ));
+                cur = cur.AddDays(1);
+            }
+        }
+
+        // 3. PTM Sessions
+        var ptmQuery = _db.PtmSessions
+            .AsNoTracking()
+            .Where(p => p.TenantId == tenantId
+                     && p.Status != "Cancelled"
+                     && p.MeetingDate.Date >= monthStart
+                     && p.MeetingDate.Date <= monthEnd);
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+            ptmQuery = ptmQuery.Where(p => p.BranchId == null || p.BranchId == targetBranchId.Value);
+
+        var ptms = await ptmQuery.OrderBy(p => p.MeetingDate).ToListAsync();
+        foreach (var p in ptms)
+        {
+            examPtmCount++;
+            string target = !string.IsNullOrWhiteSpace(p.TargetClassName)
+                ? $"{p.TargetClassName}{(string.IsNullOrWhiteSpace(p.TargetSection) ? "" : $" ({p.TargetSection})")}"
+                : (!string.IsNullOrWhiteSpace(p.TargetBatchName) ? p.TargetBatchName! : p.DivisionScope);
+            items.Add(new ExecutiveCalendarItemDto(
+                p.MeetingDate.Date.ToString("yyyy-MM-dd"),
+                "PTM",
+                p.Title,
+                $"PTM • {target}",
+                "#0284c7",
+                p.Agenda,
+                $"{p.StartTime} – {p.EndTime}",
+                p.VenueOrLink ?? p.MeetingMode,
+                null,
+                null,
+                null,
+                false
+            ));
+        }
+
+        // 4. Exams & Tests
+        var testQuery = _db.Tests
+            .AsNoTracking()
+            .Where(t => t.TenantId == tenantId
+                     && t.TestDate.Date >= monthStart
+                     && t.TestDate.Date <= monthEnd);
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+            testQuery = testQuery.Where(t => t.BranchId == null || t.BranchId == targetBranchId.Value);
+
+        var tests = await testQuery.OrderBy(t => t.TestDate).Take(120).ToListAsync();
+        foreach (var t in tests)
+        {
+            examPtmCount++;
+            items.Add(new ExecutiveCalendarItemDto(
+                t.TestDate.Date.ToString("yyyy-MM-dd"),
+                "Exam",
+                t.Title,
+                $"{t.ExamType ?? "Test"} • {t.Subject} (Max {t.MaxMarks:N0})",
+                "#2563eb",
+                null,
+                "Scheduled Test / Exam",
+                null,
+                null,
+                null,
+                null,
+                false
+            ));
+        }
+
+        // 5. Role-Scoped Student & Staff Birthdays
+        var birthdayScope = await GetBirthdayScopeAsync();
+        if (birthdayScope.CanViewStudents)
+        {
+            var stuBQuery = _db.Students
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Include(s => s.Class)
+                .Include(s => s.Section)
+                .Where(s => s.TenantId == tenantId && s.IsActive && !s.IsDeleted && s.DateOfBirth.HasValue && s.DateOfBirth.Value.Month == month);
+            if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+                stuBQuery = stuBQuery.Where(s => s.BranchId == targetBranchId.Value);
+            if (birthdayScope.AllowedStudentIds != null)
+                stuBQuery = stuBQuery.Where(s => birthdayScope.AllowedStudentIds.Contains(s.Id));
+
+            var stuBirthdays = await stuBQuery
+                .Select(s => new
+                {
+                    s.StudentName,
+                    ClassName = s.Class != null ? s.Class.Name : "",
+                    SecName = s.Section != null ? s.Section.Name : "",
+                    Roll = s.SchoolRollNumber ?? s.RollNumber ?? "",
+                    Dob = s.DateOfBirth!.Value,
+                    Phone = birthdayScope.HideStudentContact ? null : s.ParentWhatsAppPhone
+                })
+                .Take(180)
+                .ToListAsync();
+
+            foreach (var s in stuBirthdays)
+            {
+                int safeDay = Math.Min(s.Dob.Day, DateTime.DaysInMonth(year, month));
+                birthdayCount++;
+                items.Add(new ExecutiveCalendarItemDto(
+                    $"{year}-{month:D2}-{safeDay:D2}",
+                    "Birthday",
+                    $"🎂 {s.StudentName}",
+                    $"Student • {(string.IsNullOrWhiteSpace(s.ClassName) ? s.Roll : $"{s.ClassName} {s.SecName}".Trim())}",
+                    "#f59e0b",
+                    null,
+                    "Birthday Celebration",
+                    null,
+                    s.Phone,
+                    null,
+                    null,
+                    false
+                ));
+            }
+        }
+
+        var teaBQuery = _db.Teachers
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(t => t.TenantId == tenantId && t.IsActive && t.DateOfBirth.HasValue && t.DateOfBirth.Value.Month == month);
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+            teaBQuery = teaBQuery.Where(t => t.BranchId == targetBranchId.Value);
+
+        var staffBirthdays = await teaBQuery
+            .Select(t => new { t.FullName, Dept = t.Department ?? "Faculty", Dob = t.DateOfBirth!.Value, Phone = t.WhatsAppPhone ?? t.PhoneNumber })
+            .Take(80)
+            .ToListAsync();
+        foreach (var t in staffBirthdays)
+        {
+            int safeDay = Math.Min(t.Dob.Day, DateTime.DaysInMonth(year, month));
+            birthdayCount++;
+            items.Add(new ExecutiveCalendarItemDto(
+                $"{year}-{month:D2}-{safeDay:D2}",
+                "Birthday",
+                $"🎂 {t.FullName}",
+                $"Faculty • {t.Dept}",
+                "#10b981",
+                null,
+                "Staff Birthday",
+                null,
+                t.Phone,
+                null,
+                null,
+                false
+            ));
+        }
+
+        // 6. Fee Collection Summary per Day (for Executive / Finance authorized users)
+        bool canViewFees = await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View)
+            || await _menuPermissions.HasPermissionAsync("/fees/yearly-collection", MenuPermissionOperation.View);
+        if (canViewFees)
+        {
+            var utcStart = TimeZoneInfo.ConvertTimeToUtc(monthStart, IstTimeZoneHelper.Zone);
+            var utcEnd = TimeZoneInfo.ConvertTimeToUtc(monthEnd.AddDays(1).AddTicks(-1), IstTimeZoneHelper.Zone);
+
+            var payQ = _db.FeePayments
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(p => p.TenantId == tenantId
+                         && !p.IsReversed
+                         && !p.IsAdvanceAdjustment
+                         && p.PaymentDate >= utcStart
+                         && p.PaymentDate <= utcEnd
+                         && (p.Invoice == null || (p.Invoice.Status != InvoiceStatus.Cancelled && (p.Invoice.Student == null || !p.Invoice.Student.IsDeleted))));
+            if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+                payQ = payQ.Where(p => p.BranchId == targetBranchId.Value || (p.Invoice != null && p.Invoice.BranchId == targetBranchId.Value));
+
+            var dayPays = await payQ
+                .Select(p => new { p.PaymentDate, p.AmountPaid, p.ReceiptNumber })
+                .ToListAsync();
+
+            var refQ = _db.StudentFeeRefunds
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(r => r.TenantId == tenantId && !r.IsDeleted && r.RefundDate >= utcStart && r.RefundDate <= utcEnd);
+            if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+                refQ = refQ.Where(r => r.BranchId == targetBranchId.Value || r.BranchId == null);
+            var dayRefs = await refQ.Select(r => new { r.RefundDate, r.Amount }).ToListAsync();
+
+            var dayMap = new Dictionary<string, (decimal Amt, HashSet<string> Recs)>();
+            foreach (var p in dayPays)
+            {
+                string dKey = IstTimeZoneHelper.UtcToIst(p.PaymentDate).ToString("yyyy-MM-dd");
+                if (!dayMap.TryGetValue(dKey, out var e)) e = (0m, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                e.Amt += p.AmountPaid;
+                if (!string.IsNullOrWhiteSpace(p.ReceiptNumber)) e.Recs.Add(p.ReceiptNumber);
+                dayMap[dKey] = e;
+            }
+            foreach (var rf in dayRefs)
+            {
+                string dKey = IstTimeZoneHelper.UtcToIst(rf.RefundDate).ToString("yyyy-MM-dd");
+                if (!dayMap.TryGetValue(dKey, out var e)) e = (0m, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                e.Amt -= rf.Amount;
+                dayMap[dKey] = e;
+            }
+
+            foreach (var kv in dayMap.OrderBy(k => k.Key))
+            {
+                decimal net = Math.Round(kv.Value.Amt, 2);
+                monthCollectionTotal += net;
+                if (net != 0m || kv.Value.Recs.Count > 0)
+                {
+                    items.Add(new ExecutiveCalendarItemDto(
+                        kv.Key,
+                        "Collection",
+                        $"Fee Collected: ₹{net:N0}",
+                        $"{kv.Value.Recs.Count} Receipt(s)",
+                        "#059669",
+                        "Verified counter & digital settlements (after refunds)",
+                        "IST Daily Tally",
+                        null,
+                        null,
+                        net,
+                        kv.Value.Recs.Count,
+                        false
+                    ));
+                }
+            }
+            monthCollectionTotal = Math.Round(monthCollectionTotal, 2);
+        }
+
+        // 7. Live Connected Google Calendar Pull
+        var gcalSettings = await _db.AutomationSettings
+            .FirstOrDefaultAsync(s => s.TenantId == tenantId);
+        bool gcalConnected = gcalSettings != null && !string.IsNullOrWhiteSpace(gcalSettings.GoogleCalendarRefreshToken);
+        string? gcalId = gcalSettings?.GoogleCalendarId ?? "primary";
+
+        if (gcalConnected && gcalSettings != null)
+        {
+            var client = _httpClientFactory.CreateClient();
+            string? accessToken = await GoogleCalendarApiHelper.EnsureValidAccessTokenAsync(gcalSettings, _db, client);
+            if (!string.IsNullOrWhiteSpace(accessToken))
+            {
+                var externalEvents = await GoogleCalendarApiHelper.ListMonthEventsAsync(client, accessToken, gcalId!, monthStart, monthEnd);
+                foreach (var ge in externalEvents)
+                {
+                    // Skip events already generated by IMSERP sync to avoid cluttering local records
+                    if (ge.Id.StartsWith("imserp", StringComparison.OrdinalIgnoreCase)) continue;
+                    gcalCount++;
+                    items.Add(new ExecutiveCalendarItemDto(
+                        ge.StartDateIst,
+                        "GoogleCalendar",
+                        ge.Title,
+                        "Google Calendar Live Event",
+                        "#0d9488",
+                        ge.Description,
+                        ge.TimeLabel,
+                        ge.Location,
+                        null,
+                        null,
+                        null,
+                        true
+                    ));
+                }
+            }
+        }
+
+        return Ok(new ExecutiveCalendarResponseDto(
+            year,
+            month,
+            monthStart.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture),
+            todayIst.ToString("yyyy-MM-dd"),
+            gcalConnected,
+            gcalId,
+            holidayDays,
+            eventCount,
+            examPtmCount,
+            birthdayCount,
+            gcalCount,
+            monthCollectionTotal,
+            items
+        ));
+    }
+
+    [HttpPost("executive-calendar/sync-google")]
+    [SkipMenuPermission]
+    public async Task<ActionResult<SyncCalendarHolidaysGoogleResultDto>> SyncMonthHolidaysAndEventsToGoogle(
+        [FromBody] SyncCalendarHolidaysGoogleRequestDto dto)
+    {
+        bool canSync = await _menuPermissions.HasPermissionAsync("/holidays", MenuPermissionOperation.Edit)
+            || await _menuPermissions.HasPermissionAsync("/events", MenuPermissionOperation.Edit)
+            || await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Create);
+        if (!canSync) return Forbid();
+
+        var todayIst = IstTimeZoneHelper.NowIst.Date;
+        int year = dto.Year is >= 2000 and <= 2100 ? dto.Year : todayIst.Year;
+        int month = dto.Month is >= 1 and <= 12 ? dto.Month : todayIst.Month;
+        var tenantId = _currentUser.TenantId;
+        var targetBranchId = dto.BranchId ?? _currentUser.BranchId;
+
+        var settings = await _db.AutomationSettings.FirstOrDefaultAsync(s => s.TenantId == tenantId);
+        if (settings == null || string.IsNullOrWhiteSpace(settings.GoogleCalendarRefreshToken))
+        {
+            return BadRequest(new SyncCalendarHolidaysGoogleResultDto(
+                false,
+                0,
+                0,
+                "Google Calendar is not connected yet. Connect your Gmail/Workspace calendar from Fee Management -> Yearly Collection -> Setup Google Calendar."
+            ));
+        }
+
+        var client = _httpClientFactory.CreateClient();
+        string? accessToken = await GoogleCalendarApiHelper.EnsureValidAccessTokenAsync(settings, _db, client);
+        if (string.IsNullOrWhiteSpace(accessToken))
+        {
+            return BadRequest(new SyncCalendarHolidaysGoogleResultDto(
+                false,
+                0,
+                0,
+                "Google Calendar authorization expired or revoked. Please reconnect Google Calendar."
+            ));
+        }
+
+        var instName = (await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId))?.Name ?? "Institute";
+        string calId = string.IsNullOrWhiteSpace(settings.GoogleCalendarId) ? "primary" : settings.GoogleCalendarId!;
+        var monthStart = new DateTime(year, month, 1);
+        var monthEnd = monthStart.AddMonths(1).AddDays(-1);
+
+        int synced = 0, failed = 0;
+
+        var holidays = await _db.Holidays
+            .AsNoTracking()
+            .Where(h => h.TenantId == tenantId && h.IsActive && h.StartDate.Date <= monthEnd && h.EndDate.Date >= monthStart)
+            .ToListAsync();
+        foreach (var h in holidays)
+        {
+            string evtId = GoogleCalendarApiHelper.BuildDeterministicEventId($"{tenantId:N}_hol_{h.Id:N}");
+            string summary = $"🔴 {h.Title} ({instName} Holiday)";
+            string desc = $"Category: {h.HolidayType}\n{(string.IsNullOrWhiteSpace(h.Description) ? "Declared School Holiday" : h.Description)}";
+            if (await GoogleCalendarApiHelper.UpsertAllDayEventAsync(client, accessToken, calId, evtId, h.StartDate, h.EndDate, summary, desc))
+                synced++;
+            else
+                failed++;
+        }
+
+        var evQ = _db.SchoolEvents
+            .AsNoTracking()
+            .Where(e => e.TenantId == tenantId && e.IsActive && e.Status != "Cancelled" && e.StartDate.Date <= monthEnd && (e.EndDate ?? e.StartDate).Date >= monthStart);
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+            evQ = evQ.Where(e => e.BranchId == null || e.BranchId == targetBranchId.Value);
+        var schoolEvents = await evQ.ToListAsync();
+        foreach (var ev in schoolEvents)
+        {
+            string evtId = GoogleCalendarApiHelper.BuildDeterministicEventId($"{tenantId:N}_evt_{ev.Id:N}");
+            string summary = $"📅 {ev.Title} ({instName})";
+            string desc = $"Category: {ev.Category} • Audience: {ev.TargetAudience}\nTime: {ev.StartTime ?? "All Day"} {ev.EndTime ?? ""}\n{ev.Description}";
+            if (await GoogleCalendarApiHelper.UpsertAllDayEventAsync(client, accessToken, calId, evtId, ev.StartDate, ev.EndDate, summary, desc, ev.Venue))
+                synced++;
+            else
+                failed++;
+        }
+
+        var ptmQ = _db.PtmSessions
+            .AsNoTracking()
+            .Where(p => p.TenantId == tenantId && p.Status != "Cancelled" && p.MeetingDate.Date >= monthStart && p.MeetingDate.Date <= monthEnd);
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+            ptmQ = ptmQ.Where(p => p.BranchId == null || p.BranchId == targetBranchId.Value);
+        var ptms = await ptmQ.ToListAsync();
+        foreach (var p in ptms)
+        {
+            string evtId = GoogleCalendarApiHelper.BuildDeterministicEventId($"{tenantId:N}_ptm_{p.Id:N}");
+            string summary = $"👨‍👩‍👧 PTM: {p.Title} ({instName})";
+            string desc = $"Time: {p.StartTime} - {p.EndTime}\nMode: {p.MeetingMode}\n{p.Agenda}";
+            if (await GoogleCalendarApiHelper.UpsertAllDayEventAsync(client, accessToken, calId, evtId, p.MeetingDate, p.MeetingDate, summary, desc, p.VenueOrLink))
+                synced++;
+            else
+                failed++;
+        }
+
+        settings.GoogleCalendarLastSyncAt = DateTime.UtcNow;
+        settings.GoogleCalendarLastSyncStatus = $"Synced {synced} calendar item(s)" + (failed > 0 ? $" ({failed} failed)" : "");
+        settings.UpdatedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync();
+
+        return Ok(new SyncCalendarHolidaysGoogleResultDto(
+            failed == 0,
+            synced,
+            failed,
+            synced == 0 && failed == 0
+                ? $"No holidays, events, or PTMs found in {monthStart:MMMM yyyy} to sync."
+                : $"Synced {synced} holiday/event(s) for {monthStart:MMMM yyyy} directly to Google Calendar" + (failed > 0 ? $" ({failed} failed)." : "!")
+        ));
     }
 
     // ── Birthday Scope Helper ──────────────────────────────────────────────────

@@ -1390,9 +1390,7 @@ export class StudentRetentionComponent implements OnInit, OnDestroy {
           this.cdr.markForCheck();
 
           // Also launch WhatsApp Web link for immediate direct fallback
-          const cleanedPhone = student.parentPhone.replace(/\D/g, '');
-          const waUrl = `https://wa.me/91${cleanedPhone.startsWith('91') ? cleanedPhone.slice(2) : cleanedPhone}?text=${encodeURIComponent(message)}`;
-          window.open(waUrl, '_blank');
+          this.authService.openManualWhatsApp(student.parentPhone, message);
 
           this.confirmDialog.alert(
             'Outreach Dispatched',

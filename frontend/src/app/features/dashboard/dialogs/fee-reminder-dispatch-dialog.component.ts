@@ -4073,13 +4073,10 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
       this.downloadVoiceAudio();
     }
 
-    const rawPhone = inv.parentWhatsAppPhone.replace(/\D/g, '');
-    const formattedPhone = rawPhone.length === 10 ? '91' + rawPhone : rawPhone;
     const msg = this.activeMessageText || (
       this.messageType === 'invoice' ? this.buildInvoiceMessage(inv) :
       (this.messageType === 'normal' ? this.buildNormalMessage(inv) : this.buildVoiceMessage(inv))
     );
-    const waUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(msg)}`;
 
     this.coachingService.logReminderDispatched({
       studentId: inv.studentId || inv.id || '',
@@ -4089,7 +4086,7 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
       invoiceId: inv.id
     }).subscribe({ error: () => {} });
 
-    window.open(waUrl, '_blank');
+    this.authService.openManualWhatsApp(inv.parentWhatsAppPhone, msg);
     inv.dispatched = true;
     inv.alreadyRemindedToday = true;
     this.cdr.markForCheck();
@@ -4110,9 +4107,6 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
 
     const msg = this.messageType === 'invoice' ? this.buildInvoiceMessage(s) :
       (this.messageType === 'normal' ? this.buildNormalMessage(s) : this.buildVoiceMessage(s));
-    const rawPhone = s.parentWhatsAppPhone.replace(/\D/g, '');
-    const formattedPhone = rawPhone.length === 10 ? '91' + rawPhone : rawPhone;
-    const waUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(msg)}`;
 
     this.coachingService.logReminderDispatched({
       studentId: s.studentId || s.id || '',
@@ -4122,7 +4116,7 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
       invoiceId: s.id
     }).subscribe({ error: () => {} });
 
-    window.open(waUrl, '_blank');
+    this.authService.openManualWhatsApp(s.parentWhatsAppPhone, msg);
     s.dispatched = true;
     s.alreadyRemindedToday = true;
     s.selected = false;
@@ -4559,8 +4553,7 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
     const msg = (this.groupForm.get('messageText')?.value || '').trim();
     if (!msg) return;
     // Standard manual WhatsApp share intent without target phone: opens chat/group picker directly
-    const waUrl = `https://wa.me/?text=${encodeURIComponent(msg)}`;
-    window.open(waUrl, '_blank');
+    this.authService.openManualWhatsApp(null, msg);
   }
 
   sendPersonalFromGroup(st: ClassDueSummaryItem): void {
@@ -4608,10 +4601,6 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
     const isHi = this.groupForm.get('lang')?.value === 'hi';
     const msg = isHi ? this.buildNormalMessage(item) : this.buildInvoiceMessage(item);
 
-    const rawPhone = st.parentWhatsAppPhone.replace(/\D/g, '');
-    const formattedPhone = rawPhone.length === 10 ? '91' + rawPhone : rawPhone;
-    const waUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(msg)}`;
-
     this.coachingService.logReminderDispatched({
       studentId: st.studentId,
       studentName: st.studentName,
@@ -4619,7 +4608,7 @@ export class FeeReminderDispatchDialogComponent implements OnInit, OnDestroy {
       reminderType: 'WhatsApp'
     }).subscribe({ error: () => {} });
 
-    window.open(waUrl, '_blank');
+    this.authService.openManualWhatsApp(st.parentWhatsAppPhone, msg);
     this.groupPersonalSentIds.add(st.studentId);
     this.cdr.markForCheck();
   }

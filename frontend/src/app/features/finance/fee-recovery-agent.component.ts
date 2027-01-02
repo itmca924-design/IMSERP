@@ -2411,9 +2411,7 @@ export class FeeRecoveryAgentComponent implements OnInit, OnDestroy {
       `📅 नियत देय तिथि: *${dueDay} ${currentMonthYear}*\n\n` +
       `कृपया समय पर फीस जमा कराकर सहयोग प्रदान करें।\nधन्यवाद,\n*${instName}*`;
 
-    const encoded = encodeURIComponent(text);
-    const waUrl = `https://wa.me/${cleanPhone}?text=${encoded}`;
-    window.open(waUrl, '_blank');
+    this.authService.openManualWhatsApp(cleanPhone, text);
   }
 
   openStudentVoiceDialog(plan: FeeRecoveryPlanItemDto): void {
@@ -2450,9 +2448,7 @@ export class FeeRecoveryAgentComponent implements OnInit, OnDestroy {
     const rollPart = plan.rollNumber ? ` [Roll: ${plan.rollNumber}]` : '';
     const invPart = plan.invoiceNumber ? ` [Invoice: #${plan.invoiceNumber}]` : '';
     const message = plan.generatedMessage || `🔔 *फीस बकाया रिमाइंडर*\n\nनमस्ते!\nआपके सुपुत्र/सुपुत्री *${plan.studentName}*${classPart}${rollPart}${invPart} की फीस *₹${plan.totalOverdueAmount}* देय है। कृपया समय पर फीस जमा कराकर सहयोग करें। धन्यवाद!`;
-    const encoded = encodeURIComponent(message);
-    const waUrl = `https://wa.me/${cleanPhone}?text=${encoded}`;
-    window.open(waUrl, '_blank');
+    this.authService.openManualWhatsApp(cleanPhone, message);
   }
 
   hasSharedPhone(plan: FeeRecoveryPlanItemDto): boolean {
@@ -2761,10 +2757,7 @@ export class FeeRecoveryAgentComponent implements OnInit, OnDestroy {
       if (result) {
         // Direct Free WhatsApp Launch (Opens WhatsApp Web or App with pre-filled message)
         if (result.channel === 'WhatsApp' && plan.parentPhone) {
-          const rawPhone = plan.parentPhone.replace(/\D/g, '');
-          const formattedPhone = rawPhone.length === 10 ? '91' + rawPhone : rawPhone;
-          const waUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(result.message)}`;
-          window.open(waUrl, '_blank');
+          this.authService.openManualWhatsApp(plan.parentPhone, result.message);
         }
 
         this.loading = true;

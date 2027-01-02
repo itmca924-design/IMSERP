@@ -2,6 +2,7 @@ import { Component, OnInit, ChangeDetectionStrategy, inject } from '@angular/cor
 import { CommonModule } from '@angular/common';
 import { RouterModule, ActivatedRoute } from '@angular/router';
 import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
+import { appendWhatsAppSupportFooter } from '../../shared/utils/whatsapp-image-share';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { MatCardModule } from '@angular/material/card';
@@ -1954,9 +1955,9 @@ export class LibraryCirculationComponent implements OnInit {
   getWhatsAppUrl(c: LibraryCirculationDto): string {
     const phone = (c.parentWhatsAppPhone || '').replace(/\D/g, '');
     const cleanPhone = phone.startsWith('91') ? phone : `91${phone}`;
-    const text = encodeURIComponent(
+    const text = appendWhatsAppSupportFooter(
       `Dear Parent, Book "${c.bookTitle}" (Acc: ${c.accessionNumber}) issued to ${c.studentName} was due on ${c.dueDate.split('T')[0]} and is now overdue by ${c.overdueDays} days. Fine applicable: Rs ${c.fineAmount}. Please return it to the library.`
     );
-    return `https://wa.me/${cleanPhone}?text=${text}`;
+    return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`;
   }
 }

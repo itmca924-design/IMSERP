@@ -766,8 +766,7 @@ export class StudentMonthlySlipDialogComponent implements OnInit {
 _Official Attendance Statement from ${this.instituteName}._
 _For queries, please contact the campus office._`;
 
-    const url = `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
-    window.open(url, '_blank');
+    this.authService.openManualWhatsApp(phone, msg);
   }
 }
 

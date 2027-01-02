@@ -9,6 +9,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { HindiTypingDirective } from '../../shared/directives/hindi-typing.directive';
 import { StudentFeeCard } from '../../core/services/fees.service';
+import { openWhatsAppTextOnly } from '../../shared/utils/whatsapp-image-share';
 
 export interface WhatsAppFeeCardDialogData {
   card: StudentFeeCard;
@@ -655,22 +656,15 @@ export class WhatsAppFeeCardDialogComponent implements OnInit {
     // 1. Copy message
     this.copyMessage();
 
-    // 2. Clean phone number for wa.me
+    // 2. Clean phone number and open WhatsApp with dynamic Support Phone + School Name
     let cleanPhone = (this.recipientPhone || '').replace(/[^0-9]/g, '');
-    if (cleanPhone.length === 10) {
-      cleanPhone = '91' + cleanPhone;
-    } else if (cleanPhone.length === 11 && cleanPhone.startsWith('0')) {
+    if (cleanPhone.length === 11 && cleanPhone.startsWith('0')) {
       cleanPhone = '91' + cleanPhone.substring(1);
     }
 
-    const waUrl = cleanPhone
-      ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(this.messageText)}`
-      : `https://wa.me/?text=${encodeURIComponent(this.messageText)}`;
+    openWhatsAppTextOnly(cleanPhone, this.messageText);
 
-    // 3. Open WhatsApp Web / App
-    window.open(waUrl, '_blank');
-
-    // 4. Close dialog
+    // 3. Close dialog
     this.dialogRef.close(true);
   }
 

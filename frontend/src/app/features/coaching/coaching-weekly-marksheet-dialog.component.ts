@@ -476,12 +476,7 @@ export class CoachingWeeklyMarksheetDialogComponent implements OnInit {
       `${statusLine}\n` +
       `Faculty Remark: _${r.remarks}_`;
 
-    const rawPhone = (r.parentWhatsAppPhone || '').replace(/\D/g, '');
-    const phone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
-    const url = phone
-      ? `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`
-      : `https://wa.me/?text=${encodeURIComponent(msg)}`;
-    window.open(url, '_blank', 'noopener');
+    this.authService.openManualWhatsApp(r.parentWhatsAppPhone, msg);
   }
 
   printMeritList(): void {

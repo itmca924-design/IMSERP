@@ -867,9 +867,7 @@ export class StudentPortalLoginDialogComponent implements OnInit {
       this.confirmDialog.alert('Missing Phone', 'Parent phone number is not available.', 'warning');
       return;
     }
-    const cleanPhone = phone.length === 10 ? '91' + phone : phone;
-    const url = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(this.formattedWhatsAppMessage)}`;
-    window.open(url, '_blank');
+    this.authService.openManualWhatsApp(phone, this.formattedWhatsAppMessage);
   }
 
   copyText(text: string, label: string): void {

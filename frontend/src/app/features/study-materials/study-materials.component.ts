@@ -1546,8 +1546,7 @@ export class StudyMaterialsComponent implements OnInit {
   shareViaWhatsApp(item: StudyMaterialDto) {
     const fileFullUrl = item.fileUrl.startsWith('http') ? item.fileUrl : `${environment.apiBaseUrl}${item.fileUrl}`;
     const text = `📚 *Study Material Shared*: ${item.title}\n📖 *Subject*: ${item.subject} (${item.materialType})\n🔗 *Download Link*: ${fileFullUrl}\n\nShared via ${this.authService.getInstituteName() || 'IMSERP'}.`;
-    const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
-    window.open(waUrl, '_blank');
+    this.authService.openManualWhatsApp(null, text);
   }
 
   openUploadDialog() {

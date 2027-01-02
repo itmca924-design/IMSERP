@@ -1150,9 +1150,7 @@ export class PrincipalBriefingComponent implements OnInit, OnDestroy {
       }).subscribe({
         next: (res) => {
           // Open direct WhatsApp web link
-          const cleanedPhone = item.phone!.replace(/\D/g, '');
-          const waUrl = `https://wa.me/91${cleanedPhone.startsWith('91') ? cleanedPhone.slice(2) : cleanedPhone}?text=${encodeURIComponent(res.message)}`;
-          window.open(waUrl, '_blank');
+          this.authService.openManualWhatsApp(item.phone, res.message);
 
           this.confirmDialog.alert('Birthday Greeting Sent', `Birthday wish logged and WhatsApp window opened for ${item.name}.`, 'success');
         },

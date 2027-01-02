@@ -1710,7 +1710,6 @@ export class ExamAdmitCardDialogComponent implements OnInit {
       `*Instructions*: Please report at least 15 minutes before the exam time with your student ID card. All electronic gadgets are strictly prohibited.\n\n` +
       `Best wishes from *${this.instituteName}*!`;
 
-    const waUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(textMsg)}`;
-    window.open(waUrl, '_blank');
+    this.authService.openManualWhatsApp(formattedPhone, textMsg);
   }
 }

@@ -339,8 +339,18 @@ public class PrincipalBriefingController : ControllerBase
 
         var tenant = await _dbContext.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId);
         string instName = tenant?.Name ?? "School Administration";
+        var supportPhone = !string.IsNullOrWhiteSpace(tenant?.ContactPhone)
+            ? tenant.ContactPhone.Trim()
+            : await _dbContext.Branches.AsNoTracking()
+                .Where(b => b.TenantId == tenantId && b.IsActive && !string.IsNullOrEmpty(b.ContactPhone))
+                .OrderByDescending(b => b.IsMainBranch)
+                .Select(b => b.ContactPhone!)
+                .FirstOrDefaultAsync() ?? string.Empty;
+        var supportContact = !string.IsNullOrWhiteSpace(supportPhone)
+            ? $"{supportPhone.Trim()} ({instName})"
+            : instName;
 
-        string wishMessage = $"प्रिय {dto.RecipientName}, {instName} परिवार की ओर से आपको जन्मदिन की हार्दिक शुभकामनाएं! ईश्वर आपको उत्तम स्वास्थ्य, दीर्घायु एवं उज्ज्वल भविष्य प्रदान करें। 🎂🎉💐";
+        string wishMessage = $"प्रिय {dto.RecipientName}, {instName} परिवार की ओर से आपको जन्मदिन की हार्दिक शुभकामनाएं! ईश्वर आपको उत्तम स्वास्थ्य, दीर्घायु एवं उज्ज्वल भविष्य प्रदान करें। 🎂🎉💐\n\n📞 Support: {supportContact}";
 
         try
         {
