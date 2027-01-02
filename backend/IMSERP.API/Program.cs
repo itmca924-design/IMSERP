@@ -1332,6 +1332,28 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE AutomationSettings ADD WhatsAppDemandBillTemplateLanguage NVARCHAR(20) NULL CONSTRAINT DF_AutomationSettings_WhatsAppDemandBillTemplateLanguage DEFAULT 'en';
                     END
 
+                    -- Google Calendar Per-Tenant Integration Columns
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'GoogleCalendarEnabled' AND object_id = OBJECT_ID('AutomationSettings'))
+                        ALTER TABLE AutomationSettings ADD GoogleCalendarEnabled BIT NOT NULL CONSTRAINT DF_AutomationSettings_GoogleCalendarEnabled DEFAULT 0;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'GoogleCalendarClientId' AND object_id = OBJECT_ID('AutomationSettings'))
+                        ALTER TABLE AutomationSettings ADD GoogleCalendarClientId NVARCHAR(300) NULL;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'GoogleCalendarClientSecret' AND object_id = OBJECT_ID('AutomationSettings'))
+                        ALTER TABLE AutomationSettings ADD GoogleCalendarClientSecret NVARCHAR(300) NULL;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'GoogleCalendarId' AND object_id = OBJECT_ID('AutomationSettings'))
+                        ALTER TABLE AutomationSettings ADD GoogleCalendarId NVARCHAR(300) NULL CONSTRAINT DF_AutomationSettings_GoogleCalendarId DEFAULT 'primary';
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'GoogleCalendarRefreshToken' AND object_id = OBJECT_ID('AutomationSettings'))
+                        ALTER TABLE AutomationSettings ADD GoogleCalendarRefreshToken NVARCHAR(1200) NULL;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'GoogleCalendarAccessToken' AND object_id = OBJECT_ID('AutomationSettings'))
+                        ALTER TABLE AutomationSettings ADD GoogleCalendarAccessToken NVARCHAR(2500) NULL;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'GoogleCalendarTokenExpiryUtc' AND object_id = OBJECT_ID('AutomationSettings'))
+                        ALTER TABLE AutomationSettings ADD GoogleCalendarTokenExpiryUtc DATETIME2 NULL;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'GoogleCalendarAutoSyncOnDayClose' AND object_id = OBJECT_ID('AutomationSettings'))
+                        ALTER TABLE AutomationSettings ADD GoogleCalendarAutoSyncOnDayClose BIT NOT NULL CONSTRAINT DF_AutomationSettings_GoogleCalendarAutoSync DEFAULT 0;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'GoogleCalendarLastSyncAt' AND object_id = OBJECT_ID('AutomationSettings'))
+                        ALTER TABLE AutomationSettings ADD GoogleCalendarLastSyncAt DATETIME2 NULL;
+                    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'GoogleCalendarLastSyncStatus' AND object_id = OBJECT_ID('AutomationSettings'))
+                        ALTER TABLE AutomationSettings ADD GoogleCalendarLastSyncStatus NVARCHAR(500) NULL;
+
                     IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'WhatsAppFeeReceiptLinkTemplateLanguage' AND object_id = OBJECT_ID('AutomationSettings'))
                     BEGIN
                         ALTER TABLE AutomationSettings ADD WhatsAppFeeReceiptLinkTemplateLanguage NVARCHAR(20) NULL CONSTRAINT DF_AutomationSettings_WhatsAppFeeReceiptLinkTemplateLanguage DEFAULT 'en';
@@ -1471,6 +1493,151 @@ using (var scope = app.Services.CreateScope())
                             UpdatedAt DATETIME2 NULL
                         );
                         CREATE INDEX IX_StudentFeeOverrides_Tenant_Student ON StudentFeeOverrides (TenantId, StudentId, Status);
+                    END
+
+                    IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'AdmissionOfferCampaigns')
+                    BEGIN
+                        CREATE TABLE AdmissionOfferCampaigns (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            Title NVARCHAR(200) NOT NULL,
+                            PromoCode NVARCHAR(64) NULL,
+                            Description NVARCHAR(500) NULL,
+                            ApproachType NVARCHAR(40) NOT NULL DEFAULT 'DateRangeWaiver',
+                            ScopeMode NVARCHAR(24) NOT NULL DEFAULT 'all',
+                            TargetClassIdsJson NVARCHAR(MAX) NULL,
+                            TargetBatchIdsJson NVARCHAR(MAX) NULL,
+                            EligibleAdmissionType NVARCHAR(40) NOT NULL DEFAULT 'NewAdmissionOnly',
+                            OfferStartDate DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            OfferEndDate DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            MaxSeatsLimit INT NULL,
+                            RedeemedCount INT NOT NULL DEFAULT 0,
+                            StackableWithSibling BIT NOT NULL DEFAULT 0,
+                            IsActive BIT NOT NULL DEFAULT 1,
+                            CreatedBy NVARCHAR(160) NULL,
+                            CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            UpdatedAt DATETIME2 NULL
+                        );
+                        CREATE INDEX IX_AdmissionOfferCampaigns_Tenant_Active ON AdmissionOfferCampaigns (TenantId, IsActive, OfferStartDate, OfferEndDate);
+                    END
+
+                    IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'AdmissionOfferSlabs')
+                    BEGIN
+                        CREATE TABLE AdmissionOfferSlabs (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            CampaignId UNIQUEIDENTIFIER NOT NULL,
+                            SlabOrder INT NOT NULL DEFAULT 1,
+                            SlabName NVARCHAR(160) NOT NULL DEFAULT 'Standard Offer',
+                            SlabFromDate DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            SlabToDate DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            FeeHeadId UNIQUEIDENTIFIER NULL,
+                            DiscountMode NVARCHAR(32) NOT NULL DEFAULT 'Percentage',
+                            DiscountValue DECIMAL(18,2) NOT NULL DEFAULT 100.00,
+                            DurationScope NVARCHAR(32) NOT NULL DEFAULT 'AdmissionMonthOnly',
+                            FreeMonthsCount INT NOT NULL DEFAULT 1,
+                            CONSTRAINT FK_AdmissionOfferSlabs_Campaign FOREIGN KEY (CampaignId) REFERENCES AdmissionOfferCampaigns(Id) ON DELETE CASCADE
+                        );
+                        CREATE INDEX IX_AdmissionOfferSlabs_Campaign ON AdmissionOfferSlabs (CampaignId, SlabOrder);
+                    END
+
+                    IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'AdmissionOfferRedemptions')
+                    BEGIN
+                        CREATE TABLE AdmissionOfferRedemptions (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            CampaignId UNIQUEIDENTIFIER NULL,
+                            SlabId UNIQUEIDENTIFIER NULL,
+                            StudentId UNIQUEIDENTIFIER NOT NULL,
+                            ApproachType NVARCHAR(40) NOT NULL DEFAULT 'DateRangeWaiver',
+                            CampaignTitle NVARCHAR(200) NOT NULL,
+                            SlabName NVARCHAR(160) NULL,
+                            FeeHeadId UNIQUEIDENTIFIER NULL,
+                            FeeHeadName NVARCHAR(160) NULL,
+                            DiscountMode NVARCHAR(32) NOT NULL DEFAULT 'Percentage',
+                            DiscountValue DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+                            DurationScope NVARCHAR(32) NOT NULL DEFAULT 'AdmissionMonthOnly',
+                            FreeMonthsCount INT NOT NULL DEFAULT 1,
+                            AdmissionDate DATETIME2 NOT NULL,
+                            ApplicableFrom DATETIME2 NOT NULL,
+                            ApplicableTo DATETIME2 NULL,
+                            EstimatedFirstBillSavings DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+                            IsCustomDeskOffer BIT NOT NULL DEFAULT 0,
+                            GeneratedConcessionIdsJson NVARCHAR(MAX) NULL,
+                            AppliedBy NVARCHAR(160) NULL,
+                            RedeemedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_AdmissionOfferRedemptions_Tenant_Campaign ON AdmissionOfferRedemptions (TenantId, CampaignId, RedeemedAt DESC);
+                        CREATE INDEX IX_AdmissionOfferRedemptions_Student ON AdmissionOfferRedemptions (StudentId);
+                    END
+
+                    -- Cheque Tracking & Cashier Daily Closing Additive Migrations
+                    IF EXISTS (SELECT 1 FROM sys.tables WHERE name = 'FeePayments')
+                    BEGIN
+                        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'ChequeNumber' AND object_id = OBJECT_ID('FeePayments'))
+                            ALTER TABLE FeePayments ADD ChequeNumber NVARCHAR(64) NULL;
+                        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'ChequeBankName' AND object_id = OBJECT_ID('FeePayments'))
+                            ALTER TABLE FeePayments ADD ChequeBankName NVARCHAR(120) NULL;
+                        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'ChequeStatus' AND object_id = OBJECT_ID('FeePayments'))
+                            ALTER TABLE FeePayments ADD ChequeStatus NVARCHAR(32) NULL;
+                        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'ChequeClearedAt' AND object_id = OBJECT_ID('FeePayments'))
+                            ALTER TABLE FeePayments ADD ChequeClearedAt DATETIME2 NULL;
+                    END
+
+                    IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'CashierDayClosings')
+                    BEGIN
+                        CREATE TABLE CashierDayClosings (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            ClosingDateIst DATETIME2 NOT NULL,
+                            ClosedByName NVARCHAR(160) NOT NULL,
+                            ClosedByUserId UNIQUEIDENTIFIER NULL,
+                            SystemCashTotal DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+                            SystemUpiTotal DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+                            SystemBankTotal DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+                            SystemChequeTotal DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+                            SystemLibraryFineTotal DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+                            SystemTotalCollected DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+                            ReceiptsCount INT NOT NULL DEFAULT 0,
+                            PhysicalCashCounted DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+                            VarianceAmount DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+                            DenominationBreakdownJson NVARCHAR(MAX) NULL,
+                            HandedOverTo NVARCHAR(160) NULL,
+                            Remarks NVARCHAR(500) NULL,
+                            Status NVARCHAR(32) NOT NULL DEFAULT 'Submitted',
+                            VerifiedByName NVARCHAR(160) NULL,
+                            VerifiedAt DATETIME2 NULL,
+                            CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+                        );
+                        CREATE INDEX IX_CashierDayClosings_Tenant_Date ON CashierDayClosings (TenantId, ClosingDateIst DESC);
+                    END
+
+                    IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'StudentFeeRefunds')
+                    BEGIN
+                        CREATE TABLE StudentFeeRefunds (
+                            Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                            TenantId UNIQUEIDENTIFIER NOT NULL,
+                            BranchId UNIQUEIDENTIFIER NULL,
+                            StudentId UNIQUEIDENTIFIER NOT NULL,
+                            VoucherNumber NVARCHAR(64) NOT NULL,
+                            RefundType NVARCHAR(32) NOT NULL DEFAULT 'AdvanceBalance',
+                            Amount DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+                            RefundMode NVARCHAR(32) NOT NULL DEFAULT 'Cash',
+                            TransactionRef NVARCHAR(128) NULL,
+                            RecipientName NVARCHAR(160) NULL,
+                            Reason NVARCHAR(500) NOT NULL DEFAULT '',
+                            RefundedBy NVARCHAR(160) NOT NULL DEFAULT '',
+                            RefundDate DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                            UpdatedAt DATETIME2 NULL,
+                            IsDeleted BIT NOT NULL DEFAULT 0
+                        );
+                        CREATE INDEX IX_StudentFeeRefunds_Tenant_Date ON StudentFeeRefunds (TenantId, RefundDate DESC);
+                        CREATE INDEX IX_StudentFeeRefunds_StudentId ON StudentFeeRefunds (StudentId);
                     END
 
                     -- Teacher Module Hybrid School & Login Migrations
@@ -5203,6 +5370,64 @@ using (var scope = app.Services.CreateScope())
                     }
                     context.SaveChanges();
                     Console.WriteLine("[Database] Auto-seeded 'All Invoices & Ledger' menu item and role permissions.");
+                }
+            }
+
+            // Ensure 'Yearly Collection & Calendar' under Fee Management exists and has default role permissions
+            var yearlyCollectionMenu = context.MenuItems.FirstOrDefault(m => m.RouteUrl == "/fees/yearly-collection");
+            if (yearlyCollectionMenu == null)
+            {
+                var feeMgmtParent = context.MenuItems.FirstOrDefault(m => m.Title == "Fee Management" && m.ParentId == null)
+                    ?? context.MenuItems.FirstOrDefault(m => m.RouteUrl == "/fees")?.Parent;
+                var feeCollectionItem = context.MenuItems.FirstOrDefault(m => m.RouteUrl == "/fees");
+                var feeParentId = feeMgmtParent?.Id ?? feeCollectionItem?.ParentId;
+
+                if (feeParentId.HasValue)
+                {
+                    yearlyCollectionMenu = new IMSERP.Domain.Entities.MenuItem
+                    {
+                        Id = Guid.Parse("FEE00000-0000-0000-0000-0000000000A9"),
+                        Title = "Yearly Collection & Calendar",
+                        RouteUrl = "/fees/yearly-collection",
+                        Icon = "calendar_month",
+                        Module = feeMgmtParent?.Module ?? feeCollectionItem?.Module ?? "Fees",
+                        SortOrder = 3,
+                        ParentId = feeParentId.Value,
+                        IsActive = true
+                    };
+                    context.MenuItems.Add(yearlyCollectionMenu);
+                    context.SaveChanges();
+
+                    var allRolesList = context.Roles.ToList();
+                    foreach (var r in allRolesList)
+                    {
+                        bool isAdmin = r.Name.Contains("Admin", StringComparison.OrdinalIgnoreCase) ||
+                                      r.Name.Contains("Director", StringComparison.OrdinalIgnoreCase) ||
+                                      r.Name.Contains("Principal", StringComparison.OrdinalIgnoreCase) ||
+                                      r.Name.Contains("Accountant", StringComparison.OrdinalIgnoreCase) ||
+                                      r.Name.Contains("Manager", StringComparison.OrdinalIgnoreCase) ||
+                                      r.Name.Contains("Owner", StringComparison.OrdinalIgnoreCase);
+
+                        bool isStaff = r.Name.Contains("Receptionist", StringComparison.OrdinalIgnoreCase) ||
+                                       r.Name.Contains("Front Desk", StringComparison.OrdinalIgnoreCase) ||
+                                       r.Name.Contains("Cashier", StringComparison.OrdinalIgnoreCase);
+
+                        if (!context.RolePermissions.Any(rp => rp.RoleId == r.Id && rp.MenuItemId == yearlyCollectionMenu.Id))
+                        {
+                            context.RolePermissions.Add(new IMSERP.Domain.Entities.RolePermission
+                            {
+                                Id = Guid.NewGuid(),
+                                RoleId = r.Id,
+                                MenuItemId = yearlyCollectionMenu.Id,
+                                CanView = isAdmin || isStaff,
+                                CanCreate = isAdmin,
+                                CanEdit = isAdmin,
+                                CanDelete = isAdmin
+                            });
+                        }
+                    }
+                    context.SaveChanges();
+                    Console.WriteLine("[Database] Auto-seeded 'Yearly Collection & Calendar' menu item and role permissions.");
                 }
             }
 

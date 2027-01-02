@@ -188,7 +188,7 @@ export interface FeeReceiptDialogData {
               </div>
               <div class="meta-item">
                 <span class="meta-label">Payment Mode:</span>
-                <span class="meta-val mode-pill">{{ getPaymentModeName(data.receipt.mode) }}</span>
+                <span class="meta-val mode-pill">{{ data.receipt.splitModeSummary || getPaymentModeName(data.receipt.mode) }}</span>
               </div>
               <div class="meta-item">
                 <span class="meta-label">Division:</span>

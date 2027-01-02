@@ -2750,6 +2750,355 @@ public class StudentsController : ControllerBase
         _dbContext.StudentSiblings.Add(link);
     }
 
+    private static string FormatOfferConcessionTitle(string baseTitle, string? subLabel, bool singleRule)
+    {
+        var main = (baseTitle ?? "").Trim();
+        var sub = (subLabel ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(main)) return string.IsNullOrWhiteSpace(sub) ? "Admission Offer" : sub;
+        if (string.IsNullOrWhiteSpace(sub) ||
+            string.Equals(main, sub, StringComparison.OrdinalIgnoreCase) ||
+            main.Contains(sub, StringComparison.OrdinalIgnoreCase))
+        {
+            return main;
+        }
+        return singleRule ? $"{main} - {sub}" : $"{main} ({sub})";
+    }
+
+    private static (DateTime ApplicableFrom, DateTime? ApplicableTo) ResolveOfferBillingWindow(DateTime istDoj, string durationScope, int freeMonthsCount)
+    {
+        var monthStart = new DateTime(istDoj.Year, istDoj.Month, 1);
+        return (durationScope ?? "AdmissionMonthOnly").Trim() switch
+        {
+            "FirstNMonths" => (monthStart, monthStart.AddMonths(Math.Clamp(freeMonthsCount <= 0 ? 1 : freeMonthsCount, 1, 24)).AddDays(-1).AddHours(23).AddMinutes(59).AddSeconds(59)),
+            "TillSessionEnd" => (monthStart, new DateTime(istDoj.Month >= 4 ? istDoj.Year + 1 : istDoj.Year, 3, 31, 23, 59, 59)),
+            "Ongoing" => (monthStart, (DateTime?)null),
+            _ => (monthStart, monthStart.AddMonths(1).AddDays(-1).AddHours(23).AddMinutes(59).AddSeconds(59))
+        };
+    }
+
+    private async Task<string?> ApplyAdmissionOfferOnCreateAsync(
+        Student student,
+        Guid? targetBranchId,
+        bool isSchoolStudent,
+        bool isCoachingStudent,
+        AdmissionOfferSelectionDto offerDto)
+    {
+        static DateTime ToIstDate(DateTime dt) => dt.Kind == DateTimeKind.Utc ? dt.AddMinutes(330).Date : dt.Date;
+
+        var istDoj = ToIstDate(student.JoiningDate);
+        var selectionType = (offerDto.SelectionType ?? "None").Trim();
+        if (string.Equals(selectionType, "None", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        // Pre-load head rates for accurate estimated savings logging
+        var headRates = new Dictionary<Guid, (string Name, decimal Amount)>();
+        var feeHeads = await _dbContext.FeeHeads.AsNoTracking()
+            .Where(h => h.TenantId == _currentUser.TenantId && h.IsActive)
+            .ToListAsync();
+        foreach (var h in feeHeads)
+            headRates[h.Id] = (h.Name, 0m);
+
+        if (student.ClassId.HasValue)
+        {
+            var classRates = await _dbContext.ClassFeeStructures.AsNoTracking()
+                .Where(c => c.TenantId == _currentUser.TenantId && c.ClassId == student.ClassId.Value && c.BatchId == null)
+                .ToListAsync();
+            foreach (var cr in classRates)
+            {
+                if (headRates.TryGetValue(cr.FeeHeadId, out var cur) && cr.Amount > 0)
+                    headRates[cr.FeeHeadId] = (cur.Name, cr.Amount);
+            }
+        }
+        if (student.BatchId.HasValue)
+        {
+            var batchRates = await _dbContext.ClassFeeStructures.AsNoTracking()
+                .Where(c => c.TenantId == _currentUser.TenantId && c.BatchId == student.BatchId.Value)
+                .ToListAsync();
+            foreach (var br in batchRates)
+            {
+                if (headRates.TryGetValue(br.FeeHeadId, out var cur) && br.Amount > 0)
+                    headRates[br.FeeHeadId] = (cur.Name, br.Amount);
+            }
+        }
+
+        var generatedConcessionIds = new List<Guid>();
+        string actor = _currentUser.Username ?? "Admission Desk";
+
+        if (string.Equals(selectionType, "Campaign", StringComparison.OrdinalIgnoreCase) && offerDto.CampaignId.HasValue)
+        {
+            var campaign = await _dbContext.AdmissionOfferCampaigns
+                .IgnoreQueryFilters()
+                .Include(c => c.Slabs)
+                .FirstOrDefaultAsync(c => c.Id == offerDto.CampaignId.Value && c.TenantId == _currentUser.TenantId);
+
+            if (campaign == null || !campaign.IsActive)
+                return "Selected Admission Offer campaign is no longer active.";
+
+            if (targetBranchId.HasValue && campaign.BranchId.HasValue && campaign.BranchId.Value != targetBranchId.Value)
+                return $"Selected Admission Offer '{campaign.Title}' is restricted to a different branch.";
+
+            var cStart = ToIstDate(campaign.OfferStartDate);
+            var cEnd = ToIstDate(campaign.OfferEndDate);
+            if (istDoj < cStart || istDoj > cEnd)
+                return $"Admission Date ({istDoj:dd MMM yyyy}) is outside offer validity ({cStart:dd MMM yyyy} – {cEnd:dd MMM yyyy}) for '{campaign.Title}'.";
+
+            var scope = (campaign.ScopeMode ?? "all").Trim().ToLowerInvariant();
+            if (scope == "school" && !isSchoolStudent)
+                return $"Offer '{campaign.Title}' applies to School Admissions only.";
+            if (scope == "coaching" && !isCoachingStudent)
+                return $"Offer '{campaign.Title}' applies to Coaching Admissions only.";
+
+            var clsIds = campaign.GetTargetClassIds();
+            if (clsIds.Count > 0 && (!student.ClassId.HasValue || !clsIds.Contains(student.ClassId.Value)))
+                return $"Offer '{campaign.Title}' is not enabled for the selected Class.";
+
+            var bchIds = campaign.GetTargetBatchIds();
+            if (bchIds.Count > 0 && (!student.BatchId.HasValue || !bchIds.Contains(student.BatchId.Value)))
+                return $"Offer '{campaign.Title}' is not enabled for the selected Batch.";
+
+            var matchingSlabs = campaign.Slabs
+                .Where(s => istDoj >= ToIstDate(s.SlabFromDate) && istDoj <= ToIstDate(s.SlabToDate))
+                .OrderBy(s => s.SlabOrder)
+                .ToList();
+
+            if (matchingSlabs.Count == 0)
+                return $"No slab inside '{campaign.Title}' matches Admission Date {istDoj:dd MMM yyyy}.";
+
+            // Atomic seat cap increment inside the active DB transaction
+            int updatedRows = await _dbContext.AdmissionOfferCampaigns
+                .IgnoreQueryFilters()
+                .Where(c => c.Id == campaign.Id && c.TenantId == _currentUser.TenantId && c.IsActive &&
+                            (c.MaxSeatsLimit == null || c.RedeemedCount < c.MaxSeatsLimit.Value))
+                .ExecuteUpdateAsync(u => u
+                    .SetProperty(c => c.RedeemedCount, c => c.RedeemedCount + 1)
+                    .SetProperty(c => c.UpdatedAt, DateTime.UtcNow));
+
+            if (updatedRows == 0)
+                return $"Admission Offer '{campaign.Title}' has reached its maximum seat limit.";
+
+            foreach (var slab in matchingSlabs)
+            {
+                var (appFrom, appTo) = ResolveOfferBillingWindow(istDoj, slab.DurationScope, slab.FreeMonthsCount);
+                decimal discVal = slab.DiscountMode == "FixedAmount"
+                    ? Math.Max(0m, slab.DiscountValue)
+                    : Math.Clamp(slab.DiscountValue, 0m, 100m);
+
+                var conc = new StudentFeeConcession
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = _currentUser.TenantId,
+                    BranchId = targetBranchId,
+                    StudentId = student.Id,
+                    ConcessionType = "SpecialManagement",
+                    Title = FormatOfferConcessionTitle(campaign.Title, slab.SlabName, matchingSlabs.Count == 1),
+                    DiscountMode = slab.DiscountMode == "FixedAmount" ? "FixedAmount" : "Percentage",
+                    DiscountValue = discVal,
+                    FeeHeadId = slab.FeeHeadId,
+                    ApplicableFrom = appFrom,
+                    ApplicableTo = appTo,
+                    Status = "Active",
+                    ApprovedBy = actor,
+                    Remarks = $"Admission Offer ({campaign.ApproachType}{(string.IsNullOrWhiteSpace(campaign.PromoCode) ? "" : $" • {campaign.PromoCode}")})",
+                    CreatedAt = DateTime.UtcNow
+                };
+                _dbContext.StudentFeeConcessions.Add(conc);
+                generatedConcessionIds.Add(conc.Id);
+
+                decimal baseAmt = slab.FeeHeadId.HasValue && headRates.TryGetValue(slab.FeeHeadId.Value, out var hr) ? hr.Amount : 0m;
+                string headName = slab.FeeHeadId.HasValue && headRates.TryGetValue(slab.FeeHeadId.Value, out var hrn) ? hrn.Name : "All Academic Heads";
+                decimal estSavings = conc.DiscountMode == "Percentage"
+                    ? Math.Round(baseAmt * (conc.DiscountValue / 100m), 2)
+                    : Math.Min(conc.DiscountValue, baseAmt > 0 ? baseAmt : conc.DiscountValue);
+
+                _dbContext.AdmissionOfferRedemptions.Add(new AdmissionOfferRedemption
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = _currentUser.TenantId,
+                    BranchId = targetBranchId,
+                    CampaignId = campaign.Id,
+                    SlabId = slab.Id,
+                    StudentId = student.Id,
+                    ApproachType = campaign.ApproachType,
+                    CampaignTitle = campaign.Title,
+                    SlabName = slab.SlabName,
+                    FeeHeadId = slab.FeeHeadId,
+                    FeeHeadName = headName,
+                    DiscountMode = conc.DiscountMode,
+                    DiscountValue = conc.DiscountValue,
+                    DurationScope = slab.DurationScope,
+                    FreeMonthsCount = slab.FreeMonthsCount,
+                    AdmissionDate = istDoj,
+                    ApplicableFrom = appFrom,
+                    ApplicableTo = appTo,
+                    EstimatedFirstBillSavings = estSavings,
+                    IsCustomDeskOffer = false,
+                    GeneratedConcessionIdsJson = System.Text.Json.JsonSerializer.Serialize(new[] { conc.Id }),
+                    AppliedBy = actor,
+                    RedeemedAt = DateTime.UtcNow
+                });
+            }
+
+            return null;
+        }
+
+        // SelectionType == "CustomDesk": Admission Desk User freely picks any of the 3 Approaches directly
+        var customApproach = (offerDto.ApproachType ?? "DateRangeWaiver").Trim() switch
+        {
+            "PhaseWiseSlabs" => "PhaseWiseSlabs",
+            "FirstNMonthsFree" => "FirstNMonthsFree",
+            _ => "DateRangeWaiver"
+        };
+
+        if (customApproach == "PhaseWiseSlabs" && offerDto.CustomSlabs != null && offerDto.CustomSlabs.Count > 0)
+        {
+            var matchedCustom = offerDto.CustomSlabs
+                .Where(s => istDoj >= ToIstDate(s.FromDate) && istDoj <= ToIstDate(s.ToDate))
+                .ToList();
+            if (matchedCustom.Count == 0)
+                return $"No Phase/Slab window matches Admission Date ({istDoj:dd MMM yyyy}). Please check slab dates.";
+
+            foreach (var cs in matchedCustom)
+            {
+                if (cs.DiscountValue <= 0) continue;
+                var dMode = string.Equals(cs.DiscountMode, "FixedAmount", StringComparison.OrdinalIgnoreCase) ? "FixedAmount" : "Percentage";
+                var dVal = dMode == "FixedAmount" ? Math.Max(0m, cs.DiscountValue) : Math.Clamp(cs.DiscountValue, 0m, 100m);
+                var durScope = string.IsNullOrWhiteSpace(cs.DurationScope) ? "AdmissionMonthOnly" : cs.DurationScope;
+                var (appFrom, appTo) = ResolveOfferBillingWindow(istDoj, durScope, cs.FreeMonthsCount);
+                string title = FormatOfferConcessionTitle(offerDto.CustomTitle?.Trim() ?? "", cs.SlabName ?? "Phase Offer", matchedCustom.Count == 1);
+
+                var conc = new StudentFeeConcession
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = _currentUser.TenantId,
+                    BranchId = targetBranchId,
+                    StudentId = student.Id,
+                    ConcessionType = "SpecialManagement",
+                    Title = title,
+                    DiscountMode = dMode,
+                    DiscountValue = dVal,
+                    FeeHeadId = cs.FeeHeadId.HasValue && cs.FeeHeadId.Value != Guid.Empty ? cs.FeeHeadId : null,
+                    ApplicableFrom = appFrom,
+                    ApplicableTo = appTo,
+                    Status = "Active",
+                    ApprovedBy = actor,
+                    Remarks = "Custom Admission Offer (PhaseWiseSlabs)",
+                    CreatedAt = DateTime.UtcNow
+                };
+                _dbContext.StudentFeeConcessions.Add(conc);
+
+                decimal baseAmt = conc.FeeHeadId.HasValue && headRates.TryGetValue(conc.FeeHeadId.Value, out var hr) ? hr.Amount : 0m;
+                string headName = conc.FeeHeadId.HasValue && headRates.TryGetValue(conc.FeeHeadId.Value, out var hrn) ? hrn.Name : "All Academic Heads";
+                decimal estSavings = dMode == "Percentage"
+                    ? Math.Round(baseAmt * (dVal / 100m), 2)
+                    : Math.Min(dVal, baseAmt > 0 ? baseAmt : dVal);
+
+                _dbContext.AdmissionOfferRedemptions.Add(new AdmissionOfferRedemption
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = _currentUser.TenantId,
+                    BranchId = targetBranchId,
+                    CampaignId = null,
+                    SlabId = null,
+                    StudentId = student.Id,
+                    ApproachType = customApproach,
+                    CampaignTitle = offerDto.CustomTitle?.Trim() ?? "Custom Phase Offer",
+                    SlabName = cs.SlabName ?? "Phase Slab",
+                    FeeHeadId = conc.FeeHeadId,
+                    FeeHeadName = headName,
+                    DiscountMode = dMode,
+                    DiscountValue = dVal,
+                    DurationScope = durScope,
+                    FreeMonthsCount = cs.FreeMonthsCount,
+                    AdmissionDate = istDoj,
+                    ApplicableFrom = appFrom,
+                    ApplicableTo = appTo,
+                    EstimatedFirstBillSavings = estSavings,
+                    IsCustomDeskOffer = true,
+                    GeneratedConcessionIdsJson = System.Text.Json.JsonSerializer.Serialize(new[] { conc.Id }),
+                    AppliedBy = actor,
+                    RedeemedAt = DateTime.UtcNow
+                });
+            }
+            return null;
+        }
+
+        // Single Custom Offer (DateRangeWaiver OR FirstNMonthsFree)
+        if (offerDto.OfferFromDate.HasValue && istDoj < ToIstDate(offerDto.OfferFromDate.Value))
+            return $"Admission Date ({istDoj:dd MMM yyyy}) is before the Offer From Date ({ToIstDate(offerDto.OfferFromDate.Value):dd MMM yyyy}).";
+        if (offerDto.OfferToDate.HasValue && istDoj > ToIstDate(offerDto.OfferToDate.Value))
+            return $"Admission Date ({istDoj:dd MMM yyyy}) is after the Offer To Date ({ToIstDate(offerDto.OfferToDate.Value):dd MMM yyyy}).";
+
+        if (offerDto.DiscountValue <= 0)
+            return "Custom admission offer discount value must be greater than 0.";
+
+        string singleMode = string.Equals(offerDto.DiscountMode, "FixedAmount", StringComparison.OrdinalIgnoreCase) ? "FixedAmount" : "Percentage";
+        decimal singleVal = singleMode == "FixedAmount" ? Math.Max(0m, offerDto.DiscountValue) : Math.Clamp(offerDto.DiscountValue, 0m, 100m);
+        string singleDurScope = customApproach == "FirstNMonthsFree"
+            ? "FirstNMonths"
+            : (!string.IsNullOrWhiteSpace(offerDto.DurationScope) ? offerDto.DurationScope! : "AdmissionMonthOnly");
+        int singleMonths = Math.Clamp(offerDto.FreeMonthsCount <= 0 ? 1 : offerDto.FreeMonthsCount, 1, 24);
+        var (winFrom, winTo) = ResolveOfferBillingWindow(istDoj, singleDurScope, singleMonths);
+        Guid? targetHead = offerDto.FeeHeadId.HasValue && offerDto.FeeHeadId.Value != Guid.Empty ? offerDto.FeeHeadId : null;
+        string singleTitle = !string.IsNullOrWhiteSpace(offerDto.CustomTitle)
+            ? offerDto.CustomTitle.Trim()
+            : (customApproach == "FirstNMonthsFree" ? $"Admission First {singleMonths} Month(s) Offer" : "Early Bird Admission Offer");
+
+        var singleConc = new StudentFeeConcession
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _currentUser.TenantId,
+            BranchId = targetBranchId,
+            StudentId = student.Id,
+            ConcessionType = "SpecialManagement",
+            Title = singleTitle,
+            DiscountMode = singleMode,
+            DiscountValue = singleVal,
+            FeeHeadId = targetHead,
+            ApplicableFrom = winFrom,
+            ApplicableTo = winTo,
+            Status = "Active",
+            ApprovedBy = actor,
+            Remarks = $"Custom Admission Offer ({customApproach})",
+            CreatedAt = DateTime.UtcNow
+        };
+        _dbContext.StudentFeeConcessions.Add(singleConc);
+
+        decimal singleBase = targetHead.HasValue && headRates.TryGetValue(targetHead.Value, out var hRate) ? hRate.Amount : 0m;
+        string singleHeadName = targetHead.HasValue && headRates.TryGetValue(targetHead.Value, out var hName) ? hName.Name : "All Academic Heads";
+        decimal singleSavings = singleMode == "Percentage"
+            ? Math.Round(singleBase * (singleVal / 100m), 2)
+            : Math.Min(singleVal, singleBase > 0 ? singleBase : singleVal);
+
+        _dbContext.AdmissionOfferRedemptions.Add(new AdmissionOfferRedemption
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _currentUser.TenantId,
+            BranchId = targetBranchId,
+            CampaignId = null,
+            SlabId = null,
+            StudentId = student.Id,
+            ApproachType = customApproach,
+            CampaignTitle = singleTitle,
+            SlabName = customApproach == "FirstNMonthsFree" ? $"First {singleMonths} Month(s)" : "Admission Date Window",
+            FeeHeadId = targetHead,
+            FeeHeadName = singleHeadName,
+            DiscountMode = singleMode,
+            DiscountValue = singleVal,
+            DurationScope = singleDurScope,
+            FreeMonthsCount = singleMonths,
+            AdmissionDate = istDoj,
+            ApplicableFrom = winFrom,
+            ApplicableTo = winTo,
+            EstimatedFirstBillSavings = singleSavings,
+            IsCustomDeskOffer = true,
+            GeneratedConcessionIdsJson = System.Text.Json.JsonSerializer.Serialize(new[] { singleConc.Id }),
+            AppliedBy = actor,
+            RedeemedAt = DateTime.UtcNow
+        });
+
+        return null;
+    }
+
     [HttpGet("check-phone")]
     public async Task<IActionResult> CheckPhoneDuplicate(
         [FromQuery] string phone, 
@@ -4061,6 +4410,17 @@ public class StudentsController : ControllerBase
             // ── Sibling & Family Linkage chosen on Admission (School + Coaching) ──
             await UpsertSiblingLinkFromFormAsync(student, dto);
             await _dbContext.SaveChangesAsync();
+
+            // ── Dynamic Admission Offer / Early Bird Discount Materialization (Opt-In Only) ──
+            if (dto.AdmissionOffer != null && !string.Equals(dto.AdmissionOffer.SelectionType, "None", StringComparison.OrdinalIgnoreCase))
+            {
+                var applyError = await ApplyAdmissionOfferOnCreateAsync(student, targetBranchId, effectiveIsSchool, effectiveIsCoaching, dto.AdmissionOffer);
+                if (applyError != null)
+                {
+                    return BadRequest(new { message = applyError });
+                }
+                await _dbContext.SaveChangesAsync();
+            }
 
             await transaction.CommitAsync();
 

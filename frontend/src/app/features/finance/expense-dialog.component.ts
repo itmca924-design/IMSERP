@@ -1,7 +1,7 @@
 import { Component, Inject, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { MatDialogRef, MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
+import { MatDialog, MatDialogRef, MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -15,6 +15,7 @@ import { Subscription } from 'rxjs';
 import { FinanceService, ExpenseVoucherDto, ExpenseCategoryDto, CreateExpenseVoucherDto, UpdateExpenseVoucherDto, ExpensePaymentMode } from '../../core/services/finance.service';
 import { BranchService } from '../../core/services/branch.service';
 import { AiErpCopilotService } from '../../core/services/ai-erp-copilot.service';
+import { ExpenseCategoryDialogComponent } from './expense-category-dialog.component';
 
 export interface ExpenseDialogData {
   voucher?: ExpenseVoucherDto;
@@ -165,13 +166,24 @@ export interface ExpenseDialogData {
       <mat-form-field appearance="outline">
         <mat-label>Expense Category *</mat-label>
         <mat-select [(ngModel)]="selectedCategoryId" required>
-          @for (cat of categories; track cat) {
+          @for (cat of categories; track cat.id) {
             <mat-option [value]="cat.id">
               {{ cat.name }} ({{ cat.code }})
             </mat-option>
           }
         </mat-select>
         <mat-icon matPrefix>category</mat-icon>
+        <button
+          type="button"
+          mat-icon-button
+          matSuffix
+          color="primary"
+          class="add-cat-btn"
+          matTooltip="Add New Expense Category"
+          aria-label="Add New Expense Category"
+          (click)="$event.stopPropagation(); openQuickAddCategoryDialog()">
+          <mat-icon>add_circle</mat-icon>
+        </button>
       </mat-form-field>
 
       <!-- Amount -->
@@ -392,6 +404,15 @@ export interface ExpenseDialogData {
       color: #2563eb;
     }
 
+    .add-cat-btn {
+      color: #2563eb;
+      margin-right: 2px;
+      &:hover {
+        color: #1d4ed8;
+        background: #eff6ff;
+      }
+    }
+
     .alert-error {
       display: flex;
       align-items: center;
@@ -446,7 +467,8 @@ export class ExpenseDialogComponent implements OnInit, OnDestroy {
     @Inject(MAT_DIALOG_DATA) public data: ExpenseDialogData,
     private financeService: FinanceService,
     private branchService: BranchService,
-    private aiCopilotService: AiErpCopilotService
+    private aiCopilotService: AiErpCopilotService,
+    private dialog: MatDialog
   ) {}
 
   ngOnInit(): void {
@@ -550,6 +572,25 @@ export class ExpenseDialogComponent implements OnInit, OnDestroy {
 
   isValid(): boolean {
     return !!this.title.trim() && !!this.selectedCategoryId && !!this.amount && this.amount > 0 && !!this.expenseDate;
+  }
+
+  openQuickAddCategoryDialog(): void {
+    const ref = this.dialog.open(ExpenseCategoryDialogComponent, {
+      width: 'min(500px, 95vw)',
+      maxWidth: '95vw',
+      autoFocus: false,
+      panelClass: 'imserp-modern-dialog',
+      data: { defaultBranchId: this.selectedBranchId }
+    });
+
+    ref.afterClosed().subscribe((created?: ExpenseCategoryDto) => {
+      if (!created?.id) return;
+      this.categories = [...this.categories, created];
+      if (Array.isArray(this.data.categories) && !this.data.categories.some(c => c.id === created.id)) {
+        this.data.categories.push(created);
+      }
+      this.selectedCategoryId = created.id;
+    });
   }
 
   saveExpense(): void {

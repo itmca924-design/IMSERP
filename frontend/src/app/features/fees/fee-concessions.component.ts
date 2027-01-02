@@ -14,6 +14,7 @@ import { MatSortModule, Sort } from '@angular/material/sort';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatCheckboxModule } from '@angular/material/checkbox';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { Subscription } from 'rxjs';
 import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
 import {
@@ -27,8 +28,11 @@ import {
   FeeSessionInfo,
   BulkPoorStudentRow,
   StudentDiscountHeadOption,
-  BulkApplyStudentDiscountRequest
+  BulkApplyStudentDiscountRequest,
+  AdmissionOfferCampaign,
+  AdmissionOfferAnalytics
 } from '../../core/services/fees.service';
+import { AdmissionOfferDialogComponent } from './admission-offer-dialog.component';
 import { CoachingService, StudentDetail360 } from '../../core/services/coaching.service';
 import { SchoolService, SchoolClassDto } from '../../core/services/school.service';
 import { BatchesService, BatchDto } from '../../core/services/batches.service';
@@ -55,6 +59,7 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
     MatTooltipModule,
     MatChipsModule,
     MatCheckboxModule,
+    MatDialogModule,
     IstDatetimeDirective
   ],
   template: `
@@ -121,6 +126,14 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
           (click)="switchSection('bulk-poor-waiver')">
           <mat-icon>volunteer_activism</mat-icon>
           <span>Bulk Poor / Free-Ship Waiver ({{ bulkSelectedCount }} Selected)</span>
+        </button>
+        <button
+          type="button"
+          class="section-pill offers"
+          [class.active]="activeSection === 'admission-offers'"
+          (click)="switchSection('admission-offers')">
+          <mat-icon>celebration</mat-icon>
+          <span>Admission Offers &amp; Early Bird ({{ activeAdmissionOffersCount }})</span>
         </button>
       </div>
 
@@ -1061,6 +1074,213 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
             showFirstLastButtons>
           </mat-paginator>
         </mat-card>
+      }
+
+      @if (activeSection === 'admission-offers') {
+        <mat-card class="exemption-builder-card">
+          <div class="exemption-header-strip offers-strip">
+            <div class="ex-ic-box offers-ic">
+              <mat-icon>celebration</mat-icon>
+            </div>
+            <div style="flex: 1;">
+              <h2 class="ex-title">Dynamic Admission Offers &amp; Early Bird Schemes</h2>
+              <p class="ex-sub">
+                Create Date-Range Free Admission drives, Phase-Wise Countdown Slabs (Jan 100% ➔ Feb 50%), or First N Months Fee Free offers.
+                Active schemes auto-sync on the New Admission screen without altering Master Fee Matrix!
+              </p>
+            </div>
+            <button type="button" color="primary" matButton="filled" class="action-btn" (click)="openAdmissionOfferDialog(null)">
+              <mat-icon>add</mat-icon> Create Admission Offer
+            </button>
+          </div>
+
+          <div class="kpi-grid">
+            <mat-card class="kpi-card">
+              <div class="kpi-icon-wrap blue"><mat-icon>campaign</mat-icon></div>
+              <div class="kpi-info">
+                <span class="kpi-label">Active Schemes</span>
+                <strong class="kpi-val">{{ offerAnalytics?.activeCampaigns ?? activeAdmissionOffersCount }}</strong>
+              </div>
+            </mat-card>
+            <mat-card class="kpi-card">
+              <div class="kpi-icon-wrap green"><mat-icon>inventory_2</mat-icon></div>
+              <div class="kpi-info">
+                <span class="kpi-label">Total Configured</span>
+                <strong class="kpi-val">{{ offerAnalytics?.totalCampaigns ?? admissionOffers.length }}</strong>
+              </div>
+            </mat-card>
+            <mat-card class="kpi-card">
+              <div class="kpi-icon-wrap purple"><mat-icon>how_to_reg</mat-icon></div>
+              <div class="kpi-info">
+                <span class="kpi-label">Admissions Redeemed</span>
+                <strong class="kpi-val">{{ offerAnalytics?.totalRedemptions ?? 0 }}</strong>
+              </div>
+            </mat-card>
+            <mat-card class="kpi-card">
+              <div class="kpi-icon-wrap amber"><mat-icon>savings</mat-icon></div>
+              <div class="kpi-info">
+                <span class="kpi-label">First-Bill Concession Value</span>
+                <strong class="kpi-val">₹{{ (offerAnalytics?.totalEstimatedSavings ?? 0) | number:'1.0-0' }}</strong>
+              </div>
+            </mat-card>
+          </div>
+        </mat-card>
+
+        <mat-card class="table-card">
+          <div class="ex-history-header">
+            <h3>Configured Admission Offer Campaigns ({{ admissionOffers.length }})</h3>
+            <span class="ex-count-badge">All 3 Dynamic Approaches Supported</span>
+          </div>
+          <div class="table-responsive">
+            @if (admissionOffers.length > 0) {
+              <table class="custom-table">
+                <thead>
+                  <tr>
+                    <th style="min-width: 185px;">Scheme &amp; Approach</th>
+                    <th style="min-width: 165px;">Validity Window (IST)</th>
+                    <th style="min-width: 225px;">Slabs &amp; Fee Head Rules</th>
+                    <th style="min-width: 130px;">Scope &amp; Seats</th>
+                    <th style="min-width: 95px;">Status</th>
+                    <th class="sticky-actions-col" style="text-align: right; min-width: 132px;">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (camp of admissionOffers; track camp.id) {
+                    <tr [class.suspended-row]="!camp.isActive">
+                      <td>
+                        <div class="student-name">{{ camp.title }}</div>
+                        <div class="student-meta">
+                          <span class="offer-approach-pill" [attr.data-approach]="camp.approachType">
+                            {{ getApproachLabel(camp.approachType) }}
+                          </span>
+                          @if (camp.promoCode) {
+                            &bull; Code: <strong>{{ camp.promoCode }}</strong>
+                          }
+                        </div>
+                      </td>
+                      <td>
+                        <div class="student-name">
+                          <span [appIstDatetime]="camp.offerStartDate" format="date"></span> &rarr;
+                          <span [appIstDatetime]="camp.offerEndDate" format="date"></span>
+                        </div>
+                        <div class="student-meta">{{ camp.branchName || 'All Campuses' }}</div>
+                      </td>
+                      <td>
+                        <div class="offer-slabs-stack">
+                          @for (sl of camp.slabs; track sl.id) {
+                            <div class="offer-slab-mini">
+                              <strong>{{ sl.slabName }}:</strong>
+                              {{ sl.discountMode === 'Percentage' ? sl.discountValue + '% Off' : '₹' + sl.discountValue + ' Off' }}
+                              on <em>{{ sl.feeHeadName || 'All Academic Heads' }}</em>
+                              ({{ sl.durationScope === 'FirstNMonths' ? ('First ' + sl.freeMonthsCount + ' Mo') : sl.durationScope }})
+                            </div>
+                          }
+                        </div>
+                      </td>
+                      <td>
+                        <div class="student-name">{{ camp.scopeMode | uppercase }} Division</div>
+                        <div class="student-meta">
+                          Redeemed: <strong>{{ camp.redeemedCount }}</strong>
+                          @if (camp.maxSeatsLimit) { / {{ camp.maxSeatsLimit }} Seats }
+                          @else { (Unlimited) }
+                        </div>
+                      </td>
+                      <td>
+                        <span class="status-pill" [class.active]="camp.isActive" [class.suspended]="!camp.isActive">
+                          <span class="dot"></span>
+                          {{ camp.isActive ? 'Active' : 'Paused' }}
+                        </span>
+                      </td>
+                      <td class="sticky-actions-col" style="text-align: right;">
+                        <div class="row-actions">
+                          <button type="button" class="grid-icon-btn edit" matTooltip="Edit Offer Scheme" aria-label="Edit offer" (click)="openAdmissionOfferDialog(camp)">
+                            <mat-icon>edit</mat-icon>
+                          </button>
+                          <button type="button" class="grid-icon-btn" [class.pause]="camp.isActive" [class.resume]="!camp.isActive" [matTooltip]="camp.isActive ? 'Pause Scheme' : 'Activate Scheme'" aria-label="Toggle offer status" (click)="toggleAdmissionOffer(camp)">
+                            <mat-icon>{{ camp.isActive ? 'pause_circle_outline' : 'play_circle_outline' }}</mat-icon>
+                          </button>
+                          <button type="button" class="grid-icon-btn delete" matTooltip="Delete Offer Scheme" aria-label="Delete offer" (click)="deleteAdmissionOffer(camp)">
+                            <mat-icon>delete_outline</mat-icon>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            } @else {
+              @if (!loading) {
+                <div class="empty-state-box">
+                  <mat-icon class="empty-icon">celebration</mat-icon>
+                  <h3>No Admission Offer Schemes Yet</h3>
+                  <p>Create your first Date-Range Free Admission, Phase-Wise Countdown, or First N Months Free scheme to auto-apply during student admissions.</p>
+                  <button type="button" color="primary" matButton="filled" class="action-btn" (click)="openAdmissionOfferDialog(null)">
+                    <mat-icon>add</mat-icon> Create Admission Offer
+                  </button>
+                </div>
+              }
+            }
+          </div>
+        </mat-card>
+
+        @if ((offerAnalytics?.recentRedemptions?.length || 0) > 0) {
+          <mat-card class="table-card">
+            <div class="ex-history-header">
+              <h3>Recent Admission Offer Redemptions ({{ offerAnalytics?.totalRedemptions || 0 }})</h3>
+              <span class="ex-count-badge">Audit Trail</span>
+            </div>
+            <div class="table-responsive">
+              <table class="custom-table">
+                <thead>
+                  <tr>
+                    <th style="min-width: 190px;">Student</th>
+                    <th style="min-width: 210px;">Applied Offer</th>
+                    <th style="min-width: 170px;">Rule &amp; Duration</th>
+                    <th style="min-width: 180px;">Valid Window</th>
+                    <th style="min-width: 130px;">Est. 1st Savings</th>
+                    <th style="min-width: 150px;">Admitted On (IST)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (red of offerAnalytics!.recentRedemptions; track red.id) {
+                    <tr>
+                      <td>
+                        <div class="student-name">{{ red.studentName }}</div>
+                        <div class="student-meta">{{ red.classOrBatchName || 'N/A' }} @if (red.admissionNumber) { &bull; {{ red.admissionNumber }} }</div>
+                      </td>
+                      <td>
+                        <div class="student-name">{{ red.campaignTitle }}</div>
+                        <div class="student-meta">
+                          {{ getApproachLabel(red.approachType) }} &bull;
+                          <strong>{{ red.isCustomDeskOffer ? 'Desk Custom Offer' : 'Master Campaign' }}</strong>
+                        </div>
+                      </td>
+                      <td>
+                        <div class="student-name">
+                          {{ red.discountMode === 'Percentage' ? red.discountValue + '% Off' : '₹' + red.discountValue + ' Off' }}
+                        </div>
+                        <div class="student-meta">
+                          {{ red.feeHeadName || 'All Academic Heads' }}
+                          ({{ red.durationScope === 'FirstNMonths' ? ('First ' + red.freeMonthsCount + ' Mo') : red.durationScope }})
+                        </div>
+                      </td>
+                      <td>
+                        <span [appIstDatetime]="red.applicableFrom" format="date"></span>
+                        @if (red.applicableTo) {
+                          &rarr; <span [appIstDatetime]="red.applicableTo" format="date"></span>
+                        } @else {
+                          &rarr; Ongoing
+                        }
+                      </td>
+                      <td><strong>₹{{ red.estimatedFirstBillSavings | number:'1.0-0' }}</strong></td>
+                      <td><span [appIstDatetime]="red.admissionDate" format="date"></span></td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </mat-card>
+        }
       }
     
       <!-- Grant Concession Modal Dialog -->
@@ -2086,6 +2306,47 @@ import { IstDatetimeDirective } from '../../shared/directives/ist-datetime.direc
         background: linear-gradient(135deg, #15803d 0%, #16a34a 100%);
         border-color: #15803d;
       }
+      &.offers.active {
+        background: linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%);
+        border-color: #6d28d9;
+      }
+    }
+
+    .offers-strip {
+      background: linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%) !important;
+      border-color: #c4b5fd !important;
+      align-items: center !important;
+      flex-wrap: wrap;
+      .offers-ic { background: #7c3aed !important; }
+      .ex-title { color: #4c1d95 !important; }
+      .ex-sub { color: #5b21b6 !important; }
+    }
+
+    .offer-approach-pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      background: #ede9fe;
+      color: #5b21b6;
+      &[data-approach="PhaseWiseSlabs"] { background: #fef3c7; color: #92400e; }
+      &[data-approach="FirstNMonthsFree"] { background: #dcfce7; color: #166534; }
+    }
+
+    .offer-slabs-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .offer-slab-mini {
+      font-size: 0.76rem;
+      color: #334155;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      padding: 3px 8px;
     }
 
     .bulk-freeship-strip {
@@ -2403,7 +2664,14 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
   loading = false;
   saving = false;
   searchingStudents = false;
-  activeSection: 'concessions' | 'month-waiver' | 'bulk-poor-waiver' = 'concessions';
+  activeSection: 'concessions' | 'month-waiver' | 'bulk-poor-waiver' | 'admission-offers' = 'concessions';
+
+  // Admission Offers Master state
+  admissionOffers: AdmissionOfferCampaign[] = [];
+  offerAnalytics: AdmissionOfferAnalytics | null = null;
+  get activeAdmissionOffersCount(): number {
+    return this.admissionOffers.filter(o => o.isActive).length;
+  }
 
   // Bulk Poor / Free-Ship Student Waiver state
   bulkFilterForm: FormGroup;
@@ -2474,7 +2742,8 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
     private schoolService: SchoolService,
     private batchesService: BatchesService,
     public authService: AuthService,
-    private confirmDialog: ConfirmDialogService
+    private confirmDialog: ConfirmDialogService,
+    private dialog: MatDialog
   ) {
     const nowIst = new Date();
     const curYr = nowIst.getFullYear();
@@ -2575,6 +2844,7 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
     this.loadFeeHeads();
     this.loadClassesAndBatches();
     this.loadMonthExemptions();
+    this.loadAdmissionOffers();
     this.feesService.getFeeSessionInfo().subscribe({
       next: info => { this.sessionInfo = info; },
       error: () => {}
@@ -2688,13 +2958,15 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
     return false;
   }
 
-  switchSection(section: 'concessions' | 'month-waiver' | 'bulk-poor-waiver'): void {
+  switchSection(section: 'concessions' | 'month-waiver' | 'bulk-poor-waiver' | 'admission-offers'): void {
     this.activeSection = section;
     if (section === 'month-waiver') {
       this.loadMonthExemptions();
       this.loadExemptionPreview();
     } else if (section === 'bulk-poor-waiver') {
       this.loadBulkPoorRoster(this.bulkFeeHeads.length === 0);
+    } else if (section === 'admission-offers') {
+      this.loadAdmissionOffers();
     }
   }
 
@@ -3474,6 +3746,87 @@ export class FeeConcessionsComponent implements OnInit, OnDestroy {
       case 'EWS_RTE': return 'cat-ews';
       case 'SportsQuota': return 'cat-sports';
       default: return 'cat-mgmt';
+    }
+  }
+
+  // ── Admission Offers & Early Bird Master Actions ──
+  loadAdmissionOffers(): void {
+    const branchId = this.authService.selectedBranchId() || null;
+    this.feesService.getAdmissionOffers(branchId).subscribe({
+      next: list => { this.admissionOffers = list || []; },
+      error: () => {}
+    });
+    this.feesService.getAdmissionOfferAnalytics(branchId).subscribe({
+      next: stats => { this.offerAnalytics = stats; },
+      error: () => {}
+    });
+  }
+
+  openAdmissionOfferDialog(campaign: AdmissionOfferCampaign | null): void {
+    const ref = this.dialog.open(AdmissionOfferDialogComponent, {
+      width: 'min(920px, 96vw)',
+      maxWidth: '96vw',
+      maxHeight: '92vh',
+      autoFocus: false,
+      panelClass: 'imserp-modern-dialog',
+      data: {
+        campaign,
+        feeHeads: this.feeHeadsList,
+        schoolClasses: this.schoolClasses,
+        batches: this.batches,
+        branchId: this.authService.selectedBranchId() || null
+      }
+    });
+    ref.afterClosed().subscribe(saved => {
+      if (saved) {
+        this.loadAdmissionOffers();
+        this.confirmDialog.alert(
+          campaign ? 'Offer Scheme Updated' : 'Offer Scheme Created',
+          `"${saved.title}" is now live and synced with the New Admission screen.`,
+          'success'
+        );
+      }
+    });
+  }
+
+  toggleAdmissionOffer(camp: AdmissionOfferCampaign): void {
+    const nextStatus = camp.isActive ? 'Paused' : 'Active';
+    this.feesService.toggleAdmissionOfferStatus(camp.id, nextStatus).subscribe({
+      next: () => {
+        this.loadAdmissionOffers();
+      },
+      error: err => {
+        this.confirmDialog.alert('Update Failed', err?.error?.message || 'Could not toggle offer status.', 'danger');
+      }
+    });
+  }
+
+  deleteAdmissionOffer(camp: AdmissionOfferCampaign): void {
+    this.confirmDialog.confirm(
+      'Delete Admission Offer Scheme?',
+      `Delete "${camp.title}"? Existing students who already received concessions under this offer will remain untouched.`,
+      'Delete',
+      'Cancel',
+      'danger'
+    ).subscribe(ok => {
+      if (!ok) return;
+      this.feesService.deleteAdmissionOffer(camp.id).subscribe({
+        next: () => {
+          this.loadAdmissionOffers();
+          this.confirmDialog.alert('Deleted', `"${camp.title}" removed.`, 'success');
+        },
+        error: err => {
+          this.confirmDialog.alert('Error', err?.error?.message || 'Failed to delete offer.', 'danger');
+        }
+      });
+    });
+  }
+
+  getApproachLabel(approach: string): string {
+    switch (approach) {
+      case 'PhaseWiseSlabs': return 'Phase-Wise Slabs';
+      case 'FirstNMonthsFree': return 'First N Months Free';
+      default: return 'Date-Range Waiver';
     }
   }
 }

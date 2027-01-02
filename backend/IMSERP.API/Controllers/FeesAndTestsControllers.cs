@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using IMSERP.Application.DTOs;
 using IMSERP.Application.Interfaces;
 using IMSERP.Domain.Entities;
@@ -18,17 +21,23 @@ public class FeesController : ControllerBase
     private readonly IWhatsAppService _whatsAppService;
     private readonly ICurrentUserService _currentUser;
     private readonly IMenuPermissionService _menuPermissions;
+    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly IConfiguration _configuration;
 
     public FeesController(
         IIMSERPDbContext dbContext,
         IWhatsAppService whatsAppService,
         ICurrentUserService currentUser,
-        IMenuPermissionService menuPermissions)
+        IMenuPermissionService menuPermissions,
+        IHttpClientFactory httpClientFactory,
+        IConfiguration configuration)
     {
         _dbContext = dbContext;
         _whatsAppService = whatsAppService;
         _currentUser = currentUser;
         _menuPermissions = menuPermissions;
+        _httpClientFactory = httpClientFactory;
+        _configuration = configuration;
     }
 
     [HttpGet("invoices/paged")]
@@ -134,6 +143,28 @@ public class FeesController : ControllerBase
                     !i.Title.Contains("Quarterly") &&
                     !i.Title.Contains("Half-Yearly") &&
                     !i.Title.Contains("Yearly"));
+        }
+
+        int priorYearArrearCount = 0;
+        decimal priorYearArrearAmount = 0m;
+        if (year.HasValue && !month.HasValue)
+        {
+            var curYPrefix = $"INV-{year.Value}";
+            var priorAgg = await query
+                .Where(i => i.Status != InvoiceStatus.Cancelled &&
+                            i.Status != InvoiceStatus.Paid &&
+                            i.TotalAmount > i.PaidAmount &&
+                            i.DueDate.Year < year.Value &&
+                            !i.InvoiceNumber.StartsWith(curYPrefix))
+                .GroupBy(_ => 1)
+                .Select(g => new
+                {
+                    Cnt = g.Count(),
+                    Amt = g.Sum(x => x.TotalAmount - x.PaidAmount)
+                })
+                .FirstOrDefaultAsync();
+            priorYearArrearCount = priorAgg?.Cnt ?? 0;
+            priorYearArrearAmount = priorAgg?.Amt ?? 0m;
         }
 
         if (year.HasValue && month.HasValue && month.Value >= 1 && month.Value <= 12)
@@ -537,7 +568,9 @@ public class FeesController : ControllerBase
             suspendedStudentCount,
             hiddenFutureCount,
             hiddenFutureDue,
-            effectiveCutoffLabel
+            effectiveCutoffLabel,
+            priorYearArrearCount,
+            priorYearArrearAmount
         ));
     }
 
@@ -2409,6 +2442,114 @@ public class FeesController : ControllerBase
             decimal tuitionAllocatedTotal = 0;
             var allocatedInvoicesList = new List<(FeeInvoice Invoice, decimal AllocatedAmount)>();
 
+            // Build tender breakdown queue (single tender by default; multi-mode Split Payments when provided)
+            decimal sibTotalForSplit = dto.SiblingPayments?
+                .Where(sp => sp.StudentId != Guid.Empty && sp.StudentId != dto.StudentId && sp.AmountPaid > 0)
+                .Sum(sp => sp.AmountPaid) ?? 0m;
+            decimal grandExpectedForSplit = totalAmountPaid + sibTotalForSplit;
+
+            var validSplitInputs = dto.SplitPayments?
+                .Where(sp => sp.Amount > 0)
+                .ToList() ?? new List<SplitPaymentPartDto>();
+
+            var tenderQueue = new List<(PaymentMode Mode, decimal Remaining, string? TxRef)>();
+            string? splitModeSummary = null;
+            if (validSplitInputs.Count > 1)
+            {
+                decimal splitSum = Math.Round(validSplitInputs.Sum(sp => sp.Amount), 2);
+                if (Math.Abs(splitSum - Math.Round(grandExpectedForSplit, 2)) > 0.50m)
+                {
+                    return BadRequest(new { message = $"Split payment amounts total (₹{splitSum:N2}) must match total collected amount (₹{grandExpectedForSplit:N2})." });
+                }
+                foreach (var sp in validSplitInputs)
+                {
+                    tenderQueue.Add((sp.Mode, sp.Amount, !string.IsNullOrWhiteSpace(sp.TransactionRef) ? sp.TransactionRef.Trim() : dto.TransactionRef));
+                }
+                splitModeSummary = "Split: " + string.Join(" + ", validSplitInputs.Select(sp =>
+                    $"{(sp.Mode == PaymentMode.Cash ? "Cash" : sp.Mode == PaymentMode.UPI ? "UPI" : sp.Mode == PaymentMode.BankTransfer ? "Bank" : "Cheque")} ₹{sp.Amount:N0}"));
+            }
+            else if (validSplitInputs.Count == 1)
+            {
+                tenderQueue.Add((validSplitInputs[0].Mode, grandExpectedForSplit, !string.IsNullOrWhiteSpace(validSplitInputs[0].TransactionRef) ? validSplitInputs[0].TransactionRef!.Trim() : dto.TransactionRef));
+            }
+            else
+            {
+                tenderQueue.Add((dto.Mode, grandExpectedForSplit, dto.TransactionRef));
+            }
+
+            if (finePaidNow > 0)
+            {
+                // Deduct library fine from tender queue first so remaining matches FeePayment rows
+                decimal remFineConsume = finePaidNow;
+                for (int tIdx = 0; tIdx < tenderQueue.Count && remFineConsume > 0; tIdx++)
+                {
+                    var t = tenderQueue[tIdx];
+                    if (t.Remaining <= 0) continue;
+                    decimal take = Math.Min(t.Remaining, remFineConsume);
+                    tenderQueue[tIdx] = (t.Mode, t.Remaining - take, t.TxRef);
+                    remFineConsume -= take;
+                }
+            }
+
+            List<FeePayment> EmitSplitPaymentsForInvoice(Guid? pBranchId, Guid pInvoiceId, decimal totalRowAmount, string? pRemarks, decimal advPart = 0m)
+            {
+                var emitted = new List<FeePayment>();
+                if (totalRowAmount <= 0) return emitted;
+                decimal remToConsume = totalRowAmount;
+                for (int tIdx = 0; tIdx < tenderQueue.Count && remToConsume > 0; tIdx++)
+                {
+                    var t = tenderQueue[tIdx];
+                    if (t.Remaining <= 0) continue;
+                    decimal take = Math.Min(t.Remaining, remToConsume);
+                    tenderQueue[tIdx] = (t.Mode, t.Remaining - take, t.TxRef);
+                    remToConsume -= take;
+
+                    bool isLastSlice = remToConsume <= 0.001m;
+                    var p = new FeePayment
+                    {
+                        TenantId = _currentUser.TenantId,
+                        BranchId = pBranchId,
+                        InvoiceId = pInvoiceId,
+                        ReceiptNumber = receiptNo,
+                        AmountPaid = take,
+                        AdvanceDepositAmount = isLastSlice ? advPart : 0m,
+                        IsAdvanceAdjustment = false,
+                        Mode = t.Mode,
+                        TransactionRef = t.TxRef,
+                        Remarks = pRemarks,
+                        ChequeNumber = t.Mode == PaymentMode.Cheque ? (!string.IsNullOrWhiteSpace(dto.ChequeNumber) ? dto.ChequeNumber.Trim() : t.TxRef) : null,
+                        ChequeBankName = t.Mode == PaymentMode.Cheque && !string.IsNullOrWhiteSpace(dto.ChequeBankName) ? dto.ChequeBankName.Trim() : null,
+                        ChequeStatus = t.Mode == PaymentMode.Cheque ? "Pending" : null,
+                        PaymentDate = DateTime.UtcNow
+                    };
+                    _dbContext.FeePayments.Add(p);
+                    emitted.Add(p);
+                }
+                if (remToConsume > 0.01m)
+                {
+                    var p = new FeePayment
+                    {
+                        TenantId = _currentUser.TenantId,
+                        BranchId = pBranchId,
+                        InvoiceId = pInvoiceId,
+                        ReceiptNumber = receiptNo,
+                        AmountPaid = remToConsume,
+                        AdvanceDepositAmount = advPart,
+                        IsAdvanceAdjustment = false,
+                        Mode = dto.Mode,
+                        TransactionRef = dto.TransactionRef,
+                        Remarks = pRemarks,
+                        ChequeNumber = dto.Mode == PaymentMode.Cheque ? (!string.IsNullOrWhiteSpace(dto.ChequeNumber) ? dto.ChequeNumber.Trim() : dto.TransactionRef) : null,
+                        ChequeBankName = dto.Mode == PaymentMode.Cheque && !string.IsNullOrWhiteSpace(dto.ChequeBankName) ? dto.ChequeBankName.Trim() : null,
+                        ChequeStatus = dto.Mode == PaymentMode.Cheque ? "Pending" : null,
+                        PaymentDate = DateTime.UtcNow
+                    };
+                    _dbContext.FeePayments.Add(p);
+                    emitted.Add(p);
+                }
+                return emitted;
+            }
+
             if (tuitionToAllocate > 0 && unpaidInvoices.Count > 0)
             {
                 decimal remainingTuition = tuitionToAllocate;
@@ -2466,21 +2607,12 @@ public class FeesController : ControllerBase
                     remainingTuition -= allocateForThisInv;
                     allocatedInvoicesList.Add((inv, allocateForThisInv));
 
-                    var payment = new FeePayment
-                    {
-                        TenantId = _currentUser.TenantId,
-                        BranchId = inv.BranchId ?? student.BranchId ?? _currentUser.BranchId,
-                        InvoiceId = inv.Id,
-                        ReceiptNumber = receiptNo,
-                        AmountPaid = allocateForThisInv,
-                        Mode = dto.Mode,
-                        TransactionRef = dto.TransactionRef,
-                        Remarks = dto.Remarks,
-                        PaymentDate = DateTime.UtcNow
-                    };
-
-                    _dbContext.FeePayments.Add(payment);
-                    lastPayment = payment;
+                    var emittedRows = EmitSplitPaymentsForInvoice(
+                        inv.BranchId ?? student.BranchId ?? _currentUser.BranchId,
+                        inv.Id,
+                        allocateForThisInv,
+                        dto.Remarks);
+                    if (emittedRows.Count > 0) lastPayment = emittedRows.Last();
                 }
             }
 
@@ -2490,12 +2622,26 @@ public class FeesController : ControllerBase
                 student.AdvanceBalance += advanceDepositNow;
                 if (lastPayment != null)
                 {
-                    lastPayment.AmountPaid += advanceDepositNow;
-                    lastPayment.AdvanceDepositAmount = advanceDepositNow;
-                    if (string.IsNullOrWhiteSpace(lastPayment.Remarks))
-                        lastPayment.Remarks = $"Includes Advance Paid ₹{advanceDepositNow:N2} (FIFO Carry-Forward)";
-                    else if (!lastPayment.Remarks.Contains("Advance", StringComparison.OrdinalIgnoreCase))
-                        lastPayment.Remarks += $" | Includes Advance Paid ₹{advanceDepositNow:N2}";
+                    string advNote = $"Includes Advance Paid ₹{advanceDepositNow:N2} (FIFO Carry-Forward)";
+                    string advRemarks = string.IsNullOrWhiteSpace(lastPayment.Remarks)
+                        ? advNote
+                        : (lastPayment.Remarks.Contains("Advance", StringComparison.OrdinalIgnoreCase) ? lastPayment.Remarks : $"{lastPayment.Remarks} | {advNote}");
+
+                    var remainingTenderTotal = tenderQueue.Sum(t => t.Remaining);
+                    var advRows = remainingTenderTotal >= advanceDepositNow - 0.5m
+                        ? EmitSplitPaymentsForInvoice(lastPayment.BranchId, lastPayment.InvoiceId, advanceDepositNow, advRemarks, advanceDepositNow)
+                        : new List<FeePayment>();
+
+                    if (advRows.Count > 0)
+                    {
+                        lastPayment = advRows.Last();
+                    }
+                    else
+                    {
+                        lastPayment.AmountPaid += advanceDepositNow;
+                        lastPayment.AdvanceDepositAmount += advanceDepositNow;
+                        lastPayment.Remarks = advRemarks;
+                    }
                 }
                 else
                 {
@@ -2535,22 +2681,14 @@ public class FeesController : ControllerBase
                         await _dbContext.SaveChangesAsync();
                     }
 
-                    var advPayment = new FeePayment
-                    {
-                        TenantId = _currentUser.TenantId,
-                        BranchId = latestInv.BranchId ?? student.BranchId ?? _currentUser.BranchId,
-                        InvoiceId = latestInv.Id,
-                        ReceiptNumber = receiptNo,
-                        AmountPaid = advanceDepositNow,
-                        AdvanceDepositAmount = advanceDepositNow,
-                        IsAdvanceAdjustment = false,
-                        Mode = dto.Mode,
-                        TransactionRef = dto.TransactionRef,
-                        Remarks = !string.IsNullOrWhiteSpace(dto.Remarks) ? dto.Remarks : $"Advance Fee Deposit ₹{advanceDepositNow:N2} (Auto-adjusts in next month's bill via FIFO)",
-                        PaymentDate = DateTime.UtcNow
-                    };
-                    _dbContext.FeePayments.Add(advPayment);
-                    lastPayment = advPayment;
+                    var advRemarksText = !string.IsNullOrWhiteSpace(dto.Remarks) ? dto.Remarks : $"Advance Fee Deposit ₹{advanceDepositNow:N2} (Auto-adjusts in next month's bill via FIFO)";
+                    var advEmitted = EmitSplitPaymentsForInvoice(
+                        latestInv.BranchId ?? student.BranchId ?? _currentUser.BranchId,
+                        latestInv.Id,
+                        advanceDepositNow,
+                        advRemarksText,
+                        advanceDepositNow);
+                    if (advEmitted.Count > 0) lastPayment = advEmitted.Last();
                 }
             }
 
@@ -2716,21 +2854,16 @@ public class FeesController : ControllerBase
                     sibRemaining -= sibAlloc;
                     sibAllocInvs.Add((sibInv, sibAlloc));
 
-                    var sibPayment = new FeePayment
+                    var sibRows = EmitSplitPaymentsForInvoice(
+                        sibInv.BranchId ?? sibStudent.BranchId ?? _currentUser.BranchId,
+                        sibInv.Id,
+                        sibAlloc,
+                        string.IsNullOrWhiteSpace(dto.Remarks) ? $"Combined Family Fee Payment ({sibStudent.StudentName})" : dto.Remarks);
+                    if (sibRows.Count > 0)
                     {
-                        TenantId = _currentUser.TenantId,
-                        BranchId = sibInv.BranchId ?? sibStudent.BranchId ?? _currentUser.BranchId,
-                        InvoiceId = sibInv.Id,
-                        ReceiptNumber = receiptNo,
-                        AmountPaid = sibAlloc,
-                        Mode = dto.Mode,
-                        TransactionRef = dto.TransactionRef,
-                        Remarks = string.IsNullOrWhiteSpace(dto.Remarks) ? $"Combined Family Fee Payment ({sibStudent.StudentName})" : dto.Remarks,
-                        PaymentDate = DateTime.UtcNow
-                    };
-                    _dbContext.FeePayments.Add(sibPayment);
-                    sibLastPayment = sibPayment;
-                    lastPayment ??= sibPayment;
+                        sibLastPayment = sibRows.Last();
+                        lastPayment ??= sibLastPayment;
+                    }
                 }
 
                 decimal sibAdvNow = Math.Max(0m, sibReq.AmountPaid - sibAllocatedTotal);
@@ -3229,7 +3362,8 @@ public class FeesController : ControllerBase
                 siblingBreakdowns,
                 null,
                 null,
-                student.IsSuspended
+                student.IsSuspended,
+                splitModeSummary
             ));
         });
     }
@@ -3428,15 +3562,17 @@ public class FeesController : ControllerBase
         var lineItems = new List<FeeReceiptLineItemDto>();
         if (totalTuitionPaid > 0)
         {
-            foreach (var p in payments)
+            // Group split payment rows on the same InvoiceId so itemized heads are never duplicated on split receipts
+            foreach (var invGrp in payments.GroupBy(p => p.InvoiceId))
             {
-                decimal invoiceAllocPart = Math.Max(0m, p.AmountPaid - p.AdvanceDepositAmount);
+                var repPay = invGrp.First();
+                decimal invoiceAllocPart = invGrp.Sum(p => Math.Max(0m, p.AmountPaid - p.AdvanceDepositAmount));
                 if (invoiceAllocPart <= 0) continue;
 
-                if (p.Invoice?.Items != null && p.Invoice.Items.Count > 0)
+                if (repPay.Invoice?.Items != null && repPay.Invoice.Items.Count > 0)
                 {
                     decimal remainingAlloc = invoiceAllocPart;
-                    var itemsList = p.Invoice.Items.Where(it => it.Amount > 0).ToList();
+                    var itemsList = repPay.Invoice.Items.Where(it => it.Amount > 0).ToList();
                     decimal totalPositiveAmt = itemsList.Sum(it => it.Amount);
                     for (int idx = 0; idx < itemsList.Count; idx++)
                     {
@@ -3457,8 +3593,8 @@ public class FeesController : ControllerBase
 
                         if (itShare > 0)
                         {
-                            string baseSub = FormatReceiptItemSubtitle(it.HeadName, p.Invoice.Title, it.Description);
-                            if (p.IsAdvanceAdjustment)
+                            string baseSub = FormatReceiptItemSubtitle(it.HeadName, repPay.Invoice.Title, it.Description);
+                            if (invGrp.Any(p => p.IsAdvanceAdjustment))
                             {
                                 baseSub = $"{baseSub} • Advance Paid (FIFO Auto-Adjusted)";
                             }
@@ -3466,7 +3602,7 @@ public class FeesController : ControllerBase
                                 lineItems.Count + 1,
                                 it.HeadName,
                                 baseSub,
-                                p.Invoice.InvoiceNumber,
+                                repPay.Invoice.InvoiceNumber,
                                 itShare
                             ));
                         }
@@ -3476,9 +3612,9 @@ public class FeesController : ControllerBase
                 {
                     lineItems.Add(new FeeReceiptLineItemDto(
                         lineItems.Count + 1,
-                        p.Invoice?.Title ?? "Tuition & Coaching Fee Settlement",
-                        p.IsAdvanceAdjustment ? "Advance Paid (FIFO Auto-Adjusted)" : (p.Remarks ?? "Monthly Tuition Fee installment"),
-                        p.Invoice?.InvoiceNumber ?? "Tuition Fee",
+                        repPay.Invoice?.Title ?? "Tuition & Coaching Fee Settlement",
+                        invGrp.Any(p => p.IsAdvanceAdjustment) ? "Advance Paid (FIFO Auto-Adjusted)" : (repPay.Remarks ?? "Monthly Tuition Fee installment"),
+                        repPay.Invoice?.InvoiceNumber ?? "Tuition Fee",
                         invoiceAllocPart
                     ));
                 }
@@ -3677,6 +3813,19 @@ public class FeesController : ControllerBase
             ? receiptBranch.UpiMerchantName.Trim()
             : (!string.IsNullOrWhiteSpace(tenant?.UpiMerchantName) ? tenant.UpiMerchantName.Trim() : tenant?.Name);
 
+        string? buildSplitSummary = null;
+        var modeTotalsRec = payments
+            .Where(p => !p.IsReversed && p.AmountPaid > 0)
+            .GroupBy(p => p.Mode)
+            .Select(g => new { Mode = g.Key, Total = g.Sum(x => x.AmountPaid) })
+            .Where(x => x.Total > 0)
+            .ToList();
+        if (modeTotalsRec.Count > 1)
+        {
+            buildSplitSummary = "Split: " + string.Join(" + ", modeTotalsRec.Select(m =>
+                $"{(m.Mode == PaymentMode.Cash ? "Cash" : m.Mode == PaymentMode.UPI ? "UPI" : m.Mode == PaymentMode.BankTransfer ? "Bank" : "Cheque")} ₹{m.Total:N0}"));
+        }
+
         return Ok(new FeePaymentReceiptDto(
             firstPayment?.Id ?? (circulations.FirstOrDefault()?.Id ?? Guid.NewGuid()),
             receiptNumber,
@@ -3727,7 +3876,8 @@ public class FeesController : ControllerBase
             siblingBreakdownsRec,
             effectivePayeeUpiId,
             effectivePayeeMerchant,
-            student?.IsSuspended ?? false
+            student?.IsSuspended ?? false,
+            buildSplitSummary
         ));
     }
 
@@ -8219,6 +8369,203 @@ public class FeesController : ControllerBase
         }
     }
 
+    [HttpPost("split-monthly/{invoiceId}")]
+    public async Task<ActionResult<SplitMonthlyInvoicesResultDto>> SplitMultiMonthInvoice(Guid invoiceId)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Create) ||
+            !await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Edit))
+            return Forbid();
+
+        var strategy = _dbContext.Database.CreateExecutionStrategy();
+        ActionResult<SplitMonthlyInvoicesResultDto>? errorResult = null;
+        SplitMonthlyInvoicesResultDto? successResult = null;
+
+        await strategy.ExecuteAsync(async () =>
+        {
+            (_dbContext as DbContext)?.ChangeTracker.Clear();
+            errorResult = null;
+            await using var tx = await _dbContext.Database.BeginTransactionAsync();
+
+            var invoice = await _dbContext.FeeInvoices
+                .Include(i => i.Items)
+                .Include(i => i.Payments)
+                .FirstOrDefaultAsync(i => i.Id == invoiceId && i.TenantId == _currentUser.TenantId);
+
+            if (invoice == null)
+            {
+                errorResult = NotFound(new { message = "Invoice not found." });
+                return;
+            }
+
+            if (invoice.Status != InvoiceStatus.Pending || invoice.PaidAmount > 0m || invoice.AdvanceAdjustedAmount > 0m ||
+                invoice.Payments.Any(p => !p.IsReversed))
+            {
+                errorResult = BadRequest(new
+                {
+                    message = "Only completely unpaid (Pending with ₹0 Paid) multi-month invoices can be split into separate monthly bills."
+                });
+                return;
+            }
+
+            if (string.Equals(invoice.InvoiceCategory, "Inventory", StringComparison.OrdinalIgnoreCase))
+            {
+                errorResult = BadRequest(new { message = "Inventory / Kit bills cannot be split monthly." });
+                return;
+            }
+
+            var rangeMatch = System.Text.RegularExpressions.Regex.Match(
+                invoice.Title ?? string.Empty,
+                @"([A-Za-z]+)\s+(\d{4})\s*[–\-]\s*([A-Za-z]+)\s+(\d{4})",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+            if (!rangeMatch.Success ||
+                !DateTime.TryParseExact($"{rangeMatch.Groups[1].Value} {rangeMatch.Groups[2].Value}",
+                    new[] { "MMMM yyyy", "MMM yyyy" },
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None,
+                    out var rangeStart) ||
+                !DateTime.TryParseExact($"{rangeMatch.Groups[3].Value} {rangeMatch.Groups[4].Value}",
+                    new[] { "MMMM yyyy", "MMM yyyy" },
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None,
+                    out var rangeEnd))
+            {
+                errorResult = BadRequest(new
+                {
+                    message = "This invoice title does not represent a multi-month period range (e.g., January 2027 – March 2027)."
+                });
+                return;
+            }
+
+            var startMonth = new DateTime(rangeStart.Year, rangeStart.Month, 1);
+            var endMonth = new DateTime(rangeEnd.Year, rangeEnd.Month, 1);
+            var targetMonths = new List<DateTime>();
+            for (var cur = startMonth; cur <= endMonth && targetMonths.Count <= 13; cur = cur.AddMonths(1))
+            {
+                targetMonths.Add(cur);
+            }
+
+            if (targetMonths.Count < 2 || targetMonths.Count > 12)
+            {
+                errorResult = BadRequest(new
+                {
+                    message = $"Invoice period covers {targetMonths.Count} month(s). Splitting supports 2 to 12 months."
+                });
+                return;
+            }
+
+            int n = targetMonths.Count;
+            var sourceItems = (invoice.Items ?? new List<FeeInvoiceItem>()).ToList();
+            if (sourceItems.Count == 0)
+            {
+                sourceItems.Add(new FeeInvoiceItem
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = invoice.TenantId,
+                    HeadName = "Tuition Fee",
+                    Amount = invoice.TotalAmount,
+                    PaidAmount = 0m
+                });
+            }
+
+            var allocatedBySourceItem = sourceItems.ToDictionary(it => it.Id, _ => 0m);
+            decimal allocatedConcession = 0m;
+            int dueDay = Math.Clamp(invoice.DueDate.Day, 1, 28);
+            string actor = User?.Identity?.Name ?? _currentUser.Username ?? "Accounts";
+            var createdDtos = new List<SplitMonthlyCreatedInvoiceDto>();
+
+            for (int idx = 0; idx < n; idx++)
+            {
+                var tm = targetMonths[idx];
+                int maxDays = DateTime.DaysInMonth(tm.Year, tm.Month);
+                var dueDateUtc = new DateTime(tm.Year, tm.Month, Math.Min(dueDay, maxDays), invoice.DueDate.Hour, invoice.DueDate.Minute, invoice.DueDate.Second, DateTimeKind.Utc);
+                decimal monthConcession = (idx == n - 1)
+                    ? Math.Round(invoice.ConcessionAmount - allocatedConcession, 2)
+                    : Math.Round(invoice.ConcessionAmount / n, 2, MidpointRounding.AwayFromZero);
+                allocatedConcession = Math.Round(allocatedConcession + monthConcession, 2);
+
+                var childInv = new FeeInvoice
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = invoice.TenantId,
+                    BranchId = invoice.BranchId,
+                    StudentId = invoice.StudentId,
+                    InvoiceNumber = $"INV-{tm:yyyyMM}-{Random.Shared.Next(100, 999)}-{idx + 1}",
+                    Title = $"{tm:MMMM yyyy} Fee (Monthly)",
+                    InvoiceCategory = invoice.InvoiceCategory,
+                    DueDate = dueDateUtc,
+                    Status = InvoiceStatus.Pending,
+                    PaidAmount = 0m,
+                    CreatedAt = DateTime.UtcNow,
+                    CreatedByName = actor,
+                    ClassId = invoice.ClassId,
+                    SectionId = invoice.SectionId,
+                    ClassName = invoice.ClassName,
+                    SectionName = invoice.SectionName,
+                    ConcessionAmount = monthConcession,
+                    ConcessionReason = invoice.ConcessionReason
+                };
+
+                decimal childTotal = 0m;
+                foreach (var srcItem in sourceItems)
+                {
+                    decimal share = (idx == n - 1)
+                        ? Math.Round(srcItem.Amount - allocatedBySourceItem[srcItem.Id], 2)
+                        : Math.Round(srcItem.Amount / n, 2, MidpointRounding.AwayFromZero);
+                    allocatedBySourceItem[srcItem.Id] = Math.Round(allocatedBySourceItem[srcItem.Id] + share, 2);
+
+                    if (share == 0m && srcItem.Amount == 0m) continue;
+
+                    var childItem = new FeeInvoiceItem
+                    {
+                        Id = Guid.NewGuid(),
+                        TenantId = invoice.TenantId,
+                        InvoiceId = childInv.Id,
+                        FeeHeadId = srcItem.FeeHeadId,
+                        HeadName = srcItem.HeadName,
+                        Description = srcItem.Description,
+                        TargetMonthKey = $"{tm:yyyy-MM}",
+                        Amount = share,
+                        PaidAmount = 0m,
+                        CreatedAt = DateTime.UtcNow
+                    };
+                    childInv.Items.Add(childItem);
+                    childTotal = Math.Round(childTotal + share, 2);
+                }
+
+                childInv.TotalAmount = Math.Max(0m, childTotal);
+                _dbContext.FeeInvoices.Add(childInv);
+                createdDtos.Add(new SplitMonthlyCreatedInvoiceDto(
+                    childInv.Id,
+                    childInv.InvoiceNumber,
+                    childInv.Title,
+                    childInv.DueDate,
+                    childInv.TotalAmount
+                ));
+            }
+
+            invoice.Status = InvoiceStatus.Cancelled;
+            invoice.CancelledAt = DateTime.UtcNow;
+            invoice.CancellationReason = $"Split into {n} monthly invoices ({targetMonths[0]:MMM yyyy} – {targetMonths[^1]:MMM yyyy}) by {actor}";
+
+            await _dbContext.SaveChangesAsync();
+            await tx.CommitAsync();
+
+            successResult = new SplitMonthlyInvoicesResultDto(
+                $"Invoice {invoice.InvoiceNumber} split into {n} separate monthly bills totaling ₹{createdDtos.Sum(x => x.TotalAmount):N2}.",
+                invoice.InvoiceNumber,
+                createdDtos.Count,
+                invoice.TotalAmount,
+                createdDtos
+            );
+        });
+
+        if (errorResult != null)
+            return errorResult;
+
+        return Ok(successResult!);
+    }
+
     [HttpPost("invoices/{invoiceId}/items")]
     public async Task<ActionResult> AddInvoiceItem(Guid invoiceId, [FromBody] AddFeeInvoiceItemDto dto)
     {
@@ -10410,6 +10757,982 @@ public class FeesController : ControllerBase
         return Ok(new PagedResultDto<OnlineUpiTransactionItemDto>(items, totalCount, pageNumber, pageSize));
     }
 
+    // =========================================================================
+    // 1. RECEIPT-WISE & HEAD-WISE COLLECTION REGISTER (EXPORT & PRINT READY)
+    // =========================================================================
+
+    private static TimeZoneInfo ResolveIstTz()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"); }
+        catch { return TimeZoneInfo.FindSystemTimeZoneById("India Standard Time"); }
+    }
+
+    [HttpGet("collection-register")]
+    public async Task<ActionResult<CollectionRegisterResponseDto>> GetCollectionRegister(
+        [FromQuery] string? fromDate = null,
+        [FromQuery] string? toDate = null,
+        [FromQuery] Guid? branchId = null,
+        [FromQuery] Guid? classId = null,
+        [FromQuery] Guid? batchId = null,
+        [FromQuery] int? paymentMode = null,
+        [FromQuery] string? scopeMode = null)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View))
+            return Forbid();
+
+        var tz = ResolveIstTz();
+        var todayIst = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz).Date;
+        DateTime fIst = (!string.IsNullOrWhiteSpace(fromDate) && DateTime.TryParse(fromDate, out var pf)) ? pf.Date : new DateTime(todayIst.Year, todayIst.Month, 1);
+        DateTime tIst = (!string.IsNullOrWhiteSpace(toDate) && DateTime.TryParse(toDate, out var pt)) ? pt.Date : todayIst;
+        if (tIst < fIst) (fIst, tIst) = (tIst, fIst);
+
+        DateTime utcStart = TimeZoneInfo.ConvertTimeToUtc(fIst, tz);
+        DateTime utcEnd = TimeZoneInfo.ConvertTimeToUtc(tIst.AddDays(1).AddTicks(-1), tz);
+
+        var targetBranchId = branchId ?? _currentUser.BranchId;
+        var payQuery = _dbContext.FeePayments
+            .AsNoTracking()
+            .Include(p => p.Branch)
+            .Include(p => p.Invoice)
+                .ThenInclude(i => i!.Branch)
+            .Include(p => p.Invoice)
+                .ThenInclude(i => i!.Items)
+            .Include(p => p.Invoice)
+                .ThenInclude(i => i!.Student)
+                    .ThenInclude(s => s!.Class)
+            .Include(p => p.Invoice)
+                .ThenInclude(i => i!.Student)
+                    .ThenInclude(s => s!.Section)
+            .Include(p => p.Invoice)
+                .ThenInclude(i => i!.Student)
+                    .ThenInclude(s => s!.Batch)
+            .Where(p => p.TenantId == _currentUser.TenantId
+                     && !p.IsReversed
+                     && !p.IsAdvanceAdjustment
+                     && p.PaymentDate >= utcStart
+                     && p.PaymentDate <= utcEnd);
+
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+        {
+            payQuery = payQuery.Where(p => p.BranchId == targetBranchId.Value || (p.Invoice != null && p.Invoice.BranchId == targetBranchId.Value));
+        }
+        if (classId.HasValue && classId.Value != Guid.Empty)
+        {
+            payQuery = payQuery.Where(p => p.Invoice != null && (p.Invoice.ClassId == classId.Value || (p.Invoice.Student != null && p.Invoice.Student.ClassId == classId.Value)));
+        }
+        if (batchId.HasValue && batchId.Value != Guid.Empty)
+        {
+            payQuery = payQuery.Where(p => p.Invoice != null && p.Invoice.Student != null && p.Invoice.Student.BatchId == batchId.Value);
+        }
+        if (paymentMode.HasValue && Enum.IsDefined(typeof(PaymentMode), paymentMode.Value))
+        {
+            var m = (PaymentMode)paymentMode.Value;
+            payQuery = payQuery.Where(p => p.Mode == m);
+        }
+        if (!string.IsNullOrWhiteSpace(scopeMode) && !string.Equals(scopeMode, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            var sc = scopeMode.Trim().ToLowerInvariant();
+            if (sc == "school")
+                payQuery = payQuery.Where(p => p.Invoice != null && p.Invoice.Student != null && p.Invoice.Student.IsSchoolStudent);
+            else if (sc == "coaching")
+                payQuery = payQuery.Where(p => p.Invoice != null && p.Invoice.Student != null && p.Invoice.Student.IsCoachingStudent);
+        }
+
+        var payments = await payQuery.OrderByDescending(p => p.PaymentDate).ToListAsync();
+
+        var libCircs = await _dbContext.LibraryCirculations
+            .AsNoTracking()
+            .Include(c => c.Student)
+                .ThenInclude(s => s!.Class)
+            .Include(c => c.Student)
+                .ThenInclude(s => s!.Batch)
+            .Where(c => c.TenantId == _currentUser.TenantId
+                     && c.FineStatus == "Paid"
+                     && c.FineAmount > 0
+                     && c.FinePaidAt >= utcStart
+                     && c.FinePaidAt <= utcEnd
+                     && (!targetBranchId.HasValue || targetBranchId.Value == Guid.Empty || c.BranchId == targetBranchId.Value))
+            .ToListAsync();
+
+        var libByReceipt = libCircs
+            .Where(c => !string.IsNullOrWhiteSpace(c.FinePaymentReceiptNumber))
+            .GroupBy(c => c.FinePaymentReceiptNumber!)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var headAccum = new Dictionary<string, (decimal Amount, HashSet<string> Receipts)>(StringComparer.OrdinalIgnoreCase);
+        void AddHeadStat(string headName, decimal amt, string recNo)
+        {
+            if (amt <= 0) return;
+            if (!headAccum.TryGetValue(headName, out var entry))
+                entry = (0m, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            entry.Amount += amt;
+            entry.Receipts.Add(recNo);
+            headAccum[headName] = entry;
+        }
+
+        var rows = new List<CollectionRegisterRowDto>();
+        foreach (var grp in payments.GroupBy(p => p.ReceiptNumber))
+        {
+            var list = grp.ToList();
+            var first = list.First();
+            var st = first.Invoice?.Student;
+            decimal cashAmt = list.Where(p => p.Mode == PaymentMode.Cash).Sum(p => p.AmountPaid);
+            decimal upiAmt = list.Where(p => p.Mode == PaymentMode.UPI).Sum(p => p.AmountPaid);
+            decimal bankAmt = list.Where(p => p.Mode == PaymentMode.BankTransfer).Sum(p => p.AmountPaid);
+            decimal chqAmt = list.Where(p => p.Mode == PaymentMode.Cheque).Sum(p => p.AmountPaid);
+            decimal advAmt = list.Sum(p => p.AdvanceDepositAmount);
+            decimal libAmt = libByReceipt.TryGetValue(grp.Key, out var circList) ? circList.Sum(c => c.FineAmount) : 0m;
+            decimal totAmt = cashAmt + upiAmt + bankAmt + chqAmt + libAmt;
+
+            var activeModes = new List<string>();
+            if (cashAmt > 0) activeModes.Add(list.Select(p => p.Mode).Distinct().Count() > 1 ? $"Cash ₹{cashAmt:N0}" : "Cash");
+            if (upiAmt > 0) activeModes.Add(list.Select(p => p.Mode).Distinct().Count() > 1 ? $"UPI ₹{upiAmt:N0}" : "UPI");
+            if (bankAmt > 0) activeModes.Add(list.Select(p => p.Mode).Distinct().Count() > 1 ? $"Bank ₹{bankAmt:N0}" : "Bank Transfer");
+            if (chqAmt > 0) activeModes.Add(list.Select(p => p.Mode).Distinct().Count() > 1 ? $"Cheque ₹{chqAmt:N0}" : "Cheque");
+            string modeDisplay = activeModes.Count > 1 ? $"Split ({string.Join(" + ", activeModes)})" : (activeModes.FirstOrDefault() ?? "Cash");
+
+            var headsInReceipt = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+            foreach (var invGrp in list.GroupBy(p => p.InvoiceId))
+            {
+                var rep = invGrp.First();
+                decimal invAlloc = invGrp.Sum(x => Math.Max(0m, x.AmountPaid - x.AdvanceDepositAmount));
+                if (invAlloc <= 0) continue;
+
+                var posItems = rep.Invoice?.Items?.Where(it => it.Amount > 0).ToList();
+                if (posItems != null && posItems.Count > 0)
+                {
+                    decimal posSum = posItems.Sum(it => it.Amount);
+                    decimal rem = invAlloc;
+                    for (int i = 0; i < posItems.Count; i++)
+                    {
+                        var it = posItems[i];
+                        decimal share = i == posItems.Count - 1 ? rem : (posSum > 0 ? Math.Round(invAlloc * (it.Amount / posSum), 2) : 0m);
+                        if (share > rem) share = rem;
+                        rem -= share;
+                        if (share > 0)
+                        {
+                            headsInReceipt[it.HeadName] = headsInReceipt.GetValueOrDefault(it.HeadName) + share;
+                            AddHeadStat(it.HeadName, share, grp.Key);
+                        }
+                    }
+                }
+                else
+                {
+                    string hLabel = rep.Invoice?.Title ?? "Tuition Fee";
+                    headsInReceipt[hLabel] = headsInReceipt.GetValueOrDefault(hLabel) + invAlloc;
+                    AddHeadStat(hLabel, invAlloc, grp.Key);
+                }
+            }
+            if (advAmt > 0)
+            {
+                headsInReceipt["Advance Wallet"] = headsInReceipt.GetValueOrDefault("Advance Wallet") + advAmt;
+                AddHeadStat("Advance Wallet", advAmt, grp.Key);
+            }
+            if (libAmt > 0)
+            {
+                headsInReceipt["Library Fine"] = headsInReceipt.GetValueOrDefault("Library Fine") + libAmt;
+                AddHeadStat("Library Fine", libAmt, grp.Key);
+            }
+
+            string clsOrBatch = st?.Class != null
+                ? $"{st.Class.Name}{(st.Section != null ? " (" + st.Section.Name + ")" : "")}"
+                : (st?.Batch?.Name ?? first.Invoice?.ClassName ?? "N/A");
+
+            rows.Add(new CollectionRegisterRowDto(
+                grp.Key,
+                DateTime.SpecifyKind(first.PaymentDate, DateTimeKind.Utc),
+                st?.Id ?? Guid.Empty,
+                st?.StudentName ?? "Student",
+                st?.SchoolRollNumber ?? st?.RollNumber,
+                clsOrBatch,
+                first.Branch?.Name ?? first.Invoice?.Branch?.Name,
+                modeDisplay,
+                list.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.TransactionRef))?.TransactionRef,
+                cashAmt,
+                upiAmt,
+                bankAmt,
+                chqAmt,
+                libAmt,
+                advAmt,
+                totAmt,
+                string.Join(", ", headsInReceipt.Select(kv => $"{kv.Key}: ₹{kv.Value:N0}"))
+            ));
+        }
+
+        // Also include pure library-fine receipts that have no FeePayments row
+        var handledReceipts = payments.Select(p => p.ReceiptNumber).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in libByReceipt)
+        {
+            if (handledReceipts.Contains(kv.Key)) continue;
+            var firstC = kv.Value.First();
+            decimal libAmt = kv.Value.Sum(c => c.FineAmount);
+            AddHeadStat("Library Fine", libAmt, kv.Key);
+            rows.Add(new CollectionRegisterRowDto(
+                kv.Key,
+                DateTime.SpecifyKind(firstC.FinePaidAt ?? firstC.CreatedAt, DateTimeKind.Utc),
+                firstC.StudentId ?? Guid.Empty,
+                firstC.Student?.StudentName ?? "Student",
+                firstC.Student?.RollNumber,
+                firstC.Student?.Class?.Name ?? firstC.Student?.Batch?.Name ?? "N/A",
+                null,
+                "Cash",
+                null,
+                libAmt,
+                0m,
+                0m,
+                0m,
+                libAmt,
+                0m,
+                libAmt,
+                $"Library Fine: ₹{libAmt:N0}"
+            ));
+        }
+
+        rows = rows.OrderByDescending(r => r.PaymentDate).ToList();
+        var headTotals = headAccum
+            .OrderByDescending(kv => kv.Value.Amount)
+            .Select(kv => new CollectionRegisterHeadTotalDto(kv.Key, Math.Round(kv.Value.Amount, 2), kv.Value.Receipts.Count))
+            .ToList();
+
+        return Ok(new CollectionRegisterResponseDto(
+            fIst.ToString("yyyy-MM-dd"),
+            tIst.ToString("yyyy-MM-dd"),
+            rows.Count,
+            Math.Round(rows.Sum(r => r.TotalAmount), 2),
+            Math.Round(rows.Sum(r => r.CashAmount), 2),
+            Math.Round(rows.Sum(r => r.UpiAmount), 2),
+            Math.Round(rows.Sum(r => r.BankAmount), 2),
+            Math.Round(rows.Sum(r => r.ChequeAmount), 2),
+            Math.Round(rows.Sum(r => r.LibraryFineAmount), 2),
+            Math.Round(rows.Sum(r => r.AdvanceAmount), 2),
+            headTotals,
+            rows
+        ));
+    }
+
+    // =========================================================================
+    // 2. CASHIER DAILY COUNTER CLOSING & DENOMINATION HANDOVER
+    // =========================================================================
+
+    [HttpGet("day-closing/summary")]
+    public async Task<ActionResult<CashierDayClosingSummaryDto>> GetCashierDayClosingSummary(
+        [FromQuery] string? date = null,
+        [FromQuery] Guid? branchId = null)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View))
+            return Forbid();
+
+        var tz = ResolveIstTz();
+        var todayIst = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz).Date;
+        DateTime targetIst = (!string.IsNullOrWhiteSpace(date) && DateTime.TryParse(date, out var pd)) ? pd.Date : todayIst;
+        string dStr = targetIst.ToString("yyyy-MM-dd");
+
+        var regAction = await GetCollectionRegister(dStr, dStr, branchId);
+        CollectionRegisterResponseDto? regData = (regAction.Result as OkObjectResult)?.Value as CollectionRegisterResponseDto;
+
+        var targetBranchId = branchId ?? _currentUser.BranchId;
+        DateTime istStartUtc = TimeZoneInfo.ConvertTimeToUtc(targetIst, tz);
+        DateTime istEndUtc = TimeZoneInfo.ConvertTimeToUtc(targetIst.AddDays(1), tz).AddTicks(-1);
+        var advRefundsQuery = _dbContext.StudentFeeRefunds
+            .AsNoTracking()
+            .Where(r => r.TenantId == _currentUser.TenantId && r.RefundDate >= istStartUtc && r.RefundDate <= istEndUtc);
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+            advRefundsQuery = advRefundsQuery.Where(r => r.BranchId == targetBranchId.Value);
+        var advRefundsToday = await advRefundsQuery.ToListAsync();
+        decimal cashRefunded = advRefundsToday.Where(r => string.Equals(r.RefundMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(r => r.Amount);
+        decimal upiRefunded = advRefundsToday.Where(r => string.Equals(r.RefundMode, "UPI", StringComparison.OrdinalIgnoreCase)).Sum(r => r.Amount);
+        decimal bankRefunded = advRefundsToday.Where(r => !string.Equals(r.RefundMode, "Cash", StringComparison.OrdinalIgnoreCase) && !string.Equals(r.RefundMode, "UPI", StringComparison.OrdinalIgnoreCase)).Sum(r => r.Amount);
+        decimal refundsTotal = Math.Round(cashRefunded + upiRefunded + bankRefunded, 2);
+
+        decimal netCash = Math.Max(0m, Math.Round((regData?.CashTotal ?? 0m) - cashRefunded, 2));
+        decimal netUpi = Math.Max(0m, Math.Round((regData?.UpiTotal ?? 0m) - upiRefunded, 2));
+        decimal netBank = Math.Max(0m, Math.Round((regData?.BankTotal ?? 0m) - bankRefunded, 2));
+        decimal netTotal = Math.Max(0m, Math.Round((regData?.TotalCollected ?? 0m) - refundsTotal, 2));
+
+        var closingsQuery = _dbContext.CashierDayClosings
+            .AsNoTracking()
+            .Include(c => c.Branch)
+            .Where(c => c.TenantId == _currentUser.TenantId);
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+            closingsQuery = closingsQuery.Where(c => c.BranchId == targetBranchId.Value);
+
+        var closings = await closingsQuery
+            .OrderByDescending(c => c.CreatedAt)
+            .Take(30)
+            .ToListAsync();
+
+        string? branchName = targetBranchId.HasValue && targetBranchId.Value != Guid.Empty
+            ? (await _dbContext.Branches.AsNoTracking().FirstOrDefaultAsync(b => b.Id == targetBranchId.Value))?.Name
+            : null;
+
+        return Ok(new CashierDayClosingSummaryDto(
+            dStr,
+            targetBranchId == Guid.Empty ? null : targetBranchId,
+            branchName,
+            netCash,
+            netUpi,
+            netBank,
+            regData?.ChequeTotal ?? 0m,
+            regData?.LibraryFineTotal ?? 0m,
+            netTotal,
+            regData?.TotalReceipts ?? 0,
+            regData?.Rows ?? new List<CollectionRegisterRowDto>(),
+            closings.Select(c => new CashierDayClosingRecordDto(
+                c.Id, c.BranchId, c.Branch?.Name, c.ClosingDateIst, c.ClosedByName,
+                c.SystemCashTotal, c.SystemUpiTotal, c.SystemBankTotal, c.SystemChequeTotal,
+                c.SystemLibraryFineTotal, c.SystemTotalCollected, c.ReceiptsCount,
+                c.PhysicalCashCounted, c.VarianceAmount, c.DenominationBreakdownJson,
+                c.HandedOverTo, c.Remarks, c.Status, c.VerifiedByName, c.VerifiedAt, c.CreatedAt
+            )).ToList(),
+            refundsTotal
+        ));
+    }
+
+    [HttpPost("day-closing")]
+    public async Task<ActionResult<CashierDayClosingRecordDto>> SubmitCashierDayClosing([FromBody] SubmitCashierDayClosingDto dto)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Create))
+            return Forbid();
+
+        var tz = ResolveIstTz();
+        var todayIst = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz).Date;
+        DateTime targetIst = DateTime.TryParse(dto.DateIst, out var pd) ? pd.Date : todayIst;
+        string dStr = targetIst.ToString("yyyy-MM-dd");
+
+        var summaryAction = await GetCashierDayClosingSummary(dStr, dto.BranchId);
+        var summary = (summaryAction.Result as OkObjectResult)?.Value as CashierDayClosingSummaryDto;
+        decimal sysCash = summary?.SystemCashTotal ?? 0m;
+        decimal physicalCash = Math.Max(0m, Math.Round(dto.PhysicalCashCounted, 2));
+
+        var closing = new CashierDayClosing
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _currentUser.TenantId,
+            BranchId = dto.BranchId ?? _currentUser.BranchId,
+            ClosingDateIst = targetIst,
+            ClosedByName = _currentUser.Username ?? "Cashier",
+            ClosedByUserId = _currentUser.UserId,
+            SystemCashTotal = sysCash,
+            SystemUpiTotal = summary?.SystemUpiTotal ?? 0m,
+            SystemBankTotal = summary?.SystemBankTotal ?? 0m,
+            SystemChequeTotal = summary?.SystemChequeTotal ?? 0m,
+            SystemLibraryFineTotal = summary?.SystemLibraryFineTotal ?? 0m,
+            SystemTotalCollected = summary?.SystemTotalCollected ?? 0m,
+            ReceiptsCount = summary?.ReceiptsCount ?? 0,
+            PhysicalCashCounted = physicalCash,
+            VarianceAmount = Math.Round(physicalCash - sysCash, 2),
+            DenominationBreakdownJson = dto.DenominationBreakdownJson,
+            HandedOverTo = string.IsNullOrWhiteSpace(dto.HandedOverTo) ? null : dto.HandedOverTo.Trim(),
+            Remarks = string.IsNullOrWhiteSpace(dto.Remarks) ? null : dto.Remarks.Trim(),
+            Status = "Submitted",
+            CreatedAt = DateTime.UtcNow
+        };
+
+        _dbContext.CashierDayClosings.Add(closing);
+        await _dbContext.SaveChangesAsync();
+
+        try
+        {
+            var gcalSettings = await _dbContext.AutomationSettings
+                .FirstOrDefaultAsync(s => s.TenantId == _currentUser.TenantId);
+            if (gcalSettings != null &&
+                gcalSettings.GoogleCalendarEnabled &&
+                gcalSettings.GoogleCalendarAutoSyncOnDayClose &&
+                !string.IsNullOrWhiteSpace(gcalSettings.GoogleCalendarRefreshToken))
+            {
+                var client = _httpClientFactory.CreateClient();
+                string? gToken = await EnsureValidGoogleAccessTokenAsync(gcalSettings, client);
+                if (!string.IsNullOrWhiteSpace(gToken))
+                {
+                    var instName = (await _dbContext.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == _currentUser.TenantId))?.Name ?? "Institute";
+                    string evtId = BuildDeterministicGoogleEventId($"{_currentUser.TenantId:N}_{(closing.BranchId?.ToString("N") ?? "all")}_day_{targetIst:yyyy-MM-dd}");
+                    string evSummary = $"{instName} Day Closing: ₹{closing.SystemTotalCollected:N0} ({closing.ReceiptsCount} Receipts)";
+                    string evDesc = $"Cashier: {closing.ClosedByName}\nNet Cash Due: ₹{closing.SystemCashTotal:N2}\nPhysical Cash: ₹{closing.PhysicalCashCounted:N2} (Var: ₹{closing.VarianceAmount:N2})\nUPI: ₹{closing.SystemUpiTotal:N2}\nBank/Chq: ₹{(closing.SystemBankTotal + closing.SystemChequeTotal):N2}";
+                    await UpsertGoogleCalendarAllDayEventAsync(client, gToken, gcalSettings.GoogleCalendarId ?? "primary", evtId, targetIst, evSummary, evDesc);
+                    gcalSettings.GoogleCalendarLastSyncAt = DateTime.UtcNow;
+                    gcalSettings.GoogleCalendarLastSyncStatus = $"Auto-synced {targetIst:dd MMM yyyy} day closing";
+                    await _dbContext.SaveChangesAsync();
+                }
+            }
+        }
+        catch { /* Non-blocking Google Calendar auto-sync */ }
+
+        var branchName = closing.BranchId.HasValue
+            ? (await _dbContext.Branches.AsNoTracking().FirstOrDefaultAsync(b => b.Id == closing.BranchId.Value))?.Name
+            : null;
+
+        return Ok(new CashierDayClosingRecordDto(
+            closing.Id, closing.BranchId, branchName, closing.ClosingDateIst, closing.ClosedByName,
+            closing.SystemCashTotal, closing.SystemUpiTotal, closing.SystemBankTotal, closing.SystemChequeTotal,
+            closing.SystemLibraryFineTotal, closing.SystemTotalCollected, closing.ReceiptsCount,
+            closing.PhysicalCashCounted, closing.VarianceAmount, closing.DenominationBreakdownJson,
+            closing.HandedOverTo, closing.Remarks, closing.Status, closing.VerifiedByName, closing.VerifiedAt, closing.CreatedAt
+        ));
+    }
+
+    // =========================================================================
+    // 3. CHEQUE / DD CLEARANCE & BOUNCE REVERSAL WORKFLOW
+    // =========================================================================
+
+    [HttpGet("cheques")]
+    public async Task<ActionResult<List<ChequePaymentItemDto>>> GetChequePayments(
+        [FromQuery] string? status = null,
+        [FromQuery] Guid? branchId = null)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View))
+            return Forbid();
+
+        var targetBranchId = branchId ?? _currentUser.BranchId;
+        var q = _dbContext.FeePayments
+            .AsNoTracking()
+            .Include(p => p.Invoice)
+                .ThenInclude(i => i!.Student)
+                    .ThenInclude(s => s!.Class)
+            .Include(p => p.Invoice)
+                .ThenInclude(i => i!.Student)
+                    .ThenInclude(s => s!.Section)
+            .Include(p => p.Invoice)
+                .ThenInclude(i => i!.Student)
+                    .ThenInclude(s => s!.Batch)
+            .Where(p => p.TenantId == _currentUser.TenantId && p.Mode == PaymentMode.Cheque);
+
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+            q = q.Where(p => p.BranchId == targetBranchId.Value || (p.Invoice != null && p.Invoice.BranchId == targetBranchId.Value));
+
+        var list = await q.OrderByDescending(p => p.PaymentDate).Take(200).ToListAsync();
+        var mapped = list.Select(p =>
+        {
+            var st = p.Invoice?.Student;
+            string effectiveStatus = p.IsReversed ? "Bounced" : (!string.IsNullOrWhiteSpace(p.ChequeStatus) ? p.ChequeStatus! : "Pending");
+            string clsBatch = st?.Class != null
+                ? $"{st.Class.Name}{(st.Section != null ? " (" + st.Section.Name + ")" : "")}"
+                : (st?.Batch?.Name ?? p.Invoice?.ClassName ?? "N/A");
+
+            return new ChequePaymentItemDto(
+                p.Id,
+                p.ReceiptNumber,
+                p.InvoiceId,
+                p.Invoice?.InvoiceNumber ?? "INV",
+                st?.Id ?? Guid.Empty,
+                st?.StudentName ?? "Student",
+                st?.SchoolRollNumber ?? st?.RollNumber,
+                clsBatch,
+                st?.ParentWhatsAppPhone,
+                p.AmountPaid,
+                DateTime.SpecifyKind(p.PaymentDate, DateTimeKind.Utc),
+                !string.IsNullOrWhiteSpace(p.ChequeNumber) ? p.ChequeNumber : p.TransactionRef,
+                p.ChequeBankName,
+                effectiveStatus,
+                p.ChequeClearedAt,
+                p.IsReversed,
+                p.Remarks
+            );
+        }).ToList();
+
+        if (!string.IsNullOrWhiteSpace(status) && !string.Equals(status, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            mapped = mapped.Where(x => string.Equals(x.ChequeStatus, status.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+        }
+
+        return Ok(mapped);
+    }
+
+    [HttpPut("cheques/{paymentId}/status")]
+    public async Task<ActionResult<object>> UpdateChequeStatus(Guid paymentId, [FromBody] UpdateChequeStatusDto dto)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Edit))
+            return Forbid();
+
+        var newStatus = (dto.Status ?? "").Trim();
+        if (newStatus != "Deposited" && newStatus != "Cleared" && newStatus != "Bounced")
+            return BadRequest(new { message = "Invalid cheque status. Use Deposited, Cleared, or Bounced." });
+
+        var payment = await _dbContext.FeePayments
+            .Include(p => p.Invoice)
+                .ThenInclude(i => i!.Items)
+            .Include(p => p.Invoice)
+                .ThenInclude(i => i!.Student)
+            .FirstOrDefaultAsync(p => p.Id == paymentId && p.TenantId == _currentUser.TenantId);
+
+        if (payment == null || payment.Mode != PaymentMode.Cheque)
+            return NotFound(new { message = "Cheque payment record not found." });
+
+        if (payment.IsReversed)
+            return BadRequest(new { message = "This cheque payment is already marked Bounced/Reversed." });
+
+        if (newStatus == "Bounced")
+        {
+            var inv = payment.Invoice;
+            if (inv == null) return NotFound(new { message = "Invoice not found." });
+
+            decimal invPart = Math.Max(0m, payment.AmountPaid - payment.AdvanceDepositAmount);
+            inv.PaidAmount = Math.Max(0m, inv.PaidAmount - invPart);
+            if (payment.AdvanceDepositAmount > 0 && inv.Student != null)
+            {
+                inv.Student.AdvanceBalance = Math.Max(0m, inv.Student.AdvanceBalance - payment.AdvanceDepositAmount);
+            }
+            if (inv.Items != null && inv.Items.Count > 0 && invPart > 0)
+            {
+                decimal rem = invPart;
+                foreach (var it in inv.Items.OrderByDescending(x => x.PaidAmount))
+                {
+                    if (rem <= 0) break;
+                    decimal ded = Math.Min(rem, it.PaidAmount);
+                    it.PaidAmount -= ded;
+                    rem -= ded;
+                }
+            }
+
+            if (dto.BounceChargeAmount.HasValue && dto.BounceChargeAmount.Value > 0)
+            {
+                decimal fineAmt = Math.Round(dto.BounceChargeAmount.Value, 2);
+                inv.TotalAmount += fineAmt;
+                var bounceItem = new FeeInvoiceItem
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = _currentUser.TenantId,
+                    InvoiceId = inv.Id,
+                    HeadName = $"Cheque Bounce Charge (Chq #{payment.ChequeNumber ?? payment.TransactionRef ?? "N/A"})",
+                    Amount = fineAmt,
+                    PaidAmount = 0m,
+                    Description = "LateFeeFine",
+                    CreatedAt = DateTime.UtcNow
+                };
+                _dbContext.FeeInvoiceItems.Add(bounceItem);
+            }
+
+            inv.Status = inv.PaidAmount <= 0
+                ? InvoiceStatus.Pending
+                : (inv.PaidAmount >= inv.TotalAmount ? InvoiceStatus.Paid : InvoiceStatus.Partial);
+
+            payment.ChequeStatus = "Bounced";
+            payment.IsReversed = true;
+            payment.ReversedAt = DateTime.UtcNow;
+            payment.ReversedBy = _currentUser.Username ?? "Accounts";
+            payment.ReversalType = "ChequeBounced";
+            payment.ReversalReason = !string.IsNullOrWhiteSpace(dto.Remarks) ? dto.Remarks.Trim() : "Cheque dishonoured / bounced by bank";
+
+            await _dbContext.SaveChangesAsync();
+            return Ok(new { message = $"Cheque marked Bounced. Invoice {inv.InvoiceNumber} restored to {inv.Status}." });
+        }
+
+        payment.ChequeStatus = newStatus;
+        if (newStatus == "Cleared")
+            payment.ChequeClearedAt = DateTime.UtcNow;
+        if (!string.IsNullOrWhiteSpace(dto.Remarks))
+            payment.Remarks = string.IsNullOrWhiteSpace(payment.Remarks) ? dto.Remarks.Trim() : $"{payment.Remarks} | {dto.Remarks.Trim()}";
+
+        await _dbContext.SaveChangesAsync();
+        return Ok(new { message = $"Cheque status updated to {newStatus}." });
+    }
+
+    // =========================================================================
+    // 4. ADVANCE BALANCE & CAUTION MONEY REFUND VOUCHERS (TC / LEAVING SETTLEMENT)
+    // =========================================================================
+
+    private async Task<bool> IsPrincipalOrAdminRefundAuthorityAsync()
+    {
+        if (await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Delete))
+            return true;
+        if (!string.IsNullOrWhiteSpace(_currentUser.UserRole) &&
+            (_currentUser.UserRole.Contains("Admin", StringComparison.OrdinalIgnoreCase) ||
+             _currentUser.UserRole.Contains("Principal", StringComparison.OrdinalIgnoreCase) ||
+             _currentUser.UserRole.Contains("Director", StringComparison.OrdinalIgnoreCase) ||
+             _currentUser.UserRole.Contains("Owner", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+        return false;
+    }
+
+    [HttpGet("advance-refund/students")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<List<AdvanceRefundStudentContextDto>>> GetAdvanceRefundStudents(
+        [FromQuery] string? search = null,
+        [FromQuery] Guid? branchId = null)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View))
+            return Forbid();
+
+        bool canOverride = await IsPrincipalOrAdminRefundAuthorityAsync();
+        var effectiveBranchId = branchId ?? _currentUser.BranchId;
+        var q = _dbContext.Students
+            .AsNoTracking()
+            .Include(s => s.Class)
+            .Include(s => s.Section)
+            .Include(s => s.Batch)
+            .Include(s => s.Branch)
+            .Where(s => s.TenantId == _currentUser.TenantId && !s.IsDeleted);
+
+        if (effectiveBranchId.HasValue && effectiveBranchId.Value != Guid.Empty)
+            q = q.Where(s => s.BranchId == effectiveBranchId.Value);
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            string term = search.Trim().ToLower();
+            q = q.Where(s =>
+                s.StudentName.ToLower().Contains(term) ||
+                (s.AdmissionNumber != null && s.AdmissionNumber.ToLower().Contains(term)) ||
+                (s.RollNumber != null && s.RollNumber.ToLower().Contains(term)) ||
+                (s.SchoolRollNumber != null && s.SchoolRollNumber.ToLower().Contains(term)) ||
+                (s.ParentName != null && s.ParentName.ToLower().Contains(term)) ||
+                (s.ParentWhatsAppPhone != null && s.ParentWhatsAppPhone.Contains(term)));
+        }
+
+        var studentsRaw = await q
+            .OrderByDescending(s => s.AdvanceBalance)
+            .ThenBy(s => s.StudentName)
+            .Take(60)
+            .Select(s => new
+            {
+                s.Id,
+                s.StudentName,
+                s.AdmissionNumber,
+                RollNumber = s.SchoolRollNumber ?? s.RollNumber,
+                ClassOrBatchName = s.Class != null
+                    ? s.Class.Name + (s.Section != null ? " (" + s.Section.Name + ")" : "")
+                    : (s.Batch != null ? s.Batch.Name : "General"),
+                s.ParentName,
+                s.ParentWhatsAppPhone,
+                s.BranchId,
+                BranchName = s.Branch != null ? s.Branch.Name : null,
+                s.AdvanceBalance,
+                Status = s.IsActive ? "Active" : (s.LeavingReason ?? "Inactive")
+            })
+            .ToListAsync();
+
+        var studentIds = studentsRaw.Select(s => s.Id).ToList();
+
+        var paidByStudent = await _dbContext.FeePayments
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(p => p.TenantId == _currentUser.TenantId && !p.IsReversed && !p.IsAdvanceAdjustment && p.Invoice != null && studentIds.Contains(p.Invoice.StudentId))
+            .GroupBy(p => p.Invoice!.StudentId)
+            .Select(g => new { StudentId = g.Key, TotalPaid = g.Sum(p => p.AmountPaid) })
+            .ToDictionaryAsync(x => x.StudentId, x => x.TotalPaid);
+
+        var cautionItems = await _dbContext.FeeInvoiceItems
+            .AsNoTracking()
+            .Where(it => it.TenantId == _currentUser.TenantId && it.Invoice != null && it.Invoice.Status != InvoiceStatus.Cancelled && studentIds.Contains(it.Invoice.StudentId) &&
+                (it.HeadName.Contains("Caution") || it.HeadName.Contains("Security") || it.HeadName.Contains("Deposit")))
+            .Select(it => new { it.Invoice!.StudentId, PaidPart = it.PaidAmount > 0 ? it.PaidAmount : 0m })
+            .ToListAsync();
+        var cautionByStudent = cautionItems
+            .GroupBy(x => x.StudentId)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.PaidPart));
+
+        var refundedByStudent = await _dbContext.StudentFeeRefunds
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(r => r.TenantId == _currentUser.TenantId && !r.IsDeleted && r.RefundType == "CautionDeposit" && studentIds.Contains(r.StudentId))
+            .GroupBy(r => r.StudentId)
+            .Select(g => new { StudentId = g.Key, TotalRefunded = g.Sum(r => r.Amount) })
+            .ToDictionaryAsync(x => x.StudentId, x => x.TotalRefunded);
+
+        var list = studentsRaw.Select(s =>
+        {
+            decimal totalPaid = Math.Round(paidByStudent.GetValueOrDefault(s.Id), 2);
+            decimal cautionPaid = Math.Round(cautionByStudent.GetValueOrDefault(s.Id), 2);
+            decimal alreadyRefunded = Math.Round(refundedByStudent.GetValueOrDefault(s.Id), 2);
+            decimal refundCap = Math.Max(0m, Math.Round(totalPaid - alreadyRefunded, 2));
+
+            return new AdvanceRefundStudentContextDto(
+                s.Id,
+                s.StudentName,
+                s.AdmissionNumber,
+                s.RollNumber,
+                s.ClassOrBatchName,
+                s.ParentName,
+                s.ParentWhatsAppPhone,
+                s.BranchId,
+                s.BranchName,
+                s.AdvanceBalance,
+                s.Status,
+                totalPaid,
+                cautionPaid,
+                alreadyRefunded,
+                refundCap,
+                canOverride
+            );
+        }).ToList();
+
+        return Ok(list);
+    }
+
+    [HttpGet("advance-refund/history")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<List<StudentFeeRefundDto>>> GetAdvanceRefundHistory(
+        [FromQuery] Guid? branchId = null,
+        [FromQuery] int take = 50)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View))
+            return Forbid();
+
+        var effectiveBranchId = branchId ?? _currentUser.BranchId;
+        var q = _dbContext.StudentFeeRefunds
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(r => r.TenantId == _currentUser.TenantId && !r.IsDeleted);
+
+        if (effectiveBranchId.HasValue && effectiveBranchId.Value != Guid.Empty)
+            q = q.Where(r => r.BranchId == effectiveBranchId.Value || r.BranchId == null);
+
+        var rows = await q
+            .OrderByDescending(r => r.RefundDate)
+            .ThenByDescending(r => r.CreatedAt)
+            .Take(Math.Clamp(take, 1, 200))
+            .Select(r => new
+            {
+                r.Id,
+                r.StudentId,
+                StudentName = r.Student != null ? r.Student.StudentName : "Student",
+                AdmissionNumber = r.Student != null ? r.Student.AdmissionNumber : null,
+                SchoolRollNumber = r.Student != null ? r.Student.SchoolRollNumber : null,
+                RollNumber = r.Student != null ? r.Student.RollNumber : null,
+                ClassName = (r.Student != null && r.Student.Class != null) ? r.Student.Class.Name : null,
+                SectionName = (r.Student != null && r.Student.Section != null) ? r.Student.Section.Name : null,
+                BatchName = (r.Student != null && r.Student.Batch != null) ? r.Student.Batch.Name : null,
+                ParentName = r.Student != null ? r.Student.ParentName : null,
+                BranchName = r.Branch != null ? r.Branch.Name : null,
+                r.VoucherNumber,
+                r.RefundType,
+                r.Amount,
+                r.RefundMode,
+                r.TransactionRef,
+                r.RecipientName,
+                r.Reason,
+                r.RefundedBy,
+                r.RefundDate,
+                r.CreatedAt,
+                RemainingAdvanceBalance = r.Student != null ? r.Student.AdvanceBalance : 0m
+            })
+            .ToListAsync();
+
+        var dtos = rows.Select(r => new StudentFeeRefundDto(
+            r.Id,
+            r.StudentId,
+            r.StudentName,
+            r.AdmissionNumber,
+            r.SchoolRollNumber ?? r.RollNumber,
+            !string.IsNullOrWhiteSpace(r.ClassName)
+                ? r.ClassName + (!string.IsNullOrWhiteSpace(r.SectionName) ? " (" + r.SectionName + ")" : "")
+                : (r.BatchName ?? "General"),
+            r.ParentName,
+            r.BranchName,
+            r.VoucherNumber,
+            r.RefundType,
+            r.Amount,
+            r.RefundMode,
+            r.TransactionRef,
+            r.RecipientName,
+            r.Reason,
+            r.RefundedBy,
+            DateTime.SpecifyKind(r.RefundDate, DateTimeKind.Utc),
+            DateTime.SpecifyKind(r.CreatedAt, DateTimeKind.Utc),
+            r.RemainingAdvanceBalance
+        )).ToList();
+
+        return Ok(dtos);
+    }
+
+    [HttpPost("advance-refund")]
+    public async Task<ActionResult<StudentFeeRefundDto>> IssueAdvanceOrCautionRefund([FromBody] CreateStudentFeeRefundDto dto)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Create))
+            return Forbid();
+
+        decimal amount = Math.Round(dto.Amount, 2);
+        if (amount <= 0m)
+            return BadRequest(new { message = "Refund amount must be greater than ₹0." });
+
+        string refundType = string.Equals(dto.RefundType, "CautionDeposit", StringComparison.OrdinalIgnoreCase)
+            ? "CautionDeposit"
+            : "AdvanceBalance";
+
+        string refundMode = dto.RefundMode?.Trim() switch
+        {
+            string m when m.Equals("UPI", StringComparison.OrdinalIgnoreCase) => "UPI",
+            string m when m.Equals("BankTransfer", StringComparison.OrdinalIgnoreCase) || m.Equals("Bank", StringComparison.OrdinalIgnoreCase) => "BankTransfer",
+            _ => "Cash"
+        };
+
+        if (string.IsNullOrWhiteSpace(dto.Reason))
+            return BadRequest(new { message = "Please enter a clear refund reason (e.g., TC Issued / Advance Refund / Caution Money Return)." });
+
+        bool isPrincipalOrAdmin = await IsPrincipalOrAdminRefundAuthorityAsync();
+        var tz = ResolveIstTz();
+        var nowIst = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz);
+        DateTime refundDateUtc = DateTime.UtcNow;
+        if (!string.IsNullOrWhiteSpace(dto.RefundDateIst) && DateTime.TryParse(dto.RefundDateIst, out var parsedIst))
+        {
+            if (parsedIst.Date != nowIst.Date)
+            {
+                var istDateTime = parsedIst.Date.Add(nowIst.TimeOfDay);
+                refundDateUtc = TimeZoneInfo.ConvertTimeToUtc(istDateTime, tz);
+            }
+        }
+
+        var istRefundDay = TimeZoneInfo.ConvertTimeFromUtc(refundDateUtc, tz).Date;
+        DateTime dayStartUtc = TimeZoneInfo.ConvertTimeToUtc(istRefundDay, tz);
+        DateTime dayEndUtc = TimeZoneInfo.ConvertTimeToUtc(istRefundDay.AddDays(1), tz);
+
+        var strategy = _dbContext.Database.CreateExecutionStrategy();
+        ActionResult<StudentFeeRefundDto>? errorResult = null;
+        StudentFeeRefundDto? createdDto = null;
+
+        await strategy.ExecuteAsync(async () =>
+        {
+            (_dbContext as DbContext)?.ChangeTracker.Clear();
+            errorResult = null;
+            await using var tx = await _dbContext.Database.BeginTransactionAsync();
+
+            var student = await _dbContext.Students
+                .Include(s => s.Class)
+                .Include(s => s.Section)
+                .Include(s => s.Batch)
+                .Include(s => s.Branch)
+                .FirstOrDefaultAsync(s => s.Id == dto.StudentId && s.TenantId == _currentUser.TenantId && !s.IsDeleted);
+
+            if (student == null)
+            {
+                errorResult = NotFound(new { message = "Selected student not found for your campus." });
+                return;
+            }
+
+            if (refundType == "AdvanceBalance")
+            {
+                if (student.AdvanceBalance <= 0m)
+                {
+                    errorResult = BadRequest(new { message = $"{student.StudentName} currently has ₹0 Advance Balance available to refund." });
+                    return;
+                }
+                if (amount > student.AdvanceBalance)
+                {
+                    errorResult = BadRequest(new { message = $"Refund amount (₹{amount:N2}) cannot exceed student's available Advance Balance (₹{student.AdvanceBalance:N2})." });
+                    return;
+                }
+
+                student.AdvanceBalance = Math.Round(student.AdvanceBalance - amount, 2);
+            }
+            else
+            {
+                decimal totalFeePaid = await _dbContext.FeePayments
+                    .IgnoreQueryFilters()
+                    .AsNoTracking()
+                    .Where(p => p.TenantId == _currentUser.TenantId && !p.IsReversed && !p.IsAdvanceAdjustment && p.Invoice != null && p.Invoice.StudentId == student.Id)
+                    .SumAsync(p => (decimal?)p.AmountPaid) ?? 0m;
+
+                decimal alreadyCautionRefunded = await _dbContext.StudentFeeRefunds
+                    .IgnoreQueryFilters()
+                    .AsNoTracking()
+                    .Where(r => r.TenantId == _currentUser.TenantId && !r.IsDeleted && r.StudentId == student.Id && r.RefundType == "CautionDeposit")
+                    .SumAsync(r => (decimal?)r.Amount) ?? 0m;
+
+                decimal availablePaidCap = Math.Max(0m, Math.Round(totalFeePaid - alreadyCautionRefunded, 2));
+
+                if (availablePaidCap <= 0m)
+                {
+                    errorResult = BadRequest(new
+                    {
+                        message = $"{student.StudentName} has ₹0 verified fee or caution deposit paid. Cannot issue refund without an existing paid balance."
+                    });
+                    return;
+                }
+
+                if (amount > availablePaidCap)
+                {
+                    errorResult = BadRequest(new
+                    {
+                        message = $"Refund amount (₹{amount:N2}) cannot exceed {student.StudentName}'s verified net paid refundable balance (₹{availablePaidCap:N2})."
+                    });
+                    return;
+                }
+
+                if (!isPrincipalOrAdmin)
+                {
+                    decimal cautionHeadPaid = await _dbContext.FeeInvoiceItems
+                        .AsNoTracking()
+                        .Where(it => it.TenantId == _currentUser.TenantId && it.Invoice != null && it.Invoice.Status != InvoiceStatus.Cancelled && it.Invoice.StudentId == student.Id &&
+                            (it.HeadName.Contains("Caution") || it.HeadName.Contains("Security") || it.HeadName.Contains("Deposit")))
+                        .SumAsync(it => (decimal?)it.PaidAmount) ?? 0m;
+                    decimal availableCautionHeadCap = Math.Max(0m, Math.Round(cautionHeadPaid - alreadyCautionRefunded, 2));
+
+                    if (amount > availableCautionHeadCap)
+                    {
+                        errorResult = BadRequest(new
+                        {
+                            message = availableCautionHeadCap <= 0m
+                                ? $"General fee settlement refund requires Principal / Admin role. Only explicit Caution/Security deposit heads (₹{availableCautionHeadCap:N2}) are refundable at Cashier level."
+                                : $"Cashier Caution refund limit is ₹{availableCautionHeadCap:N2}. Higher fee settlement up to ₹{availablePaidCap:N2} requires Principal / Admin approval."
+                        });
+                        return;
+                    }
+                }
+            }
+
+            int daySeq = await _dbContext.StudentFeeRefunds
+                .CountAsync(r => r.TenantId == _currentUser.TenantId && r.RefundDate >= dayStartUtc && r.RefundDate < dayEndUtc) + 1;
+            string voucherNo = $"REF-{istRefundDay:yyyyMMdd}-{daySeq:D3}";
+
+            string roleTag = string.IsNullOrWhiteSpace(_currentUser.UserRole) ? "" : $" ({_currentUser.UserRole})";
+
+            var refund = new StudentFeeRefund
+            {
+                Id = Guid.NewGuid(),
+                TenantId = _currentUser.TenantId,
+                BranchId = student.BranchId ?? _currentUser.BranchId,
+                StudentId = student.Id,
+                VoucherNumber = voucherNo,
+                RefundType = refundType,
+                Amount = amount,
+                RefundMode = refundMode,
+                TransactionRef = string.IsNullOrWhiteSpace(dto.TransactionRef) ? null : dto.TransactionRef.Trim(),
+                RecipientName = string.IsNullOrWhiteSpace(dto.RecipientName)
+                    ? (student.ParentName ?? student.StudentName)
+                    : dto.RecipientName.Trim(),
+                Reason = dto.Reason.Trim(),
+                RefundedBy = $"{_currentUser.Username ?? "Accounts"}{roleTag}",
+                RefundDate = refundDateUtc,
+                CreatedAt = DateTime.UtcNow
+            };
+
+            _dbContext.StudentFeeRefunds.Add(refund);
+            await _dbContext.SaveChangesAsync();
+            await tx.CommitAsync();
+
+            string clsOrBatch = student.Class != null
+                ? student.Class.Name + (student.Section != null ? " (" + student.Section.Name + ")" : "")
+                : (student.Batch?.Name ?? "General");
+
+            createdDto = new StudentFeeRefundDto(
+                refund.Id,
+                student.Id,
+                student.StudentName,
+                student.AdmissionNumber,
+                student.SchoolRollNumber ?? student.RollNumber,
+                clsOrBatch,
+                student.ParentName,
+                student.Branch?.Name,
+                refund.VoucherNumber,
+                refund.RefundType,
+                refund.Amount,
+                refund.RefundMode,
+                refund.TransactionRef,
+                refund.RecipientName,
+                refund.Reason,
+                refund.RefundedBy,
+                DateTime.SpecifyKind(refund.RefundDate, DateTimeKind.Utc),
+                DateTime.SpecifyKind(refund.CreatedAt, DateTimeKind.Utc),
+                student.AdvanceBalance
+            );
+        });
+
+        if (errorResult != null)
+            return errorResult;
+
+        return Ok(createdDto!);
+    }
+
     [HttpGet("all-invoices-ledger")]
     public async Task<ActionResult<AllInvoicesLedgerResponseDto>> GetAllInvoicesLedger(
         [FromQuery] string? divisionScope = null,
@@ -10815,6 +12138,1153 @@ public class FeesController : ControllerBase
         }
 
         return result;
+    }
+
+    // =========================================================================
+    // 5. YEARLY & MONTH-WISE COLLECTION REPORT + GOOGLE CALENDAR SYNC
+    // =========================================================================
+
+    private async Task<bool> CanAccessYearlyCollectionAsync()
+    {
+        return await _menuPermissions.HasPermissionAsync("/fees/yearly-collection", MenuPermissionOperation.View)
+            || await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.View);
+    }
+
+    private async Task<YearlyCollectionResponseDto> BuildYearlyCollectionSummaryCoreAsync(
+        Guid tenantId,
+        int? year,
+        string? periodType,
+        Guid? branchId,
+        string? scopeMode,
+        string? calendarMonthKey)
+    {
+        var tz = ResolveIstTz();
+        var todayIst = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz).Date;
+        int targetYear = year.HasValue && year.Value >= 2000 && year.Value <= 2100 ? year.Value : todayIst.Year;
+        bool isFinancial = string.Equals(periodType, "Financial", StringComparison.OrdinalIgnoreCase);
+
+        DateTime startIst = isFinancial
+            ? new DateTime(targetYear, 4, 1)
+            : new DateTime(targetYear, 1, 1);
+        DateTime endIst = startIst.AddYears(1).AddDays(-1);
+        string normPeriodType = isFinancial ? "Financial" : "Calendar";
+        string periodLabel = isFinancial
+            ? $"FY {targetYear}-{(targetYear + 1) % 100:D2} (Apr {targetYear} – Mar {targetYear + 1})"
+            : $"Calendar Year {targetYear} (Jan {targetYear} – Dec {targetYear})";
+
+        DateTime utcStart = TimeZoneInfo.ConvertTimeToUtc(startIst, tz);
+        DateTime utcEnd = TimeZoneInfo.ConvertTimeToUtc(endIst.AddDays(1).AddTicks(-1), tz);
+
+        var targetBranchId = branchId ?? _currentUser.BranchId;
+        var payQuery = _dbContext.FeePayments
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Include(p => p.Invoice).ThenInclude(i => i!.Items)
+            .Include(p => p.Invoice).ThenInclude(i => i!.Student)
+            .Where(p => p.TenantId == tenantId
+                     && !p.IsReversed
+                     && !p.IsAdvanceAdjustment
+                     && p.PaymentDate >= utcStart
+                     && p.PaymentDate <= utcEnd
+                     && (p.Invoice == null || (p.Invoice.Status != InvoiceStatus.Cancelled && (p.Invoice.Student == null || !p.Invoice.Student.IsDeleted))));
+
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+        {
+            payQuery = payQuery.Where(p => p.BranchId == targetBranchId.Value || (p.Invoice != null && p.Invoice.BranchId == targetBranchId.Value));
+        }
+
+        if (!string.IsNullOrWhiteSpace(scopeMode) && !string.Equals(scopeMode, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            var sc = scopeMode.Trim().ToLowerInvariant();
+            if (sc == "school")
+                payQuery = payQuery.Where(p => p.Invoice != null && p.Invoice.Student != null && (p.Invoice.Student.IsSchoolStudent || (!p.Invoice.Student.IsCoachingStudent && p.Invoice.Student.BatchId == null)));
+            else if (sc == "coaching")
+                payQuery = payQuery.Where(p => p.Invoice != null && p.Invoice.Student != null && (p.Invoice.Student.IsCoachingStudent || (!p.Invoice.Student.IsSchoolStudent && p.Invoice.Student.ClassId == null)));
+        }
+
+        var payments = await payQuery.OrderBy(p => p.PaymentDate).ToListAsync();
+
+        var libQuery = _dbContext.LibraryCirculations
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(c => c.TenantId == tenantId
+                     && c.FineStatus == "Paid"
+                     && c.FineAmount > 0
+                     && ((c.FinePaidAt.HasValue && c.FinePaidAt >= utcStart && c.FinePaidAt <= utcEnd) ||
+                         (!c.FinePaidAt.HasValue && c.CreatedAt >= utcStart && c.CreatedAt <= utcEnd)));
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+            libQuery = libQuery.Where(c => c.BranchId == targetBranchId.Value);
+        var libCircs = await libQuery.ToListAsync();
+
+        var refundsQuery = _dbContext.StudentFeeRefunds
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(r => r.TenantId == tenantId && !r.IsDeleted && r.RefundDate >= utcStart && r.RefundDate <= utcEnd);
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+            refundsQuery = refundsQuery.Where(r => r.BranchId == targetBranchId.Value || r.BranchId == null);
+        var refunds = await refundsQuery.ToListAsync();
+
+        var monthOrder = Enumerable.Range(0, 12).Select(i => startIst.AddMonths(i)).ToList();
+        var mCash = new Dictionary<string, decimal>();
+        var mUpi = new Dictionary<string, decimal>();
+        var mBank = new Dictionary<string, decimal>();
+        var mChq = new Dictionary<string, decimal>();
+        var mLib = new Dictionary<string, decimal>();
+        var mRef = new Dictionary<string, decimal>();
+        var mRecs = new Dictionary<string, HashSet<string>>();
+
+        var dCash = new Dictionary<string, decimal>();
+        var dUpi = new Dictionary<string, decimal>();
+        var dBank = new Dictionary<string, decimal>();
+        var dChq = new Dictionary<string, decimal>();
+        var dLib = new Dictionary<string, decimal>();
+        var dRef = new Dictionary<string, decimal>();
+        var dRecs = new Dictionary<string, HashSet<string>>();
+
+        var headAccum = new Dictionary<string, (decimal Amount, HashSet<string> Receipts)>(StringComparer.OrdinalIgnoreCase);
+        void AddHeadStat(string headName, decimal amt, string recNo)
+        {
+            if (amt <= 0) return;
+            if (!headAccum.TryGetValue(headName, out var entry))
+                entry = (0m, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            entry.Amount += amt;
+            entry.Receipts.Add(recNo);
+            headAccum[headName] = entry;
+        }
+
+        void AddMap(Dictionary<string, decimal> dict, string key, decimal amt)
+        {
+            dict[key] = dict.GetValueOrDefault(key) + amt;
+        }
+        void AddRec(Dictionary<string, HashSet<string>> dict, string key, string rec)
+        {
+            if (!dict.TryGetValue(key, out var set))
+            {
+                set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                dict[key] = set;
+            }
+            set.Add(rec);
+        }
+
+        var libByReceipt = libCircs
+            .Where(c => !string.IsNullOrWhiteSpace(c.FinePaymentReceiptNumber))
+            .GroupBy(c => c.FinePaymentReceiptNumber!)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+        foreach (var grp in payments.GroupBy(p => p.ReceiptNumber))
+        {
+            var list = grp.ToList();
+            var first = list.First();
+            var istDt = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(first.PaymentDate, DateTimeKind.Utc), tz);
+            string mKey = istDt.ToString("yyyy-MM");
+            string dKey = istDt.ToString("yyyy-MM-dd");
+
+            foreach (var p in list)
+            {
+                if (p.Mode == PaymentMode.Cash) { AddMap(mCash, mKey, p.AmountPaid); AddMap(dCash, dKey, p.AmountPaid); }
+                else if (p.Mode == PaymentMode.UPI) { AddMap(mUpi, mKey, p.AmountPaid); AddMap(dUpi, dKey, p.AmountPaid); }
+                else if (p.Mode == PaymentMode.Cheque) { AddMap(mChq, mKey, p.AmountPaid); AddMap(dChq, dKey, p.AmountPaid); }
+                else { AddMap(mBank, mKey, p.AmountPaid); AddMap(dBank, dKey, p.AmountPaid); }
+            }
+
+            AddRec(mRecs, mKey, grp.Key);
+            AddRec(dRecs, dKey, grp.Key);
+
+            decimal totAmt = list.Sum(p => p.AmountPaid);
+            decimal advAmt = list.Sum(p => p.AdvanceDepositAmount);
+            decimal libAmt = libByReceipt.TryGetValue(grp.Key, out var lc) ? lc.Sum(c => c.FineAmount) : 0m;
+            if (libAmt > 0)
+            {
+                AddMap(mLib, mKey, libAmt);
+                AddMap(dLib, dKey, libAmt);
+                AddHeadStat("Library Fine", libAmt, grp.Key);
+            }
+            if (advAmt > 0)
+            {
+                AddHeadStat("Advance Wallet", advAmt, grp.Key);
+            }
+
+            decimal feePool = Math.Max(0m, totAmt - advAmt);
+            if (feePool > 0)
+            {
+                var rep = list.FirstOrDefault(p => p.Invoice != null) ?? first;
+                var items = rep.Invoice?.Items?.Where(it => it.Amount > 0).ToList() ?? new List<FeeInvoiceItem>();
+                decimal invAlloc = Math.Min(feePool, list.Sum(p => Math.Max(0m, p.AmountPaid - p.AdvanceDepositAmount)));
+                if (items.Count > 0)
+                {
+                    decimal totalItemAmt = items.Sum(it => it.Amount);
+                    if (totalItemAmt > 0)
+                    {
+                        decimal rem = invAlloc;
+                        for (int idx = 0; idx < items.Count; idx++)
+                        {
+                            var it = items[idx];
+                            decimal share = idx == items.Count - 1
+                                ? Math.Round(rem, 2)
+                                : Math.Round(invAlloc * (it.Amount / totalItemAmt), 2);
+                            rem = Math.Max(0m, rem - share);
+                            AddHeadStat(it.HeadName, share, grp.Key);
+                        }
+                    }
+                }
+                else
+                {
+                    AddHeadStat(rep.Invoice?.Title ?? "Tuition Fee", invAlloc, grp.Key);
+                }
+            }
+        }
+
+        var handledReceipts = payments.Select(p => p.ReceiptNumber).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in libCircs)
+        {
+            if (!string.IsNullOrWhiteSpace(c.FinePaymentReceiptNumber) && handledReceipts.Contains(c.FinePaymentReceiptNumber))
+                continue;
+            var rawDt = c.FinePaidAt ?? c.CreatedAt;
+            var istDt = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(rawDt, DateTimeKind.Utc), tz);
+            string mKey = istDt.ToString("yyyy-MM");
+            string dKey = istDt.ToString("yyyy-MM-dd");
+            string rKey = c.FinePaymentReceiptNumber ?? $"LIB-{c.Id:N}";
+            AddMap(mLib, mKey, c.FineAmount);
+            AddMap(dLib, dKey, c.FineAmount);
+            AddRec(mRecs, mKey, rKey);
+            AddRec(dRecs, dKey, rKey);
+            AddHeadStat("Library Fine", c.FineAmount, rKey);
+        }
+
+        foreach (var r in refunds)
+        {
+            var istDt = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(r.RefundDate, DateTimeKind.Utc), tz);
+            string mKey = istDt.ToString("yyyy-MM");
+            string dKey = istDt.ToString("yyyy-MM-dd");
+            AddMap(mRef, mKey, r.Amount);
+            AddMap(dRef, dKey, r.Amount);
+        }
+
+        decimal totalGrossAll = 0m;
+        var tempMonths = new List<(DateTime Dt, string Key, int Recs, decimal Cash, decimal Upi, decimal Bank, decimal Chq, decimal Lib, decimal Ref, decimal Gross, decimal Net)>();
+        foreach (var mDt in monthOrder)
+        {
+            string mKey = mDt.ToString("yyyy-MM");
+            decimal cash = Math.Round(mCash.GetValueOrDefault(mKey), 2);
+            decimal upi = Math.Round(mUpi.GetValueOrDefault(mKey), 2);
+            decimal bank = Math.Round(mBank.GetValueOrDefault(mKey), 2);
+            decimal chq = Math.Round(mChq.GetValueOrDefault(mKey), 2);
+            decimal lib = Math.Round(mLib.GetValueOrDefault(mKey), 2);
+            decimal refAmt = Math.Round(mRef.GetValueOrDefault(mKey), 2);
+            decimal gross = Math.Round(cash + upi + bank + chq + lib, 2);
+            decimal net = Math.Round(gross - refAmt, 2);
+            int recs = mRecs.TryGetValue(mKey, out var set) ? set.Count : 0;
+            totalGrossAll += gross;
+            tempMonths.Add((mDt, mKey, recs, cash, upi, bank, chq, lib, refAmt, gross, net));
+        }
+
+        var monthRows = tempMonths.Select(m => new MonthlyCollectionSummaryRowDto(
+            m.Dt.Year,
+            m.Dt.Month,
+            m.Key,
+            m.Dt.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture),
+            m.Recs,
+            m.Cash,
+            m.Upi,
+            m.Bank,
+            m.Chq,
+            m.Lib,
+            m.Ref,
+            m.Gross,
+            m.Net,
+            totalGrossAll > 0m ? Math.Round((m.Gross / totalGrossAll) * 100m, 1) : 0m
+        )).ToList();
+
+        var allDayKeys = dRecs.Keys.Union(dRef.Keys).OrderBy(k => k).ToList();
+        var dailyDays = allDayKeys.Select(dKey =>
+        {
+            var dt = DateTime.ParseExact(dKey, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            decimal cash = Math.Round(dCash.GetValueOrDefault(dKey), 2);
+            decimal upi = Math.Round(dUpi.GetValueOrDefault(dKey), 2);
+            decimal bank = Math.Round(dBank.GetValueOrDefault(dKey), 2);
+            decimal chq = Math.Round(dChq.GetValueOrDefault(dKey), 2);
+            decimal lib = Math.Round(dLib.GetValueOrDefault(dKey), 2);
+            decimal refAmt = Math.Round(dRef.GetValueOrDefault(dKey), 2);
+            decimal net = Math.Round(cash + upi + bank + chq + lib - refAmt, 2);
+            int recs = dRecs.TryGetValue(dKey, out var s) ? s.Count : 0;
+            return new DailyCollectionCalendarDayDto(dKey, dt.Day, recs, cash, upi, bank, chq, lib, refAmt, net);
+        }).ToList();
+
+        string defaultCalMonth = !string.IsNullOrWhiteSpace(calendarMonthKey) && monthRows.Any(m => m.MonthKey == calendarMonthKey)
+            ? calendarMonthKey!
+            : (monthRows.FirstOrDefault(m => m.MonthKey == todayIst.ToString("yyyy-MM"))?.MonthKey
+                ?? monthRows.OrderByDescending(m => m.GrossCollected).First().MonthKey);
+
+        var headTotals = headAccum
+            .OrderByDescending(kv => kv.Value.Amount)
+            .Select(kv => new CollectionRegisterHeadTotalDto(kv.Key, Math.Round(kv.Value.Amount, 2), kv.Value.Receipts.Count))
+            .ToList();
+
+        decimal totalCash = Math.Round(monthRows.Sum(m => m.CashTotal), 2);
+        decimal totalUpi = Math.Round(monthRows.Sum(m => m.UpiTotal), 2);
+        decimal totalBank = Math.Round(monthRows.Sum(m => m.BankTotal), 2);
+        decimal totalCheque = Math.Round(monthRows.Sum(m => m.ChequeTotal), 2);
+        decimal totalLib = Math.Round(monthRows.Sum(m => m.LibraryFineTotal), 2);
+        decimal totalRef = Math.Round(monthRows.Sum(m => m.RefundsTotal), 2);
+        decimal totalNet = Math.Round(totalGrossAll - totalRef, 2);
+
+        return new YearlyCollectionResponseDto(
+            targetYear,
+            normPeriodType,
+            periodLabel,
+            startIst.ToString("yyyy-MM-dd"),
+            endIst.ToString("yyyy-MM-dd"),
+            monthRows.Sum(m => m.ReceiptsCount),
+            Math.Round(totalGrossAll, 2),
+            totalCash,
+            totalUpi,
+            totalBank,
+            totalCheque,
+            totalLib,
+            totalRef,
+            totalNet,
+            defaultCalMonth,
+            monthRows,
+            dailyDays,
+            headTotals
+        );
+    }
+
+    [HttpGet("yearly-collection")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<YearlyCollectionResponseDto>> GetYearlyCollectionSummary(
+        [FromQuery] int? year = null,
+        [FromQuery] string? periodType = "Calendar",
+        [FromQuery] Guid? branchId = null,
+        [FromQuery] string? scopeMode = null,
+        [FromQuery] string? calendarMonthKey = null)
+    {
+        if (!await CanAccessYearlyCollectionAsync())
+            return Forbid();
+
+        var dto = await BuildYearlyCollectionSummaryCoreAsync(
+            _currentUser.TenantId,
+            year,
+            periodType,
+            branchId,
+            scopeMode,
+            calendarMonthKey);
+
+        return Ok(dto);
+    }
+
+    [HttpGet("yearly-collection/month-details")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<YearlyMonthHoverDetailsDto>> GetYearlyCollectionMonthDetails(
+        [FromQuery] string monthKey,
+        [FromQuery] Guid? branchId = null,
+        [FromQuery] string? scopeMode = null)
+    {
+        if (!await CanAccessYearlyCollectionAsync())
+            return Forbid();
+
+        if (!DateTime.TryParseExact(
+                (monthKey ?? string.Empty).Trim() + "-01",
+                "yyyy-MM-dd",
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None,
+                out var startIst))
+        {
+            return BadRequest(new { message = "Invalid monthKey format. Expected yyyy-MM." });
+        }
+
+        var tz = ResolveIstTz();
+        DateTime endIst = startIst.AddMonths(1).AddDays(-1);
+        DateTime utcStart = TimeZoneInfo.ConvertTimeToUtc(startIst, tz);
+        DateTime utcEnd = TimeZoneInfo.ConvertTimeToUtc(endIst.AddDays(1).AddTicks(-1), tz);
+
+        var tenantId = _currentUser.TenantId;
+        var targetBranchId = branchId ?? _currentUser.BranchId;
+        string? normScope = string.IsNullOrWhiteSpace(scopeMode) ? null : scopeMode.Trim().ToLowerInvariant();
+
+        static string FormatClassOrBatch(Student? stu)
+        {
+            if (stu == null) return "N/A";
+            var parts = new List<string>();
+            if (stu.Class != null && !string.IsNullOrWhiteSpace(stu.Class.Name))
+            {
+                string sec = stu.Section != null && !string.IsNullOrWhiteSpace(stu.Section.Name) ? $" ({stu.Section.Name})" : "";
+                parts.Add($"{stu.Class.Name}{sec}");
+            }
+            if (stu.Batch != null && !string.IsNullOrWhiteSpace(stu.Batch.Name))
+            {
+                parts.Add(stu.Batch.Name);
+            }
+            return parts.Count > 0 ? string.Join(" / ", parts) : "N/A";
+        }
+
+        var payQuery = _dbContext.FeePayments
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Include(p => p.Branch)
+            .Include(p => p.Invoice).ThenInclude(i => i!.Branch)
+            .Include(p => p.Invoice).ThenInclude(i => i!.Items)
+            .Include(p => p.Invoice).ThenInclude(i => i!.Student).ThenInclude(s => s!.Class)
+            .Include(p => p.Invoice).ThenInclude(i => i!.Student).ThenInclude(s => s!.Section)
+            .Include(p => p.Invoice).ThenInclude(i => i!.Student).ThenInclude(s => s!.Batch)
+            .Where(p => p.TenantId == tenantId
+                     && !p.IsReversed
+                     && !p.IsAdvanceAdjustment
+                     && p.PaymentDate >= utcStart
+                     && p.PaymentDate <= utcEnd
+                     && (p.Invoice == null || (p.Invoice.Status != InvoiceStatus.Cancelled && (p.Invoice.Student == null || !p.Invoice.Student.IsDeleted))));
+
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+        {
+            payQuery = payQuery.Where(p => p.BranchId == targetBranchId.Value || (p.Invoice != null && p.Invoice.BranchId == targetBranchId.Value));
+        }
+
+        if (normScope == "school")
+            payQuery = payQuery.Where(p => p.Invoice != null && p.Invoice.Student != null && (p.Invoice.Student.IsSchoolStudent || (!p.Invoice.Student.IsCoachingStudent && p.Invoice.Student.BatchId == null)));
+        else if (normScope == "coaching")
+            payQuery = payQuery.Where(p => p.Invoice != null && p.Invoice.Student != null && (p.Invoice.Student.IsCoachingStudent || (!p.Invoice.Student.IsSchoolStudent && p.Invoice.Student.ClassId == null)));
+
+        var payments = await payQuery.OrderByDescending(p => p.PaymentDate).ToListAsync();
+
+        var libQuery = _dbContext.LibraryCirculations
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Include(c => c.Student).ThenInclude(s => s!.Class)
+            .Include(c => c.Student).ThenInclude(s => s!.Section)
+            .Include(c => c.Student).ThenInclude(s => s!.Batch)
+            .Include(c => c.Teacher)
+            .Where(c => c.TenantId == tenantId
+                     && c.FineStatus == "Paid"
+                     && c.FineAmount > 0
+                     && ((c.FinePaidAt.HasValue && c.FinePaidAt >= utcStart && c.FinePaidAt <= utcEnd) ||
+                         (!c.FinePaidAt.HasValue && c.CreatedAt >= utcStart && c.CreatedAt <= utcEnd)));
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+            libQuery = libQuery.Where(c => c.BranchId == targetBranchId.Value);
+        var libCircs = await libQuery.ToListAsync();
+
+        var refundsQuery = _dbContext.StudentFeeRefunds
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Include(r => r.Branch)
+            .Include(r => r.Student).ThenInclude(s => s!.Class)
+            .Include(r => r.Student).ThenInclude(s => s!.Section)
+            .Include(r => r.Student).ThenInclude(s => s!.Batch)
+            .Where(r => r.TenantId == tenantId && !r.IsDeleted && r.RefundDate >= utcStart && r.RefundDate <= utcEnd);
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+            refundsQuery = refundsQuery.Where(r => r.BranchId == targetBranchId.Value || r.BranchId == null);
+        if (normScope == "school")
+            refundsQuery = refundsQuery.Where(r => r.Student != null && (r.Student.IsSchoolStudent || (!r.Student.IsCoachingStudent && r.Student.BatchId == null)));
+        else if (normScope == "coaching")
+            refundsQuery = refundsQuery.Where(r => r.Student != null && (r.Student.IsCoachingStudent || (!r.Student.IsSchoolStudent && r.Student.ClassId == null)));
+        var refunds = await refundsQuery.OrderByDescending(r => r.RefundDate).ToListAsync();
+
+        var libByReceipt = libCircs
+            .Where(c => !string.IsNullOrWhiteSpace(c.FinePaymentReceiptNumber))
+            .GroupBy(c => c.FinePaymentReceiptNumber!)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+        decimal cashTotal = 0m, upiTotal = 0m, bankTotal = 0m, chqTotal = 0m, libTotal = 0m, refTotal = 0m;
+        var headAccum = new Dictionary<string, (decimal Amount, HashSet<string> Receipts)>(StringComparer.OrdinalIgnoreCase);
+        var dayAmt = new Dictionary<string, decimal>();
+        var dayRecs = new Dictionary<string, HashSet<string>>();
+        var receiptRows = new List<YearlyMonthReceiptDetailDto>();
+
+        void AddHead(string headName, decimal amt, string recNo)
+        {
+            if (amt <= 0) return;
+            if (!headAccum.TryGetValue(headName, out var entry))
+                entry = (0m, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            entry.Amount += amt;
+            entry.Receipts.Add(recNo);
+            headAccum[headName] = entry;
+        }
+
+        void AddDay(string dKey, decimal netDelta, string? recNo)
+        {
+            dayAmt[dKey] = dayAmt.GetValueOrDefault(dKey) + netDelta;
+            if (!string.IsNullOrWhiteSpace(recNo))
+            {
+                if (!dayRecs.TryGetValue(dKey, out var set))
+                {
+                    set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    dayRecs[dKey] = set;
+                }
+                set.Add(recNo);
+            }
+        }
+
+        var receiptCountSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var grp in payments.GroupBy(p => p.ReceiptNumber))
+        {
+            var list = grp.ToList();
+            var first = list.First();
+            var rep = list.FirstOrDefault(p => p.Invoice?.Student != null) ?? first;
+            var stu = rep.Invoice?.Student;
+            var istDt = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(first.PaymentDate, DateTimeKind.Utc), tz);
+            string dKey = istDt.ToString("yyyy-MM-dd");
+
+            receiptCountSet.Add(grp.Key);
+
+            var modes = new HashSet<string>();
+            var refs = new List<string>();
+            foreach (var p in list)
+            {
+                modes.Add(p.Mode.ToString());
+                if (p.Mode == PaymentMode.Cash) cashTotal += p.AmountPaid;
+                else if (p.Mode == PaymentMode.UPI) upiTotal += p.AmountPaid;
+                else if (p.Mode == PaymentMode.Cheque) chqTotal += p.AmountPaid;
+                else bankTotal += p.AmountPaid;
+
+                string? rStr = !string.IsNullOrWhiteSpace(p.UpiRrn) ? p.UpiRrn : p.TransactionRef;
+                if (!string.IsNullOrWhiteSpace(rStr) && !refs.Contains(rStr)) refs.Add(rStr);
+            }
+
+            decimal totAmt = list.Sum(p => p.AmountPaid);
+            decimal advAmt = list.Sum(p => p.AdvanceDepositAmount);
+            decimal libAmt = libByReceipt.TryGetValue(grp.Key, out var lc) ? lc.Sum(c => c.FineAmount) : 0m;
+            if (libAmt > 0)
+            {
+                libTotal += libAmt;
+                AddHead("Library Fine", libAmt, grp.Key);
+            }
+            if (advAmt > 0)
+            {
+                AddHead("Advance Wallet", advAmt, grp.Key);
+            }
+
+            var recHeads = new List<string>();
+            decimal feePool = Math.Max(0m, totAmt - advAmt);
+            if (feePool > 0)
+            {
+                var items = rep.Invoice?.Items?.Where(it => it.Amount > 0).ToList() ?? new List<FeeInvoiceItem>();
+                decimal invAlloc = Math.Min(feePool, list.Sum(p => Math.Max(0m, p.AmountPaid - p.AdvanceDepositAmount)));
+                if (items.Count > 0)
+                {
+                    decimal totalItemAmt = items.Sum(it => it.Amount);
+                    if (totalItemAmt > 0)
+                    {
+                        decimal rem = invAlloc;
+                        for (int idx = 0; idx < items.Count; idx++)
+                        {
+                            var it = items[idx];
+                            decimal share = idx == items.Count - 1
+                                ? Math.Round(rem, 2)
+                                : Math.Round(invAlloc * (it.Amount / totalItemAmt), 2);
+                            rem = Math.Max(0m, rem - share);
+                            if (share > 0)
+                            {
+                                AddHead(it.HeadName, share, grp.Key);
+                                recHeads.Add($"{it.HeadName}: ₹{share:N0}");
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    string hName = rep.Invoice?.Title ?? "Tuition Fee";
+                    AddHead(hName, invAlloc, grp.Key);
+                    recHeads.Add($"{hName}: ₹{invAlloc:N0}");
+                }
+            }
+            if (advAmt > 0) recHeads.Add($"Advance Wallet: ₹{advAmt:N0}");
+            if (libAmt > 0) recHeads.Add($"Library Fine: ₹{libAmt:N0}");
+
+            decimal recTotal = Math.Round(totAmt + libAmt, 2);
+            AddDay(dKey, recTotal, grp.Key);
+
+            string stuName = stu?.StudentName ?? (libByReceipt.TryGetValue(grp.Key, out var libRows) ? (libRows.FirstOrDefault()?.Student?.StudentName ?? "Student") : "Student");
+            string rollOrAdm = stu != null
+                ? ((normScope == "school" ? (stu.SchoolRollNumber ?? stu.RollNumber) : (stu.RollNumber ?? stu.SchoolRollNumber)) ?? stu.AdmissionNumber ?? "-")
+                : "-";
+
+            receiptRows.Add(new YearlyMonthReceiptDetailDto(
+                grp.Key,
+                first.PaymentDate,
+                stuName,
+                stu?.ParentName,
+                stu?.ParentWhatsAppPhone,
+                rollOrAdm,
+                FormatClassOrBatch(stu),
+                rep.Branch?.Name ?? rep.Invoice?.Branch?.Name,
+                string.Join(" + ", modes),
+                refs.Count > 0 ? string.Join(", ", refs) : null,
+                recHeads.Count > 0 ? string.Join(", ", recHeads) : "Fee Payment",
+                recTotal,
+                false
+            ));
+        }
+
+        var handledReceipts = payments.Select(p => p.ReceiptNumber).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in libCircs)
+        {
+            if (!string.IsNullOrWhiteSpace(c.FinePaymentReceiptNumber) && handledReceipts.Contains(c.FinePaymentReceiptNumber))
+                continue;
+            var rawDt = c.FinePaidAt ?? c.CreatedAt;
+            var istDt = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(rawDt, DateTimeKind.Utc), tz);
+            string dKey = istDt.ToString("yyyy-MM-dd");
+            string rKey = c.FinePaymentReceiptNumber ?? $"LIB-{c.Id:N}"[..12];
+            receiptCountSet.Add(rKey);
+            libTotal += c.FineAmount;
+            AddHead("Library Fine", c.FineAmount, rKey);
+            AddDay(dKey, c.FineAmount, rKey);
+            receiptRows.Add(new YearlyMonthReceiptDetailDto(
+                rKey,
+                rawDt,
+                c.Student?.StudentName ?? c.Teacher?.FullName ?? "Library Member",
+                c.Student?.ParentName,
+                c.Student?.ParentWhatsAppPhone,
+                c.Student?.SchoolRollNumber ?? c.Student?.RollNumber ?? "-",
+                FormatClassOrBatch(c.Student),
+                null,
+                "Cash / Library",
+                null,
+                $"Library Fine: ₹{c.FineAmount:N0}",
+                Math.Round(c.FineAmount, 2),
+                false
+            ));
+        }
+
+        foreach (var r in refunds)
+        {
+            var istDt = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(r.RefundDate, DateTimeKind.Utc), tz);
+            string dKey = istDt.ToString("yyyy-MM-dd");
+            refTotal += r.Amount;
+            AddDay(dKey, -r.Amount, null);
+            receiptRows.Add(new YearlyMonthReceiptDetailDto(
+                r.VoucherNumber,
+                r.RefundDate,
+                r.Student?.StudentName ?? r.RecipientName ?? "Student",
+                r.Student?.ParentName ?? r.RecipientName,
+                r.Student?.ParentWhatsAppPhone,
+                r.Student?.SchoolRollNumber ?? r.Student?.RollNumber ?? r.Student?.AdmissionNumber ?? "-",
+                FormatClassOrBatch(r.Student),
+                r.Branch?.Name,
+                $"Refund ({r.RefundMode})",
+                r.TransactionRef,
+                $"{r.RefundType}: {r.Reason}",
+                Math.Round(r.Amount, 2),
+                true
+            ));
+        }
+
+        receiptRows = receiptRows.OrderByDescending(r => r.PaymentDate).ToList();
+
+        var headTotals = headAccum
+            .OrderByDescending(kv => kv.Value.Amount)
+            .Select(kv => new CollectionRegisterHeadTotalDto(kv.Key, Math.Round(kv.Value.Amount, 2), kv.Value.Receipts.Count))
+            .ToList();
+
+        var dayBars = dayAmt.Keys
+            .Union(dayRecs.Keys)
+            .OrderBy(k => k)
+            .Select(dKey =>
+            {
+                var dt = DateTime.ParseExact(dKey, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                int recs = dayRecs.TryGetValue(dKey, out var set) ? set.Count : 0;
+                return new YearlyMonthDayBarDto(
+                    dKey,
+                    dt.ToString("dd MMM", System.Globalization.CultureInfo.InvariantCulture),
+                    recs,
+                    Math.Round(dayAmt.GetValueOrDefault(dKey), 2)
+                );
+            })
+            .ToList();
+
+        decimal gross = Math.Round(cashTotal + upiTotal + bankTotal + chqTotal + libTotal, 2);
+        decimal net = Math.Round(gross - refTotal, 2);
+
+        return Ok(new YearlyMonthHoverDetailsDto(
+            startIst.ToString("yyyy-MM"),
+            startIst.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture),
+            receiptCountSet.Count,
+            gross,
+            Math.Round(cashTotal, 2),
+            Math.Round(upiTotal, 2),
+            Math.Round(bankTotal, 2),
+            Math.Round(chqTotal, 2),
+            Math.Round(libTotal, 2),
+            Math.Round(refTotal, 2),
+            net,
+            headTotals,
+            dayBars,
+            receiptRows
+        ));
+    }
+
+    private static string EscapeIcsText(string? s)
+    {
+        return (s ?? string.Empty)
+            .Replace("\\", "\\\\")
+            .Replace(";", "\\;")
+            .Replace(",", "\\,")
+            .Replace("\r\n", "\\n")
+            .Replace("\n", "\\n");
+    }
+
+    [HttpGet("yearly-collection/ics")]
+    public async Task<IActionResult> DownloadYearlyCollectionIcs(
+        [FromQuery] int? year = null,
+        [FromQuery] string? periodType = "Calendar",
+        [FromQuery] Guid? branchId = null,
+        [FromQuery] string? scopeMode = null,
+        [FromQuery] string? monthKey = null)
+    {
+        if (!await CanAccessYearlyCollectionAsync())
+            return Forbid();
+
+        var tenantId = _currentUser.TenantId;
+        var summary = await BuildYearlyCollectionSummaryCoreAsync(tenantId, year, periodType, branchId, scopeMode, monthKey);
+        var instName = (await _dbContext.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId))?.Name ?? "Institute";
+
+        var sb = new StringBuilder();
+        sb.AppendLine("BEGIN:VCALENDAR");
+        sb.AppendLine("VERSION:2.0");
+        sb.AppendLine("PRODID:-//IMSERP//YearlyFeeCollectionCalendar//EN");
+        sb.AppendLine("CALSCALE:GREGORIAN");
+        sb.AppendLine("METHOD:PUBLISH");
+        sb.AppendLine($"X-WR-CALNAME:{EscapeIcsText(instName)} - Fee Collections ({summary.Year})");
+        sb.AppendLine("X-WR-TIMEZONE:Asia/Kolkata");
+
+        string stamp = DateTime.UtcNow.ToString("yyyyMMddTHHmmssZ");
+
+        foreach (var m in summary.Months)
+        {
+            if (m.GrossCollected <= 0m && m.RefundsTotal <= 0m) continue;
+            var endDay = new DateTime(m.Year, m.Month, DateTime.DaysInMonth(m.Year, m.Month));
+            string dtStart = endDay.ToString("yyyyMMdd");
+            string dtEnd = endDay.AddDays(1).ToString("yyyyMMdd");
+            string uid = $"imserp-m-{tenantId:N}-{m.MonthKey}@imserp";
+            string title = $"{instName} Fee Collection ({m.MonthLabel}): ₹{m.NetCollection:N0}";
+            string desc = $"Receipts: {m.ReceiptsCount}\\nGross: ₹{m.GrossCollected:N2}\\nCash: ₹{m.CashTotal:N2} | UPI: ₹{m.UpiTotal:N2} | Bank/Chq: ₹{(m.BankTotal + m.ChequeTotal):N2}\\nLib Fine: ₹{m.LibraryFineTotal:N2} | Refunds: ₹{m.RefundsTotal:N2}\\nNet Collection: ₹{m.NetCollection:N2}";
+
+            sb.AppendLine("BEGIN:VEVENT");
+            sb.AppendLine($"UID:{uid}");
+            sb.AppendLine($"DTSTAMP:{stamp}");
+            sb.AppendLine($"DTSTART;VALUE=DATE:{dtStart}");
+            sb.AppendLine($"DTEND;VALUE=DATE:{dtEnd}");
+            sb.AppendLine($"SUMMARY:{EscapeIcsText(title)}");
+            sb.AppendLine($"DESCRIPTION:{desc}");
+            sb.AppendLine("END:VEVENT");
+        }
+
+        var daysToInclude = !string.IsNullOrWhiteSpace(monthKey)
+            ? summary.DailyDays.Where(d => d.DateIst.StartsWith(monthKey!, StringComparison.OrdinalIgnoreCase)).ToList()
+            : summary.DailyDays;
+
+        foreach (var d in daysToInclude)
+        {
+            var dt = DateTime.ParseExact(d.DateIst, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            string uid = $"imserp-d-{tenantId:N}-{d.DateIst}@imserp";
+            string title = $"Daily Fee Collection: ₹{d.NetCollection:N0} ({d.ReceiptsCount} Receipts)";
+            string desc = $"{instName}\\nDate (IST): {dt:dd MMM yyyy}\\nCash: ₹{d.CashTotal:N2} | UPI: ₹{d.UpiTotal:N2} | Bank/Chq: ₹{(d.BankTotal + d.ChequeTotal):N2}\\nRefunds: ₹{d.RefundsTotal:N2} | Net: ₹{d.NetCollection:N2}";
+
+            sb.AppendLine("BEGIN:VEVENT");
+            sb.AppendLine($"UID:{uid}");
+            sb.AppendLine($"DTSTAMP:{stamp}");
+            sb.AppendLine($"DTSTART;VALUE=DATE:{dt:yyyyMMdd}");
+            sb.AppendLine($"DTEND;VALUE=DATE:{dt.AddDays(1):yyyyMMdd}");
+            sb.AppendLine($"SUMMARY:{EscapeIcsText(title)}");
+            sb.AppendLine($"DESCRIPTION:{desc}");
+            sb.AppendLine("END:VEVENT");
+        }
+
+        sb.AppendLine("END:VCALENDAR");
+        var bytes = Encoding.UTF8.GetBytes(sb.ToString());
+        return File(bytes, "text/calendar; charset=utf-8", $"IMSERP-Collection-{summary.Year}.ics");
+    }
+
+    private string ComputeGoogleStateSignature(string payload)
+    {
+        var key = _configuration["Jwt:Key"] ?? throw new InvalidOperationException("Jwt:Key not configured");
+        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(key));
+        return Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+    }
+
+    private string BuildGoogleOAuthRedirectUri()
+    {
+        string scheme = Request.Headers["X-Forwarded-Proto"].FirstOrDefault() ?? Request.Scheme;
+        string host = Request.Headers["X-Forwarded-Host"].FirstOrDefault() ?? Request.Host.Value;
+        return $"{scheme}://{host}/api/fees/google-calendar/oauth-callback";
+    }
+
+    private static string BuildDeterministicGoogleEventId(string rawKey)
+    {
+        // Google Calendar v3 event IDs require base32hex chars [a-v0-9], 5..1024 chars (hex [a-f0-9] is strictly a subset).
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(rawKey));
+        return "imserp" + Convert.ToHexString(hash).ToLowerInvariant()[..32];
+    }
+
+    [HttpGet("google-calendar/config")]
+    public async Task<ActionResult<GoogleCalendarConfigDto>> GetGoogleCalendarConfig()
+    {
+        if (!await CanAccessYearlyCollectionAsync())
+            return Forbid();
+
+        var settings = await _dbContext.AutomationSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.TenantId == _currentUser.TenantId);
+
+        return Ok(new GoogleCalendarConfigDto(
+            settings?.GoogleCalendarEnabled ?? false,
+            settings?.GoogleCalendarClientId,
+            !string.IsNullOrWhiteSpace(settings?.GoogleCalendarClientSecret),
+            string.IsNullOrWhiteSpace(settings?.GoogleCalendarId) ? "primary" : settings!.GoogleCalendarId!,
+            !string.IsNullOrWhiteSpace(settings?.GoogleCalendarRefreshToken),
+            settings?.GoogleCalendarAutoSyncOnDayClose ?? false,
+            settings?.GoogleCalendarLastSyncAt,
+            settings?.GoogleCalendarLastSyncStatus,
+            BuildGoogleOAuthRedirectUri()
+        ));
+    }
+
+    [HttpPut("google-calendar/config")]
+    public async Task<ActionResult<GoogleCalendarConfigDto>> SaveGoogleCalendarConfig([FromBody] UpdateGoogleCalendarConfigDto dto)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Edit) &&
+            !await _menuPermissions.HasPermissionAsync("/fees/yearly-collection", MenuPermissionOperation.Edit))
+            return Forbid();
+
+        var tenantId = _currentUser.TenantId;
+        var settings = await _dbContext.AutomationSettings
+            .FirstOrDefaultAsync(s => s.TenantId == tenantId);
+
+        if (settings == null)
+        {
+            settings = new AutomationSettings
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tenantId,
+                UpdatedAt = DateTime.UtcNow
+            };
+            _dbContext.AutomationSettings.Add(settings);
+        }
+
+        settings.GoogleCalendarEnabled = dto.Enabled;
+        if (dto.ClientId != null)
+            settings.GoogleCalendarClientId = string.IsNullOrWhiteSpace(dto.ClientId) ? null : dto.ClientId.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.ClientSecret))
+            settings.GoogleCalendarClientSecret = dto.ClientSecret.Trim();
+        settings.GoogleCalendarId = string.IsNullOrWhiteSpace(dto.CalendarId) ? "primary" : dto.CalendarId.Trim();
+        settings.GoogleCalendarAutoSyncOnDayClose = dto.AutoSyncOnDayClose;
+
+        if (dto.ClearConnection)
+        {
+            settings.GoogleCalendarAccessToken = null;
+            settings.GoogleCalendarRefreshToken = null;
+            settings.GoogleCalendarTokenExpiryUtc = null;
+            settings.GoogleCalendarLastSyncStatus = "Disconnected by user";
+        }
+        settings.UpdatedAt = DateTime.UtcNow;
+
+        await _dbContext.SaveChangesAsync();
+
+        return Ok(new GoogleCalendarConfigDto(
+            settings.GoogleCalendarEnabled,
+            settings.GoogleCalendarClientId,
+            !string.IsNullOrWhiteSpace(settings.GoogleCalendarClientSecret),
+            settings.GoogleCalendarId ?? "primary",
+            !string.IsNullOrWhiteSpace(settings.GoogleCalendarRefreshToken),
+            settings.GoogleCalendarAutoSyncOnDayClose,
+            settings.GoogleCalendarLastSyncAt,
+            settings.GoogleCalendarLastSyncStatus,
+            BuildGoogleOAuthRedirectUri()
+        ));
+    }
+
+    [HttpGet("google-calendar/auth-url")]
+    public async Task<ActionResult<object>> GetGoogleCalendarAuthUrl()
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Edit) &&
+            !await _menuPermissions.HasPermissionAsync("/fees/yearly-collection", MenuPermissionOperation.Edit))
+            return Forbid();
+
+        var settings = await _dbContext.AutomationSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.TenantId == _currentUser.TenantId);
+
+        if (settings == null || string.IsNullOrWhiteSpace(settings.GoogleCalendarClientId) || string.IsNullOrWhiteSpace(settings.GoogleCalendarClientSecret))
+        {
+            return BadRequest(new { message = "Please save your Google OAuth Client ID and Client Secret first before connecting Google Calendar." });
+        }
+
+        string redirectUri = BuildGoogleOAuthRedirectUri();
+        long expUnix = DateTimeOffset.UtcNow.AddMinutes(15).ToUnixTimeSeconds();
+        string payload = $"{_currentUser.TenantId:N}:{expUnix}";
+        string sig = ComputeGoogleStateSignature(payload);
+        string state = $"{payload}:{sig}";
+
+        string url = "https://accounts.google.com/o/oauth2/v2/auth"
+            + $"?client_id={Uri.EscapeDataString(settings.GoogleCalendarClientId.Trim())}"
+            + $"&redirect_uri={Uri.EscapeDataString(redirectUri)}"
+            + "&response_type=code"
+            + $"&scope={Uri.EscapeDataString("https://www.googleapis.com/auth/calendar.events")}"
+            + "&access_type=offline"
+            + "&prompt=consent"
+            + $"&state={Uri.EscapeDataString(state)}";
+
+        return Ok(new { authUrl = url, redirectUri });
+    }
+
+    [HttpGet("google-calendar/oauth-callback")]
+    [AllowAnonymous]
+    public async Task<ContentResult> GoogleCalendarOAuthCallback(
+        [FromQuery] string? code = null,
+        [FromQuery] string? state = null,
+        [FromQuery] string? error = null)
+    {
+        static ContentResult HtmlReply(string title, string msg, bool ok)
+        {
+            string bg = ok ? "#ecfdf5" : "#fef2f2";
+            string fg = ok ? "#065f46" : "#991b1b";
+            string html = $@"<!doctype html><html><head><meta charset='utf-8'><title>{title}</title></head>
+<body style='font-family:Segoe UI,Arial,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#f8fafc;margin:0'>
+<div style='max-width:440px;padding:24px;border-radius:12px;background:{bg};color:{fg};border:1px solid #cbd5e1;text-align:center'>
+<h2 style='margin:0 0 8px'>{title}</h2><p style='margin:0 0 14px;font-size:14px'>{msg}</p>
+<script>try{{if(window.opener){{window.opener.postMessage({{type:'IMSERP_GCAL_CONNECTED',success:{(ok ? "true" : "false")}}},'*');}}setTimeout(function(){{window.close();}},1600);}}catch(e){{}}</script>
+</div></body></html>";
+            return new ContentResult { Content = html, ContentType = "text/html", StatusCode = 200 };
+        }
+
+        if (!string.IsNullOrWhiteSpace(error))
+            return HtmlReply("Google Calendar Authorization Cancelled", System.Net.WebUtility.HtmlEncode(error), false);
+
+        if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(state))
+            return HtmlReply("Invalid OAuth Callback", "Missing authorization code or state.", false);
+
+        var parts = state.Split(':');
+        if (parts.Length != 3 || !Guid.TryParseExact(parts[0], "N", out var tenantId) || !long.TryParse(parts[1], out var expUnix))
+            return HtmlReply("Invalid State", "Signed authorization state is malformed.", false);
+
+        if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() > expUnix)
+            return HtmlReply("Authorization Expired", "Please retry connecting Google Calendar from IMSERP.", false);
+
+        string expectedSig = ComputeGoogleStateSignature($"{parts[0]}:{parts[1]}");
+        if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expectedSig), Encoding.UTF8.GetBytes(parts[2])))
+            return HtmlReply("Verification Failed", "OAuth state signature mismatch.", false);
+
+        var settings = await _dbContext.AutomationSettings
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(s => s.TenantId == tenantId);
+
+        if (settings == null || string.IsNullOrWhiteSpace(settings.GoogleCalendarClientId) || string.IsNullOrWhiteSpace(settings.GoogleCalendarClientSecret))
+            return HtmlReply("Configuration Missing", "Tenant Google Client ID/Secret not found.", false);
+
+        var client = _httpClientFactory.CreateClient();
+        try
+        {
+            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["code"] = code,
+                ["client_id"] = settings.GoogleCalendarClientId.Trim(),
+                ["client_secret"] = settings.GoogleCalendarClientSecret.Trim(),
+                ["redirect_uri"] = BuildGoogleOAuthRedirectUri(),
+                ["grant_type"] = "authorization_code"
+            });
+
+            using var tokenRes = await client.PostAsync("https://oauth2.googleapis.com/token", form);
+            var tokenJson = await tokenRes.Content.ReadAsStringAsync();
+            if (!tokenRes.IsSuccessStatusCode)
+                return HtmlReply("Token Exchange Failed", System.Net.WebUtility.HtmlEncode(tokenJson), false);
+
+            using var doc = JsonDocument.Parse(tokenJson);
+            string? accessToken = doc.RootElement.TryGetProperty("access_token", out var atEl) ? atEl.GetString() : null;
+            string? refreshToken = doc.RootElement.TryGetProperty("refresh_token", out var rtEl) ? rtEl.GetString() : null;
+            int expiresIn = doc.RootElement.TryGetProperty("expires_in", out var exEl) ? exEl.GetInt32() : 3600;
+
+            if (string.IsNullOrWhiteSpace(accessToken))
+                return HtmlReply("Token Error", "Google did not return an access token.", false);
+
+            settings.GoogleCalendarAccessToken = accessToken;
+            if (!string.IsNullOrWhiteSpace(refreshToken))
+                settings.GoogleCalendarRefreshToken = refreshToken;
+            settings.GoogleCalendarTokenExpiryUtc = DateTime.UtcNow.AddSeconds(Math.Max(60, expiresIn - 60));
+            settings.GoogleCalendarEnabled = true;
+            settings.GoogleCalendarLastSyncStatus = "Connected to Google Calendar";
+            settings.UpdatedAt = DateTime.UtcNow;
+
+            // [AllowAnonymous] OAuth callback verified tenant via HMAC state; authorize tenant-scoped write cleanly.
+            HttpContext.Items["TrustedTenantWrite"] = true;
+            try
+            {
+                await _dbContext.SaveChangesAsync();
+            }
+            finally
+            {
+                HttpContext.Items.Remove("TrustedTenantWrite");
+            }
+
+            return HtmlReply("Google Calendar Connected!", "Your school account is now linked. You can return to IMSERP and sync collections.", true);
+        }
+        catch (Exception ex)
+        {
+            return HtmlReply("Google Calendar Connection Error", System.Net.WebUtility.HtmlEncode(ex.Message), false);
+        }
+    }
+
+    private async Task<string?> EnsureValidGoogleAccessTokenAsync(AutomationSettings settings, HttpClient client)
+    {
+        if (!string.IsNullOrWhiteSpace(settings.GoogleCalendarAccessToken) &&
+            settings.GoogleCalendarTokenExpiryUtc.HasValue &&
+            settings.GoogleCalendarTokenExpiryUtc.Value > DateTime.UtcNow.AddMinutes(2))
+        {
+            return settings.GoogleCalendarAccessToken;
+        }
+
+        if (string.IsNullOrWhiteSpace(settings.GoogleCalendarRefreshToken) ||
+            string.IsNullOrWhiteSpace(settings.GoogleCalendarClientId) ||
+            string.IsNullOrWhiteSpace(settings.GoogleCalendarClientSecret))
+        {
+            return null;
+        }
+
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["client_id"] = settings.GoogleCalendarClientId.Trim(),
+            ["client_secret"] = settings.GoogleCalendarClientSecret.Trim(),
+            ["refresh_token"] = settings.GoogleCalendarRefreshToken.Trim(),
+            ["grant_type"] = "refresh_token"
+        });
+
+        using var res = await client.PostAsync("https://oauth2.googleapis.com/token", form);
+        if (!res.IsSuccessStatusCode) return null;
+
+        var body = await res.Content.ReadAsStringAsync();
+        using var doc = JsonDocument.Parse(body);
+        string? newToken = doc.RootElement.TryGetProperty("access_token", out var atEl) ? atEl.GetString() : null;
+        int expiresIn = doc.RootElement.TryGetProperty("expires_in", out var exEl) ? exEl.GetInt32() : 3600;
+        if (string.IsNullOrWhiteSpace(newToken)) return null;
+
+        settings.GoogleCalendarAccessToken = newToken;
+        settings.GoogleCalendarTokenExpiryUtc = DateTime.UtcNow.AddSeconds(Math.Max(60, expiresIn - 60));
+        settings.UpdatedAt = DateTime.UtcNow;
+        await _dbContext.SaveChangesAsync();
+        return newToken;
+    }
+
+    private async Task<bool> UpsertGoogleCalendarAllDayEventAsync(
+        HttpClient client,
+        string accessToken,
+        string calendarId,
+        string deterministicEventId,
+        DateTime istDate,
+        string summary,
+        string description)
+    {
+        var payloadObj = new
+        {
+            id = deterministicEventId,
+            summary,
+            description,
+            start = new { date = istDate.ToString("yyyy-MM-dd") },
+            end = new { date = istDate.AddDays(1).ToString("yyyy-MM-dd") }
+        };
+        string json = JsonSerializer.Serialize(payloadObj);
+        string calEsc = Uri.EscapeDataString(string.IsNullOrWhiteSpace(calendarId) ? "primary" : calendarId.Trim());
+        string putUrl = $"https://www.googleapis.com/calendar/v3/calendars/{calEsc}/events/{deterministicEventId}";
+
+        using var putReq = new HttpRequestMessage(HttpMethod.Put, putUrl);
+        putReq.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
+        putReq.Content = new StringContent(json, Encoding.UTF8, "application/json");
+        using var putRes = await client.SendAsync(putReq);
+        if (putRes.IsSuccessStatusCode) return true;
+
+        if (putRes.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            string postUrl = $"https://www.googleapis.com/calendar/v3/calendars/{calEsc}/events";
+            using var postReq = new HttpRequestMessage(HttpMethod.Post, postUrl);
+            postReq.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
+            postReq.Content = new StringContent(json, Encoding.UTF8, "application/json");
+            using var postRes = await client.SendAsync(postReq);
+            return postRes.IsSuccessStatusCode;
+        }
+
+        return false;
+    }
+
+    [HttpPost("google-calendar/sync")]
+    public async Task<ActionResult<GoogleCalendarSyncResultDto>> SyncYearlyCollectionToGoogleCalendar([FromBody] GoogleCalendarSyncRequestDto dto)
+    {
+        if (!await _menuPermissions.HasPermissionAsync("/fees", MenuPermissionOperation.Create) &&
+            !await _menuPermissions.HasPermissionAsync("/fees/yearly-collection", MenuPermissionOperation.Create))
+            return Forbid();
+
+        var tenantId = _currentUser.TenantId;
+        var settings = await _dbContext.AutomationSettings
+            .FirstOrDefaultAsync(s => s.TenantId == tenantId);
+
+        if (settings == null || string.IsNullOrWhiteSpace(settings.GoogleCalendarRefreshToken))
+        {
+            return BadRequest(new GoogleCalendarSyncResultDto(
+                false,
+                0,
+                0,
+                "Google Calendar is not connected yet. Connect your Google account in Google Calendar Sync settings, or use the 1-Click .ics Calendar Import.",
+                settings?.GoogleCalendarLastSyncAt
+            ));
+        }
+
+        var client = _httpClientFactory.CreateClient();
+        string? accessToken = await EnsureValidGoogleAccessTokenAsync(settings, client);
+        if (string.IsNullOrWhiteSpace(accessToken))
+        {
+            return BadRequest(new GoogleCalendarSyncResultDto(
+                false,
+                0,
+                0,
+                "Google Calendar access token expired or revoked. Please reconnect Google Calendar.",
+                settings.GoogleCalendarLastSyncAt
+            ));
+        }
+
+        var data = await BuildYearlyCollectionSummaryCoreAsync(tenantId, dto.Year, dto.PeriodType, dto.BranchId, dto.ScopeMode, dto.MonthKey);
+        var instName = (await _dbContext.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId))?.Name ?? "Institute";
+        string branchScope = (dto.BranchId ?? _currentUser.BranchId)?.ToString("N") ?? "all";
+        string calId = string.IsNullOrWhiteSpace(settings.GoogleCalendarId) ? "primary" : settings.GoogleCalendarId!;
+
+        int synced = 0, failed = 0;
+        if (string.Equals(dto.SyncGranularity, "Daily", StringComparison.OrdinalIgnoreCase))
+        {
+            string mKey = !string.IsNullOrWhiteSpace(dto.MonthKey) ? dto.MonthKey! : data.ActiveMonthForCalendar;
+            var days = data.DailyDays.Where(d => d.DateIst.StartsWith(mKey, StringComparison.OrdinalIgnoreCase)).ToList();
+            foreach (var d in days)
+            {
+                var dt = DateTime.ParseExact(d.DateIst, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                string evtId = BuildDeterministicGoogleEventId($"{tenantId:N}_{branchScope}_day_{d.DateIst}");
+                string summary = $"{instName} Collection: ₹{d.NetCollection:N0} ({d.ReceiptsCount} Receipts)";
+                string desc = $"Date (IST): {dt:dd MMM yyyy}\nCash: ₹{d.CashTotal:N2}\nUPI/QR: ₹{d.UpiTotal:N2}\nBank/Cheque: ₹{(d.BankTotal + d.ChequeTotal):N2}\nLibrary Fine: ₹{d.LibraryFineTotal:N2}\nRefunds Deducted: ₹{d.RefundsTotal:N2}\nNet Collection: ₹{d.NetCollection:N2}";
+                if (await UpsertGoogleCalendarAllDayEventAsync(client, accessToken, calId, evtId, dt, summary, desc)) synced++;
+                else failed++;
+            }
+        }
+        else
+        {
+            foreach (var m in data.Months)
+            {
+                if (m.GrossCollected <= 0m && m.RefundsTotal <= 0m) continue;
+                var dt = new DateTime(m.Year, m.Month, DateTime.DaysInMonth(m.Year, m.Month));
+                string evtId = BuildDeterministicGoogleEventId($"{tenantId:N}_{branchScope}_mo_{m.MonthKey}");
+                string summary = $"{instName} Monthly Collection ({m.MonthLabel}): ₹{m.NetCollection:N0}";
+                string desc = $"Period: {m.MonthLabel}\nReceipts: {m.ReceiptsCount}\nGross Collected: ₹{m.GrossCollected:N2}\nCash: ₹{m.CashTotal:N2}\nUPI/QR: ₹{m.UpiTotal:N2}\nBank/Cheque: ₹{(m.BankTotal + m.ChequeTotal):N2}\nLibrary Fine: ₹{m.LibraryFineTotal:N2}\nRefunds Deducted: ₹{m.RefundsTotal:N2}\nNet Collection: ₹{m.NetCollection:N2}";
+                if (await UpsertGoogleCalendarAllDayEventAsync(client, accessToken, calId, evtId, dt, summary, desc)) synced++;
+                else failed++;
+            }
+        }
+
+        settings.GoogleCalendarLastSyncAt = DateTime.UtcNow;
+        settings.GoogleCalendarLastSyncStatus = $"Synced {synced} event(s)" + (failed > 0 ? $" ({failed} failed)" : "");
+        settings.UpdatedAt = DateTime.UtcNow;
+        await _dbContext.SaveChangesAsync();
+
+        return Ok(new GoogleCalendarSyncResultDto(
+            failed == 0,
+            synced,
+            failed,
+            synced == 0 && failed == 0
+                ? "No non-zero collection records found in the selected period to sync."
+                : $"Successfully synced {synced} event(s) to Google Calendar" + (failed > 0 ? $" ({failed} failed)." : "."),
+            settings.GoogleCalendarLastSyncAt
+        ));
     }
 }
 

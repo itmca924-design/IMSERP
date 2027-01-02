@@ -24,7 +24,14 @@ import { MatMenuModule } from '@angular/material/menu';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatExpansionModule, MatExpansionPanel } from '@angular/material/expansion';
 import { CoachingService } from '../../core/services/coaching.service';
-import { FeesService } from '../../core/services/fees.service';
+import {
+  FeesService,
+  AdmissionOfferApproach,
+  AdmissionOfferDurationScope,
+  AdmissionOfferFeeHeadRate,
+  AdmissionOfferSelectionPayload,
+  EligibleAdmissionOffer
+} from '../../core/services/fees.service';
 import { BatchDto } from '../../core/services/batches.service';
 import { SchoolService, SchoolClassDto, SchoolSectionDto } from '../../core/services/school.service';
 import { SecureRouteStateService } from '../../core/services/secure-route-state.service';
@@ -1405,6 +1412,241 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
                                 }
                               </span>
                             </div>
+                          </div>
+                        }
+                      </div>
+                    }
+
+                    <!-- Dynamic Admission Offer & Early Bird Discount (Full Freedom across all 3 Approaches) -->
+                    @if (!isEditMode) {
+                      <div class="admission-offer-section full-span">
+                        <div class="ao-header">
+                          <div class="ao-title-wrap">
+                            <mat-icon class="ao-icon">celebration</mat-icon>
+                            <div>
+                              <strong>Admission Offer / Early Bird Discount (Optional)</strong>
+                              <span class="ao-sub">
+                                Choose any active Master Scheme or configure any of the 3 approaches directly — Master Fee Matrix stays untouched
+                              </span>
+                            </div>
+                          </div>
+                          @if (admissionOfferEligibleCampaigns.length > 0) {
+                            <span class="ao-match-badge">
+                              {{ admissionOfferEligibleCampaigns.length }} Active Scheme(s) Eligible
+                            </span>
+                          }
+                        </div>
+
+                        <!-- Mode Selector Pills -->
+                        <div class="ao-mode-pills">
+                          <button type="button" class="ao-pill"
+                            [class.active]="studentForm.get('offerSelectionMode')?.value === 'None'"
+                            (click)="setOfferSelectionMode('None')">
+                            <mat-icon>block</mat-icon>
+                            <span>No Offer (Normal ₹Master Fee)</span>
+                          </button>
+
+                          @if (admissionOfferEligibleCampaigns.length > 0) {
+                            <button type="button" class="ao-pill campaign"
+                              [class.active]="studentForm.get('offerSelectionMode')?.value === 'Campaign'"
+                              (click)="setOfferSelectionMode('Campaign')">
+                              <mat-icon>campaign</mat-icon>
+                              <span>Apply Master Scheme ({{ admissionOfferEligibleCampaigns.length }})</span>
+                            </button>
+                          }
+
+                          <button type="button" class="ao-pill custom"
+                            [class.active]="studentForm.get('offerSelectionMode')?.value === 'CustomDesk'"
+                            (click)="setOfferSelectionMode('CustomDesk')">
+                            <mat-icon>tune</mat-icon>
+                            <span>Custom Offer (Pick 1 of 3 Approaches)</span>
+                          </button>
+                        </div>
+
+                        <!-- Active Master Campaigns List -->
+                        @if (studentForm.get('offerSelectionMode')?.value === 'Campaign') {
+                          <div class="ao-campaign-grid">
+                            @for (camp of admissionOfferEligibleCampaigns; track camp.campaignId) {
+                              <button type="button" class="ao-camp-card"
+                                [class.selected]="studentForm.get('offerCampaignId')?.value === camp.campaignId"
+                                (click)="selectAdmissionCampaign(camp)">
+                                <div class="ao-camp-top">
+                                  <strong>{{ camp.title }}</strong>
+                                  <span class="ao-camp-tag">{{ getOfferApproachTitle(camp.approachType) }}</span>
+                                </div>
+                                <div class="ao-camp-rules">
+                                  @for (r of camp.matchedRules; track r.slabId || r.slabName) {
+                                    <span>
+                                      &bull; {{ r.slabName }}:
+                                      <strong>{{ r.discountMode === 'Percentage' ? r.discountValue + '% Off' : '₹' + r.discountValue + ' Off' }}</strong>
+                                      on {{ r.feeHeadName }}
+                                      @if (r.durationScope === 'FirstNMonths') {
+                                        (First {{ r.freeMonthsCount }} Mo)
+                                      }
+                                    </span>
+                                  }
+                                </div>
+                                <div class="ao-camp-foot">
+                                  <span class="ao-savings">Est. 1st Bill Save: ₹{{ camp.totalEstimatedFirstBillSavings | number:'1.0-0' }}</span>
+                                  @if (camp.remainingSeats !== null && camp.remainingSeats !== undefined) {
+                                    <span class="ao-seats">{{ camp.remainingSeats }} Seat(s) Left</span>
+                                  }
+                                </div>
+                              </button>
+                            }
+                          </div>
+                        }
+
+                        <!-- Custom On-Spot Offer (Full Freedom across 3 Approaches) -->
+                        @if (studentForm.get('offerSelectionMode')?.value === 'CustomDesk') {
+                          <div class="ao-custom-box">
+                            <div class="ao-approach-tabs">
+                              <button type="button" class="ao-app-tab"
+                                [class.active]="studentForm.get('offerCustomApproach')?.value === 'DateRangeWaiver'"
+                                (click)="setCustomOfferApproach('DateRangeWaiver')">
+                                <mat-icon>event_available</mat-icon>
+                                <div>
+                                  <strong>1. Date-Range Waiver / Free Head</strong>
+                                  <span>Admission Fee / Selected Head Free in date range</span>
+                                </div>
+                              </button>
+
+                              <button type="button" class="ao-app-tab"
+                                [class.active]="studentForm.get('offerCustomApproach')?.value === 'PhaseWiseSlabs'"
+                                (click)="setCustomOfferApproach('PhaseWiseSlabs')">
+                                <mat-icon>stacked_line_chart</mat-icon>
+                                <div>
+                                  <strong>2. Phase-Wise Slabs</strong>
+                                  <span>Jan 100% ➔ Feb 50% ➔ Mar 25% (DOJ auto-matches)</span>
+                                </div>
+                              </button>
+
+                              <button type="button" class="ao-app-tab"
+                                [class.active]="studentForm.get('offerCustomApproach')?.value === 'FirstNMonthsFree'"
+                                (click)="setCustomOfferApproach('FirstNMonthsFree')">
+                                <mat-icon>free_cancellation</mat-icon>
+                                <div>
+                                  <strong>3. First N Months Free</strong>
+                                  <span>First 1–3 Months Free, then normal ₹Master</span>
+                                </div>
+                              </button>
+                            </div>
+
+                            @if (studentForm.get('offerCustomApproach')?.value !== 'PhaseWiseSlabs') {
+                              <div class="ao-custom-grid">
+                                <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                                  <mat-label>Offer / Concession Title</mat-label>
+                                  <input matInput formControlName="offerCustomTitle" placeholder="e.g. Early Bird Offer" />
+                                </mat-form-field>
+
+                                <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                                  <mat-label>Target Fee Head</mat-label>
+                                  <mat-select formControlName="offerCustomFeeHeadId">
+                                    <mat-option [value]="null">All Academic Heads</mat-option>
+                                    @for (fh of admissionOfferAvailableHeads; track fh.feeHeadId) {
+                                      <mat-option [value]="fh.feeHeadId">
+                                        {{ fh.name }} ({{ fh.frequency }}@if (fh.matrixAmount > 0) { &bull; ₹{{ fh.matrixAmount | number:'1.0-0' }} })
+                                      </mat-option>
+                                    }
+                                  </mat-select>
+                                </mat-form-field>
+
+                                <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                                  <mat-label>Discount Type</mat-label>
+                                  <mat-select formControlName="offerCustomDiscountMode">
+                                    <mat-option value="Percentage">Percentage (% Off)</mat-option>
+                                    <mat-option value="FixedAmount">Fixed Amount (₹ Off)</mat-option>
+                                  </mat-select>
+                                </mat-form-field>
+
+                                <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                                  <mat-label>{{ studentForm.get('offerCustomDiscountMode')?.value === 'FixedAmount' ? 'Discount Amount (₹)' : 'Discount (%)' }}</mat-label>
+                                  <input matInput type="number" min="1" [max]="studentForm.get('offerCustomDiscountMode')?.value === 'FixedAmount' ? 999999 : 100" formControlName="offerCustomDiscountValue" />
+                                </mat-form-field>
+
+                                @if (studentForm.get('offerCustomApproach')?.value === 'FirstNMonthsFree') {
+                                  <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                                    <mat-label>Free / Discounted Months (N)</mat-label>
+                                    <input matInput type="number" min="1" max="24" formControlName="offerCustomFreeMonthsCount" />
+                                  </mat-form-field>
+                                } @else {
+                                  <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                                    <mat-label>Offer Valid From (DOJ Window)</mat-label>
+                                    <input matInput type="date" formControlName="offerCustomFromDate" />
+                                  </mat-form-field>
+                                  <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                                    <mat-label>Offer Valid To (DOJ Window)</mat-label>
+                                    <input matInput type="date" formControlName="offerCustomToDate" />
+                                  </mat-form-field>
+                                  <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                                    <mat-label>Billing Duration</mat-label>
+                                    <mat-select formControlName="offerCustomDurationScope">
+                                      <mat-option value="AdmissionMonthOnly">Admission Month Only (One-Time)</mat-option>
+                                      <mat-option value="TillSessionEnd">Till Session End (31 Mar)</mat-option>
+                                      <mat-option value="Ongoing">Ongoing</mat-option>
+                                    </mat-select>
+                                  </mat-form-field>
+                                }
+                              </div>
+                            } @else {
+                              <div class="ao-custom-grid" style="margin-bottom: 10px;">
+                                <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                                  <mat-label>Phase Campaign Title</mat-label>
+                                  <input matInput formControlName="offerCustomTitle" placeholder="e.g. Admission Countdown Phases" />
+                                </mat-form-field>
+                                <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                                  <mat-label>Target Fee Head</mat-label>
+                                  <mat-select formControlName="offerCustomFeeHeadId">
+                                    <mat-option [value]="null">All Academic Heads</mat-option>
+                                    @for (fh of admissionOfferAvailableHeads; track fh.feeHeadId) {
+                                      <mat-option [value]="fh.feeHeadId">
+                                        {{ fh.name }} ({{ fh.frequency }}@if (fh.matrixAmount > 0) { &bull; ₹{{ fh.matrixAmount | number:'1.0-0' }} })
+                                      </mat-option>
+                                    }
+                                  </mat-select>
+                                </mat-form-field>
+                                <div style="display: flex; align-items: center;">
+                                  <button type="button" class="ao-pill" (click)="addCustomOfferSlabRow()">
+                                    <mat-icon>add</mat-icon> Add Phase Slab
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div class="ao-slabs-table">
+                                @for (sl of customOfferSlabs; track $index; let idx = $index) {
+                                  <div class="ao-slab-row" [class.matched-doj]="isCustomSlabMatchedByDoj(sl)">
+                                    <div class="ao-slab-badge">
+                                      <span>{{ isCustomSlabMatchedByDoj(sl) ? '✓ Matches DOJ' : 'Slab #' + (idx + 1) }}</span>
+                                    </div>
+                                    <input class="ao-inline-inp" [value]="sl.slabName" (input)="updateCustomSlab(idx, 'slabName', $any($event.target).value)" placeholder="Phase Name" />
+                                    <input type="date" class="ao-inline-inp" [value]="sl.fromDate" (change)="updateCustomSlab(idx, 'fromDate', $any($event.target).value)" />
+                                    <input type="date" class="ao-inline-inp" [value]="sl.toDate" (change)="updateCustomSlab(idx, 'toDate', $any($event.target).value)" />
+                                    <select class="ao-inline-inp" [value]="sl.discountMode" (change)="updateCustomSlab(idx, 'discountMode', $any($event.target).value)">
+                                      <option value="Percentage">% Off</option>
+                                      <option value="FixedAmount">₹ Off</option>
+                                    </select>
+                                    <input type="number" min="1" class="ao-inline-inp small" [value]="sl.discountValue" (input)="updateCustomSlab(idx, 'discountValue', +$any($event.target).value)" />
+                                    @if (customOfferSlabs.length > 1) {
+                                      <button type="button" mat-icon-button color="warn" (click)="removeCustomOfferSlabRow(idx)">
+                                        <mat-icon>delete_outline</mat-icon>
+                                      </button>
+                                    }
+                                  </div>
+                                }
+                              </div>
+                            }
+                          </div>
+                        }
+
+                        <!-- Live Fee Impact Preview -->
+                        @if (admissionOfferLivePreview; as prev) {
+                          <div class="ao-preview-strip">
+                            <mat-icon>verified</mat-icon>
+                            <div class="ao-prev-text">
+                              <strong>{{ prev.headline }}</strong>
+                              <span>{{ prev.detail }}</span>
+                            </div>
+                            <span class="ao-prev-save">-₹{{ prev.estimatedSave | number:'1.0-0' }} Est. 1st Bill Off</span>
                           </div>
                         }
                       </div>
@@ -3764,6 +4006,236 @@ export class DateRangeInstantErrorMatcher implements ErrorStateMatcher {
       padding-left: 28px;
     }
 
+    /* Dynamic Admission Offer Card */
+    .admission-offer-section {
+      border: 1.5px solid #c4b5fd;
+      border-radius: 12px;
+      padding: 14px 16px;
+      background: linear-gradient(135deg, #faf5ff 0%, #f5f3ff 100%);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-top: 6px;
+    }
+    .ao-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .ao-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      strong { display: block; font-size: 0.94rem; color: #4c1d95; }
+      .ao-sub { display: block; font-size: 0.75rem; color: #6d28d9; }
+    }
+    .ao-icon {
+      width: 36px;
+      height: 36px;
+      font-size: 20px;
+      border-radius: 9px;
+      background: #7c3aed;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .ao-match-badge {
+      padding: 4px 11px;
+      border-radius: 999px;
+      background: #dcfce7;
+      border: 1px solid #86efac;
+      color: #166534;
+      font-size: 0.74rem;
+      font-weight: 700;
+    }
+    .ao-mode-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .ao-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      border: 1.5px solid #cbd5e1;
+      background: #ffffff;
+      color: #334155;
+      font-size: 0.8rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.16s ease;
+      mat-icon { font-size: 16px; width: 16px; height: 16px; }
+      &.active { background: #1e293b; border-color: #1e293b; color: #ffffff; }
+      &.campaign.active { background: #7c3aed; border-color: #7c3aed; color: #ffffff; }
+      &.custom.active { background: #2563eb; border-color: #2563eb; color: #ffffff; }
+    }
+    .ao-campaign-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 10px;
+    }
+    .ao-camp-card {
+      text-align: left;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1.5px solid #cbd5e1;
+      background: #ffffff;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      &.selected {
+        border-color: #7c3aed;
+        background: #f5f3ff;
+        box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.18);
+      }
+      .ao-camp-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        strong { font-size: 0.88rem; color: #1e293b; }
+        .ao-camp-tag {
+          font-size: 0.68rem;
+          font-weight: 700;
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: #ede9fe;
+          color: #5b21b6;
+          white-space: nowrap;
+        }
+      }
+      .ao-camp-rules {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        font-size: 0.76rem;
+        color: #475569;
+      }
+      .ao-camp-foot {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 0.74rem;
+        .ao-savings { font-weight: 800; color: #15803d; }
+        .ao-seats { font-weight: 700; color: #b45309; }
+      }
+    }
+    .ao-custom-box {
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .ao-approach-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .ao-app-tab {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      text-align: left;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1.5px solid #e2e8f0;
+      background: #f8fafc;
+      cursor: pointer;
+      mat-icon { color: #2563eb; font-size: 18px; width: 18px; height: 18px; margin-top: 2px; }
+      strong { display: block; font-size: 0.78rem; color: #0f172a; }
+      span { display: block; font-size: 0.7rem; color: #64748b; }
+      &.active {
+        border-color: #2563eb;
+        background: #eff6ff;
+      }
+    }
+    .ao-custom-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 10px;
+      mat-form-field { width: 100%; min-width: 0; }
+    }
+    .ao-slabs-table {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .ao-slab-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+      &.matched-doj {
+        border-color: #16a34a;
+        background: #f0fdf4;
+      }
+    }
+    .ao-slab-badge span {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      background: #e2e8f0;
+      color: #334155;
+    }
+    .ao-slab-row.matched-doj .ao-slab-badge span {
+      background: #16a34a;
+      color: #ffffff;
+    }
+    .ao-inline-inp {
+      padding: 6px 8px;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      font-size: 0.8rem;
+      background: #ffffff;
+      color: #0f172a;
+      &.small { width: 78px; }
+    }
+    .ao-preview-strip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #065f46;
+      mat-icon { color: #059669; }
+      .ao-prev-text {
+        flex: 1;
+        min-width: 200px;
+        strong { display: block; font-size: 0.82rem; }
+        span { display: block; font-size: 0.75rem; color: #047857; }
+      }
+      .ao-prev-save {
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: #059669;
+        color: #ffffff;
+        font-size: 0.78rem;
+        font-weight: 700;
+      }
+    }
+    @media (max-width: 780px) {
+      .ao-approach-tabs { grid-template-columns: minmax(0, 1fr); }
+    }
+
     /* Photo Upload */
     .photo-upload-area {
       display: flex;
@@ -5521,6 +5993,18 @@ export class StudentsComponent implements OnInit, OnDestroy {
   aiParsedResult: AiParsedAdmissionData | null = null;
   aiSpeechLang = 'hi-IN';
   private aiSpeechSub?: Subscription;
+  private offerWatchSub?: Subscription;
+
+  // Dynamic Admission Offer & Early Bird State
+  admissionOfferAvailableHeads: AdmissionOfferFeeHeadRate[] = [];
+  admissionOfferEligibleCampaigns: EligibleAdmissionOffer[] = [];
+  customOfferSlabs: Array<{
+    slabName: string;
+    fromDate: string;
+    toDate: string;
+    discountMode: 'Percentage' | 'FixedAmount';
+    discountValue: number;
+  }> = [];
 
   get hasGeminiKey(): boolean {
     return !!this.aiAdmissionService.getSavedGeminiKey();
@@ -5650,7 +6134,18 @@ export class StudentsComponent implements OnInit, OnDestroy {
       autoGenerateInvoiceOnAdmission: [true],
       admissionInvoiceCoverage: ['JoiningMonth'],
       admissionBillingCycle: [1],
-      admissionApplyStrictCutoff: [false]
+      admissionApplyStrictCutoff: [false],
+      offerSelectionMode: ['None'],
+      offerCampaignId: [null],
+      offerCustomApproach: ['DateRangeWaiver'],
+      offerCustomTitle: ['Early Bird Admission Offer'],
+      offerCustomFeeHeadId: [null],
+      offerCustomDiscountMode: ['Percentage'],
+      offerCustomDiscountValue: [100],
+      offerCustomDurationScope: ['AdmissionMonthOnly'],
+      offerCustomFreeMonthsCount: [2],
+      offerCustomFromDate: [this.formatDateForInput(new Date())],
+      offerCustomToDate: [this.formatDateForInput(new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0))]
     }, {
       validators: [
         (group: AbstractControl): ValidationErrors | null => {
@@ -5773,6 +6268,297 @@ export class StudentsComponent implements OnInit, OnDestroy {
       this.attachScrollListener();
     }
     this.setupBatchIdWatcher();
+    this.setupAdmissionOfferWatcher();
+  }
+
+  private setupAdmissionOfferWatcher(): void {
+    this.offerWatchSub?.unsubscribe();
+    const fields = ['joiningDate', 'classId', 'batchId', 'isSchoolStudent', 'isCoachingStudent'];
+    const merged$ = new Subscription();
+    let timer: any = null;
+    const scheduleFetch = () => {
+      if (this.isEditMode || !this.showForm) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => this.refreshEligibleAdmissionOffers(), 220);
+    };
+    fields.forEach(name => {
+      const ctrl = this.studentForm.get(name);
+      if (ctrl) merged$.add(ctrl.valueChanges.subscribe(() => scheduleFetch()));
+    });
+    this.offerWatchSub = merged$;
+  }
+
+  refreshEligibleAdmissionOffers(): void {
+    if (this.isEditMode) return;
+    const v = this.studentForm.value;
+    this.feesService.getEligibleAdmissionOffers({
+      joiningDate: v.joiningDate || this.formatDateForInput(new Date()),
+      branchId: this.authService.selectedBranchId() || null,
+      classId: v.classId || null,
+      batchId: v.batchId || null,
+      isSchoolStudent: !!v.isSchoolStudent,
+      isCoachingStudent: !!v.isCoachingStudent
+    }).subscribe({
+      next: (res) => {
+        this.admissionOfferAvailableHeads = res?.availableFeeHeads || [];
+        this.admissionOfferEligibleCampaigns = res?.eligibleCampaigns || [];
+
+        const curMode = this.studentForm.get('offerSelectionMode')?.value;
+        const curCampId = this.studentForm.get('offerCampaignId')?.value;
+        if (curMode === 'Campaign') {
+          const stillValid = this.admissionOfferEligibleCampaigns.find(c => c.campaignId === curCampId);
+          if (!stillValid) {
+            if (this.admissionOfferEligibleCampaigns.length > 0) {
+              this.studentForm.patchValue({ offerCampaignId: this.admissionOfferEligibleCampaigns[0].campaignId }, { emitEvent: false });
+            } else {
+              this.studentForm.patchValue({ offerSelectionMode: 'None', offerCampaignId: null }, { emitEvent: false });
+            }
+          }
+        }
+        this.cdr.markForCheck();
+      },
+      error: () => {}
+    });
+  }
+
+  setOfferSelectionMode(mode: 'None' | 'Campaign' | 'CustomDesk'): void {
+    this.studentForm.patchValue({ offerSelectionMode: mode });
+    if (mode === 'Campaign' && !this.studentForm.get('offerCampaignId')?.value && this.admissionOfferEligibleCampaigns.length > 0) {
+      this.studentForm.patchValue({ offerCampaignId: this.admissionOfferEligibleCampaigns[0].campaignId });
+    }
+    if (mode === 'CustomDesk') {
+      if (!this.studentForm.get('offerCustomFeeHeadId')?.value && this.admissionOfferAvailableHeads.length > 0) {
+        this.autoPickHeadForCustomApproach(this.studentForm.get('offerCustomApproach')?.value || 'DateRangeWaiver');
+      }
+      if (this.customOfferSlabs.length === 0) {
+        this.initDefaultCustomSlabs();
+      }
+    }
+  }
+
+  selectAdmissionCampaign(camp: EligibleAdmissionOffer): void {
+    this.studentForm.patchValue({
+      offerSelectionMode: 'Campaign',
+      offerCampaignId: camp.campaignId || null
+    });
+  }
+
+  setCustomOfferApproach(approach: AdmissionOfferApproach): void {
+    this.studentForm.patchValue({ offerCustomApproach: approach });
+    if (approach === 'FirstNMonthsFree') {
+      this.studentForm.patchValue({
+        offerCustomTitle: 'Admission First Months Fee Free',
+        offerCustomDurationScope: 'FirstNMonths',
+        offerCustomFreeMonthsCount: Math.max(1, Number(this.studentForm.get('offerCustomFreeMonthsCount')?.value || 2))
+      });
+    } else if (approach === 'PhaseWiseSlabs') {
+      this.studentForm.patchValue({ offerCustomTitle: 'Admission Countdown Phase Offer' });
+      if (this.customOfferSlabs.length === 0) this.initDefaultCustomSlabs();
+    } else {
+      this.studentForm.patchValue({
+        offerCustomTitle: 'Early Bird Admission Offer',
+        offerCustomDurationScope: 'AdmissionMonthOnly'
+      });
+    }
+    this.autoPickHeadForCustomApproach(approach);
+  }
+
+  private autoPickHeadForCustomApproach(approach: AdmissionOfferApproach): void {
+    const heads = this.admissionOfferAvailableHeads;
+    if (!heads || heads.length === 0) return;
+    const match = approach === 'FirstNMonthsFree'
+      ? (heads.find(h => /tuition/i.test(h.name) && h.matrixAmount > 0) || heads.find(h => h.frequency === 'Monthly' && h.matrixAmount > 0) || heads[0])
+      : (heads.find(h => (/admission/i.test(h.name) || h.frequency === 'OneTime') && h.matrixAmount > 0) || heads.find(h => h.matrixAmount > 0) || heads[0]);
+    if (match) {
+      this.studentForm.patchValue({ offerCustomFeeHeadId: match.feeHeadId });
+    }
+  }
+
+  private initDefaultCustomSlabs(): void {
+    const dojStr = this.studentForm.get('joiningDate')?.value || this.formatDateForInput(new Date());
+    const d0 = new Date(`${dojStr}T00:00:00`);
+    const y = d0.getFullYear();
+    const m = d0.getMonth();
+    const p1Start = this.formatDateForInput(new Date(y, m, 1));
+    const p1End = this.formatDateForInput(new Date(y, m + 1, 0));
+    const p2Start = this.formatDateForInput(new Date(y, m + 1, 1));
+    const p2End = this.formatDateForInput(new Date(y, m + 2, 0));
+    const p3Start = this.formatDateForInput(new Date(y, m + 2, 1));
+    const p3End = this.formatDateForInput(new Date(y, m + 3, 0));
+    this.customOfferSlabs = [
+      { slabName: 'Phase 1 (Early Bird)', fromDate: p1Start, toDate: p1End, discountMode: 'Percentage', discountValue: 100 },
+      { slabName: 'Phase 2 (Standard)', fromDate: p2Start, toDate: p2End, discountMode: 'Percentage', discountValue: 50 },
+      { slabName: 'Phase 3 (Final)', fromDate: p3Start, toDate: p3End, discountMode: 'Percentage', discountValue: 25 }
+    ];
+  }
+
+  addCustomOfferSlabRow(): void {
+    const dojStr = this.studentForm.get('joiningDate')?.value || this.formatDateForInput(new Date());
+    const d = new Date(`${dojStr}T00:00:00`);
+    this.customOfferSlabs.push({
+      slabName: `Phase ${this.customOfferSlabs.length + 1}`,
+      fromDate: this.formatDateForInput(new Date(d.getFullYear(), d.getMonth(), 1)),
+      toDate: this.formatDateForInput(new Date(d.getFullYear(), d.getMonth() + 1, 0)),
+      discountMode: 'Percentage',
+      discountValue: 50
+    });
+  }
+
+  removeCustomOfferSlabRow(idx: number): void {
+    if (this.customOfferSlabs.length <= 1) return;
+    this.customOfferSlabs.splice(idx, 1);
+  }
+
+  updateCustomSlab(idx: number, field: string, value: any): void {
+    if (!this.customOfferSlabs[idx]) return;
+    (this.customOfferSlabs[idx] as any)[field] = value;
+  }
+
+  isCustomSlabMatchedByDoj(sl: { fromDate: string; toDate: string }): boolean {
+    const dojStr = this.studentForm.get('joiningDate')?.value;
+    if (!dojStr || !sl.fromDate || !sl.toDate) return false;
+    return dojStr >= sl.fromDate && dojStr <= sl.toDate;
+  }
+
+  getOfferApproachTitle(approach: string): string {
+    switch (approach) {
+      case 'PhaseWiseSlabs': return 'Phase-Wise Slabs';
+      case 'FirstNMonthsFree': return 'First N Months Free';
+      default: return 'Date-Range Waiver';
+    }
+  }
+
+  get admissionOfferLivePreview(): { headline: string; detail: string; estimatedSave: number } | null {
+    if (this.isEditMode) return null;
+    const mode = this.studentForm.get('offerSelectionMode')?.value;
+    if (!mode || mode === 'None') return null;
+
+    if (mode === 'Campaign') {
+      const cid = this.studentForm.get('offerCampaignId')?.value;
+      const camp = this.admissionOfferEligibleCampaigns.find(c => c.campaignId === cid);
+      if (!camp) return null;
+      const ruleTxt = camp.matchedRules.map(r => `${r.feeHeadName}: ${r.discountMode === 'Percentage' ? r.discountValue + '%' : '₹' + r.discountValue}`).join(' | ');
+      return {
+        headline: `Active Campaign: ${camp.title}`,
+        detail: `${ruleTxt} — Rest of session follows normal ₹Master automatically.`,
+        estimatedSave: camp.totalEstimatedFirstBillSavings
+      };
+    }
+
+    const v = this.studentForm.value;
+    const approach = (v.offerCustomApproach || 'DateRangeWaiver') as AdmissionOfferApproach;
+    const headId = v.offerCustomFeeHeadId;
+    const headObj = this.admissionOfferAvailableHeads.find(h => h.feeHeadId === headId);
+    const headName = headObj?.name || 'All Academic Heads';
+    const baseAmt = headObj
+      ? headObj.matrixAmount
+      : this.admissionOfferAvailableHeads.filter(h => h.frequency === 'Monthly' || h.frequency === 'OneTime').reduce((s, h) => s + h.matrixAmount, 0);
+
+    if (approach === 'PhaseWiseSlabs') {
+      const matched = this.customOfferSlabs.find(s => this.isCustomSlabMatchedByDoj(s));
+      if (!matched) {
+        return {
+          headline: `Phase-Wise Offer: No Slab Matches DOJ (${v.joiningDate || 'N/A'})`,
+          detail: 'Adjust one of the phase date windows to include the student Admission Date.',
+          estimatedSave: 0
+        };
+      }
+      const save = matched.discountMode === 'Percentage'
+        ? Math.round(baseAmt * (Math.min(100, Number(matched.discountValue || 0)) / 100))
+        : Math.min(Number(matched.discountValue || 0), baseAmt > 0 ? baseAmt : Number(matched.discountValue || 0));
+      return {
+        headline: `${matched.slabName} Auto-Selected for DOJ ${v.joiningDate}`,
+        detail: `${matched.discountMode === 'Percentage' ? matched.discountValue + '% Off' : '₹' + matched.discountValue + ' Off'} on ${headName} • Next months follow normal ₹Master.`,
+        estimatedSave: save
+      };
+    }
+
+    const dMode = v.offerCustomDiscountMode === 'FixedAmount' ? 'FixedAmount' : 'Percentage';
+    const dVal = Number(v.offerCustomDiscountValue || 0);
+    const save = dMode === 'Percentage'
+      ? Math.round(baseAmt * (Math.min(100, dVal) / 100))
+      : Math.min(dVal, baseAmt > 0 ? baseAmt : dVal);
+
+    if (approach === 'FirstNMonthsFree') {
+      const months = Math.max(1, Number(v.offerCustomFreeMonthsCount || 1));
+      return {
+        headline: `First ${months} Month(s) Offer on ${headName}`,
+        detail: `${dMode === 'Percentage' ? dVal + '% Off' : '₹' + dVal + ' Off'} for ${months} month(s) from admission month; Month ${months + 1} onwards auto-shifts to normal ₹Master.`,
+        estimatedSave: save
+      };
+    }
+
+    return {
+      headline: `Date-Range Waiver on ${headName}`,
+      detail: `${dMode === 'Percentage' ? dVal + '% Off' : '₹' + dVal + ' Off'} (${v.offerCustomDurationScope || 'AdmissionMonthOnly'}) • Master Fee Matrix stays untouched.`,
+      estimatedSave: save
+    };
+  }
+
+  private resetCustomOfferDefaults(): void {
+    const today = new Date();
+    const mStart = this.formatDateForInput(new Date(today.getFullYear(), today.getMonth(), 1));
+    const mEnd = this.formatDateForInput(new Date(today.getFullYear(), today.getMonth() + 1, 0));
+    this.studentForm.patchValue({
+      offerSelectionMode: 'None',
+      offerCampaignId: null,
+      offerCustomApproach: 'DateRangeWaiver',
+      offerCustomTitle: 'Early Bird Admission Offer',
+      offerCustomFeeHeadId: null,
+      offerCustomDiscountMode: 'Percentage',
+      offerCustomDiscountValue: 100,
+      offerCustomDurationScope: 'AdmissionMonthOnly',
+      offerCustomFreeMonthsCount: 2,
+      offerCustomFromDate: mStart,
+      offerCustomToDate: mEnd
+    }, { emitEvent: false });
+    this.initDefaultCustomSlabs();
+  }
+
+  private buildAdmissionOfferPayload(): AdmissionOfferSelectionPayload | null {
+    const v = this.studentForm.value;
+    const selMode = v.offerSelectionMode || 'None';
+    if (selMode === 'None') return null;
+
+    if (selMode === 'Campaign') {
+      if (!v.offerCampaignId) return null;
+      return {
+        selectionType: 'Campaign',
+        campaignId: v.offerCampaignId
+      };
+    }
+
+    const approach = (v.offerCustomApproach || 'DateRangeWaiver') as AdmissionOfferApproach;
+    if (approach === 'PhaseWiseSlabs') {
+      return {
+        selectionType: 'CustomDesk',
+        approachType: 'PhaseWiseSlabs',
+        customTitle: v.offerCustomTitle || 'Admission Phase Offer',
+        customSlabs: this.customOfferSlabs.map(sl => ({
+          slabName: sl.slabName,
+          fromDate: `${sl.fromDate}T00:00:00`,
+          toDate: `${sl.toDate}T00:00:00`,
+          feeHeadId: v.offerCustomFeeHeadId || null,
+          discountMode: sl.discountMode,
+          discountValue: Number(sl.discountValue || 0),
+          durationScope: 'AdmissionMonthOnly',
+          freeMonthsCount: 1
+        }))
+      };
+    }
+
+    return {
+      selectionType: 'CustomDesk',
+      approachType: approach,
+      customTitle: v.offerCustomTitle || (approach === 'FirstNMonthsFree' ? 'First N Months Free' : 'Early Bird Offer'),
+      feeHeadId: v.offerCustomFeeHeadId || null,
+      discountMode: v.offerCustomDiscountMode === 'FixedAmount' ? 'FixedAmount' : 'Percentage',
+      discountValue: Number(v.offerCustomDiscountValue || 0),
+      offerFromDate: v.offerCustomFromDate ? `${v.offerCustomFromDate}T00:00:00` : null,
+      offerToDate: v.offerCustomToDate ? `${v.offerCustomToDate}T00:00:00` : null,
+      freeMonthsCount: Number(v.offerCustomFreeMonthsCount || 1),
+      durationScope: (approach === 'FirstNMonthsFree' ? 'FirstNMonths' : (v.offerCustomDurationScope || 'AdmissionMonthOnly')) as AdmissionOfferDurationScope
+    };
   }
 
   loadLibraryPlans(): void {
@@ -6067,6 +6853,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
     this.studentNameSub?.unsubscribe();
     this.directoryFilterSub?.unsubscribe();
     this.aiSpeechSub?.unsubscribe();
+    this.offerWatchSub?.unsubscribe();
     this.aiAdmissionService.stopListening();
     this.detachScrollListener();
   }
@@ -7919,6 +8706,8 @@ export class StudentsComponent implements OnInit, OnDestroy {
         admissionBillingCycle: 1,
         admissionApplyStrictCutoff: false
       });
+      this.resetCustomOfferDefaults();
+      this.refreshEligibleAdmissionOffers();
       this.resetCustomFieldsForm();
       this.lastAutoStopAddressToken = '';
       this.syncTransportValidators(false);
@@ -7939,6 +8728,8 @@ export class StudentsComponent implements OnInit, OnDestroy {
         admissionBillingCycle: 1,
         admissionApplyStrictCutoff: false
       });
+      this.resetCustomOfferDefaults();
+      this.refreshEligibleAdmissionOffers();
       if (initSchool) {
         this.generateAdmissionNumber();
       }
@@ -8647,6 +9438,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
       siblingRelationship: (formVal.linkSibling && this.siblingInfo?.studentId) ? (formVal.siblingRelationship || null) : null,
       siblingDiscountPercent: (formVal.linkSibling && this.siblingInfo?.studentId) ? (Number(formVal.siblingDiscountPercent) || 0) : null,
       siblingDiscountNotes: (formVal.linkSibling && this.siblingInfo?.studentId) ? (formVal.siblingDiscountNotes?.trim() || null) : null,
+      admissionOffer: this.isEditMode ? null : this.buildAdmissionOfferPayload(),
       profilePhoto: this.selectedPhotoData
         ?? (this.isEditMode && this.selectedStudent?.profilePhoto ? this.selectedStudent.profilePhoto : null)
     };
@@ -8737,6 +9529,7 @@ export class StudentsComponent implements OnInit, OnDestroy {
           admissionBillingCycle: 1,
           admissionApplyStrictCutoff: false
         });
+        this.resetCustomOfferDefaults();
         this.resetCustomFieldsForm();
         this.lastAutoStopAddressToken = '';
         this.syncTransportValidators(false);

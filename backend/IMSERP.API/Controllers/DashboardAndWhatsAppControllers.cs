@@ -61,8 +61,13 @@ public class DashboardController : ControllerBase
         bool hasSchool = entitlements.HasSchool;
         bool hasCoaching = entitlements.HasCoaching;
 
+        var tenantId = _currentUser.TenantId;
+        var activeBranchId = _currentUser.BranchId;
+
         var studentsQuery = (isSuperAdmin ? _dbContext.Students.IgnoreQueryFilters() : _dbContext.Students)
-            .Where(s => !s.IsDeleted && s.IsActive);
+            .Where(s => !s.IsDeleted && s.IsActive &&
+                        (tenantId == Guid.Empty || s.TenantId == tenantId) &&
+                        (!activeBranchId.HasValue || s.BranchId == null || s.BranchId == activeBranchId.Value));
         if (hasSchool && !hasCoaching)
         {
             studentsQuery = studentsQuery.Where(s => s.IsSchoolStudent || (!s.IsCoachingStudent && s.BatchId == null));
@@ -72,10 +77,18 @@ public class DashboardController : ControllerBase
             studentsQuery = studentsQuery.Where(s => s.IsCoachingStudent || (!s.IsSchoolStudent && s.ClassId == null));
         }
 
-        var batchesQuery = isSuperAdmin ? _dbContext.Batches.IgnoreQueryFilters() : _dbContext.Batches;
-        var feePaymentsQuery = isSuperAdmin ? _dbContext.FeePayments.IgnoreQueryFilters() : _dbContext.FeePayments;
+        var batchesQuery = (isSuperAdmin ? _dbContext.Batches.IgnoreQueryFilters() : _dbContext.Batches)
+            .Where(b => !b.IsDeleted &&
+                        (tenantId == Guid.Empty || b.TenantId == tenantId) &&
+                        (!activeBranchId.HasValue || b.BranchId == null || b.BranchId == activeBranchId.Value));
+        var feePaymentsQuery = (isSuperAdmin ? _dbContext.FeePayments.IgnoreQueryFilters() : _dbContext.FeePayments)
+            .Where(p => (tenantId == Guid.Empty || p.TenantId == tenantId) &&
+                        (!activeBranchId.HasValue || p.BranchId == null || p.BranchId == activeBranchId.Value) &&
+                        (p.Invoice == null || (p.Invoice.Status != InvoiceStatus.Cancelled && (p.Invoice.Student == null || !p.Invoice.Student.IsDeleted))));
         var feeInvoicesQuery = (isSuperAdmin ? _dbContext.FeeInvoices.IgnoreQueryFilters() : _dbContext.FeeInvoices)
-            .Where(i => i.Student != null && !i.Student.IsDeleted && i.Student.IsActive);
+            .Where(i => i.Student != null && !i.Student.IsDeleted && i.Student.IsActive && i.Status != InvoiceStatus.Cancelled &&
+                        (tenantId == Guid.Empty || i.TenantId == tenantId) &&
+                        (!activeBranchId.HasValue || i.BranchId == null || i.BranchId == activeBranchId.Value));
         if (hasSchool && !hasCoaching)
         {
             feeInvoicesQuery = feeInvoicesQuery.Where(i => i.Student!.IsSchoolStudent || (!i.Student.IsCoachingStudent && i.Student.BatchId == null));
@@ -85,10 +98,15 @@ public class DashboardController : ControllerBase
             feeInvoicesQuery = feeInvoicesQuery.Where(i => i.Student!.IsCoachingStudent || (!i.Student.IsSchoolStudent && i.Student.ClassId == null));
         }
 
-        var testsQuery = isSuperAdmin ? _dbContext.Tests.IgnoreQueryFilters() : _dbContext.Tests;
-        var whatsAppQuery = isSuperAdmin ? _dbContext.WhatsAppLogs.IgnoreQueryFilters() : _dbContext.WhatsAppLogs;
+        var testsQuery = (isSuperAdmin ? _dbContext.Tests.IgnoreQueryFilters() : _dbContext.Tests)
+            .Where(t => (tenantId == Guid.Empty || t.TenantId == tenantId) &&
+                        (!activeBranchId.HasValue || t.BranchId == null || t.BranchId == activeBranchId.Value));
+        var whatsAppQuery = (isSuperAdmin ? _dbContext.WhatsAppLogs.IgnoreQueryFilters() : _dbContext.WhatsAppLogs)
+            .Where(w => tenantId == Guid.Empty || w.TenantId == tenantId);
         var studentAttendancesQuery = (isSuperAdmin ? _dbContext.StudentAttendances.IgnoreQueryFilters() : _dbContext.StudentAttendances)
-            .Where(a => a.Student != null && !a.Student.IsDeleted && a.Student.IsActive);
+            .Where(a => a.Student != null && !a.Student.IsDeleted && a.Student.IsActive &&
+                        (tenantId == Guid.Empty || a.TenantId == tenantId) &&
+                        (!activeBranchId.HasValue || a.BranchId == null || a.BranchId == activeBranchId.Value));
         if (hasSchool && !hasCoaching)
         {
             studentAttendancesQuery = studentAttendancesQuery.Where(a =>
@@ -105,14 +123,15 @@ public class DashboardController : ControllerBase
         var totalStudents = await studentsQuery.CountAsync();
         var activeBatches = hasCoaching ? await batchesQuery.CountAsync() : 0;
         
-        var startOfMonth = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var istNowStart = DateTime.UtcNow.AddMinutes(330);
+        var startOfMonth = new DateTime(istNowStart.Year, istNowStart.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddMinutes(-330);
         var totalFeeCollectedThisMonth = await feePaymentsQuery
             .Where(p => !p.IsReversed && !p.IsAdvanceAdjustment && p.PaymentDate >= startOfMonth)
             .SumAsync(p => (decimal?)p.AmountPaid) ?? 0;
 
         var pendingFeesTotal = await feeInvoicesQuery
-            .Where(i => i.Status != InvoiceStatus.Paid)
-            .SumAsync(i => (decimal?)(i.TotalAmount - i.PaidAmount)) ?? 0;
+            .Where(i => i.Status != InvoiceStatus.Paid && i.Status != InvoiceStatus.Cancelled)
+            .SumAsync(i => (decimal?)(i.TotalAmount > i.PaidAmount ? i.TotalAmount - i.PaidAmount : 0m)) ?? 0;
 
         var totalTestsConducted = await testsQuery.CountAsync();
         var whatsAppSent = await whatsAppQuery.CountAsync();
@@ -243,21 +262,23 @@ public class DashboardController : ControllerBase
                 t.Section != null ? t.Section.Name : null
             )).ToListAsync();
 
-        // Dynamic Chart Analytics from Database (SQL-side GroupBy & Aggregations)
-        var now = DateTime.UtcNow;
-        var sixMonthsAgoStart = new DateTime(now.AddMonths(-5).Year, now.AddMonths(-5).Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        // Dynamic Chart Analytics from Database (SQL-side GroupBy & Aggregations in IST)
+        var istNowTrend = DateTime.UtcNow.AddMinutes(330);
+        var sixMonthsAgoIstStart = new DateTime(istNowTrend.AddMonths(-5).Year, istNowTrend.AddMonths(-5).Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var sixMonthsAgoUtcStart = sixMonthsAgoIstStart.AddMinutes(-330);
 
         var monthlyBilledRaw = await feeInvoicesQuery
             .AsNoTracking()
-            .Where(inv => inv.DueDate >= sixMonthsAgoStart)
-            .GroupBy(inv => new { inv.DueDate.Year, inv.DueDate.Month })
+            .Where(inv => inv.DueDate >= sixMonthsAgoUtcStart)
+            .GroupBy(inv => new { inv.DueDate.AddMinutes(330).Year, inv.DueDate.AddMinutes(330).Month })
             .Select(g => new { g.Key.Year, g.Key.Month, Amount = g.Sum(x => x.TotalAmount) })
             .ToListAsync();
 
         var monthlyCollectedRaw = await feePaymentsQuery
             .AsNoTracking()
-            .Where(p => !p.IsReversed && !p.IsAdvanceAdjustment && p.PaymentDate >= sixMonthsAgoStart)
-            .GroupBy(p => new { p.PaymentDate.Year, p.PaymentDate.Month })
+            .Where(p => !p.IsReversed && !p.IsAdvanceAdjustment && p.PaymentDate >= sixMonthsAgoUtcStart &&
+                        (p.Invoice == null || (p.Invoice.Status != InvoiceStatus.Cancelled && (p.Invoice.Student == null || !p.Invoice.Student.IsDeleted))))
+            .GroupBy(p => new { p.PaymentDate.AddMinutes(330).Year, p.PaymentDate.AddMinutes(330).Month })
             .Select(g => new { g.Key.Year, g.Key.Month, Amount = g.Sum(x => x.AmountPaid) })
             .ToListAsync();
 
@@ -265,7 +286,7 @@ public class DashboardController : ControllerBase
         var revenueTrends = new List<MonthlyRevenueTrendItemDto>();
         for (int i = 5; i >= 0; i--)
         {
-            var targetDate = now.AddMonths(-i);
+            var targetDate = istNowTrend.AddMonths(-i);
             int year = targetDate.Year;
             int month = targetDate.Month;
             string monthName = targetDate.ToString("MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
@@ -1047,13 +1068,14 @@ public class DashboardController : ControllerBase
 
         bool isSuperAdmin = string.Equals(_currentUser.UserRole, "SuperAdmin", StringComparison.OrdinalIgnoreCase);
 
+        var tenantId = _currentUser.TenantId;
         var studentsQuery = (isSuperAdmin ? _dbContext.Students.IgnoreQueryFilters() : _dbContext.Students)
             .AsNoTracking()
-            .Where(s => !s.IsDeleted);
+            .Where(s => !s.IsDeleted && (tenantId == Guid.Empty || s.TenantId == tenantId));
 
         var invoicesQuery = (isSuperAdmin ? _dbContext.FeeInvoices.IgnoreQueryFilters() : _dbContext.FeeInvoices)
             .AsNoTracking()
-            .Where(i => i.Status != InvoiceStatus.Cancelled);
+            .Where(i => i.Status != InvoiceStatus.Cancelled && (tenantId == Guid.Empty || i.TenantId == tenantId));
 
         if (branchId.HasValue && branchId.Value != Guid.Empty)
         {
@@ -1542,13 +1564,16 @@ public class DashboardController : ControllerBase
             return Forbid();
 
         bool isSuperAdmin = string.Equals(_currentUser.UserRole, "SuperAdmin", StringComparison.OrdinalIgnoreCase);
-        var startOfMonth = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var tenantId = _currentUser.TenantId;
         var istNow = DateTime.UtcNow.AddMinutes(330);
+        var startOfMonth = new DateTime(istNow.Year, istNow.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddMinutes(-330);
         var istTodayStartUtc = new DateTime(istNow.Year, istNow.Month, istNow.Day, 0, 0, 0, DateTimeKind.Utc).AddMinutes(-330);
 
         var paymentsQuery = (isSuperAdmin ? _dbContext.FeePayments.IgnoreQueryFilters() : _dbContext.FeePayments)
             .AsNoTracking()
-            .Where(p => !p.IsReversed && !p.IsAdvanceAdjustment && p.PaymentDate >= startOfMonth);
+            .Where(p => !p.IsReversed && !p.IsAdvanceAdjustment && p.PaymentDate >= startOfMonth &&
+                        (tenantId == Guid.Empty || p.TenantId == tenantId) &&
+                        (p.Invoice == null || (p.Invoice.Status != InvoiceStatus.Cancelled && (p.Invoice.Student == null || !p.Invoice.Student.IsDeleted))));
 
         if (branchId.HasValue && branchId.Value != Guid.Empty)
             paymentsQuery = paymentsQuery.Where(p => p.BranchId == branchId.Value);
@@ -1827,11 +1852,14 @@ public class DashboardController : ControllerBase
             return Forbid();
 
         bool isSuperAdmin = string.Equals(_currentUser.UserRole, "SuperAdmin", StringComparison.OrdinalIgnoreCase);
+        var tenantId = _currentUser.TenantId;
         var nowUtc = DateTime.UtcNow;
 
         var invoicesQuery = (isSuperAdmin ? _dbContext.FeeInvoices.IgnoreQueryFilters() : _dbContext.FeeInvoices)
             .AsNoTracking()
-            .Where(i => i.Status != InvoiceStatus.Cancelled);
+            .Where(i => i.Student != null && !i.Student.IsDeleted && i.Student.IsActive &&
+                        i.Status != InvoiceStatus.Cancelled &&
+                        (tenantId == Guid.Empty || i.TenantId == tenantId));
 
         if (branchId.HasValue && branchId.Value != Guid.Empty)
             invoicesQuery = invoicesQuery.Where(i => i.BranchId == branchId.Value);

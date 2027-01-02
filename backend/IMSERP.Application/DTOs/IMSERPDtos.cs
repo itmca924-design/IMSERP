@@ -936,7 +936,8 @@ public record CreateStudentDto(
     string? Block = null,
     string? CityOrVillage = null,
     string? PinCode = null,
-    string? HouseStreet = null
+    string? HouseStreet = null,
+    AdmissionOfferSelectionDto? AdmissionOffer = null
 );
 
 public record CreateStudentKitItemDto(
@@ -1349,7 +1350,8 @@ public record FeePaymentReceiptDto(
     List<SiblingReceiptSummaryDto>? SiblingBreakdowns = null,
     string? PayeeUpiId = null,
     string? PayeeMerchantName = null,
-    bool IsStudentSuspended = false
+    bool IsStudentSuspended = false,
+    string? SplitModeSummary = null
 );
 
 public record StudentPendingFineItemDto(
@@ -1904,7 +1906,9 @@ public record PagedResultDto<T>(
     int? SuspendedStudentCount = null,
     int? HiddenFutureInvoiceCount = null,
     decimal? HiddenFutureDueAmount = null,
-    string? EffectiveCutoffLabel = null
+    string? EffectiveCutoffLabel = null,
+    int? PriorYearArrearCount = null,
+    decimal? PriorYearArrearAmount = null
 );
 
 public record SiblingFeeSummaryDto(
@@ -2032,7 +2036,9 @@ public record AllInvoicesLedgerResponseDto(
     int PageSize,
     int? HiddenFutureInvoiceCount = null,
     decimal? HiddenFutureDueAmount = null,
-    string? EffectiveCutoffLabel = null
+    string? EffectiveCutoffLabel = null,
+    int? PriorYearArrearCount = null,
+    decimal? PriorYearArrearAmount = null
 );
 
 public record StudentLedgerInvoiceItemDto(
@@ -2103,7 +2109,9 @@ public record StudentLedgerDto(
     bool PauseFeesDuringSuspension = false,
     int? HiddenFutureInvoiceCount = null,
     decimal? HiddenFutureDueAmount = null,
-    string? EffectiveCutoffLabel = null
+    string? EffectiveCutoffLabel = null,
+    int? PriorYearArrearCount = null,
+    decimal? PriorYearArrearAmount = null
 );
 
 public record LedgerStudentSearchItemDto(
@@ -2216,7 +2224,9 @@ public record StudentFeeCardDto(
     bool PauseFeesDuringSuspension = false,
     int? HiddenFutureInvoiceCount = null,
     decimal? HiddenFutureDueAmount = null,
-    string? EffectiveCutoffLabel = null
+    string? EffectiveCutoffLabel = null,
+    int? PriorYearArrearCount = null,
+    decimal? PriorYearArrearAmount = null
 );
 
 public record FeeItemPaymentDto(
@@ -2264,7 +2274,16 @@ public record CollectFifoFeeDto(
     decimal? WaiverAmount = null,
     string? DueFrom = null,
     string? DueTo = null,
-    bool TillCurrentMonth = false
+    bool TillCurrentMonth = false,
+    List<SplitPaymentPartDto>? SplitPayments = null,
+    string? ChequeNumber = null,
+    string? ChequeBankName = null
+);
+
+public record SplitPaymentPartDto(
+    PaymentMode Mode,
+    decimal Amount,
+    string? TransactionRef = null
 );
 
 public record UpiIntentResponseDto(
@@ -9118,6 +9137,492 @@ public record OnlineClassAttachmentsPagedResultDto(
     int PageSize,
     int TotalPages,
     long TotalBytes
+);
+
+// ── Dynamic Admission Offers & Early Bird Schemes ──
+
+public record AdmissionOfferCustomSlabDto(
+    string? SlabName,
+    DateTime FromDate,
+    DateTime ToDate,
+    Guid? FeeHeadId,
+    string DiscountMode,
+    decimal DiscountValue,
+    string DurationScope,
+    int FreeMonthsCount = 1
+);
+
+public record AdmissionOfferSelectionDto(
+    string SelectionType = "None", // None | Campaign | CustomDesk
+    Guid? CampaignId = null,
+    string? ApproachType = null, // DateRangeWaiver | PhaseWiseSlabs | FirstNMonthsFree
+    string? CustomTitle = null,
+    Guid? FeeHeadId = null,
+    string? DiscountMode = "Percentage",
+    decimal DiscountValue = 0m,
+    DateTime? OfferFromDate = null,
+    DateTime? OfferToDate = null,
+    int FreeMonthsCount = 1,
+    string? DurationScope = "AdmissionMonthOnly",
+    bool StackableWithSibling = false,
+    List<AdmissionOfferCustomSlabDto>? CustomSlabs = null
+);
+
+public record AdmissionOfferSlabInputDto(
+    int SlabOrder,
+    string SlabName,
+    DateTime SlabFromDate,
+    DateTime SlabToDate,
+    Guid? FeeHeadId,
+    string DiscountMode,
+    decimal DiscountValue,
+    string DurationScope,
+    int FreeMonthsCount = 1
+);
+
+public record CreateAdmissionOfferCampaignDto(
+    string Title,
+    string? PromoCode,
+    string? Description,
+    string ApproachType, // DateRangeWaiver | PhaseWiseSlabs | FirstNMonthsFree
+    string ScopeMode, // all | school | coaching
+    List<Guid>? TargetClassIds,
+    List<Guid>? TargetBatchIds,
+    string EligibleAdmissionType, // NewAdmissionOnly | NewAndReAdmission
+    DateTime OfferStartDate,
+    DateTime OfferEndDate,
+    int? MaxSeatsLimit,
+    bool StackableWithSibling,
+    Guid? BranchId,
+    List<AdmissionOfferSlabInputDto> Slabs
+);
+
+public record AdmissionOfferSlabDto(
+    Guid Id,
+    int SlabOrder,
+    string SlabName,
+    DateTime SlabFromDate,
+    DateTime SlabToDate,
+    Guid? FeeHeadId,
+    string? FeeHeadName,
+    string DiscountMode,
+    decimal DiscountValue,
+    string DurationScope,
+    int FreeMonthsCount
+);
+
+public record AdmissionOfferCampaignDto(
+    Guid Id,
+    Guid? BranchId,
+    string? BranchName,
+    string Title,
+    string? PromoCode,
+    string? Description,
+    string ApproachType,
+    string ScopeMode,
+    List<Guid> TargetClassIds,
+    List<Guid> TargetBatchIds,
+    string EligibleAdmissionType,
+    DateTime OfferStartDate,
+    DateTime OfferEndDate,
+    int? MaxSeatsLimit,
+    int RedeemedCount,
+    bool StackableWithSibling,
+    bool IsActive,
+    string? CreatedBy,
+    DateTime CreatedAt,
+    List<AdmissionOfferSlabDto> Slabs
+);
+
+public record AdmissionOfferRedemptionDto(
+    Guid Id,
+    Guid? CampaignId,
+    Guid StudentId,
+    string StudentName,
+    string? AdmissionNumber,
+    string? ClassOrBatchName,
+    string? BranchName,
+    string ApproachType,
+    string CampaignTitle,
+    string? SlabName,
+    string? FeeHeadName,
+    string DiscountMode,
+    decimal DiscountValue,
+    string DurationScope,
+    int FreeMonthsCount,
+    DateTime AdmissionDate,
+    DateTime ApplicableFrom,
+    DateTime? ApplicableTo,
+    decimal EstimatedFirstBillSavings,
+    bool IsCustomDeskOffer,
+    string? AppliedBy,
+    DateTime RedeemedAt
+);
+
+public record AdmissionOfferAnalyticsDto(
+    int TotalCampaigns,
+    int ActiveCampaigns,
+    int TotalRedemptions,
+    decimal TotalEstimatedSavings,
+    List<AdmissionOfferRedemptionDto> RecentRedemptions
+);
+
+public record AdmissionOfferFeeHeadRateDto(
+    Guid FeeHeadId,
+    string Name,
+    string Frequency,
+    string Category,
+    string ApplicableTo,
+    decimal MatrixAmount
+);
+
+public record EligibleAdmissionOfferSlabMatchDto(
+    Guid? SlabId,
+    string SlabName,
+    Guid? FeeHeadId,
+    string FeeHeadName,
+    decimal MasterHeadAmount,
+    string DiscountMode,
+    decimal DiscountValue,
+    decimal CalculatedDiscountAmount,
+    string DurationScope,
+    int FreeMonthsCount
+);
+
+public record EligibleAdmissionOfferDto(
+    Guid? CampaignId,
+    string Title,
+    string? PromoCode,
+    string? Description,
+    string ApproachType,
+    int? MaxSeatsLimit,
+    int RedeemedCount,
+    int? RemainingSeats,
+    bool StackableWithSibling,
+    List<EligibleAdmissionOfferSlabMatchDto> MatchedRules,
+    decimal TotalEstimatedFirstBillSavings
+);
+
+public record EligibleAdmissionOffersResponseDto(
+    DateTime EvaluatedDateIst,
+    List<AdmissionOfferFeeHeadRateDto> AvailableFeeHeads,
+    List<EligibleAdmissionOfferDto> EligibleCampaigns
+);
+
+// ── Cashier Counter Closing, Cheque Clearance & Collection Register ──
+
+public record CashierDayClosingRecordDto(
+    Guid Id,
+    Guid? BranchId,
+    string? BranchName,
+    DateTime ClosingDateIst,
+    string ClosedByName,
+    decimal SystemCashTotal,
+    decimal SystemUpiTotal,
+    decimal SystemBankTotal,
+    decimal SystemChequeTotal,
+    decimal SystemLibraryFineTotal,
+    decimal SystemTotalCollected,
+    int ReceiptsCount,
+    decimal PhysicalCashCounted,
+    decimal VarianceAmount,
+    string? DenominationBreakdownJson,
+    string? HandedOverTo,
+    string? Remarks,
+    string Status,
+    string? VerifiedByName,
+    DateTime? VerifiedAt,
+    DateTime CreatedAt
+);
+
+public record CashierDayClosingSummaryDto(
+    string DateIst,
+    Guid? BranchId,
+    string? BranchName,
+    decimal SystemCashTotal,
+    decimal SystemUpiTotal,
+    decimal SystemBankTotal,
+    decimal SystemChequeTotal,
+    decimal SystemLibraryFineTotal,
+    decimal SystemTotalCollected,
+    int ReceiptsCount,
+    List<CollectionRegisterRowDto> Receipts,
+    List<CashierDayClosingRecordDto> Closings,
+    decimal RefundsTotal = 0m
+);
+
+public record SubmitCashierDayClosingDto(
+    string DateIst,
+    Guid? BranchId,
+    decimal PhysicalCashCounted,
+    string? DenominationBreakdownJson,
+    string? HandedOverTo,
+    string? Remarks
+);
+
+public record ChequePaymentItemDto(
+    Guid PaymentId,
+    string ReceiptNumber,
+    Guid InvoiceId,
+    string InvoiceNumber,
+    Guid StudentId,
+    string StudentName,
+    string? RollNumber,
+    string? ClassOrBatchName,
+    string? ParentPhone,
+    decimal AmountPaid,
+    DateTime PaymentDate,
+    string? ChequeNumber,
+    string? ChequeBankName,
+    string ChequeStatus,
+    DateTime? ChequeClearedAt,
+    bool IsReversed,
+    string? Remarks
+);
+
+public record UpdateChequeStatusDto(
+    string Status, // Deposited | Cleared | Bounced
+    string? Remarks = null,
+    decimal? BounceChargeAmount = null
+);
+
+public record CollectionRegisterRowDto(
+    string ReceiptNumber,
+    DateTime PaymentDate,
+    Guid StudentId,
+    string StudentName,
+    string? RollNumber,
+    string? ClassOrBatchName,
+    string? BranchName,
+    string ModeDisplay,
+    string? TransactionRef,
+    decimal CashAmount,
+    decimal UpiAmount,
+    decimal BankAmount,
+    decimal ChequeAmount,
+    decimal LibraryFineAmount,
+    decimal AdvanceAmount,
+    decimal TotalAmount,
+    string HeadSummary
+);
+
+public record CollectionRegisterHeadTotalDto(
+    string HeadName,
+    decimal TotalCollected,
+    int ReceiptCount
+);
+
+public record CollectionRegisterResponseDto(
+    string FromDateIst,
+    string ToDateIst,
+    int TotalReceipts,
+    decimal TotalCollected,
+    decimal CashTotal,
+    decimal UpiTotal,
+    decimal BankTotal,
+    decimal ChequeTotal,
+    decimal LibraryFineTotal,
+    decimal AdvanceTotal,
+    List<CollectionRegisterHeadTotalDto> HeadTotals,
+    List<CollectionRegisterRowDto> Rows
+);
+
+public record AdvanceRefundStudentContextDto(
+    Guid StudentId,
+    string StudentName,
+    string? AdmissionNumber,
+    string? RollNumber,
+    string? ClassOrBatchName,
+    string? ParentName,
+    string? ParentPhone,
+    Guid? BranchId,
+    string? BranchName,
+    decimal AdvanceBalance,
+    string Status,
+    decimal TotalFeePaid = 0m,
+    decimal CautionPaid = 0m,
+    decimal AlreadyCautionRefunded = 0m,
+    decimal AvailablePaidRefundCap = 0m,
+    bool CanOverrideDiscretionaryRefund = false
+);
+
+public record CreateStudentFeeRefundDto(
+    Guid StudentId,
+    string RefundType, // AdvanceBalance | CautionDeposit
+    decimal Amount,
+    string RefundMode, // Cash | UPI | BankTransfer
+    string? TransactionRef,
+    string? RecipientName,
+    string Reason,
+    string? RefundDateIst = null,
+    bool AllowDiscretionaryOverride = false
+);
+
+public record StudentFeeRefundDto(
+    Guid Id,
+    Guid StudentId,
+    string StudentName,
+    string? AdmissionNumber,
+    string? RollNumber,
+    string? ClassOrBatchName,
+    string? ParentName,
+    string? BranchName,
+    string VoucherNumber,
+    string RefundType,
+    decimal Amount,
+    string RefundMode,
+    string? TransactionRef,
+    string? RecipientName,
+    string Reason,
+    string RefundedBy,
+    DateTime RefundDate,
+    DateTime CreatedAt,
+    decimal RemainingAdvanceBalance
+);
+
+public record SplitMonthlyCreatedInvoiceDto(
+    Guid InvoiceId,
+    string InvoiceNumber,
+    string Title,
+    DateTime DueDate,
+    decimal TotalAmount
+);
+
+public record SplitMonthlyInvoicesResultDto(
+    string Message,
+    string CancelledInvoiceNumber,
+    int CreatedCount,
+    decimal OriginalTotalAmount,
+    List<SplitMonthlyCreatedInvoiceDto> CreatedInvoices
+);
+
+public record MonthlyCollectionSummaryRowDto(
+    int Year,
+    int Month,
+    string MonthKey,
+    string MonthLabel,
+    int ReceiptsCount,
+    decimal CashTotal,
+    decimal UpiTotal,
+    decimal BankTotal,
+    decimal ChequeTotal,
+    decimal LibraryFineTotal,
+    decimal RefundsTotal,
+    decimal GrossCollected,
+    decimal NetCollection,
+    decimal SharePercentage
+);
+
+public record DailyCollectionCalendarDayDto(
+    string DateIst,
+    int DayOfMonth,
+    int ReceiptsCount,
+    decimal CashTotal,
+    decimal UpiTotal,
+    decimal BankTotal,
+    decimal ChequeTotal,
+    decimal LibraryFineTotal,
+    decimal RefundsTotal,
+    decimal NetCollection
+);
+
+public record YearlyCollectionResponseDto(
+    int Year,
+    string PeriodType,
+    string PeriodLabel,
+    string StartDateIst,
+    string EndDateIst,
+    int TotalReceipts,
+    decimal TotalGrossCollected,
+    decimal TotalCash,
+    decimal TotalUpi,
+    decimal TotalBank,
+    decimal TotalCheque,
+    decimal TotalLibraryFines,
+    decimal TotalRefunds,
+    decimal TotalNetCollection,
+    string ActiveMonthForCalendar,
+    List<MonthlyCollectionSummaryRowDto> Months,
+    List<DailyCollectionCalendarDayDto> DailyDays,
+    List<CollectionRegisterHeadTotalDto> HeadTotals
+);
+
+public record GoogleCalendarConfigDto(
+    bool Enabled,
+    string? ClientId,
+    bool HasClientSecret,
+    string CalendarId,
+    bool IsConnected,
+    bool AutoSyncOnDayClose,
+    DateTime? LastSyncAt,
+    string? LastSyncStatus,
+    string RedirectUriSuggestion
+);
+
+public record UpdateGoogleCalendarConfigDto(
+    bool Enabled,
+    string? ClientId,
+    string? ClientSecret,
+    string? CalendarId,
+    bool AutoSyncOnDayClose,
+    bool ClearConnection = false
+);
+
+public record GoogleCalendarSyncRequestDto(
+    int Year,
+    string PeriodType = "Calendar",
+    Guid? BranchId = null,
+    string? ScopeMode = null,
+    string SyncGranularity = "Monthly", // Monthly | Daily
+    string? MonthKey = null
+);
+
+public record GoogleCalendarSyncResultDto(
+    bool Success,
+    int SyncedEventsCount,
+    int FailedCount,
+    string Message,
+    DateTime? LastSyncAt
+);
+
+public record YearlyMonthDayBarDto(
+    string DateIst,
+    string DayLabel,
+    int ReceiptsCount,
+    decimal NetCollection
+);
+
+public record YearlyMonthReceiptDetailDto(
+    string ReceiptNumber,
+    DateTime PaymentDate,
+    string StudentName,
+    string? ParentName,
+    string? ParentPhone,
+    string? RollOrAdmNumber,
+    string? ClassOrBatch,
+    string? BranchName,
+    string PaymentMode,
+    string? TransactionRef,
+    string HeadsSummary,
+    decimal Amount,
+    bool IsRefund = false
+);
+
+public record YearlyMonthHoverDetailsDto(
+    string MonthKey,
+    string MonthLabel,
+    int ReceiptsCount,
+    decimal GrossCollected,
+    decimal CashTotal,
+    decimal UpiTotal,
+    decimal BankTotal,
+    decimal ChequeTotal,
+    decimal LibraryFineTotal,
+    decimal RefundsTotal,
+    decimal NetCollection,
+    List<CollectionRegisterHeadTotalDto> HeadTotals,
+    List<YearlyMonthDayBarDto> DayBars,
+    List<YearlyMonthReceiptDetailDto> Receipts
 );
 
 

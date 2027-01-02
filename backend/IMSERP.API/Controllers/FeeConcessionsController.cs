@@ -3007,4 +3007,528 @@ public class FeeConcessionsController : ControllerBase
             ));
         });
     }
+
+    // =========================================================================
+    // DYNAMIC ADMISSION OFFERS & EARLY BIRD CAMPAIGN ENGINE
+    // Supports: DateRangeWaiver | PhaseWiseSlabs | FirstNMonthsFree
+    // =========================================================================
+
+    private static DateTime NormalizeIstDateOnly(DateTime dt) =>
+        dt.Kind == DateTimeKind.Utc ? dt.AddMinutes(330).Date : dt.Date;
+
+    [HttpGet("admission-offers")]
+    public async Task<ActionResult<List<AdmissionOfferCampaignDto>>> GetAdmissionOfferCampaigns(
+        [FromQuery] Guid? branchId = null,
+        [FromQuery] bool activeOnly = false)
+    {
+        var targetBranchId = branchId ?? _currentUser.BranchId;
+        var query = _dbContext.AdmissionOfferCampaigns
+            .AsNoTracking()
+            .Include(c => c.Branch)
+            .Include(c => c.Slabs)
+                .ThenInclude(s => s.FeeHead)
+            .Where(c => c.TenantId == _currentUser.TenantId);
+
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+        {
+            query = query.Where(c => c.BranchId == null || c.BranchId == targetBranchId.Value);
+        }
+
+        if (activeOnly)
+        {
+            query = query.Where(c => c.IsActive);
+        }
+
+        var rows = await query
+            .OrderByDescending(c => c.IsActive)
+            .ThenByDescending(c => c.CreatedAt)
+            .ToListAsync();
+
+        return Ok(rows.Select(MapCampaignDto).ToList());
+    }
+
+    [HttpPost("admission-offers")]
+    public async Task<ActionResult<AdmissionOfferCampaignDto>> CreateAdmissionOfferCampaign([FromBody] CreateAdmissionOfferCampaignDto dto)
+    {
+        var validationError = ValidateCampaignInput(dto);
+        if (validationError != null) return BadRequest(new { message = validationError });
+
+        var targetBranchId = dto.BranchId ?? _currentUser.BranchId;
+        var startDate = NormalizeIstDateOnly(dto.OfferStartDate);
+        var endDate = NormalizeIstDateOnly(dto.OfferEndDate).AddHours(23).AddMinutes(59).AddSeconds(59);
+
+        var campaign = new AdmissionOfferCampaign
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _currentUser.TenantId,
+            BranchId = targetBranchId == Guid.Empty ? null : targetBranchId,
+            Title = dto.Title.Trim(),
+            PromoCode = string.IsNullOrWhiteSpace(dto.PromoCode) ? null : dto.PromoCode.Trim().ToUpperInvariant(),
+            Description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description.Trim(),
+            ApproachType = NormalizeApproachType(dto.ApproachType),
+            ScopeMode = string.IsNullOrWhiteSpace(dto.ScopeMode) ? "all" : dto.ScopeMode.Trim().ToLowerInvariant(),
+            TargetClassIdsJson = dto.TargetClassIds != null && dto.TargetClassIds.Count > 0
+                ? System.Text.Json.JsonSerializer.Serialize(dto.TargetClassIds.Distinct().ToList())
+                : null,
+            TargetBatchIdsJson = dto.TargetBatchIds != null && dto.TargetBatchIds.Count > 0
+                ? System.Text.Json.JsonSerializer.Serialize(dto.TargetBatchIds.Distinct().ToList())
+                : null,
+            EligibleAdmissionType = string.Equals(dto.EligibleAdmissionType, "NewAndReAdmission", StringComparison.OrdinalIgnoreCase)
+                ? "NewAndReAdmission"
+                : "NewAdmissionOnly",
+            OfferStartDate = startDate,
+            OfferEndDate = endDate,
+            MaxSeatsLimit = dto.MaxSeatsLimit.HasValue && dto.MaxSeatsLimit.Value > 0 ? dto.MaxSeatsLimit.Value : null,
+            RedeemedCount = 0,
+            StackableWithSibling = dto.StackableWithSibling,
+            IsActive = true,
+            CreatedBy = _currentUser.Username ?? "Administration",
+            CreatedAt = DateTime.UtcNow
+        };
+
+        int orderIdx = 1;
+        foreach (var s in dto.Slabs)
+        {
+            var sFrom = NormalizeIstDateOnly(s.SlabFromDate == default ? startDate : s.SlabFromDate);
+            var sTo = NormalizeIstDateOnly(s.SlabToDate == default ? endDate : s.SlabToDate).AddHours(23).AddMinutes(59).AddSeconds(59);
+            if (sTo < sFrom) (sFrom, sTo) = (sTo.Date, sFrom.Date.AddHours(23).AddMinutes(59).AddSeconds(59));
+
+            campaign.Slabs.Add(new AdmissionOfferSlab
+            {
+                Id = Guid.NewGuid(),
+                TenantId = _currentUser.TenantId,
+                BranchId = campaign.BranchId,
+                CampaignId = campaign.Id,
+                SlabOrder = s.SlabOrder > 0 ? s.SlabOrder : orderIdx,
+                SlabName = string.IsNullOrWhiteSpace(s.SlabName) ? $"Offer Rule {orderIdx}" : s.SlabName.Trim(),
+                SlabFromDate = sFrom,
+                SlabToDate = sTo,
+                FeeHeadId = s.FeeHeadId.HasValue && s.FeeHeadId.Value != Guid.Empty ? s.FeeHeadId.Value : null,
+                DiscountMode = string.Equals(s.DiscountMode, "FixedAmount", StringComparison.OrdinalIgnoreCase) ? "FixedAmount" : "Percentage",
+                DiscountValue = s.DiscountMode == "FixedAmount" ? Math.Max(0m, s.DiscountValue) : Math.Clamp(s.DiscountValue, 0m, 100m),
+                DurationScope = NormalizeDurationScope(s.DurationScope, campaign.ApproachType),
+                FreeMonthsCount = Math.Clamp(s.FreeMonthsCount <= 0 ? 1 : s.FreeMonthsCount, 1, 24)
+            });
+            orderIdx++;
+        }
+
+        _dbContext.AdmissionOfferCampaigns.Add(campaign);
+        await _dbContext.SaveChangesAsync();
+
+        var created = await _dbContext.AdmissionOfferCampaigns
+            .AsNoTracking()
+            .Include(c => c.Branch)
+            .Include(c => c.Slabs)
+                .ThenInclude(s => s.FeeHead)
+            .FirstAsync(c => c.Id == campaign.Id);
+
+        return Ok(MapCampaignDto(created));
+    }
+
+    [HttpPut("admission-offers/{id}")]
+    public async Task<ActionResult<AdmissionOfferCampaignDto>> UpdateAdmissionOfferCampaign(Guid id, [FromBody] CreateAdmissionOfferCampaignDto dto)
+    {
+        var validationError = ValidateCampaignInput(dto);
+        if (validationError != null) return BadRequest(new { message = validationError });
+
+        var campaign = await _dbContext.AdmissionOfferCampaigns
+            .Include(c => c.Slabs)
+            .FirstOrDefaultAsync(c => c.Id == id && c.TenantId == _currentUser.TenantId);
+
+        if (campaign == null) return NotFound(new { message = "Admission offer campaign not found." });
+
+        var startDate = NormalizeIstDateOnly(dto.OfferStartDate);
+        var endDate = NormalizeIstDateOnly(dto.OfferEndDate).AddHours(23).AddMinutes(59).AddSeconds(59);
+
+        campaign.BranchId = dto.BranchId == Guid.Empty ? null : (dto.BranchId ?? campaign.BranchId);
+        campaign.Title = dto.Title.Trim();
+        campaign.PromoCode = string.IsNullOrWhiteSpace(dto.PromoCode) ? null : dto.PromoCode.Trim().ToUpperInvariant();
+        campaign.Description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description.Trim();
+        campaign.ApproachType = NormalizeApproachType(dto.ApproachType);
+        campaign.ScopeMode = string.IsNullOrWhiteSpace(dto.ScopeMode) ? "all" : dto.ScopeMode.Trim().ToLowerInvariant();
+        campaign.TargetClassIdsJson = dto.TargetClassIds != null && dto.TargetClassIds.Count > 0
+            ? System.Text.Json.JsonSerializer.Serialize(dto.TargetClassIds.Distinct().ToList())
+            : null;
+        campaign.TargetBatchIdsJson = dto.TargetBatchIds != null && dto.TargetBatchIds.Count > 0
+            ? System.Text.Json.JsonSerializer.Serialize(dto.TargetBatchIds.Distinct().ToList())
+            : null;
+        campaign.EligibleAdmissionType = string.Equals(dto.EligibleAdmissionType, "NewAndReAdmission", StringComparison.OrdinalIgnoreCase)
+            ? "NewAndReAdmission"
+            : "NewAdmissionOnly";
+        campaign.OfferStartDate = startDate;
+        campaign.OfferEndDate = endDate;
+        campaign.MaxSeatsLimit = dto.MaxSeatsLimit.HasValue && dto.MaxSeatsLimit.Value > 0 ? dto.MaxSeatsLimit.Value : null;
+        campaign.StackableWithSibling = dto.StackableWithSibling;
+        campaign.UpdatedAt = DateTime.UtcNow;
+
+        _dbContext.AdmissionOfferSlabs.RemoveRange(campaign.Slabs);
+        campaign.Slabs.Clear();
+
+        int orderIdx = 1;
+        foreach (var s in dto.Slabs)
+        {
+            var sFrom = NormalizeIstDateOnly(s.SlabFromDate == default ? startDate : s.SlabFromDate);
+            var sTo = NormalizeIstDateOnly(s.SlabToDate == default ? endDate : s.SlabToDate).AddHours(23).AddMinutes(59).AddSeconds(59);
+            if (sTo < sFrom) (sFrom, sTo) = (sTo.Date, sFrom.Date.AddHours(23).AddMinutes(59).AddSeconds(59));
+
+            var slab = new AdmissionOfferSlab
+            {
+                Id = Guid.NewGuid(),
+                TenantId = _currentUser.TenantId,
+                BranchId = campaign.BranchId,
+                CampaignId = campaign.Id,
+                SlabOrder = s.SlabOrder > 0 ? s.SlabOrder : orderIdx,
+                SlabName = string.IsNullOrWhiteSpace(s.SlabName) ? $"Offer Rule {orderIdx}" : s.SlabName.Trim(),
+                SlabFromDate = sFrom,
+                SlabToDate = sTo,
+                FeeHeadId = s.FeeHeadId.HasValue && s.FeeHeadId.Value != Guid.Empty ? s.FeeHeadId.Value : null,
+                DiscountMode = string.Equals(s.DiscountMode, "FixedAmount", StringComparison.OrdinalIgnoreCase) ? "FixedAmount" : "Percentage",
+                DiscountValue = s.DiscountMode == "FixedAmount" ? Math.Max(0m, s.DiscountValue) : Math.Clamp(s.DiscountValue, 0m, 100m),
+                DurationScope = NormalizeDurationScope(s.DurationScope, campaign.ApproachType),
+                FreeMonthsCount = Math.Clamp(s.FreeMonthsCount <= 0 ? 1 : s.FreeMonthsCount, 1, 24)
+            };
+            campaign.Slabs.Add(slab);
+            _dbContext.AdmissionOfferSlabs.Add(slab);
+            orderIdx++;
+        }
+
+        await _dbContext.SaveChangesAsync();
+
+        var updated = await _dbContext.AdmissionOfferCampaigns
+            .AsNoTracking()
+            .Include(c => c.Branch)
+            .Include(c => c.Slabs)
+                .ThenInclude(s => s.FeeHead)
+            .FirstAsync(c => c.Id == campaign.Id);
+
+        return Ok(MapCampaignDto(updated));
+    }
+
+    [HttpPut("admission-offers/{id}/status")]
+    public async Task<ActionResult<object>> ToggleAdmissionOfferStatus(Guid id, [FromBody] UpdateFeeConcessionStatusDto dto)
+    {
+        var campaign = await _dbContext.AdmissionOfferCampaigns
+            .FirstOrDefaultAsync(c => c.Id == id && c.TenantId == _currentUser.TenantId);
+        if (campaign == null) return NotFound(new { message = "Admission offer campaign not found." });
+
+        campaign.IsActive = string.Equals(dto.Status, "Active", StringComparison.OrdinalIgnoreCase);
+        campaign.UpdatedAt = DateTime.UtcNow;
+        await _dbContext.SaveChangesAsync();
+        return Ok(new { message = $"Admission offer '{campaign.Title}' is now {(campaign.IsActive ? "Active" : "Paused")}.", isActive = campaign.IsActive });
+    }
+
+    [HttpDelete("admission-offers/{id}")]
+    public async Task<ActionResult<object>> DeleteAdmissionOfferCampaign(Guid id)
+    {
+        var campaign = await _dbContext.AdmissionOfferCampaigns
+            .Include(c => c.Slabs)
+            .FirstOrDefaultAsync(c => c.Id == id && c.TenantId == _currentUser.TenantId);
+        if (campaign == null) return NotFound(new { message = "Admission offer campaign not found." });
+
+        _dbContext.AdmissionOfferCampaigns.Remove(campaign);
+        await _dbContext.SaveChangesAsync();
+        return Ok(new { message = $"Admission offer '{campaign.Title}' deleted cleanly (existing student redemptions remain intact)." });
+    }
+
+    [HttpGet("admission-offers/analytics")]
+    public async Task<ActionResult<AdmissionOfferAnalyticsDto>> GetAdmissionOfferAnalytics([FromQuery] Guid? branchId = null)
+    {
+        var targetBranchId = branchId ?? _currentUser.BranchId;
+
+        var campQuery = _dbContext.AdmissionOfferCampaigns
+            .AsNoTracking()
+            .Where(c => c.TenantId == _currentUser.TenantId);
+        var redQuery = _dbContext.AdmissionOfferRedemptions
+            .AsNoTracking()
+            .Include(r => r.Student)
+                .ThenInclude(s => s!.Class)
+            .Include(r => r.Student)
+                .ThenInclude(s => s!.Batch)
+            .Include(r => r.Branch)
+            .Where(r => r.TenantId == _currentUser.TenantId);
+
+        if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty)
+        {
+            campQuery = campQuery.Where(c => c.BranchId == null || c.BranchId == targetBranchId.Value);
+            redQuery = redQuery.Where(r => r.BranchId == null || r.BranchId == targetBranchId.Value);
+        }
+
+        var totalCampaigns = await campQuery.CountAsync();
+        var activeCampaigns = await campQuery.CountAsync(c => c.IsActive);
+        var redemptions = await redQuery.OrderByDescending(r => r.RedeemedAt).Take(100).ToListAsync();
+        var totalRedemptions = await redQuery.CountAsync();
+        var totalSavings = await redQuery.SumAsync(r => (decimal?)r.EstimatedFirstBillSavings) ?? 0m;
+
+        var mapped = redemptions.Select(r => new AdmissionOfferRedemptionDto(
+            r.Id,
+            r.CampaignId,
+            r.StudentId,
+            r.Student != null ? r.Student.StudentName : "Student",
+            r.Student?.AdmissionNumber,
+            r.Student != null ? (r.Student.Class?.Name ?? r.Student.Batch?.Name ?? "N/A") : "N/A",
+            r.Branch?.Name,
+            r.ApproachType,
+            r.CampaignTitle,
+            r.SlabName,
+            r.FeeHeadName,
+            r.DiscountMode,
+            r.DiscountValue,
+            r.DurationScope,
+            r.FreeMonthsCount,
+            r.AdmissionDate,
+            r.ApplicableFrom,
+            r.ApplicableTo,
+            r.EstimatedFirstBillSavings,
+            r.IsCustomDeskOffer,
+            r.AppliedBy,
+            r.RedeemedAt
+        )).ToList();
+
+        return Ok(new AdmissionOfferAnalyticsDto(totalCampaigns, activeCampaigns, totalRedemptions, totalSavings, mapped));
+    }
+
+    [HttpGet("admission-offers/eligible")]
+    public async Task<ActionResult<EligibleAdmissionOffersResponseDto>> GetEligibleAdmissionOffers(
+        [FromQuery] string? joiningDate = null,
+        [FromQuery] Guid? branchId = null,
+        [FromQuery] Guid? classId = null,
+        [FromQuery] Guid? batchId = null,
+        [FromQuery] bool isSchoolStudent = true,
+        [FromQuery] bool isCoachingStudent = false)
+    {
+        var istNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, ResolveIstTz()).Date;
+        DateTime evalDate = istNow;
+        if (!string.IsNullOrWhiteSpace(joiningDate) && DateTime.TryParse(joiningDate, out var parsedDoj))
+        {
+            evalDate = NormalizeIstDateOnly(parsedDoj);
+        }
+
+        var targetBranchId = branchId ?? _currentUser.BranchId;
+
+        // 1. Load active Fee Heads and resolve active Class/Batch matrix amounts for live preview
+        var feeHeads = await _dbContext.FeeHeads
+            .AsNoTracking()
+            .Where(h => h.TenantId == _currentUser.TenantId && h.IsActive &&
+                        h.Category != "Transport" && h.Category != "Hostel" && h.Category != "Library")
+            .OrderBy(h => h.Name)
+            .ToListAsync();
+
+        var matrixRatesByHead = new Dictionary<Guid, decimal>();
+        if (classId.HasValue && classId.Value != Guid.Empty && isSchoolStudent)
+        {
+            var classStructures = await _dbContext.ClassFeeStructures
+                .AsNoTracking()
+                .Where(cfs => cfs.TenantId == _currentUser.TenantId && cfs.ClassId == classId.Value && cfs.BatchId == null)
+                .ToListAsync();
+            foreach (var cs in classStructures)
+            {
+                if (!matrixRatesByHead.ContainsKey(cs.FeeHeadId) || cs.Amount > 0)
+                    matrixRatesByHead[cs.FeeHeadId] = cs.Amount;
+            }
+        }
+        if (batchId.HasValue && batchId.Value != Guid.Empty && isCoachingStudent)
+        {
+            var batchStructures = await _dbContext.ClassFeeStructures
+                .AsNoTracking()
+                .Where(cfs => cfs.TenantId == _currentUser.TenantId && cfs.BatchId == batchId.Value)
+                .ToListAsync();
+            foreach (var bs in batchStructures)
+            {
+                if (!matrixRatesByHead.ContainsKey(bs.FeeHeadId) || bs.Amount > 0)
+                    matrixRatesByHead[bs.FeeHeadId] = bs.Amount;
+            }
+        }
+
+        var availableHeadDtos = feeHeads.Select(h => new AdmissionOfferFeeHeadRateDto(
+            h.Id,
+            h.Name,
+            h.Frequency,
+            h.Category,
+            h.ApplicableTo,
+            matrixRatesByHead.GetValueOrDefault(h.Id, 0m)
+        )).ToList();
+
+        var headRateLookup = availableHeadDtos.ToDictionary(x => x.FeeHeadId);
+
+        // 2. Match Active Campaigns for evalDate, Branch, Division & Class/Batch
+        var campaigns = await _dbContext.AdmissionOfferCampaigns
+            .AsNoTracking()
+            .Include(c => c.Slabs)
+                .ThenInclude(s => s.FeeHead)
+            .Where(c => c.TenantId == _currentUser.TenantId && c.IsActive)
+            .ToListAsync();
+
+        var eligibleCampaigns = new List<EligibleAdmissionOfferDto>();
+        foreach (var c in campaigns)
+        {
+            if (targetBranchId.HasValue && targetBranchId.Value != Guid.Empty && c.BranchId.HasValue && c.BranchId.Value != targetBranchId.Value)
+                continue;
+
+            var cStart = NormalizeIstDateOnly(c.OfferStartDate);
+            var cEnd = NormalizeIstDateOnly(c.OfferEndDate);
+            if (evalDate < cStart || evalDate > cEnd)
+                continue;
+
+            if (c.MaxSeatsLimit.HasValue && c.RedeemedCount >= c.MaxSeatsLimit.Value)
+                continue;
+
+            var scope = (c.ScopeMode ?? "all").Trim().ToLowerInvariant();
+            if (scope == "school" && !isSchoolStudent) continue;
+            if (scope == "coaching" && !isCoachingStudent) continue;
+
+            var clsIds = c.GetTargetClassIds();
+            if (clsIds.Count > 0 && (!classId.HasValue || !clsIds.Contains(classId.Value)))
+                continue;
+
+            var bchIds = c.GetTargetBatchIds();
+            if (bchIds.Count > 0 && (!batchId.HasValue || !bchIds.Contains(batchId.Value)))
+                continue;
+
+            // Match slabs valid on evalDate
+            var matchingSlabs = c.Slabs
+                .Where(s => evalDate >= NormalizeIstDateOnly(s.SlabFromDate) && evalDate <= NormalizeIstDateOnly(s.SlabToDate))
+                .OrderBy(s => s.SlabOrder)
+                .ToList();
+
+            if (matchingSlabs.Count == 0) continue;
+
+            // If PhaseWiseSlabs, keep earliest/tightest slab order unless user configured separate heads inside the same slab window
+            var matchedRules = new List<EligibleAdmissionOfferSlabMatchDto>();
+            decimal totalSavings = 0m;
+
+            foreach (var slab in matchingSlabs)
+            {
+                decimal baseAmt = 0m;
+                string headName = "All Academic Heads";
+                if (slab.FeeHeadId.HasValue && headRateLookup.TryGetValue(slab.FeeHeadId.Value, out var hr))
+                {
+                    baseAmt = hr.MatrixAmount;
+                    headName = hr.Name;
+                }
+                else if (slab.FeeHead != null)
+                {
+                    baseAmt = matrixRatesByHead.GetValueOrDefault(slab.FeeHead.Id, 0m);
+                    headName = slab.FeeHead.Name;
+                }
+                else
+                {
+                    baseAmt = availableHeadDtos
+                        .Where(h => h.Frequency == "Monthly" || h.Frequency == "OneTime")
+                        .Sum(h => h.MatrixAmount);
+                }
+
+                decimal calcDisc = slab.DiscountMode == "Percentage"
+                    ? Math.Round(baseAmt * (slab.DiscountValue / 100m), 2)
+                    : Math.Min(slab.DiscountValue, baseAmt > 0 ? baseAmt : slab.DiscountValue);
+
+                totalSavings += calcDisc;
+                matchedRules.Add(new EligibleAdmissionOfferSlabMatchDto(
+                    slab.Id,
+                    slab.SlabName,
+                    slab.FeeHeadId,
+                    headName,
+                    baseAmt,
+                    slab.DiscountMode,
+                    slab.DiscountValue,
+                    calcDisc,
+                    slab.DurationScope,
+                    slab.FreeMonthsCount
+                ));
+            }
+
+            eligibleCampaigns.Add(new EligibleAdmissionOfferDto(
+                c.Id,
+                c.Title,
+                c.PromoCode,
+                c.Description,
+                c.ApproachType,
+                c.MaxSeatsLimit,
+                c.RedeemedCount,
+                c.MaxSeatsLimit.HasValue ? Math.Max(0, c.MaxSeatsLimit.Value - c.RedeemedCount) : null,
+                c.StackableWithSibling,
+                matchedRules,
+                Math.Round(totalSavings, 2)
+            ));
+        }
+
+        return Ok(new EligibleAdmissionOffersResponseDto(evalDate, availableHeadDtos, eligibleCampaigns));
+    }
+
+    private static string NormalizeApproachType(string? raw)
+    {
+        return (raw ?? "").Trim() switch
+        {
+            "PhaseWiseSlabs" => "PhaseWiseSlabs",
+            "FirstNMonthsFree" => "FirstNMonthsFree",
+            _ => "DateRangeWaiver"
+        };
+    }
+
+    private static string NormalizeDurationScope(string? raw, string approachType)
+    {
+        if (approachType == "FirstNMonthsFree") return "FirstNMonths";
+        return (raw ?? "").Trim() switch
+        {
+            "FirstNMonths" => "FirstNMonths",
+            "TillSessionEnd" => "TillSessionEnd",
+            "Ongoing" => "Ongoing",
+            _ => "AdmissionMonthOnly"
+        };
+    }
+
+    private static string? ValidateCampaignInput(CreateAdmissionOfferCampaignDto dto)
+    {
+        if (string.IsNullOrWhiteSpace(dto.Title))
+            return "Offer / Campaign title is required.";
+        if (dto.OfferEndDate.Date < dto.OfferStartDate.Date)
+            return "Offer End Date cannot be earlier than Start Date.";
+        if (dto.Slabs == null || dto.Slabs.Count == 0)
+            return "Please define at least one offer slab / fee head rule.";
+        foreach (var s in dto.Slabs)
+        {
+            if (s.DiscountValue <= 0)
+                return $"Discount value must be greater than 0 for slab '{s.SlabName}'.";
+            if (s.DiscountMode != "FixedAmount" && s.DiscountValue > 100)
+                return $"Percentage discount cannot exceed 100% for slab '{s.SlabName}'.";
+        }
+        return null;
+    }
+
+    private static AdmissionOfferCampaignDto MapCampaignDto(AdmissionOfferCampaign c) => new(
+        c.Id,
+        c.BranchId,
+        c.Branch?.Name,
+        c.Title,
+        c.PromoCode,
+        c.Description,
+        c.ApproachType,
+        c.ScopeMode,
+        c.GetTargetClassIds(),
+        c.GetTargetBatchIds(),
+        c.EligibleAdmissionType,
+        c.OfferStartDate,
+        c.OfferEndDate,
+        c.MaxSeatsLimit,
+        c.RedeemedCount,
+        c.StackableWithSibling,
+        c.IsActive,
+        c.CreatedBy,
+        c.CreatedAt,
+        c.Slabs
+            .OrderBy(s => s.SlabOrder)
+            .ThenBy(s => s.SlabFromDate)
+            .Select(s => new AdmissionOfferSlabDto(
+                s.Id,
+                s.SlabOrder,
+                s.SlabName,
+                s.SlabFromDate,
+                s.SlabToDate,
+                s.FeeHeadId,
+                s.FeeHead?.Name ?? "All Academic Heads",
+                s.DiscountMode,
+                s.DiscountValue,
+                s.DurationScope,
+                s.FreeMonthsCount
+            )).ToList()
+    );
 }

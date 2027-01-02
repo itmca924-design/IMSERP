@@ -116,6 +116,11 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
     public DbSet<StudentFeeConcession> StudentFeeConcessions => Set<StudentFeeConcession>();
     public DbSet<StudentFeeOverride> StudentFeeOverrides => Set<StudentFeeOverride>();
     public DbSet<FeeMonthExemption> FeeMonthExemptions => Set<FeeMonthExemption>();
+    public DbSet<AdmissionOfferCampaign> AdmissionOfferCampaigns => Set<AdmissionOfferCampaign>();
+    public DbSet<AdmissionOfferSlab> AdmissionOfferSlabs => Set<AdmissionOfferSlab>();
+    public DbSet<AdmissionOfferRedemption> AdmissionOfferRedemptions => Set<AdmissionOfferRedemption>();
+    public DbSet<CashierDayClosing> CashierDayClosings => Set<CashierDayClosing>();
+    public DbSet<StudentFeeRefund> StudentFeeRefunds => Set<StudentFeeRefund>();
     public DbSet<StudyMaterial> StudyMaterials => Set<StudyMaterial>();
     public DbSet<SchoolPeriodSlot> SchoolPeriodSlots => Set<SchoolPeriodSlot>();
     public DbSet<SmartBellSetting> SmartBellSettings => Set<SmartBellSetting>();
@@ -253,6 +258,26 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
             (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
 
         modelBuilder.Entity<FeeMonthExemption>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+
+        modelBuilder.Entity<AdmissionOfferCampaign>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+
+        modelBuilder.Entity<AdmissionOfferSlab>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+
+        modelBuilder.Entity<AdmissionOfferRedemption>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+
+        modelBuilder.Entity<CashierDayClosing>().HasQueryFilter(x =>
+            (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
+            (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
+
+        modelBuilder.Entity<StudentFeeRefund>().HasQueryFilter(x =>
             (_currentUserService.IsSystemContext || (_currentUserService.TenantId != Guid.Empty && x.TenantId == _currentUserService.TenantId)) &&
             (_currentUserService.BranchId == null || x.BranchId == null || x.BranchId == _currentUserService.BranchId));
 
@@ -980,6 +1005,38 @@ public class IMSERPDbContext : DbContext, IIMSERPDbContext
         modelBuilder.Entity<FeeInvoice>().Property(f => f.TotalAmount).HasColumnType("decimal(18,2)");
         modelBuilder.Entity<FeeInvoice>().Property(f => f.PaidAmount).HasColumnType("decimal(18,2)");
         modelBuilder.Entity<StudentFeeOverride>().Property(o => o.CustomAmount).HasColumnType("decimal(18,2)");
+        modelBuilder.Entity<AdmissionOfferSlab>().Property(s => s.DiscountValue).HasColumnType("decimal(18,2)");
+        modelBuilder.Entity<AdmissionOfferRedemption>().Property(r => r.DiscountValue).HasColumnType("decimal(18,2)");
+        modelBuilder.Entity<AdmissionOfferRedemption>().Property(r => r.EstimatedFirstBillSavings).HasColumnType("decimal(18,2)");
+        modelBuilder.Entity<CashierDayClosing>().Property(d => d.SystemCashTotal).HasColumnType("decimal(18,2)");
+        modelBuilder.Entity<CashierDayClosing>().Property(d => d.SystemUpiTotal).HasColumnType("decimal(18,2)");
+        modelBuilder.Entity<CashierDayClosing>().Property(d => d.SystemBankTotal).HasColumnType("decimal(18,2)");
+        modelBuilder.Entity<CashierDayClosing>().Property(d => d.SystemChequeTotal).HasColumnType("decimal(18,2)");
+        modelBuilder.Entity<CashierDayClosing>().Property(d => d.SystemLibraryFineTotal).HasColumnType("decimal(18,2)");
+        modelBuilder.Entity<CashierDayClosing>().Property(d => d.SystemTotalCollected).HasColumnType("decimal(18,2)");
+        modelBuilder.Entity<CashierDayClosing>().Property(d => d.PhysicalCashCounted).HasColumnType("decimal(18,2)");
+        modelBuilder.Entity<CashierDayClosing>().Property(d => d.VarianceAmount).HasColumnType("decimal(18,2)");
+        modelBuilder.Entity<StudentFeeRefund>().Property(r => r.Amount).HasColumnType("decimal(18,2)");
+        modelBuilder.Entity<StudentFeeRefund>()
+            .HasOne(r => r.Student)
+            .WithMany()
+            .HasForeignKey(r => r.StudentId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<AdmissionOfferSlab>()
+            .HasOne(s => s.Campaign)
+            .WithMany(c => c.Slabs)
+            .HasForeignKey(s => s.CampaignId)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<AdmissionOfferRedemption>()
+            .HasOne(r => r.Campaign)
+            .WithMany()
+            .HasForeignKey(r => r.CampaignId)
+            .OnDelete(DeleteBehavior.SetNull);
+        modelBuilder.Entity<AdmissionOfferRedemption>()
+            .HasOne(r => r.Student)
+            .WithMany()
+            .HasForeignKey(r => r.StudentId)
+            .OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<FeePayment>().Property(f => f.AmountPaid).HasColumnType("decimal(18,2)");
         modelBuilder.Entity<Test>().Property(t => t.MaxMarks).HasColumnType("decimal(18,2)");
         modelBuilder.Entity<TestMarks>().Property(tm => tm.MarksObtained).HasColumnType("decimal(18,2)");

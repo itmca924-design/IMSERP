@@ -661,14 +661,22 @@ public class FinanceController : ControllerBase
         decimal cashKitReturnsRefunded = saleReturnsCutoff.Where(r => string.IsNullOrWhiteSpace(r.RefundPaymentMode) || string.Equals(r.RefundPaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(r => r.TotalAmount);
         decimal bankKitReturnsRefunded = saleReturnsCutoff.Where(r => !string.IsNullOrWhiteSpace(r.RefundPaymentMode) && !string.Equals(r.RefundPaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(r => r.TotalAmount);
 
+        var stuRefundsBase = _dbContext.StudentFeeRefunds
+            .AsNoTracking()
+            .Where(r => r.TenantId == tenantId && !r.IsDeleted && r.RefundDate <= cutoff);
+        if (branchId.HasValue && branchId.Value != Guid.Empty) stuRefundsBase = stuRefundsBase.Where(r => r.BranchId == branchId.Value);
+        var stuRefundsCutoff = await stuRefundsBase.ToListAsync();
+        decimal cashStudentRefunds = stuRefundsCutoff.Where(r => string.Equals(r.RefundMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(r => r.Amount);
+        decimal bankStudentRefunds = stuRefundsCutoff.Where(r => !string.Equals(r.RefundMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(r => r.Amount);
+
         var cashLedger = await _dbContext.AccountLedgers.FirstOrDefaultAsync(l => l.TenantId == tenantId && l.AccountCode == "CASH-MAIN");
         decimal cashOpening = cashLedger?.OpeningBalance ?? 0m;
-        // Advances disbursed in cash reduce counter cash, kit sales add cash, vendor payments deduct cash
-        decimal cashInHandBalance = Math.Max(0m, cashOpening + cashFeeCollected + cashLibFines + cashKitSales + cashVendorRefunds - cashSalariesPaid - totalAdvancesDisbursed - cashExpensesPaid - cashVendorPaid - cashKitReturnsRefunded);
+        // Advances disbursed in cash & advance/caution refunds reduce counter cash, kit sales add cash, vendor payments deduct cash
+        decimal cashInHandBalance = Math.Max(0m, cashOpening + cashFeeCollected + cashLibFines + cashKitSales + cashVendorRefunds - cashSalariesPaid - totalAdvancesDisbursed - cashExpensesPaid - cashVendorPaid - cashKitReturnsRefunded - cashStudentRefunds);
 
         var bankLedger = await _dbContext.AccountLedgers.FirstOrDefaultAsync(l => l.TenantId == tenantId && l.AccountCode == "BANK-MAIN");
         decimal bankOpening = bankLedger?.OpeningBalance ?? 0m;
-        decimal bankAccountsBalance = Math.Max(0m, bankOpening + bankFeeCollected + bankKitSales + bankVendorRefunds - bankSalariesPaid - bankExpensesPaid - bankVendorPaid - bankKitReturnsRefunded);
+        decimal bankAccountsBalance = Math.Max(0m, bankOpening + bankFeeCollected + bankKitSales + bankVendorRefunds - bankSalariesPaid - bankExpensesPaid - bankVendorPaid - bankKitReturnsRefunded - bankStudentRefunds);
 
         // 7. Accounts Receivable (Historically Accurate Student Fee Dues as of Cutoff)
         var feeInvoicesBase = _dbContext.FeeInvoices
@@ -1654,15 +1662,19 @@ public class FinanceController : ControllerBase
         decimal allKitRefunds = allKitReturnsList.Where(r => string.IsNullOrWhiteSpace(r.RefundPaymentMode) || string.Equals(r.RefundPaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(r => r.TotalAmount);
         decimal bankKitRefunds = allKitReturnsList.Where(r => !string.IsNullOrWhiteSpace(r.RefundPaymentMode) && !string.Equals(r.RefundPaymentMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(r => r.TotalAmount);
 
+        var allStuRefundsList = await _dbContext.StudentFeeRefunds.AsNoTracking().Where(r => r.TenantId == tenantId && !r.IsDeleted && (!branchId.HasValue || r.BranchId == branchId.Value)).ToListAsync();
+        decimal cashAdvRefunds = allStuRefundsList.Where(r => string.Equals(r.RefundMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(r => r.Amount);
+        decimal bankAdvRefunds = allStuRefundsList.Where(r => !string.Equals(r.RefundMode, "Cash", StringComparison.OrdinalIgnoreCase)).Sum(r => r.Amount);
+
         var cashLedger = await _dbContext.AccountLedgers.FirstOrDefaultAsync(l => l.TenantId == tenantId && l.AccountCode == "CASH-MAIN");
-        decimal cashBalance = Math.Max(0m, (cashLedger?.OpeningBalance ?? 0m) + cashCollected + cashLibFines + cashKitSales + cashVendorRefunds - cashSalaries - cashAdvances - cashExpenses - cashRefunds - cashVendorPaid - allKitRefunds);
+        decimal cashBalance = Math.Max(0m, (cashLedger?.OpeningBalance ?? 0m) + cashCollected + cashLibFines + cashKitSales + cashVendorRefunds - cashSalaries - cashAdvances - cashExpenses - cashRefunds - cashVendorPaid - allKitRefunds - cashAdvRefunds);
 
         var bankCollected = await _dbContext.FeePayments.Where(p => p.TenantId == tenantId && !p.IsReversed && !p.IsAdvanceAdjustment && p.Mode != PaymentMode.Cash && (!branchId.HasValue || p.BranchId == branchId.Value)).SumAsync(p => (decimal?)p.AmountPaid) ?? 0m;
         var bankRefunds = await _dbContext.FeePayments.Where(p => p.TenantId == tenantId && p.IsReversed && p.ReversalType == "RefundToParent" && (p.RefundMode != "Cash" && p.Mode != PaymentMode.Cash) && (!branchId.HasValue || p.BranchId == branchId.Value)).SumAsync(p => (decimal?)p.AmountPaid) ?? 0m;
         var bankSalaries = await _dbContext.TeacherSalaryPayments.Include(s => s.Teacher).Where(s => s.TenantId == tenantId && s.PaymentMode != SalaryPaymentMode.Cash && (!branchId.HasValue || (s.Teacher != null && s.Teacher.BranchId == branchId.Value))).SumAsync(s => (decimal?)s.NetPaid) ?? 0m;
         var bankExpenses = await _dbContext.ExpenseVouchers.Where(v => v.TenantId == tenantId && v.PaymentMode != ExpensePaymentMode.Cash && (!branchId.HasValue || v.BranchId == branchId.Value)).SumAsync(v => (decimal?)v.Amount) ?? 0m;
         var bankLedger = await _dbContext.AccountLedgers.FirstOrDefaultAsync(l => l.TenantId == tenantId && l.AccountCode == "BANK-MAIN");
-        decimal bankBalance = Math.Max(0m, (bankLedger?.OpeningBalance ?? 0m) + bankCollected + bankKitSales + bankVendorRefunds - bankSalaries - bankExpenses - bankRefunds - bankVendorPaid - bankKitRefunds);
+        decimal bankBalance = Math.Max(0m, (bankLedger?.OpeningBalance ?? 0m) + bankCollected + bankKitSales + bankVendorRefunds - bankSalaries - bankExpenses - bankRefunds - bankVendorPaid - bankKitRefunds - bankAdvRefunds);
 
         // Current FY Revenue & Expenses (including Inventory net of returns/refunds)
         var fyFeeQuery = _dbContext.FeePayments.Where(p => p.TenantId == tenantId && !p.IsReversed && !p.IsAdvanceAdjustment && p.PaymentDate >= startOfFy && (!branchId.HasValue || p.BranchId == branchId.Value));
@@ -1823,7 +1835,11 @@ public class FinanceController : ControllerBase
         if (branchId.HasValue && branchId.Value != Guid.Empty) priorSaleReturnsQuery = priorSaleReturnsQuery.Where(r => r.BranchId == branchId.Value);
         decimal priorSaleReturnsPaid = await priorSaleReturnsQuery.SumAsync(r => (decimal?)r.TotalAmount) ?? 0m;
 
-        decimal openingBalance = Math.Max(0m, cashOpening + bankOpening + priorFeeCollected + priorLibFines + priorKitSales + priorVendorRefunds - priorSalariesPaid - priorAdvancesDisbursed - priorExpensesPaid - priorRefundsPaid - priorVendorPaid - priorSaleReturnsPaid);
+        var priorAdvRefundsQuery = _dbContext.StudentFeeRefunds.AsNoTracking().Where(r => r.TenantId == tenantId && !r.IsDeleted && r.RefundDate < startUtc);
+        if (branchId.HasValue && branchId.Value != Guid.Empty) priorAdvRefundsQuery = priorAdvRefundsQuery.Where(r => r.BranchId == branchId.Value);
+        decimal priorAdvRefundsPaid = await priorAdvRefundsQuery.SumAsync(r => (decimal?)r.Amount) ?? 0m;
+
+        decimal openingBalance = Math.Max(0m, cashOpening + bankOpening + priorFeeCollected + priorLibFines + priorKitSales + priorVendorRefunds - priorSalariesPaid - priorAdvancesDisbursed - priorExpensesPaid - priorRefundsPaid - priorVendorPaid - priorSaleReturnsPaid - priorAdvRefundsPaid);
 
         // 3. Transactions Query within [startUtc, endUtc] (Skinny SQL projections — zero bloated entity graphs)
         var transactions = new List<DayBookTransactionDto>();
@@ -2020,6 +2036,68 @@ public class FinanceController : ControllerBase
                 CreditAmount = 0m,
                 PayeeOrPayerName = refundTo,
                 Remarks = $"Reversed by {p.ReversedBy ?? "Admin"}"
+            });
+        }
+
+        // (A.2) Advance Balance & Caution Money Refund Vouchers (Outflows / Debit)
+        var advRefundQuery = _dbContext.StudentFeeRefunds
+            .AsNoTracking()
+            .Where(r => r.TenantId == tenantId && !r.IsDeleted && r.RefundDate >= startUtc && r.RefundDate <= endUtc);
+
+        if (branchId.HasValue && branchId.Value != Guid.Empty)
+        {
+            advRefundQuery = advRefundQuery.Where(r => r.BranchId == branchId.Value);
+        }
+
+        var advRefundList = await advRefundQuery
+            .Select(r => new
+            {
+                r.Id,
+                r.RefundDate,
+                r.VoucherNumber,
+                r.RefundType,
+                r.Amount,
+                r.RefundMode,
+                r.TransactionRef,
+                r.RecipientName,
+                r.Reason,
+                r.RefundedBy,
+                StuName = r.Student != null ? r.Student.StudentName : null,
+                StuRoll = r.Student != null ? (r.Student.SchoolRollNumber ?? r.Student.RollNumber) : null,
+                StuAdm = r.Student != null ? r.Student.AdmissionNumber : null,
+                StuParent = r.Student != null ? r.Student.ParentName : null
+            })
+            .ToListAsync();
+
+        foreach (var r in advRefundList)
+        {
+            string studentInfo = r.StuName != null ? $"{r.StuName} (Roll: {r.StuRoll ?? r.StuAdm ?? "N/A"})" : "Student";
+            string recipient = !string.IsNullOrWhiteSpace(r.RecipientName) ? r.RecipientName : (r.StuParent ?? studentInfo);
+            string modeStr = string.Equals(r.RefundMode, "UPI", StringComparison.OrdinalIgnoreCase)
+                ? "UPI / QR"
+                : (string.Equals(r.RefundMode, "BankTransfer", StringComparison.OrdinalIgnoreCase) ? "Bank Transfer" : "Cash");
+            string typeLabel = string.Equals(r.RefundType, "CautionDeposit", StringComparison.OrdinalIgnoreCase)
+                ? "Caution Deposit"
+                : "Advance Balance";
+
+            transactions.Add(new DayBookTransactionDto
+            {
+                Id = r.Id.ToString(),
+                Timestamp = r.RefundDate,
+                VoucherNumber = r.VoucherNumber,
+                VoucherType = "Payment",
+                Category = "Refunds",
+                AccountHead = string.Equals(r.RefundType, "CautionDeposit", StringComparison.OrdinalIgnoreCase)
+                    ? "Caution Money Refund (जमानत राशि वापसी)"
+                    : "Advance Balance Refund (अग्रिम शुल्क वापसी)",
+                Particulars = $"{typeLabel} Refund to {studentInfo} • {r.Reason}",
+                Division = "General",
+                PaymentMode = modeStr,
+                ReferenceNumber = r.TransactionRef,
+                DebitAmount = r.Amount,
+                CreditAmount = 0m,
+                PayeeOrPayerName = recipient,
+                Remarks = $"Issued by {r.RefundedBy}"
             });
         }
 

@@ -46,6 +46,10 @@ import { StudentDiscountDialogComponent } from './student-discount-dialog.compon
 import { StudentFeeOverridesDialogComponent } from './student-fee-overrides-dialog.component';
 import { FeeInvoiceBreakdownDialogComponent, BreakdownDialogResult } from './fee-invoice-breakdown-dialog.component';
 import { BulkFeePrintDialogComponent } from './bulk-fee-print-dialog.component';
+import { CollectionRegisterDialogComponent } from './collection-register-dialog.component';
+import { CashierDayClosingDialogComponent } from './cashier-day-closing-dialog.component';
+import { ChequeClearanceDialogComponent } from './cheque-clearance-dialog.component';
+import { AdvanceRefundDialogComponent } from './advance-refund-dialog.component';
 import { printStudentLedgerStatement } from './student-ledger-print.util';
 import { AdvancedFeeFilterDialogComponent, AdvancedFeeFilterResult } from './advanced-fee-filter-dialog.component';
 import { FeeReminderDispatchDialogComponent } from '../dashboard/dialogs/fee-reminder-dispatch-dialog.component';
@@ -142,6 +146,37 @@ export interface UpcomingBillingCycleInfo {
                 <span class="autopilot-pulse-dot"></span>Auto-Pilot ON
               </span>
             }
+          </button>
+
+          <button type="button" class="header-action-pill bulk-print-pill" (click)="openCollectionRegisterModal()"
+            matTooltip="Receipt-Wise & Fee-Head-Wise Collection Register with Excel CSV Export & Print">
+            <div class="pill-icon-box print-box">
+              <mat-icon>analytics</mat-icon>
+            </div>
+            <span class="pill-label">Collection Register</span>
+          </button>
+
+          <button type="button" class="header-action-pill fee-policy-pill" (click)="openDayClosingModal()"
+            matTooltip="Cashier Daily Counter Closing, Note Denomination Count & Handover Reconciliation">
+            <div class="pill-icon-box policy-box">
+              <mat-icon>point_of_sale</mat-icon>
+            </div>
+            <span class="pill-label">Counter Day Closing</span>
+          </button>
+
+          <button type="button" class="header-action-pill fee-master-pill" (click)="openChequeTrackerModal()"
+            matTooltip="Track Deposited Cheques, Mark Cleared or Bounced with Automatic Invoice Reversal">
+            <div class="pill-icon-box structure-box">
+              <mat-icon>account_balance</mat-icon>
+            </div>
+            <span class="pill-label">Cheque Tracker</span>
+          </button>
+          <button type="button" class="header-action-pill fee-master-pill" (click)="openAdvanceRefundModal()"
+            matTooltip="Issue Advance Wallet or Caution Money Refund Voucher (TC / Leaving Settlement)">
+            <div class="pill-icon-box structure-box">
+              <mat-icon>currency_exchange</mat-icon>
+            </div>
+            <span class="pill-label">Advance Refund</span>
           </button>
         </div>
       </div>
@@ -525,10 +560,19 @@ export interface UpcomingBillingCycleInfo {
               <span class="qsb-divider"></span>
               <button
                 type="button"
+                class="qsb-pill current-year-pill"
+                [class.active]="isCurrentYearModeActive"
+                (click)="setBillingCutoffMode('currentYear')"
+                [matTooltip]="'Show all created months of ' + currentIstYear + ' automatically on dashboard & table'">
+                <mat-icon class="qsb-cy-icon">calendar_today</mat-icon>
+                <span>{{ currentIstYear }} (All Created)</span>
+              </button>
+              <button
+                type="button"
                 class="qsb-pill cutoff-pill"
                 [class.active]="isTillCurrentMonthActive"
                 (click)="setBillingCutoffMode('tillCurrent')"
-                [matTooltip]="'Show invoices due up to ' + currentIstMonthLabel + ' (hides upcoming next-month Auto-Pilot bills to avoid confusion at counter)'">
+                [matTooltip]="'Show invoices due up to ' + currentIstMonthLabel + ' (includes prior arrears, hides upcoming future Auto-Pilot bills)'">
                 <mat-icon class="qsb-cut-icon">event_available</mat-icon>
                 <span>Due Till {{ effectiveCutoffLabel || currentIstMonthLabel }}</span>
               </button>
@@ -537,13 +581,34 @@ export interface UpcomingBillingCycleInfo {
                 class="qsb-pill future-pill"
                 [class.active]="isIncludeAllPeriodsActive"
                 (click)="setBillingCutoffMode('all')"
-                [matTooltip]="hiddenFutureInvoiceCount > 0 ? (hiddenFutureInvoiceCount + ' future invoice(s) totaling ₹' + hiddenFutureDueAmount + ' exist after ' + (effectiveCutoffLabel || currentIstMonthLabel) + ' — Click to include All') : 'Show all generated invoices including future months'">
+                [matTooltip]="hiddenFutureInvoiceCount > 0 ? (hiddenFutureInvoiceCount + ' future invoice(s) totaling ₹' + hiddenFutureDueAmount + ' exist after ' + (effectiveCutoffLabel || currentIstMonthLabel) + ' — Click to include All') : 'Show all years & upcoming generated invoices'">
                 <mat-icon class="qsb-fut-icon">update</mat-icon>
-                <span>All / Upcoming</span>
+                <span>All Years &amp; Upcoming</span>
                 @if (hiddenFutureInvoiceCount > 0) {
                   <span class="qsb-fut-count">+{{ hiddenFutureInvoiceCount }}</span>
                 }
               </button>
+              <button
+                type="button"
+                class="qsb-pill qsb-year-wrap"
+                [matMenuTriggerFor]="billingYearMenu"
+                matTooltip="Switch Billing Calendar Year">
+                <mat-icon class="qsb-yr-ic">date_range</mat-icon>
+                <span>{{ selectedYearFilter ? ('Year: ' + selectedYearFilter) : 'All Years' }}</span>
+                <mat-icon class="qsb-yr-ic">expand_more</mat-icon>
+              </button>
+              <mat-menu #billingYearMenu="matMenu">
+                <button mat-menu-item (click)="applyQuickYear(null)">
+                  <mat-icon>{{ !selectedYearFilter ? 'check' : 'calendar_view_day' }}</mat-icon>
+                  <span>All Years (Arrears + Current)</span>
+                </button>
+                @for (yr of billingYearOptions; track yr) {
+                  <button mat-menu-item (click)="applyQuickYear(yr)">
+                    <mat-icon>{{ selectedYearFilter === yr ? 'check' : 'calendar_today' }}</mat-icon>
+                    <span>Year {{ yr }}@if (yr === currentIstYear) { (Current) }</span>
+                  </button>
+                }
+              </mat-menu>
               <button
                 type="button"
                 class="qsb-pill ledger-print-pill"
@@ -553,6 +618,15 @@ export interface UpcomingBillingCycleInfo {
                 <mat-icon class="qsb-lp-icon">print</mat-icon>
                 <span>{{ printingStudentLedger ? 'Preparing Print...' : 'Student Ledger Print' }}</span>
               </button>
+              @if (priorYearArrearCount > 0 && selectedYearFilter === currentIstYear && !selectedMonthFilter) {
+                <button
+                  type="button"
+                  class="qsb-prior-arrear-pill"
+                  (click)="setBillingCutoffMode('all')"
+                  matTooltip="Previous year unpaid arrear bills exist — Click to show All Years together">
+                  ⚠ {{ priorYearArrearCount }} Prior-Year Due (₹{{ priorYearArrearAmount | number:'1.0-0' }}) &middot; View All
+                </button>
+              }
               @if (hiddenFutureInvoiceCount > 0 && isTillCurrentMonthActive) {
                 <button
                   type="button"
@@ -657,7 +731,7 @@ export interface UpcomingBillingCycleInfo {
               </button>
             }
           </form>
-          @if (selectedStudentIdFilter || selectedRollNumberFilter || selectedBillingCycleFilter || selectedMonthFilter || selectedYearFilter || dueFromFilter || dueToFilter) {
+          @if (selectedStudentIdFilter || selectedRollNumberFilter || selectedBillingCycleFilter || selectedMonthFilter || (selectedYearFilter && selectedYearFilter !== currentIstYear) || dueFromFilter || dueToFilter) {
             <div class="adv-active-chips-bar" style="display:flex;flex-wrap:wrap;gap:8px;padding:0 16px 12px;align-items:center;">
               @if (selectedStudentIdFilter) {
                 <button
@@ -689,7 +763,7 @@ export interface UpcomingBillingCycleInfo {
                   Cycle: {{ selectedBillingCycleFilter | titlecase }}
                 </span>
               }
-              @if (selectedMonthFilter || selectedYearFilter) {
+              @if (selectedMonthFilter || (selectedYearFilter && selectedYearFilter !== currentIstYear)) {
                 <span style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;border-radius:16px;padding:3px 10px;font-size:0.78rem;font-weight:600;">
                   Period: {{ selectedMonthFilter ? getMonthShortName(selectedMonthFilter) : 'All Months' }} {{ selectedYearFilter || '' }}
                 </span>
@@ -874,6 +948,7 @@ export interface UpcomingBillingCycleInfo {
                             <span
                               class="mini-head-chip clickable-head-chip"
                               [ngClass]="getHeadChipClass(it.headName)"
+                              [matTooltip]="it.headName + ': ₹' + (it.amount | number:'1.0-0')"
                               (click)="openInvoiceBreakdown(inv)">
                               <span class="chip-title-part">{{ cleanHeadName(it.headName, inv.className) }}:</span>
                               <strong class="chip-amt-part">₹{{ it.amount | number:'1.0-0' }}</strong>
@@ -1135,6 +1210,15 @@ export interface UpcomingBillingCycleInfo {
                           (click)="openEditInvoiceModal(inv)">
                           <mat-icon class="menu-icon-purple">edit_note</mat-icon>
                           <span>Edit / Add Fee Heads</span>
+                        </button>
+                      }
+                      <!-- Split Multi-Month Invoice into Separate Monthly Bills -->
+                      @if (canSplitMultiMonthInvoice(inv)) {
+                        <button
+                          mat-menu-item
+                          (click)="splitInvoiceIntoMonthlyBills(inv)">
+                          <mat-icon class="menu-icon-blue">call_split</mat-icon>
+                          <span>Split into Monthly Bills ({{ parseMultiMonthRangeCount(inv.title) }} Mo)</span>
                         </button>
                       }
                       <!-- Add Extra Fee / Charge (+₹) on Paid / Partial Invoice -->
@@ -1925,14 +2009,15 @@ export interface UpcomingBillingCycleInfo {
         background: #f8fafc;
         color: #334155;
         border: 1px solid #e2e8f0;
-        padding: 1px 5px;
+        padding: 2px 6px;
         border-radius: 5px;
         font-weight: 600;
         display: inline-flex;
-        align-items: center;
-        gap: 2px;
-        white-space: nowrap;
-        max-width: 100%;
+        align-items: baseline;
+        gap: 4px;
+        white-space: normal;
+        line-height: 1.28;
+        max-width: 265px;
         box-shadow: 0 1px 2px rgba(0,0,0,0.02);
         cursor: pointer;
         transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
@@ -1940,13 +2025,20 @@ export interface UpcomingBillingCycleInfo {
         .chip-title-part {
           color: #475569;
           font-weight: 600;
-          white-space: nowrap;
+          white-space: normal;
+          word-break: break-word;
+          overflow-wrap: anywhere;
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
+          overflow: hidden;
         }
 
         .chip-amt-part {
           color: #0f172a;
           font-weight: 700;
           flex-shrink: 0;
+          white-space: nowrap;
         }
 
         .chip-month-tag {
@@ -2946,6 +3038,60 @@ export interface UpcomingBillingCycleInfo {
       padding: 2px 10px;
       white-space: nowrap;
     }
+    .qsb-pill.current-year-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      border-color: #c7d2fe;
+      color: #3730a3;
+      background: #eef2ff;
+      .qsb-cy-icon { font-size: 15px; width: 15px; height: 15px; color: #4f46e5; }
+      &:hover { border-color: #6366f1; background: #e0e7ff; }
+      &.active {
+        background: #4f46e5;
+        border-color: #4f46e5;
+        color: #ffffff;
+        box-shadow: 0 2px 6px rgba(79, 70, 229, 0.28);
+        .qsb-cy-icon { color: #ffffff; }
+      }
+    }
+    .qsb-year-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: #ffffff;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      color: #1e293b;
+      cursor: pointer;
+      .qsb-yr-ic { font-size: 15px; width: 15px; height: 15px; color: #2563eb; }
+      .qsb-year-select {
+        border: none;
+        outline: none;
+        background: transparent;
+        font-size: 0.76rem;
+        font-weight: 700;
+        color: #1e293b;
+        cursor: pointer;
+        padding-right: 4px;
+      }
+    }
+    .qsb-prior-arrear-pill {
+      font-size: 0.73rem;
+      font-weight: 700;
+      color: #b45309;
+      background: #fffbeb;
+      border: 1px dashed #f59e0b;
+      border-radius: 999px;
+      padding: 3px 11px;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background 0.15s ease;
+      &:hover { background: #fef3c7; border-style: solid; }
+    }
     .qsb-pill.cutoff-pill {
       display: inline-flex;
       align-items: center;
@@ -3281,6 +3427,7 @@ export interface UpcomingBillingCycleInfo {
     .col-billing-head,
     .mat-column-title {
       min-width: 185px;
+      max-width: 280px;
       white-space: normal !important;
     }
 
@@ -4757,12 +4904,22 @@ export class FeesComponent implements OnInit, OnDestroy {
   selectedRollNumberFilter = '';
   selectedBillingCycleFilter = '';
   selectedMonthFilter: number | null = null;
-  selectedYearFilter: number | null = null;
-  tillCurrentMonthFilter = true;
+  readonly currentIstYear: number = Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric' }).format(new Date()));
+  readonly billingYearOptions: number[] = [
+    this.currentIstYear + 1,
+    this.currentIstYear,
+    this.currentIstYear - 1,
+    this.currentIstYear - 2
+  ];
+  billingYearControl = new FormControl<number | null>(this.currentIstYear);
+  selectedYearFilter: number | null = this.currentIstYear;
+  tillCurrentMonthFilter = false;
   dueFromFilter = '';
   dueToFilter = '';
   hiddenFutureInvoiceCount = 0;
   hiddenFutureDueAmount = 0;
+  priorYearArrearCount = 0;
+  priorYearArrearAmount = 0;
   effectiveCutoffLabel = '';
   availableSectionsForClass: SchoolSectionDto[] = [];
   sortBy = 'dueDate';
@@ -5117,6 +5274,8 @@ export class FeesComponent implements OnInit, OnDestroy {
       }
     }
     name = name.replace(/\s*\(\s*(School|LKG|UKG|Nursery|Pre-Nursery|Prep)\s*\)\s*/gi, ' ');
+    // Deduplicate identical "Title - Title" segments inside concession labels (e.g. "Offer - Offer (25%)")
+    name = name.replace(/(.{4,}?)\s+-\s+\1(\s*\([^)]+\))?$/i, '$1$2');
     return name.trim();
   }
 
@@ -5284,6 +5443,8 @@ export class FeesComponent implements OnInit, OnDestroy {
           this.totalCount = result.totalCount;
           this.hiddenFutureInvoiceCount = result.hiddenFutureInvoiceCount ?? 0;
           this.hiddenFutureDueAmount = result.hiddenFutureDueAmount ?? 0;
+          this.priorYearArrearCount = result.priorYearArrearCount ?? 0;
+          this.priorYearArrearAmount = result.priorYearArrearAmount ?? 0;
           this.effectiveCutoffLabel = result.effectiveCutoffLabel ?? '';
           if (typeof result.siblingStudentCount === 'number') {
             this.siblingStudentCount = result.siblingStudentCount;
@@ -5315,12 +5476,14 @@ export class FeesComponent implements OnInit, OnDestroy {
           if (
             this.selectedStudentIdFilter &&
             !this.autoExpandedFutureForStudent &&
-            this.tillCurrentMonthFilter &&
             this.totalCount === 0 &&
-            this.hiddenFutureInvoiceCount > 0
+            ((this.tillCurrentMonthFilter && this.hiddenFutureInvoiceCount > 0) ||
+             (this.selectedYearFilter !== null && this.priorYearArrearCount > 0))
           ) {
             this.autoExpandedFutureForStudent = true;
             this.tillCurrentMonthFilter = false;
+            this.selectedYearFilter = null;
+            this.billingYearControl.setValue(null, { emitEvent: false });
             this.loadInvoices();
             return;
           }
@@ -5375,7 +5538,7 @@ export class FeesComponent implements OnInit, OnDestroy {
     if (this.selectedRollNumberFilter) count++;
     if (this.selectedBillingCycleFilter) count++;
     if (this.selectedMonthFilter) count++;
-    if (this.selectedYearFilter) count++;
+    if (this.selectedYearFilter && this.selectedYearFilter !== this.currentIstYear) count++;
     if (this.selectedSectionFilter) count++;
     if (this.dueFromFilter || this.dueToFilter) count++;
     return count;
@@ -5394,10 +5557,18 @@ export class FeesComponent implements OnInit, OnDestroy {
       this.selectedRollNumberFilter ||
       this.selectedBillingCycleFilter ||
       this.selectedMonthFilter ||
-      this.selectedYearFilter ||
+      (this.selectedYearFilter && this.selectedYearFilter !== this.currentIstYear) ||
       this.dueFromFilter ||
       this.dueToFilter
     );
+  }
+
+  get isCurrentYearModeActive(): boolean {
+    return this.selectedYearFilter === this.currentIstYear
+      && !this.tillCurrentMonthFilter
+      && !this.selectedMonthFilter
+      && !this.dueFromFilter
+      && !this.dueToFilter;
   }
 
   get currentIstMonthLabel(): string {
@@ -5443,12 +5614,33 @@ export class FeesComponent implements OnInit, OnDestroy {
     return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
   }
 
-  setBillingCutoffMode(mode: 'tillCurrent' | 'all'): void {
-    this.tillCurrentMonthFilter = mode === 'tillCurrent';
+  setBillingCutoffMode(mode: 'currentYear' | 'tillCurrent' | 'all'): void {
     this.dueFromFilter = '';
     this.dueToFilter = '';
     this.selectedMonthFilter = null;
-    this.selectedYearFilter = null;
+    if (mode === 'currentYear') {
+      this.tillCurrentMonthFilter = false;
+      this.selectedYearFilter = this.currentIstYear;
+    } else if (mode === 'tillCurrent') {
+      this.tillCurrentMonthFilter = true;
+      this.selectedYearFilter = null;
+    } else {
+      this.tillCurrentMonthFilter = false;
+      this.selectedYearFilter = null;
+    }
+    this.billingYearControl.setValue(this.selectedYearFilter, { emitEvent: false });
+    this.invoiceFilterForm.patchValue({ dueFromDate: null, dueToDate: null }, { emitEvent: false });
+    this.pageIndex = 0;
+    this.loadInvoices();
+  }
+
+  applyQuickYear(yr: number | null): void {
+    this.selectedYearFilter = yr;
+    this.billingYearControl.setValue(yr, { emitEvent: false });
+    this.tillCurrentMonthFilter = false;
+    this.selectedMonthFilter = null;
+    this.dueFromFilter = '';
+    this.dueToFilter = '';
     this.invoiceFilterForm.patchValue({ dueFromDate: null, dueToDate: null }, { emitEvent: false });
     this.pageIndex = 0;
     this.loadInvoices();
@@ -5515,6 +5707,7 @@ export class FeesComponent implements OnInit, OnDestroy {
       this.selectedBillingCycleFilter = result.billingCycle;
       this.selectedMonthFilter = result.month;
       this.selectedYearFilter = result.year;
+      this.billingYearControl.setValue(this.selectedYearFilter, { emitEvent: false });
       this.dueFromFilter = result.dueFrom || '';
       this.dueToFilter = result.dueTo || '';
       this.tillCurrentMonthFilter = result.tillCurrentMonth ?? !(this.dueFromFilter || this.dueToFilter || this.selectedMonthFilter || this.selectedYearFilter);
@@ -5578,10 +5771,11 @@ export class FeesComponent implements OnInit, OnDestroy {
     this.selectedRollNumberFilter = '';
     this.selectedBillingCycleFilter = '';
     this.selectedMonthFilter = null;
-    this.selectedYearFilter = null;
+    this.selectedYearFilter = this.currentIstYear;
+    this.billingYearControl.setValue(this.currentIstYear, { emitEvent: false });
     this.dueFromFilter = '';
     this.dueToFilter = '';
-    this.tillCurrentMonthFilter = true;
+    this.tillCurrentMonthFilter = false;
     this.invoiceFilterForm.reset({
       searchTerm: '',
       status: '',
@@ -6508,6 +6702,60 @@ export class FeesComponent implements OnInit, OnDestroy {
     });
   }
 
+  openCollectionRegisterModal(): void {
+    this.dialog.open(CollectionRegisterDialogComponent, {
+      width: 'min(1080px, 96vw)',
+      maxWidth: '96vw',
+      maxHeight: '92vh',
+      autoFocus: false,
+      panelClass: 'imserp-modern-dialog',
+      data: {
+        schoolClasses: this.schoolClasses,
+        batches: this.batches
+      }
+    });
+  }
+
+  openDayClosingModal(): void {
+    this.dialog.open(CashierDayClosingDialogComponent, {
+      width: 'min(940px, 96vw)',
+      maxWidth: '96vw',
+      maxHeight: '92vh',
+      autoFocus: false,
+      panelClass: 'imserp-modern-dialog'
+    });
+  }
+
+  openChequeTrackerModal(): void {
+    const ref = this.dialog.open(ChequeClearanceDialogComponent, {
+      width: 'min(920px, 96vw)',
+      maxWidth: '96vw',
+      maxHeight: '90vh',
+      autoFocus: false,
+      panelClass: 'imserp-modern-dialog'
+    });
+    ref.afterClosed().subscribe((changed) => {
+      if (changed) {
+        this.loadInvoices();
+      }
+    });
+  }
+
+  openAdvanceRefundModal(): void {
+    const ref = this.dialog.open(AdvanceRefundDialogComponent, {
+      width: 'min(980px, 96vw)',
+      maxWidth: '96vw',
+      maxHeight: '92vh',
+      autoFocus: false,
+      panelClass: 'imserp-modern-dialog'
+    });
+    ref.afterClosed().subscribe((changed) => {
+      if (changed) {
+        this.loadInvoices();
+      }
+    });
+  }
+
   isKitOrInventoryInvoice(inv: FeeInvoicePagedItem): boolean {
     if (!inv) return false;
     return inv.invoiceCategory === 'Inventory' ||
@@ -6581,6 +6829,56 @@ export class FeesComponent implements OnInit, OnDestroy {
         },
         instituteName: this.authService.getInstituteName()
       }
+    });
+  }
+
+  parseMultiMonthRangeCount(title: string | null | undefined): number {
+    if (!title) return 1;
+    const match = title.match(/([A-Za-z]+)\s+(\d{4})\s*[–\-]\s*([A-Za-z]+)\s+(\d{4})/i);
+    if (!match) return 1;
+    const months = ['january','february','march','april','may','june','july','august','september','october','november','december'];
+    const shorts = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+    const parseM = (tok: string): number => {
+      const low = tok.toLowerCase();
+      let idx = months.indexOf(low);
+      if (idx === -1) idx = shorts.indexOf(low.slice(0, 3));
+      return idx;
+    };
+    const m1 = parseM(match[1]);
+    const y1 = Number(match[2]);
+    const m2 = parseM(match[3]);
+    const y2 = Number(match[4]);
+    if (m1 < 0 || m2 < 0 || !y1 || !y2) return 1;
+    const count = (y2 * 12 + m2) - (y1 * 12 + m1) + 1;
+    return count >= 2 && count <= 12 ? count : 1;
+  }
+
+  canSplitMultiMonthInvoice(inv: FeeInvoicePagedItem): boolean {
+    if (!inv || inv.status !== 'Pending' || (inv.paidAmount || 0) > 0 || this.isKitOrInventoryInvoice(inv)) return false;
+    return this.parseMultiMonthRangeCount(inv.title) >= 2;
+  }
+
+  splitInvoiceIntoMonthlyBills(inv: FeeInvoicePagedItem): void {
+    const count = this.parseMultiMonthRangeCount(inv.title);
+    if (!this.canSplitMultiMonthInvoice(inv)) return;
+
+    this.confirmDialog.confirm(
+      `Split into ${count} Monthly Bills?`,
+      `Convert "${inv.title}" (₹${(inv.totalAmount || 0).toLocaleString('en-IN')}) for ${inv.studentName} into ${count} separate monthly invoices?\n\n• Each month gets its own exact Due Date & Fee Breakdown\n• Total amount remains ₹${(inv.totalAmount || 0).toLocaleString('en-IN')} (0 difference)\n• Original combined bill is cancelled safely (Auto-Pilot duplicate safe)`,
+      `Yes, Split into ${count} Bills`,
+      'Cancel'
+    ).subscribe(ok => {
+      if (!ok) return;
+      this.feesService.splitInvoiceMonthly(inv.id).subscribe({
+        next: res => {
+          this.confirmDialog.alert('Invoice Split Completed', res.message, 'success');
+          this.loadInvoices();
+          this.loadPendingStudents();
+        },
+        error: err => {
+          this.confirmDialog.alert('Split Blocked', err?.error?.message || 'Could not split multi-month invoice.', 'danger');
+        }
+      });
     });
   }
 

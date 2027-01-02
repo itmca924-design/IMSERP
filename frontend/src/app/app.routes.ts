@@ -388,6 +388,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/fees/fee-concessions.component').then(m => m.FeeConcessionsComponent)
       },
       {
+        path: 'fees/yearly-collection',
+        canActivate: [adminFeeDeskGuard],
+        loadComponent: () => import('./features/fees/yearly-collection.component').then(m => m.YearlyCollectionComponent)
+      },
+      {
         path: 'my-fees',
         loadComponent: () => import('./features/fees/my-fees.component').then(m => m.MyFeesComponent)
       },

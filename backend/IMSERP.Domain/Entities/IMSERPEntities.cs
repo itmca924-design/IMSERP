@@ -785,6 +785,10 @@ public class FeePayment
     public string? RefundReference { get; set; }
     public decimal AdvanceDepositAmount { get; set; } = 0m;
     public bool IsAdvanceAdjustment { get; set; } = false;
+    public string? ChequeNumber { get; set; }
+    public string? ChequeBankName { get; set; }
+    public string? ChequeStatus { get; set; } // Pending, Deposited, Cleared, Bounced
+    public DateTime? ChequeClearedAt { get; set; }
 
     [ForeignKey("BranchId")]
     public Branch? Branch { get; set; }
@@ -1211,6 +1215,18 @@ public class AutomationSettings
     public int AdmissionCutoffDay { get; set; } = 20;
     public string AdmissionRolloverPolicy { get; set; } = "NextMonthFull";
     public int FinancialYearStartMonth { get; set; } = 4;
+
+    // Multi-Tenant Google Calendar Integration
+    public bool GoogleCalendarEnabled { get; set; } = false;
+    public string? GoogleCalendarClientId { get; set; }
+    public string? GoogleCalendarClientSecret { get; set; }
+    public string? GoogleCalendarId { get; set; } = "primary";
+    public string? GoogleCalendarRefreshToken { get; set; }
+    public string? GoogleCalendarAccessToken { get; set; }
+    public DateTime? GoogleCalendarTokenExpiryUtc { get; set; }
+    public bool GoogleCalendarAutoSyncOnDayClose { get; set; } = false;
+    public DateTime? GoogleCalendarLastSyncAt { get; set; }
+    public string? GoogleCalendarLastSyncStatus { get; set; }
 
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 
@@ -3061,6 +3077,195 @@ public class FeeMonthExemption
             : baseAmt;
         return Math.Round(share * (Math.Clamp(DiscountPercent, 0m, 100m) / 100m), 2);
     }
+}
+
+/// <summary>
+/// Dynamic Admission Offer / Early Bird Campaign supporting:
+/// 1. DateRangeWaiver (e.g., 1 Jan - 31 Jan Admission Fee Free / Discount)
+/// 2. PhaseWiseSlabs (e.g., Jan 100%, Feb 50%, Mar 25%)
+/// 3. FirstNMonthsFree (e.g., First 1-3 months Tuition/Monthly Head Free from admission month)
+/// </summary>
+public class AdmissionOfferCampaign
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? BranchId { get; set; }
+
+    public string Title { get; set; } = string.Empty;
+    public string? PromoCode { get; set; }
+    public string? Description { get; set; }
+
+    /// <summary>DateRangeWaiver | PhaseWiseSlabs | FirstNMonthsFree</summary>
+    public string ApproachType { get; set; } = "DateRangeWaiver";
+
+    /// <summary>all | school | coaching</summary>
+    public string ScopeMode { get; set; } = "all";
+    public string? TargetClassIdsJson { get; set; }
+    public string? TargetBatchIdsJson { get; set; }
+
+    /// <summary>NewAdmissionOnly | NewAndReAdmission</summary>
+    public string EligibleAdmissionType { get; set; } = "NewAdmissionOnly";
+
+    public DateTime OfferStartDate { get; set; } = DateTime.UtcNow;
+    public DateTime OfferEndDate { get; set; } = DateTime.UtcNow.AddMonths(1);
+
+    public int? MaxSeatsLimit { get; set; }
+    public int RedeemedCount { get; set; } = 0;
+    public bool StackableWithSibling { get; set; } = false;
+    public bool IsActive { get; set; } = true;
+
+    public string? CreatedBy { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? UpdatedAt { get; set; }
+
+    [ForeignKey("BranchId")]
+    public Branch? Branch { get; set; }
+
+    public List<AdmissionOfferSlab> Slabs { get; set; } = new();
+
+    public List<Guid> GetTargetClassIds()
+    {
+        if (string.IsNullOrWhiteSpace(TargetClassIdsJson)) return new List<Guid>();
+        try { return System.Text.Json.JsonSerializer.Deserialize<List<Guid>>(TargetClassIdsJson) ?? new List<Guid>(); }
+        catch { return new List<Guid>(); }
+    }
+
+    public List<Guid> GetTargetBatchIds()
+    {
+        if (string.IsNullOrWhiteSpace(TargetBatchIdsJson)) return new List<Guid>();
+        try { return System.Text.Json.JsonSerializer.Deserialize<List<Guid>>(TargetBatchIdsJson) ?? new List<Guid>(); }
+        catch { return new List<Guid>(); }
+    }
+}
+
+public class AdmissionOfferSlab
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? BranchId { get; set; }
+    public Guid CampaignId { get; set; }
+
+    public int SlabOrder { get; set; } = 1;
+    public string SlabName { get; set; } = "Standard Offer";
+    public DateTime SlabFromDate { get; set; } = DateTime.UtcNow;
+    public DateTime SlabToDate { get; set; } = DateTime.UtcNow.AddMonths(1);
+
+    public Guid? FeeHeadId { get; set; }
+    /// <summary>Percentage | FixedAmount</summary>
+    public string DiscountMode { get; set; } = "Percentage";
+    public decimal DiscountValue { get; set; } = 100m;
+
+    /// <summary>AdmissionMonthOnly | FirstNMonths | TillSessionEnd | Ongoing</summary>
+    public string DurationScope { get; set; } = "AdmissionMonthOnly";
+    public int FreeMonthsCount { get; set; } = 1;
+
+    [ForeignKey("CampaignId")]
+    public AdmissionOfferCampaign? Campaign { get; set; }
+
+    [ForeignKey("FeeHeadId")]
+    public FeeHead? FeeHead { get; set; }
+
+    [ForeignKey("BranchId")]
+    public Branch? Branch { get; set; }
+}
+
+public class AdmissionOfferRedemption
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? BranchId { get; set; }
+
+    public Guid? CampaignId { get; set; }
+    public Guid? SlabId { get; set; }
+    public Guid StudentId { get; set; }
+
+    public string ApproachType { get; set; } = "DateRangeWaiver";
+    public string CampaignTitle { get; set; } = string.Empty;
+    public string? SlabName { get; set; }
+    public Guid? FeeHeadId { get; set; }
+    public string? FeeHeadName { get; set; }
+    public string DiscountMode { get; set; } = "Percentage";
+    public decimal DiscountValue { get; set; } = 0m;
+    public string DurationScope { get; set; } = "AdmissionMonthOnly";
+    public int FreeMonthsCount { get; set; } = 1;
+
+    public DateTime AdmissionDate { get; set; }
+    public DateTime ApplicableFrom { get; set; }
+    public DateTime? ApplicableTo { get; set; }
+    public decimal EstimatedFirstBillSavings { get; set; } = 0m;
+    public bool IsCustomDeskOffer { get; set; } = false;
+    public string? GeneratedConcessionIdsJson { get; set; }
+    public string? AppliedBy { get; set; }
+    public DateTime RedeemedAt { get; set; } = DateTime.UtcNow;
+
+    [ForeignKey("CampaignId")]
+    public AdmissionOfferCampaign? Campaign { get; set; }
+
+    [ForeignKey("StudentId")]
+    public Student? Student { get; set; }
+
+    [ForeignKey("BranchId")]
+    public Branch? Branch { get; set; }
+}
+
+/// <summary>
+/// Cashier daily counter closing & physical currency denomination reconciliation slip.
+/// </summary>
+public class CashierDayClosing
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? BranchId { get; set; }
+    public DateTime ClosingDateIst { get; set; }
+    public string ClosedByName { get; set; } = string.Empty;
+    public Guid? ClosedByUserId { get; set; }
+
+    public decimal SystemCashTotal { get; set; } = 0m;
+    public decimal SystemUpiTotal { get; set; } = 0m;
+    public decimal SystemBankTotal { get; set; } = 0m;
+    public decimal SystemChequeTotal { get; set; } = 0m;
+    public decimal SystemLibraryFineTotal { get; set; } = 0m;
+    public decimal SystemTotalCollected { get; set; } = 0m;
+    public int ReceiptsCount { get; set; } = 0;
+
+    public decimal PhysicalCashCounted { get; set; } = 0m;
+    public decimal VarianceAmount { get; set; } = 0m;
+    public string? DenominationBreakdownJson { get; set; }
+    public string? HandedOverTo { get; set; }
+    public string? Remarks { get; set; }
+    public string Status { get; set; } = "Submitted"; // Submitted | Verified
+    public string? VerifiedByName { get; set; }
+    public DateTime? VerifiedAt { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    [ForeignKey("BranchId")]
+    public Branch? Branch { get; set; }
+}
+
+public class StudentFeeRefund
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? BranchId { get; set; }
+    public Guid StudentId { get; set; }
+    public string VoucherNumber { get; set; } = string.Empty;
+    public string RefundType { get; set; } = "AdvanceBalance"; // AdvanceBalance | CautionDeposit
+    public decimal Amount { get; set; }
+    public string RefundMode { get; set; } = "Cash"; // Cash | UPI | BankTransfer
+    public string? TransactionRef { get; set; }
+    public string? RecipientName { get; set; }
+    public string Reason { get; set; } = string.Empty;
+    public string RefundedBy { get; set; } = string.Empty;
+    public DateTime RefundDate { get; set; } = DateTime.UtcNow;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? UpdatedAt { get; set; }
+    public bool IsDeleted { get; set; } = false;
+
+    [ForeignKey("StudentId")]
+    public Student? Student { get; set; }
+
+    [ForeignKey("BranchId")]
+    public Branch? Branch { get; set; }
 }
 
 public class StudyMaterial

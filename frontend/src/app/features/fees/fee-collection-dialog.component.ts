@@ -187,6 +187,43 @@ export interface SiblingCollectionEntry {
         </div>
       }
 
+      <!-- Multi-Month Slice Quick Selector (Auto-visible for Quarterly / Half-Yearly / Yearly Invoices) -->
+      @if (invoiceMonthSlices.length >= 2) {
+        <div class="multi-month-slice-card">
+          <div class="mms-hdr">
+            <div class="mms-title">
+              <mat-icon>date_range</mat-icon>
+              <span>Select Months to Pay from Combined Bill ({{ selectedMonthSlicesCount }}/{{ invoiceMonthSlices.length }})</span>
+            </div>
+            <div class="mms-actions">
+              <button type="button" class="mms-mini-btn" (click)="selectAllInvoiceMonths()">All {{ invoiceMonthSlices.length }} Mo</button>
+            </div>
+          </div>
+          <div class="mms-pills">
+            @for (ms of invoiceMonthSlices; track ms.key) {
+              <label class="mms-pill" [class.active]="ms.selected">
+                <mat-checkbox
+                  color="primary"
+                  [checked]="ms.selected"
+                  (change)="onToggleInvoiceMonthSlice(ms, $event.checked)">
+                </mat-checkbox>
+                <span class="mms-lbl">{{ ms.label }}</span>
+                <small class="mms-amt">~₹{{ ms.approxAmount | number:'1.0-0' }}</small>
+              </label>
+            }
+          </div>
+          @if (selectedMonthSlicesCount > 0 && selectedMonthSlicesCount < invoiceMonthSlices.length) {
+            <div class="mms-note">
+              <mat-icon>info</mat-icon>
+              <span>
+                Settling <strong>{{ selectedMonthSlicesLabels }}</strong> proportionally &bull;
+                Remaining <strong>{{ pendingMonthSlicesLabels }}</strong> stays Pending Due
+              </span>
+            </div>
+          }
+        </div>
+      }
+
       <!-- Fee Heads Itemized Checklist Table -->
       @if (hasUnpaidItemRows) {
         <div class="heads-breakdown-card">
@@ -612,7 +649,7 @@ export interface SiblingCollectionEntry {
               }
             </div>
             @if (isSettlementWaiverActive) {
-              <div class="waiver-inputs-grid" style="display:grid; grid-template-columns: minmax(170px, 0.9fr) 1.5fr; gap: 10px; margin-top: 10px;">
+              <div class="waiver-inputs-grid" style="display:grid; grid-template-columns: minmax(170px, 0.9fr) 1.5fr; gap: 10px; margin-top: 10px; align-items: center;">
                 <mat-form-field appearance="outline" subscriptSizing="dynamic">
                   <mat-label>Adjustment / Discount (₹)*</mat-label>
                   <input
@@ -667,22 +704,76 @@ export interface SiblingCollectionEntry {
             <mat-option [value]="1">📱 UPI / GPay / PhonePe</mat-option>
             <mat-option [value]="2">🏦 Bank Transfer / NetBanking</mat-option>
             <mat-option [value]="3">📑 Cheque</mat-option>
+            <mat-option [value]="-1">🔀 Split Payment (Cash + UPI / Bank)</mat-option>
           </mat-select>
         </mat-form-field>
-    
-        <mat-form-field appearance="outline" class="half-width transaction-ref-field">
-          <mat-label>{{ getTransactionRefLabel() }}</mat-label>
-          <input matInput formControlName="transactionRef" [placeholder]="getTransactionRefPlaceholder()" />
-          <mat-icon matPrefix class="tx-prefix-icon">
-            @switch (feeForm.get('mode')?.value) {
-              @case (0) { payments }
-              @case (1) { qr_code_scanner }
-              @case (2) { account_balance }
-              @case (3) { receipt_long }
-              @default { pin }
-            }
-          </mat-icon>
-        </mat-form-field>
+
+        @if (feeForm.get('mode')?.value !== -1) {
+          <mat-form-field appearance="outline" class="half-width transaction-ref-field">
+            <mat-label>{{ getTransactionRefLabel() }}</mat-label>
+            <input matInput formControlName="transactionRef" [placeholder]="getTransactionRefPlaceholder()" />
+            <mat-icon matPrefix class="tx-prefix-icon">
+              @switch (feeForm.get('mode')?.value) {
+                @case (0) { payments }
+                @case (1) { qr_code_scanner }
+                @case (2) { account_balance }
+                @case (3) { receipt_long }
+                @default { pin }
+              }
+            </mat-icon>
+          </mat-form-field>
+        } @else {
+          <mat-form-field appearance="outline" class="half-width">
+            <mat-label>Online / UTR Ref (Optional)</mat-label>
+            <input matInput formControlName="splitOnlineRef" placeholder="e.g. UPI UTR / Bank Ref" />
+          </mat-form-field>
+        }
+
+        <!-- Cheque Details (Visible when Payment Mode is Cheque = 3) -->
+        @if (feeForm.get('mode')?.value === 3) {
+          <div class="cheque-extra-row full-width">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>Cheque Number</mat-label>
+              <input matInput formControlName="chequeNumber" placeholder="e.g. 482910" />
+            </mat-form-field>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>Bank &amp; Branch Name</mat-label>
+              <input matInput formControlName="chequeBankName" placeholder="e.g. SBI Main Branch" />
+            </mat-form-field>
+          </div>
+        }
+
+        <!-- Split Payment Breakdown Panel (Visible when Payment Mode is Split = -1) -->
+        @if (feeForm.get('mode')?.value === -1) {
+          <div class="split-payment-panel full-width">
+            <div class="sp-header">
+              <mat-icon>call_split</mat-icon>
+              <div>
+                <strong>Split Payment Breakdown (1 Single Receipt • Auto Day-Book Tally)</strong>
+                <span>Cash goes to Counter Cash-in-Hand; UPI/Bank goes to Bank Ledger automatically.</span>
+              </div>
+            </div>
+            <div class="sp-inputs-grid">
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Cash Amount (₹)</mat-label>
+                <span matPrefix style="padding-left: 8px; font-weight: 700;">₹&nbsp;</span>
+                <input matInput type="number" min="0" formControlName="splitCashAmount" (input)="onSplitCashChanged()" />
+              </mat-form-field>
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Second Mode</mat-label>
+                <mat-select formControlName="splitSecondMode" (selectionChange)="onSplitSecondModeChanged()">
+                  <mat-option [value]="1">📱 UPI / GPay / PhonePe</mat-option>
+                  <mat-option [value]="2">🏦 Bank Transfer</mat-option>
+                </mat-select>
+              </mat-form-field>
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Second Mode Amount (₹)</mat-label>
+                <span matPrefix style="padding-left: 8px; font-weight: 700;">₹&nbsp;</span>
+                <input matInput type="number" min="0" formControlName="splitSecondAmount" (input)="onSplitSecondChanged()" />
+              </mat-form-field>
+            </div>
+          </div>
+        }
 
         <!-- Mode 0: Cash Notice Banner -->
         @if (feeForm.get('mode')?.value === 0) {
@@ -701,8 +792,8 @@ export interface SiblingCollectionEntry {
           </div>
         }
     
-        <!-- Dynamic UPI Counter QR Code Panel (Visible when Payment Mode is UPI = 1) -->
-        @if (feeForm.get('mode')?.value === 1) {
+        <!-- Dynamic UPI Counter QR Code Panel (Visible when Payment Mode is UPI = 1 or Split with UPI) -->
+        @if (feeForm.get('mode')?.value === 1 || (feeForm.get('mode')?.value === -1 && feeForm.get('splitSecondMode')?.value === 1 && (feeForm.get('splitSecondAmount')?.value || 0) > 0)) {
           <div class="dynamic-upi-counter-card full-width">
             <div class="upi-card-inner">
               <!-- Left: Clean QR Frame -->
@@ -1239,6 +1330,41 @@ export interface SiblingCollectionEntry {
             border: 1px solid #fed7aa;
           }
         }
+      }
+    }
+
+    /* Multi-Month Slice Quick Selector Card */
+    .multi-month-slice-card {
+      border: 1px solid #bfdbfe;
+      border-radius: 10px;
+      padding: 10px 14px;
+      margin-bottom: 12px;
+      background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%);
+      .mms-hdr {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;
+      }
+      .mms-title {
+        display: flex; align-items: center; gap: 6px; font-size: 0.85rem; font-weight: 700; color: #1e3a8a;
+        mat-icon { font-size: 18px; width: 18px; height: 18px; color: #2563eb; }
+      }
+      .mms-mini-btn {
+        border: 1px solid #93c5fd; background: #ffffff; color: #1e40af; border-radius: 999px;
+        padding: 2px 10px; font-size: 0.72rem; font-weight: 700; cursor: pointer;
+        &:hover { background: #dbeafe; }
+      }
+      .mms-pills {
+        display: flex; flex-wrap: wrap; gap: 8px;
+      }
+      .mms-pill {
+        display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px 3px 4px; border-radius: 8px;
+        background: #ffffff; border: 1px solid #cbd5e1; cursor: pointer; font-size: 0.8rem;
+        &.active { border-color: #2563eb; background: #eff6ff; color: #1e3a8a; }
+        .mms-lbl { font-weight: 700; }
+        .mms-amt { color: #64748b; font-size: 0.73rem; font-weight: 600; }
+      }
+      .mms-note {
+        display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 0.75rem; color: #047857; font-weight: 600;
+        mat-icon { font-size: 15px; width: 15px; height: 15px; color: #059669; }
       }
     }
 
@@ -2051,6 +2177,42 @@ export interface SiblingCollectionEntry {
     }
 
     /* Dynamic UPI Counter Card - Fully Responsive Across Mobile, Tablet & Desktop */
+    .cheque-extra-row {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 10px;
+      mat-form-field { width: 100%; min-width: 0; }
+    }
+    .split-payment-panel {
+      background: linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%);
+      border: 1.5px solid #93c5fd;
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      .sp-header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        mat-icon { color: #2563eb; }
+        strong { display: block; font-size: 0.85rem; color: #1e3a8a; }
+        span { display: block; font-size: 0.74rem; color: #3b82f6; }
+      }
+      .sp-inputs-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+        mat-form-field { width: 100%; min-width: 0; }
+      }
+    }
+    @media (max-width: 640px) {
+      .cheque-extra-row,
+      .split-payment-panel .sp-inputs-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+
     .dynamic-upi-counter-card {
       background: linear-gradient(135deg, #f0fdf4 0%, #f8fafc 100%);
       border: 1px solid #86efac;
@@ -2590,8 +2752,13 @@ export interface SiblingCollectionEntry {
         line-height: 1.4;
       }
       .waiver-reason-field {
-        margin-top: 10px;
-        margin-bottom: -12px;
+        margin: 0;
+        width: 100%;
+      }
+      @media (max-width: 600px) {
+        .waiver-inputs-grid {
+          grid-template-columns: minmax(0, 1fr) !important;
+        }
       }
     }
 
@@ -2994,6 +3161,8 @@ export class FeeCollectionDialogComponent implements OnInit {
   selectedAdvanceOption: AdvanceMonthOption | null = null;
   advanceAmountTotal: number = 0;
   customAdvanceCreditAmount: number = 0;
+  invoiceMonthSlices: { label: string; key: string; selected: boolean; approxAmount: number }[] = [];
+  private originalDueByRowId: Record<string, number> = {};
 
   @ViewChild('counterQrCanvas') counterQrCanvas?: ElementRef<HTMLCanvasElement>;
   activeVpa: string = '';
@@ -3020,18 +3189,21 @@ export class FeeCollectionDialogComponent implements OnInit {
   }
 
   get detectedMonthlyRate(): number {
+    const divisor = this.invoiceMonthSlices.length > 1 ? this.invoiceMonthSlices.length : 1;
     const tuitionItems = this.recurringTuitionItems;
     if (tuitionItems.length > 0) {
-      return tuitionItems.reduce((sum, it) => {
+      const sum = tuitionItems.reduce((acc, it) => {
         const netAmt = it.concessionAmount ? Math.max(0, it.amount - it.concessionAmount) : it.amount;
-        return sum + netAmt;
+        return acc + netAmt;
       }, 0);
+      return Math.round((sum / divisor) * 100) / 100;
     }
     if (this.itemRows.length === 1) {
       const name = this.itemRows[0].headName.toLowerCase();
       if (!name.includes('admission') && !name.includes('registration') && !name.includes('uniform') && !name.includes('book')) {
         const row = this.itemRows[0];
-        return row.concessionAmount ? Math.max(0, row.amount - row.concessionAmount) : row.amount;
+        const val = row.concessionAmount ? Math.max(0, row.amount - row.concessionAmount) : row.amount;
+        return Math.round((val / divisor) * 100) / 100;
       }
     }
     return 0;
@@ -3204,6 +3376,12 @@ export class FeeCollectionDialogComponent implements OnInit {
       amountPaid: [initialAmt, [Validators.required, Validators.min(1)]],
       mode: [initialMode, [Validators.required]],
       transactionRef: [''],
+      chequeNumber: [''],
+      chequeBankName: [''],
+      splitCashAmount: [Math.round(initialAmt / 2)],
+      splitSecondMode: [1],
+      splitSecondAmount: [Math.max(0, initialAmt - Math.round(initialAmt / 2))],
+      splitOnlineRef: [''],
       remarks: [defaultRemarks],
       sendWhatsAppReceipt: [this.quickSettings.whatsappFeeAlerts()],
       includeLibraryFine: [true],
@@ -3224,17 +3402,33 @@ export class FeeCollectionDialogComponent implements OnInit {
     // Initialize Advance Months options (if recurring tuition detected)
     this.initAdvanceMonthOptions();
 
+    // Initialize Multi-Month Slice pills (if single Quarterly / Half-Yearly / Yearly invoice)
+    if ((!this.data.selectedInvoicesCount || this.data.selectedInvoicesCount <= 1) && this.itemRows.length > 0 && invoiceDue > 0) {
+      this.itemRows.forEach(r => { this.originalDueByRowId[r.id] = r.dueAmount; });
+      this.initInvoiceMonthSlices(this.data.invoiceTitle, invoiceDue);
+    }
+
     // Fetch Dynamic UPI parameters
     this.loadUpiSettings();
 
     // Re-render QR code on mode change or amount change
     this.feeForm.get('mode')?.valueChanges.subscribe(mode => {
-      if (mode === 1) {
+      if (mode === -1) {
+        const tot = Number(this.feeForm.get('amountPaid')?.value) || 0;
+        const half = Math.round((tot / 2) * 100) / 100;
+        this.feeForm.patchValue({
+          splitCashAmount: half,
+          splitSecondAmount: Math.max(0, Math.round((tot - half) * 100) / 100)
+        }, { emitEvent: false });
+        if (this.feeForm.get('splitSecondMode')?.value === 1) {
+          setTimeout(() => this.generateCounterQr(), 100);
+        }
+      } else if (mode === 1) {
         setTimeout(() => this.generateCounterQr(), 100);
       }
     });
 
-    this.feeForm.get('amountPaid')?.valueChanges.subscribe(() => {
+    this.feeForm.get('amountPaid')?.valueChanges.subscribe(val => {
       if (this.remainingDueAfterPay <= 0 && this.feeForm.get('waiveRemainingBalance')?.value) {
         this.feeForm.patchValue({ waiveRemainingBalance: false, waiverAmount: 0, waiverReason: '' }, { emitEvent: false });
       } else if (this.feeForm.get('waiveRemainingBalance')?.value) {
@@ -3243,14 +3437,145 @@ export class FeeCollectionDialogComponent implements OnInit {
           this.feeForm.patchValue({ waiverAmount: this.remainingDueAfterPay }, { emitEvent: false });
         }
       }
-      if (this.feeForm.get('mode')?.value === 1) {
+      if (this.feeForm.get('mode')?.value === -1) {
+        const tot = Number(val) || 0;
+        const curCash = Math.min(tot, Math.max(0, Number(this.feeForm.get('splitCashAmount')?.value) || 0));
+        this.feeForm.patchValue({
+          splitCashAmount: curCash,
+          splitSecondAmount: Math.max(0, Math.round((tot - curCash) * 100) / 100)
+        }, { emitEvent: false });
+        if (this.feeForm.get('splitSecondMode')?.value === 1) {
+          setTimeout(() => this.generateCounterQr(), 100);
+        }
+      } else if (this.feeForm.get('mode')?.value === 1) {
         setTimeout(() => this.generateCounterQr(), 100);
       }
     });
   }
 
+  onSplitCashChanged(): void {
+    const tot = Number(this.feeForm.get('amountPaid')?.value) || 0;
+    const cash = Math.min(tot, Math.max(0, Number(this.feeForm.get('splitCashAmount')?.value) || 0));
+    const sec = Math.max(0, Math.round((tot - cash) * 100) / 100);
+    this.feeForm.patchValue({ splitSecondAmount: sec }, { emitEvent: false });
+    if (this.feeForm.get('splitSecondMode')?.value === 1) {
+      setTimeout(() => this.generateCounterQr(), 60);
+    }
+  }
+
+  onSplitSecondChanged(): void {
+    const tot = Number(this.feeForm.get('amountPaid')?.value) || 0;
+    const sec = Math.min(tot, Math.max(0, Number(this.feeForm.get('splitSecondAmount')?.value) || 0));
+    const cash = Math.max(0, Math.round((tot - sec) * 100) / 100);
+    this.feeForm.patchValue({ splitCashAmount: cash }, { emitEvent: false });
+    if (this.feeForm.get('splitSecondMode')?.value === 1) {
+      setTimeout(() => this.generateCounterQr(), 60);
+    }
+  }
+
+  onSplitSecondModeChanged(): void {
+    if (this.feeForm.get('splitSecondMode')?.value === 1) {
+      setTimeout(() => this.generateCounterQr(), 80);
+    }
+  }
+
   get hasUnpaidItemRows(): boolean {
     return this.itemRows.some(r => r.dueAmount > 0);
+  }
+
+  get selectedMonthSlicesCount(): number {
+    return this.invoiceMonthSlices.filter(m => m.selected).length;
+  }
+
+  get selectedMonthSlicesLabels(): string {
+    return this.invoiceMonthSlices.filter(m => m.selected).map(m => m.label).join(', ');
+  }
+
+  get pendingMonthSlicesLabels(): string {
+    return this.invoiceMonthSlices.filter(m => !m.selected).map(m => m.label).join(', ');
+  }
+
+  private initInvoiceMonthSlices(title: string | undefined, billDue: number): void {
+    if (!title) return;
+    const match = title.match(/([A-Za-z]+)\s+(\d{4})\s*[–\-]\s*([A-Za-z]+)\s+(\d{4})/i);
+    if (!match) return;
+    const monthNames = ['january','february','march','april','may','june','july','august','september','october','november','december'];
+    const shortNames = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+    const dispNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const parseM = (tok: string): number => {
+      const low = tok.toLowerCase();
+      let idx = monthNames.indexOf(low);
+      if (idx === -1) idx = shortNames.indexOf(low.slice(0, 3));
+      return idx;
+    };
+    const m1 = parseM(match[1]);
+    const y1 = Number(match[2]);
+    const m2 = parseM(match[3]);
+    const y2 = Number(match[4]);
+    if (m1 < 0 || m2 < 0 || !y1 || !y2) return;
+    const startIdx = y1 * 12 + m1;
+    const endIdx = y2 * 12 + m2;
+    const count = endIdx - startIdx + 1;
+    if (count < 2 || count > 12) return;
+
+    const perMonth = Math.round((billDue / count) * 100) / 100;
+    const slices: { label: string; key: string; selected: boolean; approxAmount: number }[] = [];
+    for (let i = startIdx; i <= endIdx; i++) {
+      const yr = Math.floor(i / 12);
+      const mo = i % 12;
+      slices.push({
+        label: `${dispNames[mo]} ${yr}`,
+        key: `${yr}-${String(mo + 1).padStart(2, '0')}`,
+        selected: true,
+        approxAmount: perMonth
+      });
+    }
+    this.invoiceMonthSlices = slices;
+  }
+
+  selectAllInvoiceMonths(): void {
+    this.invoiceMonthSlices.forEach(m => { m.selected = true; });
+    this.applySelectedMonthSlices();
+  }
+
+  onToggleInvoiceMonthSlice(ms: { label: string; key: string; selected: boolean; approxAmount: number }, checked: boolean): void {
+    ms.selected = checked;
+    if (this.invoiceMonthSlices.every(m => !m.selected)) {
+      ms.selected = true;
+    }
+    this.applySelectedMonthSlices();
+  }
+
+  private applySelectedMonthSlices(): void {
+    const n = this.invoiceMonthSlices.length;
+    if (n < 2) return;
+    const sel = this.selectedMonthSlicesCount;
+    const ratio = sel / n;
+
+    this.itemRows.forEach(row => {
+      const baseDue = this.originalDueByRowId[row.id] ?? row.dueAmount;
+      if (baseDue <= 0) return;
+      if (sel >= n) {
+        row.payingAmount = baseDue;
+      } else if (sel <= 0) {
+        row.payingAmount = 0;
+      } else {
+        row.payingAmount = Math.min(row.dueAmount, Math.round(baseDue * ratio * 100) / 100);
+      }
+      row.selected = row.payingAmount > 0;
+    });
+
+    const curRem: string = this.feeForm.get('remarks')?.value || '';
+    if (!curRem || curRem === 'Fee Payment' || curRem.startsWith('Settled:')) {
+      if (sel > 0 && sel < n) {
+        this.feeForm.patchValue({
+          remarks: `Settled: ${this.selectedMonthSlicesLabels} | Pending: ${this.pendingMonthSlicesLabels}`
+        }, { emitEvent: false });
+      } else {
+        this.feeForm.patchValue({ remarks: 'Fee Payment' }, { emitEvent: false });
+      }
+    }
+    this.recalculateTotal();
   }
 
   get selectedCount(): number {
@@ -3916,7 +4241,26 @@ export class FeeCollectionDialogComponent implements OnInit {
     if (amount <= 0) return;
 
     const studentName = this.data.studentName || 'Student';
-    const modeName = this.getPaymentModeText(Number(formVal.mode));
+    const rawMode = Number(formVal.mode);
+    const isSplit = rawMode === -1;
+    const splitCash = Math.round((Number(formVal.splitCashAmount) || 0) * 100) / 100;
+    const splitSec = Math.round((Number(formVal.splitSecondAmount) || 0) * 100) / 100;
+    const splitSecMode = Number(formVal.splitSecondMode) || 1;
+    if (isSplit) {
+      if (splitCash <= 0 || splitSec <= 0) {
+        this.confirmDialog.alert('Invalid Split Amount', 'Both Cash and Second Mode amounts must be greater than ₹0 in Split Payment mode.', 'warning');
+        return;
+      }
+      if (Math.abs((splitCash + splitSec) - amount) > 0.5) {
+        this.confirmDialog.alert('Split Mismatch', `Cash (₹${splitCash}) + Online (₹${splitSec}) must equal Total Paying Amount (₹${amount}).`, 'warning');
+        return;
+      }
+    }
+
+    const secModeText = splitSecMode === 1 ? 'UPI' : 'Bank';
+    const modeName = isSplit
+      ? `Split (Cash ₹${splitCash.toLocaleString('en-IN')} + ${secModeText} ₹${splitSec.toLocaleString('en-IN')})`
+      : this.getPaymentModeText(rawMode);
     const formattedAmount = '₹' + amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     const selectedRows = this.itemRows.filter(r => r.selected && r.payingAmount > 0);
@@ -4031,8 +4375,16 @@ export class FeeCollectionDialogComponent implements OnInit {
     const payload = {
       studentId: this.data.studentId,
       amountPaid: primaryAmountPaid,
-      mode: Number(formVal.mode),
-      transactionRef: formVal.transactionRef || undefined,
+      mode: isSplit ? 0 : rawMode,
+      transactionRef: isSplit ? (formVal.splitOnlineRef || undefined) : (formVal.transactionRef || undefined),
+      chequeNumber: rawMode === 3 ? (formVal.chequeNumber || formVal.transactionRef || undefined) : undefined,
+      chequeBankName: rawMode === 3 ? (formVal.chequeBankName || undefined) : undefined,
+      splitPayments: isSplit
+        ? [
+            { mode: 0, amount: splitCash },
+            { mode: splitSecMode, amount: splitSec, transactionRef: formVal.splitOnlineRef || undefined }
+          ]
+        : undefined,
       remarks: (formVal.remarks && formVal.remarks !== 'Fee Payment')
         ? formVal.remarks
         : (detectedPeriods.length > 0 ? `Fee Payment (${detectedPeriods.join(', ')})` : formVal.remarks || undefined),
@@ -4085,7 +4437,10 @@ export class FeeCollectionDialogComponent implements OnInit {
 
   generateCounterQr(): void {
     if (!this.counterQrCanvas?.nativeElement) return;
-    const amount = Number(this.feeForm?.get('amountPaid')?.value || 0);
+    const rawMode = Number(this.feeForm?.get('mode')?.value);
+    const amount = rawMode === -1
+      ? Number(this.feeForm?.get('splitSecondAmount')?.value || 0)
+      : Number(this.feeForm?.get('amountPaid')?.value || 0);
     if (amount <= 0) return;
 
     const vpa = this.activeVpa || 'imserp.fees@sbi';

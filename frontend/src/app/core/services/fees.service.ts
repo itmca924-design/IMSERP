@@ -196,6 +196,8 @@ export interface StudentInvoiceLedgerGroup {
   hiddenFutureInvoiceCount?: number | null;
   hiddenFutureDueAmount?: number | null;
   effectiveCutoffLabel?: string | null;
+  priorYearArrearCount?: number | null;
+  priorYearArrearAmount?: number | null;
 }
 
 export interface ClassDueSummaryItem {
@@ -240,6 +242,8 @@ export interface AllInvoicesLedgerResponse {
   hiddenFutureInvoiceCount?: number | null;
   hiddenFutureDueAmount?: number | null;
   effectiveCutoffLabel?: string | null;
+  priorYearArrearCount?: number | null;
+  priorYearArrearAmount?: number | null;
 }
 
 export interface StudentLedgerInvoiceItem {
@@ -311,6 +315,8 @@ export interface StudentLedger {
   hiddenFutureInvoiceCount?: number | null;
   hiddenFutureDueAmount?: number | null;
   effectiveCutoffLabel?: string | null;
+  priorYearArrearCount?: number | null;
+  priorYearArrearAmount?: number | null;
 }
 
 export interface LedgerStudentSearchItem {
@@ -351,6 +357,8 @@ export interface PagedResult<T> {
   hiddenFutureInvoiceCount?: number | null;
   hiddenFutureDueAmount?: number | null;
   effectiveCutoffLabel?: string | null;
+  priorYearArrearCount?: number | null;
+  priorYearArrearAmount?: number | null;
 }
 
 export interface FeeItemPayment {
@@ -414,6 +422,15 @@ export interface CollectFifoFeePayload {
   dueFrom?: string;
   dueTo?: string;
   tillCurrentMonth?: boolean;
+  splitPayments?: SplitPaymentPart[];
+  chequeNumber?: string;
+  chequeBankName?: string;
+}
+
+export interface SplitPaymentPart {
+  mode: number;
+  amount: number;
+  transactionRef?: string;
 }
 
 export interface StudentCycleOverridePayload {
@@ -550,6 +567,7 @@ export interface FeePaymentReceipt {
   studentId?: string;
   invoiceId?: string;
   academicSession?: string;
+  splitModeSummary?: string | null;
   pendingArrears?: FeeReceiptArrear[];
   totalDemandBeforePayment?: number;
   feePeriod?: string;
@@ -1285,6 +1303,494 @@ export class FeesService {
   saveStudentFeeOverrides(dto: SaveStudentFeeOverridesRequest): Observable<SaveStudentFeeOverridesResult> {
     return this.http.post<SaveStudentFeeOverridesResult>(`${environment.apiUrl}/fees/concessions/save-fee-overrides`, dto);
   }
+
+  // ── Dynamic Admission Offers & Early Bird Schemes ──
+  getAdmissionOffers(branchId?: string | null, activeOnly = false): Observable<AdmissionOfferCampaign[]> {
+    let params = new HttpParams();
+    if (branchId) params = params.set('branchId', branchId);
+    if (activeOnly) params = params.set('activeOnly', 'true');
+    return this.http.get<AdmissionOfferCampaign[]>(`${environment.apiUrl}/fees/concessions/admission-offers`, { params });
+  }
+
+  createAdmissionOffer(dto: CreateAdmissionOfferCampaignDto): Observable<AdmissionOfferCampaign> {
+    return this.http.post<AdmissionOfferCampaign>(`${environment.apiUrl}/fees/concessions/admission-offers`, dto);
+  }
+
+  updateAdmissionOffer(id: string, dto: CreateAdmissionOfferCampaignDto): Observable<AdmissionOfferCampaign> {
+    return this.http.put<AdmissionOfferCampaign>(`${environment.apiUrl}/fees/concessions/admission-offers/${id}`, dto);
+  }
+
+  toggleAdmissionOfferStatus(id: string, status: 'Active' | 'Paused'): Observable<{ message: string; isActive: boolean }> {
+    return this.http.put<{ message: string; isActive: boolean }>(`${environment.apiUrl}/fees/concessions/admission-offers/${id}/status`, { status });
+  }
+
+  deleteAdmissionOffer(id: string): Observable<{ message: string }> {
+    return this.http.delete<{ message: string }>(`${environment.apiUrl}/fees/concessions/admission-offers/${id}`);
+  }
+
+  getAdmissionOfferAnalytics(branchId?: string | null): Observable<AdmissionOfferAnalytics> {
+    let params = new HttpParams();
+    if (branchId) params = params.set('branchId', branchId);
+    return this.http.get<AdmissionOfferAnalytics>(`${environment.apiUrl}/fees/concessions/admission-offers/analytics`, { params });
+  }
+
+  getEligibleAdmissionOffers(query: {
+    joiningDate?: string | null;
+    branchId?: string | null;
+    classId?: string | null;
+    batchId?: string | null;
+    isSchoolStudent?: boolean;
+    isCoachingStudent?: boolean;
+  }): Observable<EligibleAdmissionOffersResponse> {
+    let params = new HttpParams();
+    if (query.joiningDate) params = params.set('joiningDate', query.joiningDate);
+    if (query.branchId) params = params.set('branchId', query.branchId);
+    if (query.classId) params = params.set('classId', query.classId);
+    if (query.batchId) params = params.set('batchId', query.batchId);
+    if (query.isSchoolStudent !== undefined) params = params.set('isSchoolStudent', String(query.isSchoolStudent));
+    if (query.isCoachingStudent !== undefined) params = params.set('isCoachingStudent', String(query.isCoachingStudent));
+    return this.http.get<EligibleAdmissionOffersResponse>(`${environment.apiUrl}/fees/concessions/admission-offers/eligible`, { params });
+  }
+
+  // ── Collection Register, Cashier Day Closing & Cheque Clearance ──
+  getCollectionRegister(query: {
+    fromDate?: string;
+    toDate?: string;
+    branchId?: string | null;
+    classId?: string | null;
+    batchId?: string | null;
+    paymentMode?: number | null;
+    scopeMode?: string | null;
+  }): Observable<CollectionRegisterResponse> {
+    let params = new HttpParams();
+    if (query.fromDate) params = params.set('fromDate', query.fromDate);
+    if (query.toDate) params = params.set('toDate', query.toDate);
+    if (query.branchId) params = params.set('branchId', query.branchId);
+    if (query.classId) params = params.set('classId', query.classId);
+    if (query.batchId) params = params.set('batchId', query.batchId);
+    if (query.paymentMode !== undefined && query.paymentMode !== null) params = params.set('paymentMode', String(query.paymentMode));
+    if (query.scopeMode) params = params.set('scopeMode', query.scopeMode);
+    return this.http.get<CollectionRegisterResponse>(`${environment.apiUrl}/fees/collection-register`, { params });
+  }
+
+  getDayClosingSummary(date?: string, branchId?: string | null): Observable<CashierDayClosingSummary> {
+    let params = new HttpParams();
+    if (date) params = params.set('date', date);
+    if (branchId) params = params.set('branchId', branchId);
+    return this.http.get<CashierDayClosingSummary>(`${environment.apiUrl}/fees/day-closing/summary`, { params });
+  }
+
+  submitDayClosing(dto: SubmitCashierDayClosingDto): Observable<CashierDayClosingRecord> {
+    return this.http.post<CashierDayClosingRecord>(`${environment.apiUrl}/fees/day-closing`, dto);
+  }
+
+  getChequePayments(status?: string, branchId?: string | null): Observable<ChequePaymentItem[]> {
+    let params = new HttpParams();
+    if (status) params = params.set('status', status);
+    if (branchId) params = params.set('branchId', branchId);
+    return this.http.get<ChequePaymentItem[]>(`${environment.apiUrl}/fees/cheques`, { params });
+  }
+
+  updateChequeStatus(paymentId: string, dto: UpdateChequeStatusDto): Observable<{ message: string }> {
+    return this.http.put<{ message: string }>(`${environment.apiUrl}/fees/cheques/${paymentId}/status`, dto);
+  }
+
+  getAdvanceRefundStudents(search?: string, branchId?: string | null): Observable<AdvanceRefundStudentContext[]> {
+    let params = new HttpParams();
+    if (search && search.trim()) params = params.set('search', search.trim());
+    if (branchId) params = params.set('branchId', branchId);
+    return this.http.get<AdvanceRefundStudentContext[]>(`${environment.apiUrl}/fees/advance-refund/students`, { params });
+  }
+
+  getAdvanceRefundHistory(branchId?: string | null, take = 50): Observable<StudentFeeRefundDto[]> {
+    let params = new HttpParams().set('take', String(take)).set('_', String(Date.now()));
+    if (branchId) params = params.set('branchId', branchId);
+    return this.http.get<StudentFeeRefundDto[]>(`${environment.apiUrl}/fees/advance-refund/history`, { params });
+  }
+
+  issueAdvanceRefund(dto: CreateStudentFeeRefundDto): Observable<StudentFeeRefundDto> {
+    return this.http.post<StudentFeeRefundDto>(`${environment.apiUrl}/fees/advance-refund`, dto);
+  }
+
+  splitInvoiceMonthly(invoiceId: string): Observable<SplitMonthlyInvoicesResult> {
+    return this.http.post<SplitMonthlyInvoicesResult>(`${environment.apiUrl}/fees/split-monthly/${invoiceId}`, {});
+  }
+
+  // ── Yearly & Month-Wise Collection + Google Calendar Sync ──
+  getYearlyCollectionSummary(query: {
+    year?: number;
+    periodType?: 'Calendar' | 'Financial';
+    branchId?: string | null;
+    scopeMode?: string | null;
+    calendarMonthKey?: string | null;
+  }): Observable<YearlyCollectionResponse> {
+    let params = new HttpParams().set('_', String(Date.now()));
+    if (query.year) params = params.set('year', String(query.year));
+    if (query.periodType) params = params.set('periodType', query.periodType);
+    if (query.branchId) params = params.set('branchId', query.branchId);
+    if (query.scopeMode) params = params.set('scopeMode', query.scopeMode);
+    if (query.calendarMonthKey) params = params.set('calendarMonthKey', query.calendarMonthKey);
+    return this.http.get<YearlyCollectionResponse>(`${environment.apiUrl}/fees/yearly-collection`, { params });
+  }
+
+  getYearlyCollectionMonthDetails(query: {
+    monthKey: string;
+    branchId?: string | null;
+    scopeMode?: string | null;
+  }): Observable<YearlyMonthHoverDetails> {
+    let params = new HttpParams()
+      .set('monthKey', query.monthKey)
+      .set('_', String(Date.now()));
+    if (query.branchId) params = params.set('branchId', query.branchId);
+    if (query.scopeMode) params = params.set('scopeMode', query.scopeMode);
+    return this.http.get<YearlyMonthHoverDetails>(`${environment.apiUrl}/fees/yearly-collection/month-details`, { params });
+  }
+
+  downloadYearlyCollectionIcs(query: {
+    year?: number;
+    periodType?: 'Calendar' | 'Financial';
+    branchId?: string | null;
+    scopeMode?: string | null;
+    monthKey?: string | null;
+  }): Observable<Blob> {
+    let params = new HttpParams();
+    if (query.year) params = params.set('year', String(query.year));
+    if (query.periodType) params = params.set('periodType', query.periodType);
+    if (query.branchId) params = params.set('branchId', query.branchId);
+    if (query.scopeMode) params = params.set('scopeMode', query.scopeMode);
+    if (query.monthKey) params = params.set('monthKey', query.monthKey);
+    return this.http.get(`${environment.apiUrl}/fees/yearly-collection/ics`, { params, responseType: 'blob' });
+  }
+
+  getGoogleCalendarConfig(): Observable<GoogleCalendarConfig> {
+    return this.http.get<GoogleCalendarConfig>(`${environment.apiUrl}/fees/google-calendar/config`);
+  }
+
+  saveGoogleCalendarConfig(dto: UpdateGoogleCalendarConfigDto): Observable<GoogleCalendarConfig> {
+    return this.http.put<GoogleCalendarConfig>(`${environment.apiUrl}/fees/google-calendar/config`, dto);
+  }
+
+  getGoogleCalendarAuthUrl(): Observable<{ authUrl: string; redirectUri: string }> {
+    return this.http.get<{ authUrl: string; redirectUri: string }>(`${environment.apiUrl}/fees/google-calendar/auth-url`);
+  }
+
+  syncToGoogleCalendar(dto: GoogleCalendarSyncRequestDto): Observable<GoogleCalendarSyncResult> {
+    return this.http.post<GoogleCalendarSyncResult>(`${environment.apiUrl}/fees/google-calendar/sync`, dto);
+  }
+}
+
+export interface AdvanceRefundStudentContext {
+  studentId: string;
+  studentName: string;
+  admissionNumber?: string | null;
+  rollNumber?: string | null;
+  classOrBatchName?: string | null;
+  parentName?: string | null;
+  parentPhone?: string | null;
+  branchId?: string | null;
+  branchName?: string | null;
+  advanceBalance: number;
+  status: string;
+  totalFeePaid?: number;
+  cautionPaid?: number;
+  alreadyCautionRefunded?: number;
+  availablePaidRefundCap?: number;
+  canOverrideDiscretionaryRefund?: boolean;
+}
+
+export interface CreateStudentFeeRefundDto {
+  studentId: string;
+  refundType: 'AdvanceBalance' | 'CautionDeposit';
+  amount: number;
+  refundMode: 'Cash' | 'UPI' | 'BankTransfer';
+  transactionRef?: string | null;
+  recipientName?: string | null;
+  reason: string;
+  refundDateIst?: string | null;
+  allowDiscretionaryOverride?: boolean;
+}
+
+export interface StudentFeeRefundDto {
+  id: string;
+  studentId: string;
+  studentName: string;
+  admissionNumber?: string | null;
+  rollNumber?: string | null;
+  classOrBatchName?: string | null;
+  parentName?: string | null;
+  branchName?: string | null;
+  voucherNumber: string;
+  refundType: 'AdvanceBalance' | 'CautionDeposit' | string;
+  amount: number;
+  refundMode: 'Cash' | 'UPI' | 'BankTransfer' | string;
+  transactionRef?: string | null;
+  recipientName?: string | null;
+  reason: string;
+  refundedBy: string;
+  refundDate: string;
+  createdAt: string;
+  remainingAdvanceBalance: number;
+}
+
+export interface SplitMonthlyCreatedInvoice {
+  invoiceId: string;
+  invoiceNumber: string;
+  title: string;
+  dueDate: string;
+  totalAmount: number;
+}
+
+export interface SplitMonthlyInvoicesResult {
+  message: string;
+  cancelledInvoiceNumber: string;
+  createdCount: number;
+  originalTotalAmount: number;
+  createdInvoices: SplitMonthlyCreatedInvoice[];
+}
+
+export interface MonthlyCollectionSummaryRow {
+  year: number;
+  month: number;
+  monthKey: string;
+  monthLabel: string;
+  receiptsCount: number;
+  cashTotal: number;
+  upiTotal: number;
+  bankTotal: number;
+  chequeTotal: number;
+  libraryFineTotal: number;
+  refundsTotal: number;
+  grossCollected: number;
+  netCollection: number;
+  sharePercentage: number;
+}
+
+export interface DailyCollectionCalendarDay {
+  dateIst: string;
+  dayOfMonth: number;
+  receiptsCount: number;
+  cashTotal: number;
+  upiTotal: number;
+  bankTotal: number;
+  chequeTotal: number;
+  libraryFineTotal: number;
+  refundsTotal: number;
+  netCollection: number;
+}
+
+export interface YearlyCollectionResponse {
+  year: number;
+  periodType: 'Calendar' | 'Financial' | string;
+  periodLabel: string;
+  startDateIst: string;
+  endDateIst: string;
+  totalReceipts: number;
+  totalGrossCollected: number;
+  totalCash: number;
+  totalUpi: number;
+  totalBank: number;
+  totalCheque: number;
+  totalLibraryFines: number;
+  totalRefunds: number;
+  totalNetCollection: number;
+  activeMonthForCalendar: string;
+  months: MonthlyCollectionSummaryRow[];
+  dailyDays: DailyCollectionCalendarDay[];
+  headTotals: CollectionRegisterHeadTotal[];
+}
+
+export interface GoogleCalendarConfig {
+  enabled: boolean;
+  clientId?: string | null;
+  hasClientSecret: boolean;
+  calendarId: string;
+  isConnected: boolean;
+  autoSyncOnDayClose: boolean;
+  lastSyncAt?: string | null;
+  lastSyncStatus?: string | null;
+  redirectUriSuggestion: string;
+}
+
+export interface UpdateGoogleCalendarConfigDto {
+  enabled: boolean;
+  clientId?: string | null;
+  clientSecret?: string | null;
+  calendarId?: string | null;
+  autoSyncOnDayClose: boolean;
+  clearConnection?: boolean;
+}
+
+export interface GoogleCalendarSyncRequestDto {
+  year: number;
+  periodType: 'Calendar' | 'Financial';
+  branchId?: string | null;
+  scopeMode?: string | null;
+  syncGranularity: 'Monthly' | 'Daily';
+  monthKey?: string | null;
+}
+
+export interface GoogleCalendarSyncResult {
+  success: boolean;
+  syncedEventsCount: number;
+  failedCount: number;
+  message: string;
+  lastSyncAt?: string | null;
+}
+
+export interface YearlyMonthDayBar {
+  dateIst: string;
+  dayLabel: string;
+  receiptsCount: number;
+  netCollection: number;
+}
+
+export interface YearlyMonthReceiptDetail {
+  receiptNumber: string;
+  paymentDate: string;
+  studentName: string;
+  parentName?: string | null;
+  parentPhone?: string | null;
+  rollOrAdmNumber?: string | null;
+  classOrBatch?: string | null;
+  branchName?: string | null;
+  paymentMode: string;
+  transactionRef?: string | null;
+  headsSummary: string;
+  amount: number;
+  isRefund: boolean;
+}
+
+export interface YearlyMonthHoverDetails {
+  monthKey: string;
+  monthLabel: string;
+  receiptsCount: number;
+  grossCollected: number;
+  cashTotal: number;
+  upiTotal: number;
+  bankTotal: number;
+  chequeTotal: number;
+  libraryFineTotal: number;
+  refundsTotal: number;
+  netCollection: number;
+  headTotals: CollectionRegisterHeadTotal[];
+  dayBars: YearlyMonthDayBar[];
+  receipts: YearlyMonthReceiptDetail[];
+}
+
+export interface CollectionRegisterRow {
+  receiptNumber: string;
+  paymentDate: string;
+  studentId: string;
+  studentName: string;
+  rollNumber?: string | null;
+  classOrBatchName?: string | null;
+  branchName?: string | null;
+  modeDisplay: string;
+  transactionRef?: string | null;
+  cashAmount: number;
+  upiAmount: number;
+  bankAmount: number;
+  chequeAmount: number;
+  libraryFineAmount: number;
+  advanceAmount: number;
+  totalAmount: number;
+  headSummary: string;
+}
+
+export interface CollectionRegisterHeadTotal {
+  headName: string;
+  totalCollected: number;
+  receiptCount: number;
+}
+
+export interface CollectionRegisterResponse {
+  fromDateIst: string;
+  toDateIst: string;
+  totalReceipts: number;
+  totalCollected: number;
+  cashTotal: number;
+  upiTotal: number;
+  bankTotal: number;
+  chequeTotal: number;
+  libraryFineTotal: number;
+  advanceTotal: number;
+  headTotals: CollectionRegisterHeadTotal[];
+  rows: CollectionRegisterRow[];
+}
+
+export interface CashierDayClosingRecord {
+  id: string;
+  branchId?: string | null;
+  branchName?: string | null;
+  closingDateIst: string;
+  closedByName: string;
+  systemCashTotal: number;
+  systemUpiTotal: number;
+  systemBankTotal: number;
+  systemChequeTotal: number;
+  systemLibraryFineTotal: number;
+  systemTotalCollected: number;
+  receiptsCount: number;
+  physicalCashCounted: number;
+  varianceAmount: number;
+  denominationBreakdownJson?: string | null;
+  handedOverTo?: string | null;
+  remarks?: string | null;
+  status: string;
+  verifiedByName?: string | null;
+  verifiedAt?: string | null;
+  createdAt: string;
+}
+
+export interface CashierDayClosingSummary {
+  dateIst: string;
+  branchId?: string | null;
+  branchName?: string | null;
+  systemCashTotal: number;
+  systemUpiTotal: number;
+  systemBankTotal: number;
+  systemChequeTotal: number;
+  systemLibraryFineTotal: number;
+  systemTotalCollected: number;
+  receiptsCount: number;
+  receipts: CollectionRegisterRow[];
+  closings: CashierDayClosingRecord[];
+  refundsTotal?: number;
+}
+
+export interface SubmitCashierDayClosingDto {
+  dateIst: string;
+  branchId?: string | null;
+  physicalCashCounted: number;
+  denominationBreakdownJson?: string | null;
+  handedOverTo?: string | null;
+  remarks?: string | null;
+}
+
+export interface ChequePaymentItem {
+  paymentId: string;
+  receiptNumber: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  studentId: string;
+  studentName: string;
+  rollNumber?: string | null;
+  classOrBatchName?: string | null;
+  parentPhone?: string | null;
+  amountPaid: number;
+  paymentDate: string;
+  chequeNumber?: string | null;
+  chequeBankName?: string | null;
+  chequeStatus: string;
+  chequeClearedAt?: string | null;
+  isReversed: boolean;
+  remarks?: string | null;
+}
+
+export interface UpdateChequeStatusDto {
+  status: 'Deposited' | 'Cleared' | 'Bounced';
+  remarks?: string | null;
+  bounceChargeAmount?: number | null;
 }
 
 export interface StudentFeeConcession {
@@ -2013,6 +2519,177 @@ export interface SaveStudentFeeOverridesResult {
   invoicesUpdated: number;
   message: string;
   messageHi?: string | null;
+}
+
+export type AdmissionOfferApproach = 'DateRangeWaiver' | 'PhaseWiseSlabs' | 'FirstNMonthsFree';
+export type AdmissionOfferDurationScope = 'AdmissionMonthOnly' | 'FirstNMonths' | 'TillSessionEnd' | 'Ongoing';
+
+export interface AdmissionOfferSlabInput {
+  slabOrder: number;
+  slabName: string;
+  slabFromDate: string;
+  slabToDate: string;
+  feeHeadId?: string | null;
+  discountMode: 'Percentage' | 'FixedAmount';
+  discountValue: number;
+  durationScope: AdmissionOfferDurationScope;
+  freeMonthsCount: number;
+}
+
+export interface CreateAdmissionOfferCampaignDto {
+  title: string;
+  promoCode?: string | null;
+  description?: string | null;
+  approachType: AdmissionOfferApproach;
+  scopeMode: 'all' | 'school' | 'coaching';
+  targetClassIds?: string[] | null;
+  targetBatchIds?: string[] | null;
+  eligibleAdmissionType: 'NewAdmissionOnly' | 'NewAndReAdmission';
+  offerStartDate: string;
+  offerEndDate: string;
+  maxSeatsLimit?: number | null;
+  stackableWithSibling: boolean;
+  branchId?: string | null;
+  slabs: AdmissionOfferSlabInput[];
+}
+
+export interface AdmissionOfferSlab {
+  id: string;
+  slabOrder: number;
+  slabName: string;
+  slabFromDate: string;
+  slabToDate: string;
+  feeHeadId?: string | null;
+  feeHeadName?: string | null;
+  discountMode: 'Percentage' | 'FixedAmount';
+  discountValue: number;
+  durationScope: AdmissionOfferDurationScope;
+  freeMonthsCount: number;
+}
+
+export interface AdmissionOfferCampaign {
+  id: string;
+  branchId?: string | null;
+  branchName?: string | null;
+  title: string;
+  promoCode?: string | null;
+  description?: string | null;
+  approachType: AdmissionOfferApproach;
+  scopeMode: 'all' | 'school' | 'coaching';
+  targetClassIds: string[];
+  targetBatchIds: string[];
+  eligibleAdmissionType: 'NewAdmissionOnly' | 'NewAndReAdmission';
+  offerStartDate: string;
+  offerEndDate: string;
+  maxSeatsLimit?: number | null;
+  redeemedCount: number;
+  stackableWithSibling: boolean;
+  isActive: boolean;
+  createdBy?: string | null;
+  createdAt: string;
+  slabs: AdmissionOfferSlab[];
+}
+
+export interface AdmissionOfferRedemption {
+  id: string;
+  campaignId?: string | null;
+  studentId: string;
+  studentName: string;
+  admissionNumber?: string | null;
+  classOrBatchName?: string | null;
+  branchName?: string | null;
+  approachType: AdmissionOfferApproach;
+  campaignTitle: string;
+  slabName?: string | null;
+  feeHeadName?: string | null;
+  discountMode: 'Percentage' | 'FixedAmount';
+  discountValue: number;
+  durationScope: string;
+  freeMonthsCount: number;
+  admissionDate: string;
+  applicableFrom: string;
+  applicableTo?: string | null;
+  estimatedFirstBillSavings: number;
+  isCustomDeskOffer: boolean;
+  appliedBy?: string | null;
+  redeemedAt: string;
+}
+
+export interface AdmissionOfferAnalytics {
+  totalCampaigns: number;
+  activeCampaigns: number;
+  totalRedemptions: number;
+  totalEstimatedSavings: number;
+  recentRedemptions: AdmissionOfferRedemption[];
+}
+
+export interface AdmissionOfferFeeHeadRate {
+  feeHeadId: string;
+  name: string;
+  frequency: string;
+  category: string;
+  applicableTo: string;
+  matrixAmount: number;
+}
+
+export interface EligibleAdmissionOfferSlabMatch {
+  slabId?: string | null;
+  slabName: string;
+  feeHeadId?: string | null;
+  feeHeadName: string;
+  masterHeadAmount: number;
+  discountMode: 'Percentage' | 'FixedAmount';
+  discountValue: number;
+  calculatedDiscountAmount: number;
+  durationScope: string;
+  freeMonthsCount: number;
+}
+
+export interface EligibleAdmissionOffer {
+  campaignId?: string | null;
+  title: string;
+  promoCode?: string | null;
+  description?: string | null;
+  approachType: AdmissionOfferApproach;
+  maxSeatsLimit?: number | null;
+  redeemedCount: number;
+  remainingSeats?: number | null;
+  stackableWithSibling: boolean;
+  matchedRules: EligibleAdmissionOfferSlabMatch[];
+  totalEstimatedFirstBillSavings: number;
+}
+
+export interface EligibleAdmissionOffersResponse {
+  evaluatedDateIst: string;
+  availableFeeHeads: AdmissionOfferFeeHeadRate[];
+  eligibleCampaigns: EligibleAdmissionOffer[];
+}
+
+export interface AdmissionOfferCustomSlabPayload {
+  slabName?: string | null;
+  fromDate: string;
+  toDate: string;
+  feeHeadId?: string | null;
+  discountMode: 'Percentage' | 'FixedAmount';
+  discountValue: number;
+  durationScope: AdmissionOfferDurationScope;
+  freeMonthsCount: number;
+}
+
+export interface AdmissionOfferSelectionPayload {
+  selectionType: 'None' | 'Campaign' | 'CustomDesk';
+  campaignId?: string | null;
+  approachType?: AdmissionOfferApproach | null;
+  customTitle?: string | null;
+  feeHeadId?: string | null;
+  discountMode?: 'Percentage' | 'FixedAmount';
+  discountValue?: number;
+  offerFromDate?: string | null;
+  offerToDate?: string | null;
+  freeMonthsCount?: number;
+  durationScope?: AdmissionOfferDurationScope;
+  stackableWithSibling?: boolean;
+  customSlabs?: AdmissionOfferCustomSlabPayload[] | null;
 }
 
 
